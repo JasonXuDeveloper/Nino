@@ -1,8 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 
@@ -39,33 +39,22 @@ namespace Nino.Immutable
             if (StackNode<T>.TryItems(value, out var nodes))
                 NinoGathered.Write<T, TFormatter, StackItems<T>>(nodes, -1, ref writer);
             else
-                NinoGathered.Write<T, TFormatter, Items>(new Items(value.GetEnumerator()), -1, ref writer);
+                NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, Enumerator>>(
+                    new(new Enumerator(value.GetEnumerator())), -1, ref writer);
 
             return writer;
         }
 
-        /// <summary>Its elements front to back, through its enumerator (a struct of no interface).</summary>
-        private struct Items : INinoGatherSource<T>
+        private struct Enumerator : IEnumerator<T>
         {
             private ImmutableQueue<T>.Enumerator _items;
 
-            public Items(ImmutableQueue<T>.Enumerator items) => _items = items;
-
-            public int Fill(Span<T> chunk)
-            {
-                // The enumerator in a local for the loop, written back once (NinoGathered.Enumerated).
-                ref T at = ref MemoryMarshal.GetReference(chunk);
-                var items = _items;
-                int filled = 0;
-                while (filled < chunk.Length && items.MoveNext())
-                    Unsafe.Add(ref at, filled++) = items.Current;
-                _items = items;
-                return filled;
-            }
-
-            public void Finish()
-            {
-            }
+            public Enumerator(ImmutableQueue<T>.Enumerator items) => _items = items;
+            public T Current => _items.Current;
+            object IEnumerator.Current => Current;
+            public bool MoveNext() => _items.MoveNext();
+            void IEnumerator.Reset() => throw new NotSupportedException();
+            public void Dispose() { }
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableQueue<T> value)

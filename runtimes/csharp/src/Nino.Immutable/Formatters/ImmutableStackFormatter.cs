@@ -1,7 +1,8 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 
@@ -38,33 +39,28 @@ namespace Nino.Immutable
             if (StackNodes.Usable)
                 NinoGathered.WriteReversed<T, TFormatter, StackItems<T>>(new(StackNode<T>.Of(value), null), ref writer);
             else
-                NinoGathered.WriteReversed<T, TFormatter, Items>(new Items(value.GetEnumerator()), ref writer);
+                WriteEnumerated(value, ref writer);
 
             return writer;
         }
 
-        /// <summary>Its elements top to bottom, through its enumerator (a struct of no interface).</summary>
-        private struct Items : INinoGatherSource<T>
+        // The fallback where the node mirror is not usable, out of line: inlined, its generic call took a runtime
+        // handle lookup in Write's code shared over a class (asm.py: CORINFO_HELP_RUNTIMEHANDLE_METHOD).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteEnumerated(ImmutableStack<T> value, ref Writer writer) =>
+            NinoGathered.WriteReversed<T, TFormatter, NinoGathered.Enumerated<T, Enumerator>>(
+                new(new Enumerator(value.GetEnumerator())), ref writer);
+
+        private struct Enumerator : IEnumerator<T>
         {
             private ImmutableStack<T>.Enumerator _items;
 
-            public Items(ImmutableStack<T>.Enumerator items) => _items = items;
-
-            public int Fill(Span<T> chunk)
-            {
-                // The enumerator in a local for the loop, written back once (NinoGathered.Enumerated).
-                ref T at = ref MemoryMarshal.GetReference(chunk);
-                var items = _items;
-                int filled = 0;
-                while (filled < chunk.Length && items.MoveNext())
-                    Unsafe.Add(ref at, filled++) = items.Current;
-                _items = items;
-                return filled;
-            }
-
-            public void Finish()
-            {
-            }
+            public Enumerator(ImmutableStack<T>.Enumerator items) => _items = items;
+            public T Current => _items.Current;
+            object IEnumerator.Current => Current;
+            public bool MoveNext() => _items.MoveNext();
+            void IEnumerator.Reset() => throw new NotSupportedException();
+            public void Dispose() { }
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableStack<T> value)
