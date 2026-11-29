@@ -39,15 +39,11 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Refill(ConcurrentStack<T> stack, int length, ref Reader reader)
         {
+            // Clear where nothing is recycled: one step, where the drain takes the elements one by one.
             if (NinoRecycler.MayRecycle<T, TFormatter>())
-            {
-                while (stack.TryPop(out var old))
-                    NinoRecycler.Recycle<T, TFormatter>(old);
-            }
+                NinoRecycler.DrainAndDiscard<T, TFormatter>(stack);
             else
-            {
                 stack.Clear();
-            }
 
             // A chunk at a time where the run's read loop moves several, then pushed in order.
             reader = NinoCollections.AddAll<ConcurrentStack<T>, T, TFormatter, Adder>(stack, length, reader);
