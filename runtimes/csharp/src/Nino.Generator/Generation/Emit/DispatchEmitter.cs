@@ -410,14 +410,27 @@ internal static class DispatchEmitter
         w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
         w.Open();
         w.Open("switch (id)");
-        foreach (var s in subtypes)
-            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value); continue; // {Display(s.TypeName)}");
+        var cases = subtypes.ToList();
+        bool called = cases.Count > MaxInlinedRunLoop;
+        for (int i = 0; i < cases.Count; i++)
+        {
+            var s = cases[i];
+            string read = called
+                ? $"__ReadRunCase{i}(ref reader, ref value)"
+                : $"{services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value)";
+            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: {read}; continue; // {Display(s.TypeName)}");
+        }
         w.Close();
         w.Close();
         w.Line();
         w.Line(ReadOther(t, services) + ";");
         w.Close();
         w.Close();
+        if (!called)
+            return;
+        w.Line();
+        for (int i = 0; i < cases.Count; i++)
+            w.Line($"{GeneratedCode.NoInline} static void __ReadRunCase{i}(ref {Core}Reader reader, ref {t} value) => {services}NinoObject.ReadExactShallow<{t}, {cases[i].TypeName}, {cases[i].FormatterName}>(ref reader, ref value);");
     }
 
     /// <summary>
