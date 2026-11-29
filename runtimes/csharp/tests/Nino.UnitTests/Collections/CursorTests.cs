@@ -386,6 +386,114 @@ namespace Nino.UnitTests
                 NinoGen.Nino_UnitTests_RunTextKeyFormatter>>.Cursor);
         }
 
+        [TestMethod]
+        [DataRow(2)]
+        [DataRow(8)]
+        [DoNotParallelize]
+        public void StringCollectionsRefillAndRecycleWithTheirComparer(int count)
+        {
+            var source = Enumerable.Range(0, count).ToDictionary(i => "key" + i, i => i);
+            var setSource = new HashSet<string>(source.Keys);
+            byte[] mapBytes = NinoSerializer.Serialize(source);
+            byte[] setBytes = NinoSerializer.Serialize(setSource);
+
+            CollectionAssert.AreEquivalent(source.ToList(),
+                NinoDeserializer.Deserialize<Dictionary<string, int>>(mapBytes).ToList());
+            Assert.IsTrue(setSource.SetEquals(NinoDeserializer.Deserialize<HashSet<string>>(setBytes)));
+
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var map = new Dictionary<string, int>(comparer) { ["KEY0"] = -1, ["stale-map"] = -2 };
+            var set = new HashSet<string>(comparer) { "old-set", "KEY0" };
+            var originalMap = map;
+            var originalSet = set;
+            var recycled = new List<string>();
+            NinoSettings.SetRecycler<string>(recycled.Add);
+            try
+            {
+                NinoDeserializer.Deserialize(mapBytes, ref map);
+                Assert.AreSame(originalMap, map);
+                Assert.AreSame(comparer, map.Comparer);
+                Assert.AreEqual(count, map.Count);
+                Assert.IsTrue(map.Keys.Contains("KEY0", StringComparer.Ordinal));
+                foreach (var pair in source)
+                    Assert.AreEqual(pair.Value, map[pair.Key]);
+                CollectionAssert.AreEqual(new[] { "stale-map" }, recycled.ToArray());
+
+                recycled.Clear();
+                NinoDeserializer.Deserialize(setBytes, ref set);
+                Assert.AreSame(originalSet, set);
+                Assert.AreSame(comparer, set.Comparer);
+                Assert.IsTrue(set.SetEquals(setSource));
+                Assert.IsTrue(set.Contains("KEY0"));
+                CollectionAssert.AreEquivalent(new[] { "old-set", "KEY0" }, recycled.ToArray());
+            }
+            finally
+            {
+                NinoSettings.SetRecycler<string>(null);
+            }
+        }
+
+        [TestMethod]
+        public void StringCollectionsRejectDuplicatesUnderTheTargetComparer()
+        {
+            var source = new Dictionary<string, int> { ["alpha"] = 1, ["ALPHA"] = 2 };
+            var setSource = new HashSet<string>(source.Keys);
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            byte[] mapBytes = NinoSerializer.Serialize(source);
+            byte[] setBytes = NinoSerializer.Serialize(setSource);
+
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(mapBytes, ref map));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(setBytes, ref set));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TruncatedStringCollectionsLeaveTargetsUsable(bool existing)
+        {
+            var source = Enumerable.Range(0, 8).ToDictionary(i => "key" + i, i => "value" + i);
+            var setSource = new HashSet<string>(source.Keys);
+            byte[] mapBytes = NinoSerializer.Serialize(source);
+            byte[] setBytes = NinoSerializer.Serialize(setSource);
+            byte[] shortMap = mapBytes.AsSpan(0, mapBytes.Length - 1).ToArray();
+            byte[] shortSet = setBytes.AsSpan(0, setBytes.Length - 1).ToArray();
+            Dictionary<string, string> map = existing ? new Dictionary<string, string> { ["key0"] = "old" } : null;
+            HashSet<string> set = existing ? new HashSet<string> { "old" } : null;
+
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortMap, ref map));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortSet, ref set));
+            map.Add("probe", "probe");
+            Assert.AreEqual("probe", map["probe"]);
+            Assert.IsTrue(map.Remove("probe"));
+            Assert.IsTrue(set.Add("probe"));
+            Assert.IsTrue(set.Remove("probe"));
+
+            NinoDeserializer.Deserialize(mapBytes, ref map);
+            NinoDeserializer.Deserialize(setBytes, ref set);
+            CollectionAssert.AreEquivalent(source.ToList(), map.ToList());
+            Assert.IsTrue(set.SetEquals(setSource));
+        }
+
+        [TestMethod]
+        public void RejectedStringPairFillLeavesNoLinkedEntries()
+        {
+            var source = Enumerable.Range(0, 8).ToDictionary(i => i, i => "value" + i);
+            byte[] bytes = NinoSerializer.Serialize(source);
+            byte[] truncated = bytes.AsSpan(0, bytes.Length - 1).ToArray();
+            var map = new Dictionary<int, string>(source.Count);
+            bool fills = HashTables.CanInsert(map, source.Count);
+
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref map));
+            if (fills)
+            {
+                Assert.AreEqual(0, map.Count);
+                Assert.IsFalse(map.ContainsKey(0));
+            }
+            NinoDeserializer.Deserialize(bytes, ref map);
+            CollectionAssert.AreEquivalent(source.ToList(), map.ToList());
+        }
+
         /// <summary>
         /// Hostile pairs are rejected per pair as before: a null key (in the fill, the adds and the merge), a key twice,
         /// and a string whose length runs past the data, before anything is allocated for it.

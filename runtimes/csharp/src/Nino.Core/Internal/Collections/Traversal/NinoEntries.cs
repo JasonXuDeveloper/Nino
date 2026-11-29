@@ -9,9 +9,8 @@ namespace Nino.Core.Internal
     /// What a hashed collection (a <see cref="HashSet{T}"/>, a <see cref="Dictionary{TKey,TValue}"/>) does of its own
     /// when <see cref="NinoEntries{TEntry,TFormatter,TTable}"/> reads into it: whether its new entries are filled then
     /// linked (<see cref="HashTables"/>), and how it takes one entry read apart (inserted, or added and its bucket
-    /// walked). The collection's thin layer; its key is the one thing it reads out of an entry. Entries holding
-    /// strings are read by the string run kernels instead (<see cref="NinoStringRuns"/>), whose stores are not generic
-    /// over a class: in code shared over a class each call of a struct of this is an indirect call.
+    /// walked). The collection's thin layer; its key is the one thing it reads out of an entry. The cursor kernels
+    /// for entries holding strings use their own stores to avoid indirect calls per element in shared generic code.
     /// </summary>
     internal interface INinoHashTable<TEntry, TTable>
         where TTable : struct, INinoHashTable<TEntry, TTable>
@@ -41,6 +40,61 @@ namespace Nino.Core.Internal
         void Add(ref TEntry entry, bool insert, bool walk);
     }
 
+    /// <summary>The cursor kernels for a hashed collection, chosen once per run.</summary>
+    internal interface INinoEntryCursor<TTable>
+    {
+        int Fill(scoped NinoRun run, ref byte data, int end);
+        int Add(TTable table, int length, ref byte data, int end, bool insert, bool walk);
+    }
+
+    internal static class NinoEntries
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool ShouldFill(bool insert, int length) => insert && length >= HashTables.FillFrom;
+
+        /// <summary>
+        /// Reads <paramref name="length"/> entries (not 0) through <paramref name="cursor"/>'s string run kernels into
+        /// <paramref name="table"/>, new or emptied: filled then linked where the table takes them (from
+        /// <see cref="HashTables.FillFrom"/> on, the table left empty if the data is rejected part way), else each
+        /// added. Returns the bytes read. Inlined into its callers' one out-of-line entry (NinoStringRuns.ReadSet, not
+        /// generic; NinoDictionary's ReadStrings): called from code shared over a class, a generic method of its own
+        /// took a runtime handle lookup there (asm.py: NinoDictionary.Read of string pairs 92 to 176 bytes).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadCursor<TEntry, TTable, TCursor>(TTable table, int length, ref byte data, int end,
+            TCursor cursor)
+            where TTable : struct, INinoHashTable<TEntry, TTable>
+            where TCursor : struct, INinoEntryCursor<TTable>
+        {
+            bool insert = table.CanInsert(length);
+            // #347: Fill and link eligible runs above the threshold; otherwise add each entry as it is read.
+            if (ShouldFill(insert, length))
+                return FillCursor<TEntry, TTable, TCursor>(table, length, ref data, end, cursor);
+
+            return cursor.Add(table, length, ref data, end, insert, table.Walks);
+        }
+
+        // Keep the exception region out of the add path.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int FillCursor<TEntry, TTable, TCursor>(TTable table, int length, ref byte data, int end,
+            TCursor cursor)
+            where TTable : struct, INinoHashTable<TEntry, TTable>
+            where TCursor : struct, INinoEntryCursor<TTable>
+        {
+            try
+            {
+                int read = cursor.Fill(table.Run(length), ref data, end);
+                table.Link(length);
+                return read;
+            }
+            catch
+            {
+                table.Unlink();
+                throw;
+            }
+        }
+    }
+
     /// <summary>
     /// The one read of a hashed collection's entries, a set's and a dictionary's alike (#355): its elements are its
     /// entries (<typeparamref name="TEntry"/>, written by <typeparamref name="TFormatter"/>, a storage element of the
@@ -49,8 +103,7 @@ namespace Nino.Core.Internal
     /// <see cref="NinoRuns"/>' loops and the block kernels and linked after (<see cref="HashTables.Link{T}"/>, the
     /// collection left empty when the data is rejected part way); else each is read apart and added. Blocks from one
     /// entry on, the others from <see cref="HashTables.FillFrom"/> on. Strings and pairs holding them take the same
-    /// steps through the string run kernels (<see cref="NinoStringRuns.ReadSet"/>, NinoDictionary's
-    /// <c>ReadStrings</c>).
+    /// steps through <see cref="NinoEntries.ReadCursor{TEntry,TTable,TCursor}"/>.
     /// </summary>
     internal static class NinoEntries<TEntry, TFormatter, TTable>
         where TFormatter : struct, INinoFormatter<TEntry>
@@ -143,7 +196,7 @@ namespace Nino.Core.Internal
         private static Reader ReadEach(TTable table, int length, Reader reader)
         {
             bool insert = table.CanInsert(length);
-            if (insert && length >= HashTables.FillFrom)
+            if (NinoEntries.ShouldFill(insert, length))
                 return FillEach(table, length, reader);
 
             // The one loop that reads values one by one and hands each on (the gather's), the choice made per entry:
@@ -216,7 +269,7 @@ namespace Nino.Core.Internal
     /// references: the storage element, a block where the value is), or the values at their offset in them, a run with
     /// the entry's stride (values with references: in code shared over a class the element's accessor was an indirect
     /// call per value, asm.py: <c>HashSet&lt;string&gt;</c>'s write loop 382 to 812 bytes; strings are read through
-    /// the string run kernels, <see cref="NinoStringRuns.ReadSet"/>).
+    /// the string run kernels).
     /// </summary>
     internal readonly struct SetTable<T> : INinoHashTable<CollectionFields.SetEntry<T>, SetTable<T>>,
         INinoHashTable<T, SetTable<T>>
@@ -225,6 +278,13 @@ namespace Nino.Core.Internal
 
         public SetTable(HashSet<T> set) => _set = set;
 
+        internal HashSet<T> Set
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _set;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool CanInsert(int count) => HashTables.CanInsert(_set, count);
 
         public bool Walks
@@ -241,8 +301,10 @@ namespace Nino.Core.Internal
         NinoRun INinoHashTable<T, SetTable<T>>.Run(int count) =>
             CollectionFields.Run(HashTables.Entries(_set), count).Items(CollectionFields.SetEntry<T>.ValueOffset);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Link(int count) => HashTables.Link(_set, count);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlink() => HashTables.Unlink(_set);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -278,6 +340,13 @@ namespace Nino.Core.Internal
 
         public MapTable(Dictionary<TKey, TValue> dictionary) => _dictionary = dictionary;
 
+        internal Dictionary<TKey, TValue> Dictionary
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _dictionary;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool CanInsert(int count) => HashTables.CanInsert(_dictionary, count);
 
         public bool Walks
@@ -289,8 +358,10 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoRun Run(int count) => CollectionFields.Run(HashTables.Entries(_dictionary), count);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Link(int count) => HashTables.Link(_dictionary, count);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlink() => HashTables.Unlink(_dictionary);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
