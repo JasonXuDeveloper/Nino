@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.UnitTests.Subset.FieldBlocks;
@@ -9,7 +8,7 @@ namespace Nino.UnitTests
 {
     /// <summary>
     /// Raw class bodies copied as one block where the runtime lays the fields out as the body does
-    /// (<c>NinoFieldBlock</c>), and written field by field where it does not: the bytes are the same either way.
+    /// (<c>NinoBlockAt</c>), and written field by field where it does not: the bytes are the same either way.
     /// </summary>
     [TestClass]
     public class FieldBlockTests
@@ -22,10 +21,6 @@ namespace Nino.UnitTests
             return all.ToArray();
         }
 
-        private static bool? FieldBlock<T>() =>
-            (bool?)typeof(T).Assembly.GetType("NinoGen." + typeof(T).FullName!.Replace('.', '_') + "Formatter")
-                ?.GetField("__FieldBlock", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
-
         [TestMethod]
         public void FieldsInOrderAreCopiedAsOneBlock()
         {
@@ -35,7 +30,10 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(Concat(new byte[] { 1 }, BitConverter.GetBytes(value.A),
                 BitConverter.GetBytes(value.B), BitConverter.GetBytes(value.C)), bytes);
             if (Type.GetType("Mono.Runtime") == null)
-                Assert.AreEqual(true, FieldBlock<FieldBlockInOrder>());
+            {
+                Assert.IsTrue(FlatTests.Checked<FieldBlockInOrder>("Write"));
+                Assert.IsTrue(FlatTests.Checked<FieldBlockInOrder>("Read"));
+            }
             var read = NinoDeserializer.Deserialize<FieldBlockInOrder>(bytes);
             Assert.AreEqual((value.A, value.B, value.C), (read.A, read.B, read.C));
         }
@@ -48,7 +46,10 @@ namespace Nino.UnitTests
 
             CollectionAssert.AreEqual(Concat(new byte[] { 1, value.A }, BitConverter.GetBytes(value.B),
                 BitConverter.GetBytes(value.C)), bytes);
-            Assert.AreEqual(false, FieldBlock<FieldBlockReordered>());
+            Assert.IsFalse(FlatTests.Checked<FieldBlockReordered>("Write"));
+            Assert.IsFalse(FlatTests.Checked<FieldBlockReordered>("Read"));
+            var read = NinoDeserializer.Deserialize<FieldBlockReordered>(bytes);
+            Assert.AreEqual((value.A, value.B, value.C), (read.A, read.B, read.C));
         }
 
         [TestMethod]
@@ -59,7 +60,7 @@ namespace Nino.UnitTests
 
             CollectionAssert.AreEqual(Concat(new byte[] { 1 }, BitConverter.GetBytes(5), new byte[] { 3, 0, 0, 0 },
                 BitConverter.GetBytes(4)), bytes);
-            Assert.AreEqual(false, FieldBlock<FieldBlockHoldsPadded>());
+            Assert.IsFalse(FlatTests.Checked<FieldBlockHoldsPadded>("Write"));
         }
 
         [TestMethod]
@@ -74,7 +75,28 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(Concat(BitConverter.GetBytes(11), BitConverter.GetBytes(12),
                 BitConverter.GetBytes(2.5f)), bytes[4..]);
             if (Type.GetType("Mono.Runtime") == null)
-                Assert.AreEqual(true, FieldBlock<FieldBlockDerived>());
+                Assert.IsTrue(FlatTests.Checked<FieldBlockDerived>("Write"));
+        }
+
+        [TestMethod]
+        public void NestedBodyMatchesDirectBody()
+        {
+            var value = new FieldBlockInOrder { A = 1, B = 2.5f, C = 3 };
+            var outer = new FieldBlockOuter { Value = value, Tail = 4 };
+            CollectionAssert.AreEqual(Concat(new byte[] { 1 }, NinoSerializer.Serialize(value),
+                BitConverter.GetBytes(outer.Tail)), NinoSerializer.Serialize(outer));
+
+            var read = NinoDeserializer.Deserialize<FieldBlockOuter[]>(NinoSerializer.Serialize(new[] { outer }))[0];
+            Assert.AreEqual((1, 2.5f, 3, 4), (read.Value.A, read.Value.B, read.Value.C, read.Tail));
+        }
+
+        [TestMethod]
+        public void BlockReadChecksBoolBytes()
+        {
+            var bytes = NinoSerializer.Serialize(new FieldBlockWithBool { A = 7, B = true });
+            CollectionAssert.AreEqual(Concat(new byte[] { 1 }, BitConverter.GetBytes(7), new byte[] { 1 }), bytes);
+            bytes[^1] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FieldBlockWithBool>(bytes));
         }
 
         [TestMethod]

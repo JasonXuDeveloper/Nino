@@ -695,7 +695,7 @@ public class MadeList : System.Collections.Generic.List<Made> { }
         string flat = Output(driver, "Flat");
         StringAssert.Contains(flat, "public bool HasFlat => true;");
         StringAssert.Contains(flat, "NinoBlockAt<__B_A, ");
-        StringAssert.Contains(flat, "NinoFieldBlock.IsAt(in value.A, in value.B, 8, 4)");
+        StringAssert.Contains(flat, "NinoBlockCheck.IsAt(in value.A, in value.B, 8, 4)");
         Assert.IsFalse(flat.Contains("writer.Write(value.S)"), "no member-by-member body");
 
         compilation = Edit(compilation, "Flat.cs", "public bool F; }", "public bool F; /* edited */ }");
@@ -717,6 +717,25 @@ public class MadeList : System.Collections.Generic.List<Made> { }
         compilation = Edit(compilation, "Flat.cs", "public string S { get; set; }", "public string S; public int[] Q;");
         driver = driver.RunGenerators(compilation);
         Assert.IsFalse(Output(driver, "Flat").Contains("HasFlat"));
+    }
+
+    [TestMethod]
+    public void RawFieldBodySharesItsBlockWithTheNestedChain()
+    {
+        var compilation = Create(("Raw.cs", Usings +
+            "[NinoType] public sealed class Raw { public int A; public bool B; }\n}"));
+        var driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator().AsSourceGenerator())
+            .RunGenerators(compilation);
+        string raw = Output(driver, "Raw");
+
+        StringAssert.Contains(raw, "if (__Check.Write)");
+        StringAssert.Contains(raw, "NinoBlockAt<__B_A, __C_A>).WriteAt(");
+        StringAssert.Contains(raw, ".__Check.Read)");
+        StringAssert.Contains(raw, ">).ReadAt(ref __body,");
+        StringAssert.Contains(raw, "NinoFlat<__Layout, __CS.NinoBlockAt<__B_A, __C_A>>");
+        Assert.AreEqual(1, raw.Split(new[] { "NinoBlockCheck.Probe<" }, StringSplitOptions.None).Length - 1);
+        Assert.AreEqual(1, raw.Split(new[] { "class __Check" }, StringSplitOptions.None).Length - 1);
+        Assert.IsFalse(raw.Contains("__FieldBlock"));
     }
 
     [TestMethod]

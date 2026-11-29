@@ -290,7 +290,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   read-side run (peek the next id) would save only the switch's predicted compares, which grouped order already
   predicts. What still fails is the FullOpts code of the run loop: PolymorphicFooBase's `WriteRun` runs out of
   locals (57 inlines given up, `Reserve`, `WriteRawBody`, `SameType` left calls for FooL to FooZ; 2x Tier1's time at
-  TC=0) because each raw subtype's `WriteRawBody` keeps both sides of its `__FieldBlock` test and its layout's
+  TC=0) because each raw subtype's `WriteRawBody` keeps both sides of its layout test (`__FieldBlock`, `__Check.Write` since #461) and its layout's
   padding checks when the classes were not initialized at JIT time: the fix is in the raw body (#436, #355's seam),
   not in the chain.
 

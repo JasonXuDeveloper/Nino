@@ -159,7 +159,8 @@ BodyEmitter.Reads.cs         the member reads: in place, recreating (constructor
 BodyEmitter.Keyed.cs         keyed bodies: (key, length, value) writes and the in-order reads with their fallback
 FlatEmitter.cs               a flat type's formatter members (#355): an accessor struct per item (a field's, or a
                              property's), the layout, the chains of items (__Flat, and __Fields with the startup check
-                             __Check; a struct's NinoFlatValues), the run hooks (a generic type's over value-type
+                             __Check; a struct's NinoFlatValues), the shared block and proof for raw class bodies,
+                             the run hooks (a generic type's over value-type
                              arguments only, with the depth literal) and bodies; keyed and version-tolerant chains (a
                              region around them, a key item or a tolerant item per member) and the nested types' items,
                              reached through each chain class's non-generic Nested struct (#451: a node whose type

@@ -93,7 +93,7 @@ namespace Nino.UnitTests
         /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or its twin.</summary>
         private static Type Formatter<T>(string twin = null)
         {
-            var type = typeof(T).Assembly.GetType($"NinoGen.Nino_UnitTests_Subset_Flat_{typeof(T).Name}Formatter", true);
+            var type = typeof(T).Assembly.GetType($"NinoGen.{typeof(T).FullName!.Replace('.', '_')}Formatter", true);
             return twin == null ? type : type.GetNestedType(twin, BindingFlags.NonPublic | BindingFlags.Public);
         }
 
@@ -404,7 +404,7 @@ namespace Nino.UnitTests
         }
 
         /// <summary>A flag of the startup check (__Check) of <typeparamref name="T"/>'s formatter.</summary>
-        private static bool Checked<T>(string flag) =>
+        internal static bool Checked<T>(string flag) =>
             (bool)Formatter<T>("__Check").GetField(flag, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
         [TestMethod]

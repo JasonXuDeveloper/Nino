@@ -381,12 +381,12 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.Inline);
         _w.Open($"public void WriteRawBody({T} value, ref byte destination, int offset)");
-        bool fieldBlock = CopiesFieldBlock;
-        if (fieldBlock)
+        if (_m.RawBodyFields)
         {
-            _w.Line("if (__FieldBlock)");
+            _w.Line("if (__Check.Write)");
             _w.Open();
-            _w.Line($"{CoreCompilerServices}NinoFieldBlock.Write(in {MemberCode.Ref(_m, _m.Members[0], "value")}, ref destination, offset, {block.Total});");
+            _w.Line($"default({FlatEmitter.RawBlockType(_m)}).WriteAt(ref {CoreCompilerServices}NinoUnsafe.Add(ref destination, offset), " +
+                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));");
             _w.Line("return;");
             _w.Close();
             _w.Line();
@@ -398,8 +398,8 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.Inline);
         _w.Line($"{Signature.WriteBody(T)} => WriteRawBody(value, ref writer.Reserve(BodySize), 0);");
-        if (fieldBlock)
-            EmitFieldBlockCheck(block);
+        if (_m.RawBodyFields && _m.Flat == null)
+            FlatEmitter.EmitStandaloneRawBlock(_w, _m, _names);
         if (!_m.Inheritance.EmitMembers)
             return;
         _w.Line();
@@ -410,50 +410,6 @@ internal sealed partial class BodyEmitter
         _w.Open(Signature.ReadMembers(T));
         EmitMemberReads("reader", inPlace: true, eof: "return;");
         _w.Close();
-    }
-
-    /// <summary>
-    /// Whether a raw body's members are all fields generated code can take a reference to: then <c>WriteRawBody</c>
-    /// copies them as one block where the runtime lays them out as the body does (<see cref="EmitFieldBlockCheck"/>).
-    /// </summary>
-    private bool CopiesFieldBlock =>
-        _m.Members.All(static x => !x.IsProperty && x.Access != MemberAccess.Partial);
-
-    /// <summary>
-    /// <c>__FieldBlock</c>: whether this runtime lays the body's fields out in the object as the body lays them out on
-    /// the wire (each at its offset from the first, values without padding), measured once on an uninitialized
-    /// instance (<c>NinoFieldBlock</c>); a JIT-time constant at Tier1.
-    /// </summary>
-    private void EmitFieldBlockCheck(RawBlock block)
-    {
-        string services = CoreCompilerServices;
-        _w.Line();
-        _w.Line("internal static readonly bool __FieldBlock = __IsFieldBlock();");
-        _w.Line();
-        _w.Open("private static bool __IsFieldBlock()");
-        _w.Line($"var value = {services}NinoFieldBlock.Probe<{T}>();");
-        _w.Line("return value != null");
-        string first = MemberCode.Ref(_m, _m.Members[0], "value")!;
-        for (int i = 0; i < _m.Members.Length; i++)
-        {
-            var member = _m.Members[i];
-            var raw = member.Raw!;
-            string bytes = raw.IsConstant ? raw.Bytes.ToString(CultureInfo.InvariantCulture) : raw.Expression;
-            string end = i == _m.Members.Length - 1 ? ";" : "";
-            _w.Line($"    && {services}NinoFieldBlock.IsAt(in {first}, in {MemberCode.Ref(_m, member, "value")}, {block.Offsets[i]}, {bytes}){end}");
-        }
-
-        _w.Close();
-        if (!ReadsFieldBlock)
-            return;
-
-        // Read as one block only where no value is checked on read either (Untrusted mode's checks of a struct's
-        // fields: ReadChecked).
-        _w.Line();
-        var checkedMembers = _m.Members.Where(static x => x.Raw!.Read == RawRead.Checked).ToArray();
-        _w.Line(checkedMembers.Length == 0
-            ? "internal static readonly bool __FieldBlockRead = __FieldBlock;"
-            : $"internal static readonly bool __FieldBlockRead = __FieldBlock && {string.Join(" && ", checkedMembers.Select(x => $"{services}NinoFieldBlock.ReadsAsIs<{x.TypeName}>()"))};");
     }
 
     /// <summary>Static member (de)serializers that derived types call instead of repeating these members.</summary>

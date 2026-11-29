@@ -399,6 +399,10 @@ internal sealed record TypeModel(
                            Format == NinoFormat.Positional && !TrackReferences && !IsCollection && Members.Length != 0 &&
                            Members.All(static x => x.Raw != null);
 
+    /// <summary>Whether the raw body can be addressed as one block of fields.</summary>
+    public bool RawBodyFields => RawBody && Members.All(static x =>
+        !x.IsProperty && (x.Access != MemberAccess.Partial || !x.ConstructionOnly));
+
     /// <summary>
     /// Whether the out-of-line read body works on a local copy of the reader, written back at its end: through the
     /// <c>ref</c> parameter, the position is stored after every member and loaded again by the next one (a store to
@@ -533,13 +537,19 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// of the chain, FlatRules.Tree, a wrapper each, a nested body's own levels): at most <see cref="FlatRules.MaxItems"/>.</param>
 /// <param name="Sealed">A sealed class: nested, its presence byte (NinoFlat's Sealed), else its type id (Typed).</param>
 /// <param name="NestOnly">A class whose body is one raw block (<see cref="TypeModel.RawBody"/>, #452): its chain only
-/// nested in other flat bodies, its own runs and bodies as they were (no hooks).</param>
+/// nested in other flat bodies, with no run hooks of its own.</param>
 /// <param name="Locals">The locals its chain's read takes inlined whole (FlatRules.Locals), its nested bodies read out
 /// of line (<see cref="FlatItem.Called"/>) counted as calls: at most <see cref="FlatRules.MaxLocals"/> where it can be.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
     int Locals = 0)
 {
+    // A raw field body tests its entire layout at startup, even when the predicted offsets disagree.
+    // Both its own formatter and any outer chain select the same block or the same field order.
+    public EquatableArray<FlatItem> Items { get; } = NestOnly && Items.All(static i => !i.Property)
+        ? EquatableArray<FlatItem>.Single(new FlatItem(FlatItemKind.Block, 0, Items.Sum(static i => i.Count)))
+        : Items;
+
     /// <summary>
     /// Whether only runs take the chain, one value its member-by-member body: a struct, a generic type, a
     /// version-tolerant or keyed body, a body nesting a class (whose one body checks the depth itself), and a raw body

@@ -490,7 +490,7 @@ says which CPUs and cases moved.
   primitives by size 8/4/2/1 in declaration order, then structs in declaration order at their alignment:
   `FlatRules.PredictedOffsets`, proven per call by `__Check.Write`, the chain of fields elsewhere: Mono, IL2CPP, 32-bit);
   a padded struct stays a `NinoStructItem` (padding cleared on write), and Untrusted mode keeps the chain of fields for
-  checked structs (`NinoFieldBlock.ReadsAsIs`). Over the benchmark and workload models' 167 positional classes this
+  checked structs (`NinoBlockCheck.ReadsAsIs`). Over the benchmark and workload models' 167 positional classes this
   took blocks from 35 of 86 members to 50 of 121 (the 21 flat classes: Image's 3 members, now also Order's Paid and
   Status). Declaring raw fields largest first would take the flat classes' chains from 91 to 56 nodes (all classes 524
   to 339, 76 gaining), but it changes the wire order, so a note for it helps only new types: left to the owner, no

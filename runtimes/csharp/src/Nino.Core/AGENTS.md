@@ -70,7 +70,8 @@ NinoItemChain.cs             the one item chain of #355, every composite's (a pa
                              accessor, a constant offset, or NinoOffset, an offset as data for composites holding a
                              class), NinoMemberAccess, the nodes NinoItemAt<TMember, TItem, TNext> and NinoBlockAt
                              (the raw item: primitives, bools and raw structs copied as one block, its bools checked
-                             in its bytes by a TCheck, INinoBlockCheck, NinoUnchecked, NinoBlockCheck: #444), the last
+                             in its bytes by a TCheck, INinoBlockCheck, NinoUnchecked, NinoBlockCheck: #444; layout
+                             proofs use NinoBlockCheck and an uninitialized instance), the last
                              item without a next (NinoItemAt<TMember, TItem>, NinoBlockAt<TMember, TCheck>), the
                              groups that balance a long chain into a tree (NinoGroup of two to four parts: #451), the
                              first item at the element's start (NinoItemFirst, a rebased pair run), a nested body read
@@ -90,8 +91,6 @@ NinoFlat.cs                  the generator seam of #355: INinoFlatLayout (constr
                              the element items of a class (NinoFlat.Sealed: presence byte, NinoFlat.Typed: type id
                              and exact type), which also make a flat body nested in another one item of its chain
                              (through the generated non-generic Nested struct; NinoFlatValues.Item for a struct)
-NinoFieldBlock.cs            generated raw bodies of classes: whether the fields lie in the object as the body lays them
-                             out (checked once on an uninitialized instance), then one block copy
 NinoDirect.cs                the top-level calls with the formatter the generator resolved (what interceptors call;
                              ...Prefetched for arrays and lists of prefetching classes (PrefetchBytes); the sequence and
                              Stream forms, the latter through NinoStreams)
