@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -9,6 +10,70 @@ namespace Nino.UnitTests;
 [TestClass]
 public class TupleAndKeyValuePairTests
 {
+    [TestMethod]
+    public void SinglePairsMatchPerItemWrites()
+    {
+        var data = new Data { En = TestEnum.A, Name = "日本語", X = 1, Y = 2 };
+        foreach (string text in new[] { null, "", "a", "héllo", "日本語", new string('字', 1200) })
+        {
+            CollectionAssert.AreEqual(
+                NinoSerializer.Serialize(42).Concat(NinoSerializer.Serialize(text)).ToArray(),
+                NinoSerializer.Serialize(new KeyValuePair<int, string>(42, text)));
+            CollectionAssert.AreEqual(
+                NinoSerializer.Serialize(text).Concat(NinoSerializer.Serialize(data)).ToArray(),
+                NinoSerializer.Serialize(new KeyValuePair<string, Data>(text, data)));
+
+            using var expected = new NinoArrayBufferWriter(0);
+            var expectedWriter = new Writer(expected);
+            default(Utf8StringFormatter).Serialize(text, ref expectedWriter);
+            default(UnmanagedFormatter<int>).Serialize(42, ref expectedWriter);
+            expectedWriter.Flush();
+
+            using var actual = new NinoArrayBufferWriter(0);
+            var actualWriter = new Writer(actual);
+            default(KeyValuePairFormatter<string, int, Utf8StringFormatter, UnmanagedFormatter<int>>)
+                .Serialize(new(text, 42), ref actualWriter);
+            actualWriter.Flush();
+            CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void SingleValueTuplesMatchPerItemWritesAtEveryArity()
+    {
+        const string latin1 = "é";
+        const string wide = "日本語";
+        const int number = 42;
+        var data = new Data { En = TestEnum.A, Name = wide, X = 1, Y = 2 };
+        byte[] textBytes = NinoSerializer.Serialize(latin1);
+        byte[] numberBytes = NinoSerializer.Serialize(number);
+        byte[] wideBytes = NinoSerializer.Serialize(wide);
+        byte[] flagBytes = NinoSerializer.Serialize(true);
+        byte[] nullBytes = NinoSerializer.Serialize((string)null);
+        byte[] emptyBytes = NinoSerializer.Serialize("");
+        byte[] dataBytes = NinoSerializer.Serialize(data);
+
+        AssertWireBytes(ValueTuple.Create(latin1), textBytes);
+        AssertWireBytes((latin1, number), textBytes, numberBytes);
+        AssertWireBytes((latin1, number, wide), textBytes, numberBytes, wideBytes);
+        AssertWireBytes((latin1, number, wide, true), textBytes, numberBytes, wideBytes, flagBytes);
+        AssertWireBytes((latin1, number, wide, true, (string)null),
+            textBytes, numberBytes, wideBytes, flagBytes, nullBytes);
+        AssertWireBytes((latin1, number, wide, true, (string)null, ""),
+            textBytes, numberBytes, wideBytes, flagBytes, nullBytes, emptyBytes);
+        AssertWireBytes((latin1, number, wide, true, (string)null, "", number),
+            textBytes, numberBytes, wideBytes, flagBytes, nullBytes, emptyBytes, numberBytes);
+        AssertWireBytes((latin1, number, wide, true, (string)null, "", number, number),
+            textBytes, numberBytes, wideBytes, flagBytes, nullBytes, emptyBytes, numberBytes, numberBytes);
+
+        AssertWireBytes((latin1, number, data), textBytes, numberBytes, dataBytes);
+        AssertWireBytes((latin1, number, wide, true, (string)null, "", number, data),
+            textBytes, numberBytes, wideBytes, flagBytes, nullBytes, emptyBytes, numberBytes, dataBytes);
+    }
+
+    private static void AssertWireBytes<T>(T value, params byte[][] items) =>
+        CollectionAssert.AreEqual(items.SelectMany(bytes => bytes).ToArray(), NinoSerializer.Serialize(value));
+
     [TestMethod]
     public void TestTuple()
     {

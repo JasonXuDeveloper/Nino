@@ -4,8 +4,8 @@ using Nino.Core.CompilerServices;
 namespace Nino.Core.Internal
 {
     /// <summary>
-    /// What a composite of items (a <c>KeyValuePair</c>, a value tuple of two to seven items, a dictionary's entry) does
-    /// on a run, composed from its items at their offsets in it (-1: not known on this runtime, and the composite goes
+    /// What a composite of items (a <c>KeyValuePair</c>, a value tuple, a dictionary's entry) does on a run or as a
+    /// single value, composed from its items at their offsets in it (-1: not known on this runtime, and the composite goes
     /// value by value), never by a rule of the composite's own (#355):
     /// <list type="bullet">
     /// <item>the cursor form: every item a string or an item the run kernels move beside one
@@ -251,7 +251,25 @@ namespace Nino.Core.Internal
             ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TNext : struct, INinoItemPlan =>
-            plan.WriteLast(run, ref writer);
+            plan.WriteLast<NinoItemRunWrite>(run, ref writer);
+
+        /// <summary>
+        /// Writes a single composite through the same chain as a run: one bound, one reservation. Every item must have
+        /// a cursor form (<see cref="Part{T,TFormatter}"/>) and a known offset. A bound that is too large leaves the
+        /// writer untouched so the caller can try its item-by-item write. <paramref name="value"/> is the caller's
+        /// parameter, passed by value: on the stack, its address does not move, so the run over it is built from that
+        /// address, which the compiler does not tie to the caller's writer (a run over the reference itself is CS8350).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe bool TryWriteInline<T, TFormatter, TNext>(scoped ref byte value,
+            NinoItemPlan<T, TFormatter, TNext> plan, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNext : struct, INinoItemPlan
+        {
+            var one = new NinoRun(ref Unsafe.AsRef<byte>(Unsafe.AsPointer(ref value)), 1, 0, NinoRun.NoKey,
+                NinoRun.AllInUse);
+            return plan.WriteLast<NinoItemInlineWrite>(one, ref writer);
+        }
 
         /// <summary>As <see cref="Write{T,TFormatter,TNext}(NinoRun, NinoItemPlan{T,TFormatter,TNext}, ref Writer)"/>, the read in place: <see cref="INinoFormatter.ReadStrings"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -291,8 +309,10 @@ namespace Nino.Core.Internal
     /// </summary>
     internal interface INinoItemPlan
     {
-        /// <summary>Writes the run, each element this plan's items then <paramref name="tail"/>.</summary>
-        void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem;
+        /// <summary>Prepends this plan's items to <paramref name="tail"/> and hands the chain to the writer.</summary>
+        bool Write<TWrite, TTail>(scoped in NinoRun run, TTail tail, ref Writer writer)
+            where TWrite : struct, INinoItemWrite
+            where TTail : struct, INinoItem;
 
         /// <summary>Reads the run in place, each element this plan's items then <paramref name="tail"/>; returns the
         /// bytes read. Not generic over a store: a second type parameter of a node's method cost an instantiating stub
@@ -301,19 +321,54 @@ namespace Nino.Core.Internal
     }
 
     /// <summary>
-    /// The end of a plan: the chain composed, the run moved by the run kernels. Not generic, so code shared over a class
+    /// The end of a plan: the chain composed and ready to use. Not generic, so code shared over a class
     /// calls it directly and inlines it.
     /// </summary>
     internal readonly struct NinoItemPlanEnd : INinoItemPlan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem =>
-            NinoStringRuns.Write(run, tail, ref writer);
+        public bool Write<TWrite, TTail>(scoped in NinoRun run, TTail tail, ref Writer writer)
+            where TWrite : struct, INinoItemWrite
+            where TTail : struct, INinoItem =>
+            default(TWrite).Write(run, tail, ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem =>
             NinoStringRuns.Read(run, tail, ref data, end, default(NinoStringRuns.InPlace));
+    }
+
+    /// <summary>How the completed chain writes its source, as a run or a single value.</summary>
+    internal interface INinoItemWrite
+    {
+        bool Write<TItem>(scoped in NinoRun run, TItem item, ref Writer writer) where TItem : struct, INinoItem;
+    }
+
+    internal readonly struct NinoItemRunWrite : INinoItemWrite
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Write<TItem>(scoped in NinoRun run, TItem item, ref Writer writer) where TItem : struct, INinoItem
+        {
+            NinoStringRuns.Write(run, item, ref writer);
+            return true;
+        }
+    }
+
+    internal readonly struct NinoItemInlineWrite : INinoItemWrite
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Write<TItem>(scoped in NinoRun run, TItem item, ref Writer writer) where TItem : struct, INinoItem
+        {
+            ref byte value = ref run.First;
+            // String bounds include room for the widest encoding and any slack needed by a vector store.
+            // Commit only the bytes the items actually wrote.
+            long max = item.MaxSize(ref value);
+            if ((ulong)max > (ulong)(NinoUnsafe.MaxArrayLength - writer.Position))
+                return false;
+            int available = (int)max;
+            writer.Commit(item.WriteAt(ref writer.Ensure(available), available, ref value));
+            return true;
+        }
     }
 
     /// <summary>
@@ -340,41 +395,44 @@ namespace Nino.Core.Internal
         // call per node and run (asm.py: List<(string, int, string)>'s first node 225 to 371 bytes, an instantiating
         // stub).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem
+        public bool Write<TWrite, TTail>(scoped in NinoRun run, TTail tail, ref Writer writer)
+            where TWrite : struct, INinoItemWrite
+            where TTail : struct, INinoItem
         {
             var at = new NinoOffset(_at);
             if (typeof(TFormatter) == typeof(StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf16Item, TTail>(at, tail), ref writer);
-            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf8Item, TTail>(at, tail), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>, TTail>(at, tail),
-                    ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>, TTail>(at, tail), ref writer);
-            else if (typeof(T) == typeof(bool))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoBoolItem, TTail>(at, tail), ref writer);
-            else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoStructItem<T>, TTail>(at, tail), ref writer);
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoUtf16Item, TTail>>(run, new(at, tail), ref writer);
+            if (typeof(TFormatter) == typeof(Utf8StringFormatter))
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoUtf8Item, TTail>>(run, new(at, tail), ref writer);
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>, TTail>>(
+                    run, new(at, tail), ref writer);
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>, TTail>>(
+                    run, new(at, tail), ref writer);
+            if (typeof(T) == typeof(bool))
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoBoolItem, TTail>>(run, new(at, tail), ref writer);
+            return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoStructItem<T>, TTail>>(run, new(at, tail), ref writer);
         }
 
         /// <summary>The composite's last item (the plan's first node): the chain's last item, which has no next.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteLast(scoped in NinoRun run, ref Writer writer)
+        public bool WriteLast<TWrite>(scoped in NinoRun run, ref Writer writer) where TWrite : struct, INinoItemWrite
         {
             var at = new NinoOffset(_at);
             if (typeof(TFormatter) == typeof(StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf16Item>(at), ref writer);
-            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf8Item>(at), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>>(at), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>>(at), ref writer);
-            else if (typeof(T) == typeof(bool))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoBoolItem>(at), ref writer);
-            else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoStructItem<T>>(at), ref writer);
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoUtf16Item>>(run, new(at), ref writer);
+            if (typeof(TFormatter) == typeof(Utf8StringFormatter))
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoUtf8Item>>(run, new(at), ref writer);
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>>>(
+                    run, new(at), ref writer);
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>>>(
+                    run, new(at), ref writer);
+            if (typeof(T) == typeof(bool))
+                return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoBoolItem>>(run, new(at), ref writer);
+            return _next.Write<TWrite, NinoItemAt<NinoOffset, NinoStructItem<T>>>(run, new(at), ref writer);
         }
 
         /// <summary>As <see cref="WriteLast"/>, the read in place.</summary>

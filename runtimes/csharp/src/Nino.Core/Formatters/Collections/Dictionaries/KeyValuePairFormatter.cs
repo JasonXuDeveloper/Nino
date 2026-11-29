@@ -111,6 +111,19 @@ namespace Nino.Core
             NinoRecycler.Recycle<TValue, TValueFormatter>(value.Value);
         }
 
+        // Whether both items have a cursor form and known offsets: a single pair is then written through their chain,
+        // one bound and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The pair goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed pairs).
+        private static readonly bool Cursor = NinoItems.Part<TKey, TKeyFormatter>() &&
+                                               NinoItems.Part<TValue, TValueFormatter>() && KeyAt >= 0 && ValueAt >= 0;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(KeyValuePair<TKey, TValue> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref value),
+                new NinoItemPlan<TValue, TValueFormatter, NinoItemPlan<TKey, TKeyFormatter, NinoItemPlanEnd>>(
+                    ValueAt, new(KeyAt, default)), ref writer);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(KeyValuePair<TKey, TValue> value, ref Writer writer)
         {
@@ -120,6 +133,9 @@ namespace Nino.Core
                 WriteFixed(ref writer.Reserve(Size), in value);
                 return;
             }
+
+            if (Cursor && WriteChain(value, ref writer))
+                return;
 
             default(TKeyFormatter).Serialize(value.Key, ref writer);
             default(TValueFormatter).Serialize(value.Value, ref writer);

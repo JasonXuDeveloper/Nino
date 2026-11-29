@@ -42,6 +42,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
         }
 
@@ -101,6 +104,40 @@ namespace Nino.Core
         void INinoFormatter<ValueTuple<T1>>.RecycleItems(in ValueTuple<T1> value)
         {
             NinoRecycler.Recycle<T1, TF1>(value.Item1);
+        }
+
+        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.
+        private static int Offset1
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1>);
+                return NinoBlocks.Offset(ref value, ref value.Item1);
+            }
+        }
+
+        // The plan of the items' chain (last item first).
+        private static NinoItemPlan<T1, TF1, NinoItemPlanEnd> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset1, default);
+        }
+
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>();
         }
     }
 
@@ -210,6 +247,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
         }
@@ -297,6 +337,30 @@ namespace Nino.Core
                 var value = default(ValueTuple<T1, T2>);
                 return NinoBlocks.Offset(ref value, ref value.Item2);
             }
+        }
+
+        // The plan of the items' chain (last item first).
+        private static NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset2, new(Offset1, default));
+        }
+
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>();
         }
 
         // A run of tuples with a string among their items through the string run kernels, one call per run; a
@@ -435,6 +499,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -541,19 +608,34 @@ namespace Nino.Core
             }
         }
 
-        // The plan of the items' chain (last item first), for the run kernels.
+        // The plan of the items' chain (last item first).
         private static NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>> Items
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new(Offset3, new(Offset2, new(Offset1, default)));
         }
 
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>();
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>();
+        bool INinoFormatter.HasCursor => ItemsHaveCursor;
 
         void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -694,6 +776,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -817,20 +902,35 @@ namespace Nino.Core
             }
         }
 
-        // The plan of the items' chain (last item first), for the run kernels.
+        // The plan of the items' chain (last item first).
         private static NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>>> Items
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))));
         }
 
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3, T4> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>() &&
+                   NinoItems.Part<T4, TF4>();
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>();
+        bool INinoFormatter.HasCursor => ItemsHaveCursor;
 
         void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -984,6 +1084,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -1124,21 +1227,36 @@ namespace Nino.Core
             }
         }
 
-        // The plan of the items' chain (last item first), for the run kernels.
+        // The plan of the items' chain (last item first).
         private static NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>>>> Items
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))));
         }
 
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>() &&
+                   NinoItems.Part<T4, TF4>() &&
+                   NinoItems.Part<T5, TF5>();
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>();
+        bool INinoFormatter.HasCursor => ItemsHaveCursor;
 
         void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -1305,6 +1423,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -1462,22 +1583,37 @@ namespace Nino.Core
             }
         }
 
-        // The plan of the items' chain (last item first), for the run kernels.
+        // The plan of the items' chain (last item first).
         private static NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>>>>> Items
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))));
         }
 
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>() &&
+                   NinoItems.Part<T4, TF4>() &&
+                   NinoItems.Part<T5, TF5>() &&
+                   NinoItems.Part<T6, TF6>();
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>() &&
-            NinoItems.Part<T6, TF6>();
+        bool INinoFormatter.HasCursor => ItemsHaveCursor;
 
         void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -1657,6 +1793,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -1831,23 +1970,38 @@ namespace Nino.Core
             }
         }
 
-        // The plan of the items' chain (last item first), for the run kernels.
+        // The plan of the items' chain (last item first).
         private static NinoItemPlan<T7, TF7, NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>>>>>> Items
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))))));
         }
 
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>() &&
+                   NinoItems.Part<T4, TF4>() &&
+                   NinoItems.Part<T5, TF5>() &&
+                   NinoItems.Part<T6, TF6>() &&
+                   NinoItems.Part<T7, TF7>();
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>() &&
-            NinoItems.Part<T6, TF6>() &&
-            NinoItems.Part<T7, TF7>();
+        bool INinoFormatter.HasCursor => ItemsHaveCursor;
 
         void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -2041,6 +2195,9 @@ namespace Nino.Core
                 return;
             }
 
+            if (Cursor && WriteChain(value, ref writer))
+                return;
+
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
@@ -2149,6 +2306,117 @@ namespace Nino.Core
             NinoRecycler.Recycle<T6, TF6>(value.Item6);
             NinoRecycler.Recycle<T7, TF7>(value.Item7);
             NinoRecycler.Recycle<TRest, TF8>(value.Rest);
+        }
+
+        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.
+        private static int Offset1
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item1);
+            }
+        }
+
+        private static int Offset2
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item2);
+            }
+        }
+
+        private static int Offset3
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item3);
+            }
+        }
+
+        private static int Offset4
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item4);
+            }
+        }
+
+        private static int Offset5
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item5);
+            }
+        }
+
+        private static int Offset6
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item6);
+            }
+        }
+
+        private static int Offset7
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Item7);
+            }
+        }
+
+        private static int Offset8
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
+                return NinoBlocks.Offset(ref value, ref value.Rest);
+            }
+        }
+
+        // The plan of the items' chain (last item first).
+        private static NinoItemPlan<TRest, TF8, NinoItemPlan<T7, TF7, NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoItemPlanEnd>>>>>>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset8, new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))))));
+        }
+
+        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
+        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
+        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        private static readonly bool Cursor = ItemsHaveCursor;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer) =>
+            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, byte>(ref value), Items, ref writer);
+
+        private static bool ItemsHaveCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Part<T1, TF1>() &&
+                   NinoItems.Part<T2, TF2>() &&
+                   NinoItems.Part<T3, TF3>() &&
+                   NinoItems.Part<T4, TF4>() &&
+                   NinoItems.Part<T5, TF5>() &&
+                   NinoItems.Part<T6, TF6>() &&
+                   NinoItems.Part<T7, TF7>() &&
+                   NinoItems.Part<TRest, TF8>();
         }
     }
 }

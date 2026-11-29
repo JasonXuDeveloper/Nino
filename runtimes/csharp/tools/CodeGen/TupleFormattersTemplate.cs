@@ -159,6 +159,9 @@ namespace Nino.CodeGen
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");
+            sb.Append("            if (Cursor && WriteChain(value, ref writer))\n");
+            sb.Append("                return;\n");
+            sb.Append("\n");
             foreach (int i in s.Items)
                 sb.Append($"            default(TF{i}).Serialize(value.{s.Name(i)}, ref writer);\n");
             sb.Append("        }\n");
@@ -214,10 +217,11 @@ namespace Nino.CodeGen
                 sb.Append($"            {s.Call("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);
+            AppendItemPlan(sb, s, type);
             if (s.Arity == 2 && !s.Rest)
-                AppendPairRuns(sb, type);
+                AppendPairRuns(sb);
             else if (s.Arity > 2 && !s.Rest)
-                AppendItemRuns(sb, s, type);
+                AppendItemRuns(sb);
             sb.Append("    }\n");
         }
 
@@ -243,8 +247,8 @@ namespace Nino.CodeGen
             sb.Append("        }\n");
         }
 
-        /// <summary>The getter of <c>Offset{i}</c>: where item <paramref name="i"/> lies in the tuple, a JIT-time constant.</summary>
-        private static void AppendOffset(StringBuilder sb, string type, int i)
+        /// <summary>The getter of <c>Offset{i}</c>: where the item lies in the tuple, a JIT-time constant.</summary>
+        private static void AppendOffset(StringBuilder sb, string type, int i, string name)
         {
             sb.Append($"        private static int Offset{i}\n");
             sb.Append("        {\n");
@@ -252,22 +256,19 @@ namespace Nino.CodeGen
             sb.Append("            get\n");
             sb.Append("            {\n");
             sb.Append($"                var value = default({type});\n");
-            sb.Append($"                return NinoBlocks.Offset(ref value, ref value.Item{i});\n");
+            sb.Append($"                return NinoBlocks.Offset(ref value, ref value.{name});\n");
             sb.Append("            }\n");
             sb.Append("        }\n");
             sb.Append("\n");
         }
 
-        /// <summary>
-        /// What a value tuple of three items or more does on a run (<c>NinoItems</c>): the cursor form of a run whose
-        /// items are each a string or an item the run kernels move beside one, its items the one chain of items.
-        /// </summary>
-        private static void AppendItemRuns(StringBuilder sb, Shape s, string type)
+        /// <summary>The plan for writing one value, also used by the run kernels for arities three to seven.</summary>
+        private static void AppendItemPlan(StringBuilder sb, Shape s, string type)
         {
             sb.Append("\n");
             sb.Append("        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.\n");
             foreach (int i in s.Items)
-                AppendOffset(sb, type, i);
+                AppendOffset(sb, type, i, s.Name(i));
             // The plan lists the items from the last to the first: each puts its item in front of the chain after it.
             string chain = "NinoItemPlanEnd";
             for (int i = 1; i <= s.Arity; i++)
@@ -275,18 +276,38 @@ namespace Nino.CodeGen
             string items = "default";
             for (int i = 1; i <= s.Arity; i++)
                 items = $"new(Offset{i}, {items})";
-            sb.Append("        // The plan of the items' chain (last item first), for the run kernels.\n");
+            sb.Append("        // The plan of the items' chain (last item first).\n");
             sb.Append($"        private static {chain} Items\n");
             sb.Append("        {\n");
             sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"            get => {items};\n");
             sb.Append("        }\n");
             sb.Append("\n");
+            sb.Append("        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound\n");
+            sb.Append("        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which\n");
+            sb.Append("        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address\n");
+            sb.Append("        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).\n");
+            sb.Append("        private static readonly bool Cursor = ItemsHaveCursor;\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.NoInlining)]\n");
+            sb.Append($"        private static bool WriteChain({type} value, ref Writer writer) =>\n");
+            sb.Append($"            NinoItems.TryWriteInline(ref Unsafe.As<{type}, byte>(ref value), Items, ref writer);\n");
+            sb.Append("\n");
+            sb.Append("        private static bool ItemsHaveCursor\n");
+            sb.Append("        {\n");
+            sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append("            get => " + string.Join(" &&\n                   ",
+                s.Items.Select(i => $"NinoItems.Part<{s.Type(i)}, TF{i}>()")) + ";\n");
+            sb.Append("        }\n");
+        }
+
+        /// <summary>The cursor form of a run of value tuples of three to seven items.</summary>
+        private static void AppendItemRuns(StringBuilder sb)
+        {
+            sb.Append("\n");
             sb.Append("        // A run of tuples whose every item is a string or moves beside one, a string among them, through the string\n");
             sb.Append("        // run kernels, one call per run.\n");
-            sb.Append("        bool INinoFormatter.HasCursor =>\n");
-            sb.Append("            " + string.Join(" &&\n            ",
-                s.Items.Select(i => $"NinoItems.Part<{s.Type(i)}, TF{i}>()")) + ";\n");
+            sb.Append("        bool INinoFormatter.HasCursor => ItemsHaveCursor;\n");
             sb.Append("\n");
             sb.Append("        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>\n");
             sb.Append("            NinoItems.Write(run, Items, ref writer);\n");
@@ -299,13 +320,9 @@ namespace Nino.CodeGen
         /// What a value tuple of two does on a run, composed from its items as a <c>KeyValuePair</c> is
         /// (<c>NinoItems</c>): the cursor form of a run holding strings and the run loop of a polymorphic second item.
         /// </summary>
-        private static void AppendPairRuns(StringBuilder sb, string type)
+        private static void AppendPairRuns(StringBuilder sb)
         {
             sb.Append("\n");
-            sb.Append("        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.\n");
-            foreach (int i in new[] { 1, 2 })
-                AppendOffset(sb, type, i);
-
             const string pairs = "NinoItems";
             const string items = "<T1, T2, TF1, TF2>";
             sb.Append("        // A run of tuples with a string among their items through the string run kernels, one call per run; a\n");
