@@ -593,4 +593,36 @@ namespace Nino.UnitTests.Subset.Flat
         public FlatUserTwin Reply;
         public string Link;
     }
+
+    // A member that grows on each load: the chain sizes and writes it with two loads (#481).
+    [NinoType(false, format: NinoFormat.Positional)]
+    public sealed class GrowingFlatClass
+    {
+        private int _calls;
+
+        [NinoMember(0)]
+        public string Name
+        {
+            get => _calls++ == 0 ? null : new string('Ā', _calls + 4);
+            set => _calls = value == null ? 0 : value.Length;
+        }
+
+        [NinoMember(1)] public long A;
+        [NinoMember(2)] public long B;
+        [NinoMember(3)] public long C;
+        [NinoMember(4)] public long D;
+    }
+
+    [NinoType(false, format: NinoFormat.Positional)]
+    public struct GrowingFlatStruct
+    {
+        private int _calls;
+
+        [NinoMember(0), NinoUtf8]
+        public string Name
+        {
+            get => _calls++ == 0 ? null : new string('Ā', _calls * 64);
+            set => _calls = value == null ? 0 : value.Length;
+        }
+    }
 }

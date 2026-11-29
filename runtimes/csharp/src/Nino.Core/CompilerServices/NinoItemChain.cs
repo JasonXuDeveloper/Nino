@@ -23,15 +23,26 @@ namespace Nino.Core.CompilerServices
     public interface INinoItem
     {
         /// <summary>
-        /// The most bytes <see cref="WriteAt"/> writes for <paramref name="item"/>, as a long: the items of a chain add
+        /// The reservation for the value observed in <paramref name="item"/>, as a long: the items of a chain add
         /// theirs without a check each (the constants fold into one), and the caller checks the total once (more than
         /// <see cref="int.MaxValue"/>: too large; negative: an element its run leaves).
         /// </summary>
         long MaxSize(ref byte item);
 
-        /// <summary>Writes <paramref name="item"/> at <paramref name="destination"/> (room for <see cref="MaxSize"/>);
-        /// returns the bytes written.</summary>
-        int WriteAt(ref byte destination, ref byte item);
+        /// <summary>
+        /// Space the chain always sets aside for this item. Fixed items and slots reserve their full size.
+        /// Strings and nullable classes reserve only their shortest header.
+        /// </summary>
+        int RequiredWriteSpace { get; }
+
+        /// <summary>
+        /// Writes <paramref name="item"/> into <paramref name="available"/> reserved bytes at
+        /// <paramref name="destination"/> and returns the bytes written. The caller guarantees at least
+        /// <see cref="RequiredWriteSpace"/> bytes. Composites set aside the following items' required space before
+        /// writing each child, so fixed items need no additional capacity check. A variable item throws
+        /// <see cref="InvalidOperationException"/> if its current value cannot fit its share.
+        /// </summary>
+        int WriteAt(ref byte destination, int available, ref byte item);
 
         /// <summary>
         /// Reads the bytes at <paramref name="source"/> (<paramref name="available"/> bytes) into
@@ -145,13 +156,20 @@ namespace Nino.Core.CompilerServices
         public NinoItemAt(TMember member) => _member = member;
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref _member.Ref(ref item));
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) =>
-            default(TItem).WriteAt(ref destination, ref _member.Ref(ref item));
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            default(TItem).WriteAt(ref destination, available, ref _member.Ref(ref item));
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -189,16 +207,24 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace + _next.RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) =>
             default(TItem).MaxSize(ref _member.Ref(ref item)) + _next.MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(TItem).WriteAt(ref destination, ref _member.Ref(ref item));
-            return size + _next.WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
+            int size = default(TItem).WriteAt(ref destination, available - _next.RequiredWriteSpace,
+                ref _member.Ref(ref item));
+            return size + _next.WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), available - size, ref item);
         }
 
         /// <inheritdoc/>
@@ -234,12 +260,20 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) => default(TItem).WriteAt(ref destination, ref item);
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            default(TItem).WriteAt(ref destination, available, ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -269,14 +303,21 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoItemFirst(TNext next) => _next = next;
 
+        /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace + _next.RequiredWriteSpace;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item) + _next.MaxSize(ref item);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(TItem).WriteAt(ref destination, ref item);
-            return size + _next.WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
+            int size = default(TItem).WriteAt(ref destination, available - _next.RequiredWriteSpace, ref item);
+            return size + _next.WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), available - size, ref item);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -311,15 +352,24 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(T1).WriteAt(ref destination, ref item);
-            return size + default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
+            int size = default(T1).WriteAt(ref destination,
+                available - default(T2).RequiredWriteSpace, ref item);
+            return size + default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size, ref item);
         }
 
         /// <inheritdoc/>
@@ -349,6 +399,13 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace + default(T3).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) =>
             default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item) +
@@ -356,11 +413,14 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(T1).WriteAt(ref destination, ref item);
-            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
-            return size + default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
+            int size = default(T1).WriteAt(ref destination,
+                available - default(T2).RequiredWriteSpace - default(T3).RequiredWriteSpace, ref item);
+            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size - default(T3).RequiredWriteSpace, ref item);
+            return size + default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size, ref item);
         }
 
         /// <inheritdoc/>
@@ -394,6 +454,14 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace +
+                   default(T3).RequiredWriteSpace + default(T4).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) =>
             default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item) +
@@ -401,12 +469,16 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(T1).WriteAt(ref destination, ref item);
-            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
-            size += default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
-            return size + default(T4).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), ref item);
+            int size = default(T1).WriteAt(ref destination,
+                available - default(T2).RequiredWriteSpace - default(T3).RequiredWriteSpace - default(T4).RequiredWriteSpace, ref item);
+            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size - default(T3).RequiredWriteSpace - default(T4).RequiredWriteSpace, ref item);
+            size += default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size - default(T4).RequiredWriteSpace, ref item);
+            return size + default(T4).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
+                available - size, ref item);
         }
 
         /// <inheritdoc/>
@@ -525,10 +597,22 @@ namespace Nino.Core.CompilerServices
         public NinoBlockAt(TMember member) => _member = member;
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _member.Size;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => _member.Size;
 
         /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            WriteAt(ref destination, ref item);
+
+        /// <summary>Copies a raw body block for the generated formatter, which already reserved the block's size.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, ref byte item)
         {
@@ -603,7 +687,8 @@ namespace Nino.Core.CompilerServices
     /// <summary>
     /// <typeparamref name="TItem"/> over the value of the property <typeparamref name="TProperty"/>: a part of a generated
     /// chain (<see cref="NinoGroup{T1,T2}"/>) for a member reached through its accessors, the bottom item over a local
-    /// copy (a read assigns it back; a string equal to the one held is kept).
+    /// copy (a read assigns it back; a string equal to the one held is kept). A write forwards its bound with the
+    /// getter result, so a different value from the sizing pass is subject to the same checks as a mutable field.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoPropertyAt<TProperty, TValue, TItem> : INinoItem
@@ -624,6 +709,13 @@ namespace Nino.Core.CompilerServices
         public NinoPropertyAt(TProperty property) => _property = property;
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item)
         {
@@ -633,10 +725,16 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
+            // A getter may return another value than the one MaxSize sized (#481): the value loaded here is checked
+            // against the bytes left for it. A field or an element is the memory MaxSize read, so its items check
+            // nothing (a check per string took string runs 0.84-0.96 as long, a long UTF-8 string's second count 0.70).
             TValue value = _property.Load(ref item);
-            return default(TItem).WriteAt(ref destination, ref Unsafe.As<TValue, byte>(ref value));
+            ref byte loaded = ref Unsafe.As<TValue, byte>(ref value);
+            if (default(TItem).MaxSize(ref loaded) > available)
+                NinoThrow.ModifiedDuringWrite();
+            return default(TItem).WriteAt(ref destination, available, ref loaded);
         }
 
         /// <inheritdoc/>
@@ -681,14 +779,22 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoWire.LengthSize + default(TBody).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => NinoWire.LengthSize + default(TBody).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            int size = default(TBody).WriteAt(ref Unsafe.Add(ref destination, NinoWire.LengthSize), ref item);
+            int size = default(TBody).WriteAt(ref Unsafe.Add(ref destination, NinoWire.LengthSize),
+                available - NinoWire.LengthSize, ref item);
             NinoUnsafe.Write(ref destination, size);
             return NinoWire.LengthSize + size;
         }
@@ -724,12 +830,20 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TBody).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TBody).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) => default(TBody).WriteAt(ref destination, ref item);
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            default(TBody).WriteAt(ref destination, available, ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -761,15 +875,22 @@ namespace Nino.Core.CompilerServices
         private const int Header = NinoWire.KeySize + NinoWire.LengthSize;
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Header + default(TItem).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => Header + default(TItem).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
             NinoUnsafe.Write(ref destination, default(TKey).Key);
-            int size = default(TItem).WriteAt(ref Unsafe.Add(ref destination, Header), ref item);
+            int size = default(TItem).WriteAt(ref Unsafe.Add(ref destination, Header), available - Header, ref item);
             NinoUnsafe.Write(ref Unsafe.Add(ref destination, NinoWire.KeySize), size);
             return Header + size;
         }
@@ -803,12 +924,20 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).RequiredWriteSpace;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) => default(TItem).WriteAt(ref destination, ref item);
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            default(TItem).WriteAt(ref destination, available, ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -831,12 +960,19 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>();
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => Unsafe.SizeOf<T>();
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
             NinoUnsafe.Write(ref destination, Unsafe.As<byte, T>(ref item));
             return Unsafe.SizeOf<T>();
@@ -868,12 +1004,19 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>();
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => Unsafe.SizeOf<T>();
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
             NinoUnsafe.WriteValueIn(ref destination, 0, in Unsafe.As<byte, T>(ref item));
             return Unsafe.SizeOf<T>();
@@ -902,12 +1045,19 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => 1;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => 1;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
             destination = item;
             return 1;
@@ -927,7 +1077,11 @@ namespace Nino.Core.CompilerServices
         }
     }
 
-    /// <summary>A string in the default encoding (<see cref="StringFormatter"/>, <see cref="NinoStrings"/>).</summary>
+    /// <summary>
+    /// A string in the default encoding (<see cref="StringFormatter"/>, <see cref="NinoStrings"/>). The writer
+    /// checks the bound for the one string reference it loads, including any space the SIMD store needs. This keeps
+    /// the existing encoding kernel and makes a field replacement safe without copying the string.
+    /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
@@ -942,12 +1096,22 @@ namespace Nino.Core.CompilerServices
         private static ref string At(ref byte item) => ref Unsafe.As<byte, string>(ref item);
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => 1;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => NinoStrings.MaxSize(At(ref item));
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) => NinoStrings.Write(ref destination, At(ref item));
+        public int WriteAt(ref byte destination, int available, ref byte item)
+        {
+            return NinoStrings.Write(ref destination, At(ref item));
+        }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -973,7 +1137,7 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>A UTF-8 string (<see cref="Utf8StringFormatter"/>, <c>[NinoUtf8]</c>), as
-    /// <see cref="NinoUtf16Item"/>.</summary>
+    /// <see cref="NinoUtf16Item"/>. The size check and encoder use the same string reference.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf8Item : INinoItem
     {
@@ -988,12 +1152,22 @@ namespace Nino.Core.CompilerServices
         private static ref string At(ref byte item) => ref Unsafe.As<byte, string>(ref item);
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => 1;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => Writer.Utf8MaxSize(At(ref item));
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) => Writer.WriteUtf8At(ref destination, At(ref item));
+        public int WriteAt(ref byte destination, int available, ref byte item)
+        {
+            return Writer.WriteUtf8At(ref destination, At(ref item));
+        }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1028,12 +1202,19 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TFormatter).FixedSize;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TFormatter).FixedSize;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item)
+        public int WriteAt(ref byte destination, int available, ref byte item)
         {
             default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref item), ref destination);
             return default(TFormatter).FixedSize;
@@ -1072,12 +1253,19 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TSize).Size;
+        }
+
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long MaxSize(ref byte item) => default(TSize).Size;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, ref byte item) =>
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
             default(TFormatter).WriteAt(ref destination, in Unsafe.As<byte, T>(ref item));
 
         /// <inheritdoc/>
