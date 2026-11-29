@@ -29,7 +29,7 @@ internal static class FlatEmitter
             if (item.Kind == FlatItemKind.Block && item.Count > 1)
             {
                 var first = m.Members[item.Member];
-                Accessor(w, m, names, BlockName(m, item), first.SourceName, BlockOffset(m, item, item.Count));
+                Accessor(w, m, names, first, BlockName(m, item), BlockOffset(m, item, item.Count));
             }
 
             if (item.Kind == FlatItemKind.Block)
@@ -42,7 +42,7 @@ internal static class FlatEmitter
                 if (item.Property)
                     PropertyAccessor(w, m, names, item, member, item.Kind == FlatItemKind.Slot ? SlotSize(member) : "0", key);
                 else
-                    Accessor(w, m, names, MemberName(member), member.SourceName,
+                    Accessor(w, m, names, member, MemberName(member),
                         item.Kind == FlatItemKind.Slot ? SlotSize(member) : member.Raw?.Expression ?? "0", key);
             }
         }
@@ -71,10 +71,11 @@ internal static class FlatEmitter
         {
             ChainClass(w, m, names, "__Fields", $"{Services}NinoFlat<__Layout, {Chain(m, fields: true)}>", element);
             w.Line();
-            EmitCheck(w, m);
+            EmitCheck(w, m, flat.Items.Where(static i => i.Kind == FlatItemKind.Block).ToArray(),
+                flat.Items.Where(static i => i.NestedChecks).Select(static i => i.Nested + ".__Check").Distinct().ToArray());
         }
 
-        // A raw body (#452): nested in other flat bodies only, its own runs and bodies as they were.
+        // A raw body (#452) shares its block with nested bodies and needs no run hooks.
         if (flat.NestOnly)
             return;
         w.Line();
@@ -84,6 +85,23 @@ internal static class FlatEmitter
         w.Line();
         EmitBodies(w, m, names);
     }
+
+    /// <summary>Emits the same block and proof for raw bodies that cannot be nested in a flat chain.</summary>
+    public static void EmitStandaloneRawBlock(CodeWriter w, TypeModel m, FormatterNames names)
+    {
+        var item = RawBodyBlock(m);
+        w.Line();
+        Accessor(w, m, names, m.Members[0], BlockName(m, item), BlockOffset(m, item, item.Count));
+        BlockCheck(w, m, names, item);
+        EmitCheck(w, m, new[] { item }, System.Array.Empty<string>());
+    }
+
+    public static string RawBlockType(TypeModel m, string owner = "") => BlockType(m, RawBodyBlock(m), owner);
+
+    private static FlatItem RawBodyBlock(TypeModel m) => new(FlatItemKind.Block, 0, m.Members.Length);
+
+    private static string BlockType(TypeModel m, FlatItem item, string owner = "") =>
+        $"{Services}NinoBlockAt<{owner}{BlockName(m, item)}, {CheckName(m, item, owner)}>";
 
     /// <summary>
     /// A chain's class (<paramref name="name"/>, deriving <paramref name="type"/>) and, for a type other flat bodies can
@@ -193,26 +211,21 @@ internal static class FlatEmitter
     /// nested body that has a check (its blocks in the chain of blocks); the hooks read it once per call, never per
     /// element. Internal: the bodies nesting this one read it.
     /// </summary>
-    private static void EmitCheck(CodeWriter w, TypeModel m)
+    private static void EmitCheck(CodeWriter w, TypeModel m, FlatItem[] blocks, string[] inner)
     {
-        var flat = m.Flat!;
-        var blocks = flat.Items.Where(static i => i.Kind == FlatItemKind.Block).ToArray();
-        var inner = flat.Items.Where(static i => i.NestedChecks).Select(static i => i.Nested + ".__Check").Distinct()
-            .ToArray();
         w.Open("internal static class __Check");
+        // The block checks its bools in place. A checked struct needs the field path when its bytes require validation.
+        var read = blocks.SelectMany(i => Enumerable.Range(i.Member, i.Count))
+            .Where(i => m.Members[i].Raw!.Read == RawRead.Checked)
+            .Select(i => $"{Services}NinoBlockCheck.ReadsAsIs<{m.Members[i].TypeName}>()").Distinct()
+            .Concat(inner.Select(static c => c + ".Read")).ToArray();
         var write = inner.Select(static c => c + ".Write");
         if (blocks.Length != 0)
             write = write.Prepend("Proves()");
         w.Line($"internal static readonly bool Write = {string.Join(" && ", write)};");
-        // A block read copies its values as their bytes: only where Untrusted mode checks none of them (the chain of
-        // fields checks them one by one); its bools are checked in the block's bytes (its TCheck).
-        var structs = blocks.SelectMany(i => Enumerable.Range(i.Member, i.Count))
-            .Where(i => m.Members[i].Raw!.Read == RawRead.Checked)
-            .Select(i => $"{Services}NinoFieldBlock.ReadsAsIs<{m.Members[i].TypeName}>()").Distinct()
-            .Concat(inner.Select(static c => c + ".Read")).ToArray();
-        w.Line(structs.Length == 0
+        w.Line(read.Length == 0
             ? "internal static readonly bool Read = Write;"
-            : $"internal static readonly bool Read = Write && {string.Join(" && ", structs)};");
+            : $"internal static readonly bool Read = Write && {string.Join(" && ", read)};");
         if (blocks.Length == 0)
         {
             w.Close();
@@ -221,17 +234,17 @@ internal static class FlatEmitter
 
         w.Line();
         w.Open("private static bool Proves()");
-        w.Line($"var value = {Services}NinoFieldBlock.Probe<{m.TypeName}>();");
+        w.Line($"var value = {Services}NinoBlockCheck.Probe<{m.TypeName}>();");
         w.Line("return value != null");
         for (int c = 0; c < blocks.Length; c++)
         {
             var item = blocks[c];
-            string first = m.Members[item.Member].SourceName;
+            string first = MemberCode.Ref(m, m.Members[item.Member], "value")!;
             for (int i = item.Member; i < item.Member + item.Count; i++)
             {
                 var member = m.Members[i];
                 bool last = c == blocks.Length - 1 && i == item.Member + item.Count - 1;
-                w.Line($"    && {Services}NinoFieldBlock.IsAt(in value.{first}, in value.{member.SourceName}, " +
+                w.Line($"    && {Services}NinoBlockCheck.IsAt(in {first}, in {MemberCode.Ref(m, member, "value")}, " +
                        $"{BlockOffset(m, item, i - item.Member)}, {member.Raw!.Expression}){(last ? ";" : "")}");
             }
         }
@@ -248,19 +261,17 @@ internal static class FlatEmitter
     private static string BlockOffset(TypeModel m, FlatItem item, int index)
     {
         int constant = 0;
-        var parts = new System.Collections.Generic.List<string>();
+        string symbolic = "";
         for (int i = item.Member; i < item.Member + index; i++)
         {
             var raw = m.Members[i].Raw!;
             if (raw.IsConstant)
                 constant += raw.Bytes;
             else
-                parts.Add(raw.Expression);
+                symbolic = RawBlock.AppendSymbolic(symbolic, raw.Expression);
         }
 
-        if (constant != 0 || parts.Count == 0)
-            parts.Insert(0, constant.ToString(CultureInfo.InvariantCulture));
-        return string.Join(" + ", parts);
+        return RawBlock.Offset(constant, symbolic);
     }
 
     /// <summary>
@@ -277,9 +288,9 @@ internal static class FlatEmitter
                $"public void Check(ref byte source) => {Services}NinoBlockCheck.Bools({string.Join(" | ", flags)}); }}");
     }
 
-    private static string CheckName(TypeModel m, FlatItem item) =>
+    private static string CheckName(TypeModel m, FlatItem item, string owner = "") =>
         Enumerable.Range(item.Member, item.Count).Any(i => m.Members[i].Raw!.Read == RawRead.Bool)
-            ? "__C_" + m.Members[item.Member].Name
+            ? owner + "__C_" + m.Members[item.Member].Name
             : Services + "NinoUnchecked";
 
     /// <summary>
@@ -300,7 +311,7 @@ internal static class FlatEmitter
         {
             if (!fields && item.Kind == FlatItemKind.Block)
             {
-                parts.Add($"{Services}NinoBlockAt<{BlockName(m, item)}, {CheckName(m, item)}>");
+                parts.Add(BlockType(m, item));
                 continue;
             }
 
@@ -377,12 +388,18 @@ internal static class FlatEmitter
 
     /// <summary>A field's accessor (INinoMember), with its <paramref name="size"/> and, in a keyed body, its
     /// <paramref name="key"/> (INinoKey).</summary>
-    private static void Accessor(CodeWriter w, TypeModel m, FormatterNames names, string name, string field,
-        string size, string? key = null) =>
+    private static void Accessor(CodeWriter w, TypeModel m, FormatterNames names, MemberModel member, string name,
+        string size, string? key = null)
+    {
+        string target = $"{Services}NinoMemberAccess.As<{m.TypeName}>(ref v)";
+        string field = MemberCode.Ref(m, member, target)!;
+        // Readonly fields can take the write block path. The deserializer reconstructs those instances instead.
+        if (member.ConstructionOnly || member.Unassignable)
+            field = $"global::System.Runtime.CompilerServices.Unsafe.AsRef(in {field})";
         w.Line($"internal readonly struct {name} : {Services}INinoMember{(key != null ? $", {Services}INinoKey" : "")} {{ " +
-               $"{names.Inline} public ref byte Ref(ref byte v) => " +
-               $"ref {Services}NinoMemberAccess.Bytes(ref {Services}NinoMemberAccess.As<{m.TypeName}>(ref v).{field}); " +
+               $"{names.Inline} public ref byte Ref(ref byte v) => ref {Services}NinoMemberAccess.Bytes(ref {field}); " +
                $"public int Size => {size}; {(key != null ? $"public int Key => {key}; " : "")}}}");
+    }
 
     /// <summary>
     /// A property's accessor: its value read and assigned through the property (INinoProperty), its
