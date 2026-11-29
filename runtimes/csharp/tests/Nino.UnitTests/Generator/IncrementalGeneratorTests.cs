@@ -731,7 +731,7 @@ public class MadeList : System.Collections.Generic.List<Made> { }
         StringAssert.Contains(raw, "if (__Check.Write)");
         StringAssert.Contains(raw, "NinoBlockAt<__B_A, __C_A>).WriteAt(");
         StringAssert.Contains(raw, ".__Check.Read)");
-        StringAssert.Contains(raw, ">).ReadAt(ref __body,");
+        StringAssert.Contains(raw, ">.Read(ref reader.ReadBlock(");
         StringAssert.Contains(raw, "NinoFlat<__Layout, __CS.NinoBlockAt<__B_A, __C_A>>");
         Assert.AreEqual(1, raw.Split(new[] { "NinoBlockCheck.Probe<" }, StringSplitOptions.None).Length - 1);
         Assert.AreEqual(1, raw.Split(new[] { "class __Check" }, StringSplitOptions.None).Length - 1);

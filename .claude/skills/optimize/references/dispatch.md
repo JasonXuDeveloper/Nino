@@ -380,6 +380,15 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   to the root, and the generator benchmark writes 49,147 lines (IL 1.17 against 1.10 MB) with generate 181-189
   against 175-185 ms and analysis 694-702 against 655-730 ms, on par; `PolymorphicClassFormatter.ReadBody` kept inlining `FooD`'s 20-case switch and running out
   of locals ("too many locals"), which measured nothing; cases that hold only the body fixed it (below).
+- Keep each case of a generated read run loop (`__ReadRun`) free of locals: copy a raw body's block with
+  `Unsafe.CopyBlockUnaligned` of its constant size (`NinoBlockAt.Read`, static, the reader's `ReadBlock` passed
+  straight in), never `NinoUnsafe.Copy`, and advance the run's cursor at the top of the loop. Why: the JIT stops
+  inlining once a method holds 512 locals ("too many locals"), and `NinoUnsafe.Copy`'s parts each brought locals
+  before their branches folded; the loop's increment, imported last, was the first call left out. Evidence (#477,
+  PolymorphicFooBase's 20 subtypes, asm.py, Arm64 Tier1): feat inlined 13 cases and called `NinoRun.Next` per
+  element (4,044 bytes, 36 stack accesses); the advance at the top inlined it; the static two-argument `Read` one case
+  more; the constant-size block copy all 20 (4,616 bytes, 7 stack accesses, as main's `ReadEach`). Out-of-line cases
+  (`__ReadRunCaseN`, 1,264 bytes, 5) measured no faster than 13 inline (run 46290644362).
 - Write an array or a list of a polymorphic base through the base's generated loop (since #355 PR 3 the run loop
   above; before it `INinoFormatter<T>.WriteElements`, `DispatchEmitter.EmitWriteElements`): the chain of type checks
   inline in the loop, the writer in a local, the depth checked once before it. Why: written one element at a time through
