@@ -653,6 +653,15 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   `--filter TupleList` showed `NinoBlockCollections.WriteEach<(int, long)>` with its permute loop moved, dumps of
   `--filter SerializeTupleList` the same listing on both sides. Before calling a listing changed, dump both sides
   again with the narrowest filter and compare the instructions with addresses and labels normalized.
+- Find where a case spends its time before reading its listing when the hot method is not obvious (EgorBo's
+  BlazingFastDotnet skill, MIT, has the full recipes): on Linux, `perf` over the JIT's frames
+  (`DOTNET_PerfMapEnabled=1 DOTNET_PerfMapStubGranularity=3 DOTNET_JitFramed=1 DOTNET_EnableWriteXorExecute=0` for
+  the profiling run only, `perf record -k 1 -g -F 3999 -p <pid>`, `perf inject --jit`, `perf annotate --stdio2`),
+  with BenchmarkDotNet in process (`[InProcess]` or `-i`) and long iterations so one process holds the case; a
+  sample lands a few instructions after the stall (skid), so read the instructions before it. Allocations:
+  `dotnet-trace collect --providers Microsoft-Windows-DotNETRuntime:0x80000000000:4` (.NET 10's randomized sampling)
+  names the types and stacks, which `asm.py dump --boxes` does for boxes only. `DOTNET_JitDisasmDiffable=1` prints
+  listings without addresses, for a hand diff outside `asm.py`.
 - Timings on a shared machine vary by ±15 %: read the code before trusting a local difference, and take the decision
   from runners (`benchmark`). The wire format must not change unless that is the point: compare the bytes.
 
