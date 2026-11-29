@@ -63,19 +63,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadHeavy(ref T[,] value, in ArrayShape shape, ref Reader reader)
         {
-            T[] items = null;
-            if (!NinoElements.Fits(shape.Total, Unsafe.SizeOf<T>(), reader.Remaining))
-                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, shape.Total, reader);
+            T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B];
 #if NET8_0_OR_GREATER
             ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
 #else
             ref T first = ref array[0, 0];
 #endif
-            if (items == null)
-                NinoRuns.Read<T, TFormatter>(ref first, shape.Total, ref reader, prechecked: true);
-            else
-                MultiDim.Fill(items, ref first);
+            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }
@@ -131,19 +126,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadHeavy(ref T[,,] value, in ArrayShape shape, ref Reader reader)
         {
-            T[] items = null;
-            if (!NinoElements.Fits(shape.Total, Unsafe.SizeOf<T>(), reader.Remaining))
-                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, shape.Total, reader);
+            T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B, shape.C];
 #if NET8_0_OR_GREATER
             ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
 #else
             ref T first = ref array[0, 0, 0];
 #endif
-            if (items == null)
-                NinoRuns.Read<T, TFormatter>(ref first, shape.Total, ref reader, prechecked: true);
-            else
-                MultiDim.Fill(items, ref first);
+            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }
@@ -199,19 +189,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadHeavy(ref T[,,,] value, in ArrayShape shape, ref Reader reader)
         {
-            T[] items = null;
-            if (!NinoElements.Fits(shape.Total, Unsafe.SizeOf<T>(), reader.Remaining))
-                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, shape.Total, reader);
+            T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B, shape.C, shape.D];
 #if NET8_0_OR_GREATER
             ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
 #else
             ref T first = ref array[0, 0, 0, 0];
 #endif
-            if (items == null)
-                NinoRuns.Read<T, TFormatter>(ref first, shape.Total, ref reader, prechecked: true);
-            else
-                MultiDim.Fill(items, ref first);
+            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }
