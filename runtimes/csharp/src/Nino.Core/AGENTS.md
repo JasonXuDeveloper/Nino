@@ -74,7 +74,7 @@ NinoItemChain.cs             the one item chain of #355, every composite's (a pa
                              proofs use NinoBlockCheck and an uninitialized instance), the last
                              item without a next (NinoItemAt<TMember, TItem>, NinoBlockAt<TMember, TCheck>), bounded
                              WriteAt (MaxSize reserves one element; RequiredWriteSpace protects following items,
-                             and variable items check the value they loaded before writing), the
+                             and a property item checks the value its getter returned before writing), the
                              groups that balance a long chain into a tree (NinoGroup of two to four parts: #451), the
                              first item at the element's start (NinoItemFirst, a rebased pair run), a nested body read
                              out of line (NinoReadCall, the generated read's locals budget: #456), and the

@@ -713,8 +713,14 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
+            // A getter may return another value than the one MaxSize sized (#481): the value loaded here is checked
+            // against the bytes left for it. A field or an element is the memory MaxSize read, so its items check
+            // nothing (a check per string took string runs 0.84-0.96 as long, a long UTF-8 string's second count 0.70).
             TValue value = _property.Load(ref item);
-            return default(TItem).WriteAt(ref destination, available, ref Unsafe.As<TValue, byte>(ref value));
+            ref byte loaded = ref Unsafe.As<TValue, byte>(ref value);
+            if (default(TItem).MaxSize(ref loaded) > available)
+                NinoThrow.ModifiedDuringWrite();
+            return default(TItem).WriteAt(ref destination, available, ref loaded);
         }
 
         /// <inheritdoc/>
@@ -1090,10 +1096,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            string value = At(ref item);
-            if ((uint)NinoStrings.MaxSize(value) > (uint)available)
-                NinoThrow.ModifiedDuringWrite();
-            return NinoStrings.Write(ref destination, value);
+            return NinoStrings.Write(ref destination, At(ref item));
         }
 
         /// <inheritdoc/>
@@ -1149,10 +1152,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            string value = At(ref item);
-            if ((uint)Writer.Utf8MaxSize(value) > (uint)available)
-                NinoThrow.ModifiedDuringWrite();
-            return Writer.WriteUtf8At(ref destination, value);
+            return Writer.WriteUtf8At(ref destination, At(ref item));
         }
 
         /// <inheritdoc/>
