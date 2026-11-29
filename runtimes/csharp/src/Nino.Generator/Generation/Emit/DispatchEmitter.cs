@@ -458,9 +458,10 @@ internal static class DispatchEmitter
         w.Line();
         // A small hierarchy's loop is marked to inline into the collection's write, where the JIT inlined the loop
         // that kept the writer in a local by itself: with the cursor's hand-offs around each body it no longer did,
-        // and a collection of one to five values (StateSnapshot's components) paid a call and the run's copy.
-        if (subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop)
-            w.Line(GeneratedCode.Inline);
+        // and a collection of one to five values (StateSnapshot's components) paid a call and the run's copy. A large
+        // one's stays out of line, as main's WriteElements did: left unmarked, the JIT inlined 20 subtypes' loop into
+        // the bodies holding the collection (PolymorphicClass.__WriteBody: 25 to 116 stack accesses, #477).
+        w.Line(subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop ? GeneratedCode.Inline : GeneratedCode.NoInline);
         w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer target)");
         w.Line($"if ({services}NinoObject.IsDeep(ref target))");
         w.Open();

@@ -399,7 +399,8 @@ internal static class FlatEmitter
             field = $"global::System.Runtime.CompilerServices.Unsafe.AsRef(in {field})";
         w.Line($"internal readonly struct {name} : {Services}INinoMember{(key != null ? $", {Services}INinoKey" : "")} {{ " +
                $"{names.Inline} public ref byte Ref(ref byte v) => ref {Services}NinoMemberAccess.Bytes(ref {field}); " +
-               $"public int Size => {size}; {(key != null ? $"public int Key => {key}; " : "")}}}");
+               $"public int Size {{ {names.Inline} get => {size}; }} " +
+               $"{(key != null ? $"public int Key {{ {names.Inline} get => {key}; }} " : "")}}}");
     }
 
     /// <summary>
@@ -418,7 +419,8 @@ internal static class FlatEmitter
                $"{(key != null ? $", {Services}INinoKey" : "")} {{ " +
                $"{names.Inline} public {value} Load(ref byte v) => {load}; " +
                $"{names.Inline} public void Store(ref byte v, {value} value) => {access} = {store}; " +
-               $"public int Size => {size}; {(key != null ? $"public int Key => {key}; " : "")}}}");
+               $"public int Size {{ {names.Inline} get => {size}; }} " +
+               $"{(key != null ? $"public int Key {{ {names.Inline} get => {key}; }} " : "")}}}");
     }
 
     /// <summary>The type of a property's local copy: the member's, or NinoReference for a class (a class as a type
