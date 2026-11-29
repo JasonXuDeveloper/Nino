@@ -7,6 +7,7 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
+using Nino.Immutable;
 using Nino.UnitTests.Subset.Blocks;
 
 #nullable disable
@@ -51,6 +52,29 @@ namespace Nino.UnitTests
             Pairs(i => "v" + i);
             Pairs(i => i % 3 == 0 ? null : (int?)i);
             Pairs(Root);
+        }
+
+        [TestMethod]
+        public void ImmutableStackEnumeratorWritesBottomToTopAcrossChunks()
+        {
+            StackEnumerated<int, UnmanagedFormatter<int>>(i => i * 7 - 3);
+            StackEnumerated<DispatchRoot, CachedFormatter<DispatchRoot>>(Root);
+        }
+
+        private static void StackEnumerated<T, TFormatter>(Func<int, T> make)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            foreach (int count in Counts<T>())
+            {
+                var items = Enumerable.Range(0, count).Select(make).ToArray();
+                var stack = ImmutableStack.CreateRange(items);
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                ImmutableStackFormatter<T, TFormatter>.WriteEnumerated(stack, ref writer);
+                writer.Flush();
+                CollectionAssert.AreEqual(NinoSerializer.Serialize(items), buffer.WrittenSpan.ToArray(),
+                    $"{typeof(T).Name} x{count}");
+            }
         }
 
         private static int[] Counts<T>()
@@ -112,6 +136,8 @@ namespace Nino.UnitTests
             // Grown at its back: its back stack not reversed yet (its enumerator), then reversed by that enumerator
             // and kept (its nodes), then dequeued past its front.
             var grown = items.Aggregate(ImmutableQueue<T>.Empty, (queue, item) => queue.Enqueue(item));
+            if (items.Length > 1)
+                Assert.IsFalse(StackNode<T>.TryItems(grown, out _), name);
             Same(NinoSerializer.Serialize(items), grown, name + " grown", reads: false);
             Same(NinoSerializer.Serialize(items), grown, name + " grown, reversed", reads: false);
             if (items.Length > 1)
