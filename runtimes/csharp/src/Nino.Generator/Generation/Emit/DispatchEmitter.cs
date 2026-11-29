@@ -247,12 +247,15 @@ internal static class DispatchEmitter
         // into the element loop, as LuminPack reads its unions: out of line, each element took a call and two jumps
         // (LuminPack's List<IFoo> of 1,000 read in 21.0 us against 18.1 inlined, LuminPack 17.5; local x64, #305).
         // Subtypes holding a class each, inlined too, read 3-14 % slower on every runner CPU
-        // (GenericSealedClassTupleBase, GenericOpenClassTupleBase, run 43764424839), the rest 11-20 % faster.
+        // (GenericSealedClassTupleBase, GenericOpenClassTupleBase, run 43764424839), the rest 11-20 % faster. A
+        // hierarchy past MaxInlinedRunLoop keeps every read out of line, as main did: inlined, 11 of PolymorphicFooBase's
+        // 20 flat subtypes filled FooD's read until the JIT ran out of locals (5 stack accesses on main, 36, #477).
+        bool inline = subtypes.Count <= MaxInlinedRunLoop;
         w.Line();
         for (int i = 0; i < subtypes.Count; i++)
         {
             var s = subtypes[i];
-            w.Line($"{(s.Flat ? GeneratedCode.Inline : GeneratedCode.NoInline)} static void __ReadExact{i}(ref {Core}Reader reader, ref {t} value) => {services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);");
+            w.Line($"{(inline && s.Flat ? GeneratedCode.Inline : GeneratedCode.NoInline)} static void __ReadExact{i}(ref {Core}Reader reader, ref {t} value) => {services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);");
         }
     }
 
