@@ -139,19 +139,41 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Copies <paramref name="items"/> into the elements of a multidimensional array starting at
-        /// <paramref name="first"/>, as many as it holds.
+        /// The first half of a heavy read (elements far larger in memory than on the wire): where the data could not
+        /// fill <paramref name="total"/> elements, they are read into a flat array grown as they are read, before the
+        /// ranked array is created, so short data never allocates it whole. Null where the data can fill them: the
+        /// caller creates the array and <see cref="ReadNew{T,TFormatter}"/> reads them in place.
         /// </summary>
-        public static void Fill<T>(T[] items, ref T first)
+        public static T[] ReadStaged<T, TFormatter>(int total, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
         {
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            T[] items = null;
+            if (!NinoElements.Fits(total, Unsafe.SizeOf<T>(), reader.Remaining))
+                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, total, reader);
+            return items;
+        }
+
+        /// <summary>
+        /// The second half: the elements of the new array at <paramref name="first"/>, copied from
+        /// <paramref name="staged"/>, or read in place where <see cref="ReadStaged{T,TFormatter}"/> staged none.
+        /// </summary>
+        public static void ReadNew<T, TFormatter>(T[] staged, ref T first, int total, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (staged == null)
             {
-                items.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref first, items.Length));
+                NinoRuns.Read<T, TFormatter>(ref first, total, ref reader, prechecked: true);
                 return;
             }
 
-            for (int i = 0; i < items.Length; i++)
-                Unsafe.Add(ref first, i) = items[i];
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                staged.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref first, staged.Length));
+                return;
+            }
+
+            for (int i = 0; i < staged.Length; i++)
+                Unsafe.Add(ref first, i) = staged[i];
         }
 
         /// <summary>Whether <paramref name="array"/> is not null and of <paramref name="shape"/>.</summary>

@@ -658,6 +658,44 @@ public class BclTypeTests
         Assert.AreEqual(0, RoundTrip(Array.Empty<int>().ToLookup(i => i)).Count);
     }
 
+    [TestMethod]
+    public void LookupPreservesAnEmptyGroupingAndRejectsANullGrouping()
+    {
+        var bytes = NinoSerializer.Serialize(1)
+            .Concat(NinoSerializer.Serialize(0))
+            .Concat(NinoSerializer.Serialize<string>(null))
+            .ToArray();
+        var lookup = NinoDeserializer.Deserialize<ILookup<string, int>>(bytes);
+
+        Assert.AreEqual(1, lookup.Count);
+        Assert.IsTrue(lookup.Contains(null));
+        Assert.IsNull(lookup.Single().Key);
+        Assert.AreEqual(0, lookup[null].Count());
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(lookup));
+
+        var invalid = NinoSerializer.Serialize(1).Concat(NinoSerializer.Serialize(-1)).ToArray();
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ILookup<string, int>>(invalid));
+
+        var group = bytes.Skip(sizeof(int));
+        var duplicate = NinoSerializer.Serialize(2).Concat(group).Concat(group).ToArray();
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ILookup<string, int>>(duplicate));
+    }
+
+    [TestMethod]
+    public void LookupPreservesEncounterOrderAcrossManyGroupings()
+    {
+        var keys = Enumerable.Range(0, 4097).Reverse().ToArray();
+        var lookup = keys.Concat(keys).Select((key, index) => (key, index))
+            .ToLookup(item => item.key, item => item.index);
+        var bytes = NinoSerializer.Serialize(lookup);
+        var back = NinoDeserializer.Deserialize<ILookup<int, int>>(bytes);
+
+        CollectionAssert.AreEqual(keys, back.Select(group => group.Key).ToArray());
+        for (int i = 0; i < keys.Length; i++)
+            CollectionAssert.AreEqual(new[] { i, i + keys.Length }, back[keys[i]].ToArray());
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(back));
+    }
+
     /// <summary>A grouping that only enumerates its elements (no count), as a user's own may.</summary>
     private sealed class EnumeratedGrouping<TKey, TElement> : IGrouping<TKey, TElement>
     {
