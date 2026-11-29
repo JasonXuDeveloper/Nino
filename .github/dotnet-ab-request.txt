@@ -448,4 +448,5 @@
 # done (run 46116965014): cpu='EPYC|Xeon|Neoverse' bcc00f8f 1d74935d 2 *SimpleTest.Nino* *VersionTolerantTest.Nino* *CommonTypesTest.Nino* *NullableTest.Nino* *CollectionsTest.Nino* *PolymorphicTest.Nino* *FixedSizeTest.Nino* *AppDataTest.Nino* *WorkloadTest.Nino*
 # Competitor gap list for #305 / #355: feat/storage-layer 1d74935d against itself (two samples of every case),
 # Nino, MemoryPack and LuminPack in every class, to rank the cases Nino is not clearly ahead in per CPU.
-cpu='EPYC|Xeon|Neoverse' 1d74935d 1d74935d 1 *Test.Nino* *Test.MemoryPack* *Test.LuminPack*
+# done (run 46134752804): cpu='EPYC|Xeon|Neoverse' 1d74935d 1d74935d 1 *Test.Nino* *Test.MemoryPack* *Test.LuminPack*
+cpu='EPYC|Xeon|Neoverse' 1d5ee8e9 c42fefc3 3 *PolymorphicTest.Nino* *PolymorphicTest.MemoryPack* *PolymorphicTest.LuminPack*
