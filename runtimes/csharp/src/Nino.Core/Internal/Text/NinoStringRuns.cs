@@ -249,37 +249,49 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads <paramref name="length"/> strings (not 0) into <paramref name="set"/>, new or emptied, from the data
-        /// at <paramref name="data"/> (<paramref name="end"/> bytes), as UTF-8 where <paramref name="utf8"/>: the set's
-        /// top layer for strings, the steps of <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>. Into the values of
-        /// its entries and linked where it takes them (<see cref="HashTables.CanInsert{T}"/>, from
-        /// <see cref="HashTables.FillFrom"/> on: the set left empty if the data is rejected part way), else each added
-        /// (<see cref="Add{TItem}"/>, or <see cref="SetAdds"/> where the set inserts or walks). Returns the bytes read. Not generic: a set of strings is code shared over its
-        /// element, and this is its one call.
+        /// at <paramref name="data"/> (<paramref name="end"/> bytes), as UTF-8 where <paramref name="utf8"/>: the steps
+        /// of <see cref="NinoEntries.ReadCursor{TEntry,TTable,TCursor}"/> through <see cref="SetCursor"/>. Returns the
+        /// bytes read. Not generic: a set of strings is code shared over its element, and this is its one call.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static int ReadSet(HashSet<string> set, int length, ref byte data, int end, bool utf8)
+        public static int ReadSet(HashSet<string> set, int length, ref byte data, int end, bool utf8) =>
+            NinoEntries.ReadCursor<string, SetTable<string>, SetCursor>(new SetTable<string>(set), length, ref data, end,
+                new SetCursor(utf8));
+
+        /// <summary>The string kernels for a set's fill and add paths.</summary>
+        internal readonly struct SetCursor : INinoEntryCursor<SetTable<string>>
         {
-            bool insert = HashTables.CanInsert(set, length);
-            if (insert && length >= HashTables.FillFrom)
-                return FillSet(set, length, ref data, end, utf8);
+            private readonly bool _utf8;
 
-            // A set that guards its own buckets (strings on .NET: neither inserted nor walked): each string added
-            // through the set's Add.
-            if (!insert && !HashTables.Plan<string>.Walks)
-                return utf8
-                    ? Add<NinoUtf8Item>(set, length, ref data, end)
-                    : Add<NinoUtf16Item>(set, length, ref data, end);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal SetCursor(bool utf8) => _utf8 = utf8;
 
-            string value = null;
-            var run = new NinoRun(ref Unsafe.As<string, byte>(ref value), length, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var adds = new SetAdds(set, insert, HashTables.Plan<string>.Walks);
-            return utf8
-                ? Read(run, default(NinoUtf8Item), ref data, end, adds)
-                : Read(run, default(NinoUtf16Item), ref data, end, adds);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Fill(scoped NinoRun run, ref byte data, int end) => _utf8
+                ? Read(run, default(NinoUtf8Item), ref data, end, default(InPlace))
+                : Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Add(SetTable<string> table, int length, ref byte data, int end, bool insert, bool walk)
+            {
+                var set = table.Set;
+                // A set that guards its own buckets adds each string through the set's Add.
+                if (!insert && !walk)
+                    return _utf8
+                        ? NinoStringRuns.Add<NinoUtf8Item>(set, length, ref data, end)
+                        : NinoStringRuns.Add<NinoUtf16Item>(set, length, ref data, end);
+
+                string value = null;
+                var run = new NinoRun(ref Unsafe.As<string, byte>(ref value), length, 0, NinoRun.NoKey, NinoRun.AllInUse);
+                var adds = new SetAdds(set, insert, walk);
+                return _utf8
+                    ? Read(run, default(NinoUtf8Item), ref data, end, adds)
+                    : Read(run, default(NinoUtf16Item), ref data, end, adds);
+            }
         }
 
         /// <summary>
-        /// <see cref="ReadSet"/>'s adds into a set that guards its own buckets: <paramref name="length"/> strings, each
+        /// Adds into a set that guards its own buckets: <paramref name="length"/> strings, each
         /// <typeparamref name="TItem"/>, from the data at <paramref name="data"/> (<paramref name="end"/> bytes), each
         /// added through the set (a repeated one is invalid data); returns the bytes read. A loop of its own beside
         /// <see cref="Read{TItem,TStore}"/>'s: the set's Add inline after each read, where that loop's store
@@ -287,7 +299,7 @@ namespace Nino.Core.Internal
         /// runs).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int Add<TItem>(HashSet<string> set, int length, ref byte data, int end)
+        internal static int Add<TItem>(HashSet<string> set, int length, ref byte data, int end)
             where TItem : struct, INinoItem
         {
             ref byte source = ref data;
@@ -303,26 +315,6 @@ namespace Nino.Core.Internal
             }
 
             return end - available;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int FillSet(HashSet<string> set, int length, ref byte data, int end, bool utf8)
-        {
-            try
-            {
-                var run = CollectionFields.Run(HashTables.Entries(set), length)
-                    .Items(CollectionFields.SetEntry<string>.ValueOffset);
-                int read = utf8
-                    ? Read(run, default(NinoUtf8Item), ref data, end, default(InPlace))
-                    : Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
-                HashTables.Link(set, length);
-                return read;
-            }
-            catch
-            {
-                HashTables.Unlink(set);
-                throw;
-            }
         }
 
         /// <summary>The elements read in place (an array's, a list's, a new set's or dictionary's entries, filled then
