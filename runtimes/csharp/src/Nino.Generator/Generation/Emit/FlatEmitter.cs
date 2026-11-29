@@ -122,7 +122,9 @@ internal static class FlatEmitter
         w.Open($"internal readonly struct Nested : {Services}INinoItem");
         w.Line($"public bool Leaves {{ {names.Inline} get => default({item}).Leaves; }}");
         w.Line($"{names.Inline} public long MaxSize(ref byte item) => default({item}).MaxSize(ref item);");
-        w.Line($"{names.Inline} public int WriteAt(ref byte destination, ref byte item) => default({item}).WriteAt(ref destination, ref item);");
+        w.Line($"public int RequiredWriteSpace {{ {names.Inline} get => default({item}).RequiredWriteSpace; }}");
+        w.Line($"{names.Inline} public int WriteAt(ref byte destination, int available, ref byte item) => " +
+               $"default({item}).WriteAt(ref destination, available, ref item);");
         w.Line($"{names.Inline} public int ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
                $"default({item}).ReadAt(ref source, available, ref item, fresh);");
         w.Close();

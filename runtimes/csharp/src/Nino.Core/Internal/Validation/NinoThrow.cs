@@ -95,10 +95,10 @@ namespace Nino.Core.Internal
             InvalidPresence(presence);
         }
 
-        /// <summary>A collection that changed while it was being written (not invalid data: the caller's object).</summary>
+        /// <summary>A collection or member changed while it was being written.</summary>
         [MethodImpl(Cold)]
         public static void ModifiedDuringWrite() =>
-            throw new InvalidOperationException("Nino: collection was modified during serialization");
+            throw new InvalidOperationException("Nino: a collection or member changed during serialization");
 
         /// <summary>A value the data holds that its type's own constructor or parser rejected (<paramref name="inner"/>).</summary>
         [MethodImpl(Cold)]

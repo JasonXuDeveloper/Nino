@@ -176,10 +176,11 @@ namespace Nino.Core.Internal
             {
                 if (NinoRun.Skips(ref value, inUse))
                     continue;
-                // Room for the longest form, so a pair is never split across two buffers.
-                if ((ulong)item.MaxSize(ref value) > (ulong)Unsafe.ByteOffset(ref cursor, ref end))
+                // Bound the write to this element's reservation, even if the buffer has spare capacity.
+                long reserved = item.MaxSize(ref value);
+                if ((ulong)reserved > (ulong)Unsafe.ByteOffset(ref cursor, ref end))
                     return Stopped(ref value, ref last, stride, (int)Unsafe.ByteOffset(ref cursor, ref end));
-                cursor = ref Unsafe.Add(ref cursor, (nint)(uint)item.WriteAt(ref cursor, ref value));
+                cursor = ref Unsafe.Add(ref cursor, (nint)(uint)item.WriteAt(ref cursor, (int)reserved, ref value));
             }
 
             // Every element written: none left, only the bytes.

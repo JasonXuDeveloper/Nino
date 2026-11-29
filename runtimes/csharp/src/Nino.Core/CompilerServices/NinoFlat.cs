@@ -87,6 +87,9 @@ namespace Nino.Core.CompilerServices
         {
             Writer local = default;
             writer.CopyCursorTo(ref local);
+            // A value an item rejects (NinoThrow.ModifiedDuringWrite, #481) leaves the caller's writer as it was, as any
+            // write on a local copy does (__WriteTop): no try/finally, which kept the cursor in memory (9 to 37 stack
+            // accesses in a flat class's body, asm.py).
             WriteInline(value, ref local);
             local.CopyCursorTo(ref writer);
         }
@@ -95,7 +98,8 @@ namespace Nino.Core.CompilerServices
         /// A sealed class whose body is flat, at a reference to it: its presence byte, then <typeparamref name="TBody"/>.
         /// The element of a run (<see cref="WriteSealed{T,TFormatter}"/>), and, behind the generated <c>__Flat.Nested</c>,
         /// a member of another flat type (#355). Reads go into the object held, or make one
-        /// (<see cref="INinoFlatLayout.Create"/>).
+        /// (<see cref="INinoFlatLayout.Create"/>). Before writing a non-null value, check its body's required space
+        /// once so a reference that became non-null cannot overrun the reservation through fixed items.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly struct Sealed : INinoItem
@@ -105,6 +109,13 @@ namespace Nino.Core.CompilerServices
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 get => true;
+            }
+
+            /// <inheritdoc/>
+            public int RequiredWriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 1;
             }
 
             /// <inheritdoc/>
@@ -119,7 +130,7 @@ namespace Nino.Core.CompilerServices
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int WriteAt(ref byte destination, ref byte item)
+            public int WriteAt(ref byte destination, int available, ref byte item)
             {
                 object value = Unsafe.As<byte, object>(ref item);
                 if (value == null)
@@ -128,8 +139,11 @@ namespace Nino.Core.CompilerServices
                     return 1;
                 }
 
+                if (available - 1 < default(TBody).RequiredWriteSpace)
+                    NinoThrow.ModifiedDuringWrite();
                 destination = NinoWire.NotNull;
-                return 1 + default(TBody).WriteAt(ref Unsafe.Add(ref destination, 1), ref Unsafe.As<object, byte>(ref value));
+                return 1 + default(TBody).WriteAt(ref Unsafe.Add(ref destination, 1), available - 1,
+                    ref Unsafe.As<object, byte>(ref value));
             }
 
             /// <summary>
@@ -171,6 +185,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// As <see cref="Sealed"/>, a class that is not sealed: its type id (0 for null), its exact type checked per
         /// element; a subtype, or another type id on a read, leaves the run (or the element of an outer run, a member).
+        /// On write, recheck the loaded reference before using the layout so a replacement subtype is rejected.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly struct Typed : INinoItem
@@ -180,6 +195,13 @@ namespace Nino.Core.CompilerServices
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 get => true;
+            }
+
+            /// <inheritdoc/>
+            public int RequiredWriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 4;
             }
 
             /// <inheritdoc/>
@@ -196,7 +218,7 @@ namespace Nino.Core.CompilerServices
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int WriteAt(ref byte destination, ref byte item)
+            public int WriteAt(ref byte destination, int available, ref byte item)
             {
                 object value = Unsafe.As<byte, object>(ref item);
                 if (value == null)
@@ -205,8 +227,11 @@ namespace Nino.Core.CompilerServices
                     return 4;
                 }
 
+                if (!default(TLayout).IsExact(value) || available - 4 < default(TBody).RequiredWriteSpace)
+                    NinoThrow.ModifiedDuringWrite();
                 Unsafe.WriteUnaligned(ref destination, default(TLayout).TypeId);
-                return 4 + default(TBody).WriteAt(ref Unsafe.Add(ref destination, 4), ref Unsafe.As<object, byte>(ref value));
+                return 4 + default(TBody).WriteAt(ref Unsafe.Add(ref destination, 4), available - 4,
+                    ref Unsafe.As<object, byte>(ref value));
             }
 
             /// <summary>
@@ -246,7 +271,8 @@ namespace Nino.Core.CompilerServices
             // back into the parameter once the items are inlined.
             ref byte item = ref Unsafe.As<object, byte>(ref value);
             long max = default(TBody).MaxSize(ref item);
-            writer.Commit(default(TBody).WriteAt(ref writer.Ensure(max > int.MaxValue ? -1 : (int)max), ref item));
+            int available = max < 0 || max > int.MaxValue ? -1 : (int)max;
+            writer.Commit(default(TBody).WriteAt(ref writer.Ensure(available), available, ref item));
         }
     }
 
@@ -273,12 +299,20 @@ namespace Nino.Core.CompilerServices
             }
 
             /// <inheritdoc/>
+            public int RequiredWriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TBody).RequiredWriteSpace;
+            }
+
+            /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public long MaxSize(ref byte item) => default(TBody).MaxSize(ref item);
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int WriteAt(ref byte destination, ref byte item) => default(TBody).WriteAt(ref destination, ref item);
+            public int WriteAt(ref byte destination, int available, ref byte item) =>
+                default(TBody).WriteAt(ref destination, available, ref item);
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
