@@ -543,9 +543,23 @@ namespace Nino.Core.CompilerServices
             int size = _member.Size;
             if ((uint)available < (uint)size)
                 NinoThrow.EndOfData();
-            default(TCheck).Check(ref source);
-            NinoUnsafe.Copy(ref _member.Ref(ref item), ref source, (uint)size);
+            Read(ref source, ref item);
             return size;
+        }
+
+        /// <summary>
+        /// Copies a raw body block for the generated formatter, which already took the block's bytes from the reader:
+        /// no bound, no locals of its own. The cases of a run loop over many subtypes each read one such block, and the
+        /// four-argument form's locals made the JIT stop inlining them ("too many locals", #477). Static: no
+        /// instance, and no defensive copy of the member, to keep in a local. The size is a constant to the JIT, which
+        /// unrolls a block copy of it into moves with no locals; NinoUnsafe.Copy's parts, each inlined with locals of
+        /// its own before its branches fold, were most of what a case cost.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Read(ref byte source, ref byte item)
+        {
+            default(TCheck).Check(ref source);
+            Unsafe.CopyBlockUnaligned(ref default(TMember).Ref(ref item), ref source, (uint)default(TMember).Size);
         }
     }
 
