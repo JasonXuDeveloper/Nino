@@ -236,7 +236,7 @@ an element holds (of exactly the type, its strings kept where unchanged) or a ne
 a run nested past `NinoDepth.Inline` goes through the formatter, out of line (an element holding an object once left
 the run too, and a million shuffled items read into their objects took twice as long). Consecutive raw members the
 class lays out next to each other in wire order are one block, copied at once, and a struct member is copied whole;
-both hold only where `__Check`, a startup check on an uninitialized instance (`NinoFieldBlock.IsAt`, `ReadsAsIs` for
+both hold only where `__Check`, a startup check on an uninitialized instance (`NinoBlockCheck.IsAt`, `ReadsAsIs` for
 Untrusted mode's checks), proves the object's memory is the wire's, read once per call and never per element; where it
 fails, a second chain with one item per member (`__Fields`) runs instead, which also writes one body. One body is
 read member by member, as any other class's: through the chain, a body inlined into a polymorphic dispatch kept more
