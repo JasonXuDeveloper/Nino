@@ -616,6 +616,42 @@ namespace Nino.UnitTests
             Truncated(NinoSerializer.Serialize(set), d => NinoDeserializer.Deserialize<HashSet<int>>(d));
         }
 
+        [TestMethod]
+        [DataRow(1)]
+        [DataRow(16)]
+        [DataRow(24)]
+        [DataRow(256)]
+        public void RawPayloadsReadIntoNewAndExistingStorage(int count)
+        {
+            var values = Enumerable.Range(1, count).ToArray();
+            CheckRawPayload(values, new int[count], a => a);
+            CheckRawPayload(values, new List<int>(new int[count]), l => l.ToArray());
+            CheckRawPayload(values, new Queue<int>(new int[count]), q => q.ToArray());
+
+            // A 96-byte run also reaches the Arm64 short-copy path for one-byte elements.
+            var bytes = Enumerable.Range(1, count == 24 ? 96 : count).Select(i => (byte)(i % 251 + 1)).ToArray();
+            CheckRawPayload(bytes, new byte[bytes.Length], a => a);
+            CheckRawPayload(bytes, new List<byte>(new byte[bytes.Length]), l => l.ToArray());
+            CheckRawPayload(bytes, new Queue<byte>(new byte[bytes.Length]), q => q.ToArray());
+        }
+
+        private static void CheckRawPayload<T, TCollection>(T[] expected, TCollection storage,
+            Func<TCollection, T[]> items) where TCollection : class
+        {
+            byte[] data = NinoSerializer.Serialize(expected);
+            CollectionAssert.AreEqual(expected, items(NinoDeserializer.Deserialize<TCollection>(data)));
+
+            var reused = storage;
+            NinoDeserializer.Deserialize(data, ref reused);
+            Assert.AreSame(storage, reused);
+            CollectionAssert.AreEqual(expected, items(reused));
+
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<TCollection>(data.AsSpan(0, data.Length - 1)));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(data.AsSpan(0, data.Length - 1), ref reused));
+        }
+
         /// <summary>
         /// Raw values Nino checks (bools) are read by the run's one block read in every collection, checked in the data
         /// before the copy: read back as written, and a byte other than 0 or 1 anywhere in the run rejected, with the
@@ -635,8 +671,10 @@ namespace Nino.UnitTests
             {
                 var bad = (byte[])bytes.Clone();
                 bad[4 + at] = 2;
+                CheckBadBools(bad, new bool[values.Length]);
+                CheckBadBools(bad, new List<bool>(new bool[values.Length]));
+                CheckBadBools(bad, new Queue<bool>(new bool[values.Length]));
                 Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ArraySegment<bool>>(bad));
-                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<Queue<bool>>(bad));
                 Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<Memory<bool>>(bad));
                 Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableArray<bool>>(bad));
                 var existing = new bool[40];
@@ -647,6 +685,12 @@ namespace Nino.UnitTests
                 });
                 CollectionAssert.AreEqual(new bool[40], existing);
             }
+        }
+
+        private static void CheckBadBools<TCollection>(byte[] bad, TCollection existing)
+        {
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TCollection>(bad));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bad, ref existing));
         }
 
         private static void Truncated<T>(byte[] bytes, Func<byte[], T> read)

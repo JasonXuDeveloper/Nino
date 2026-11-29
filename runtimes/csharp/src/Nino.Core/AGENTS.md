@@ -117,7 +117,7 @@ NinoGathered.cs              the gather's seam for Nino's own packages (Nino.Imm
 NinoUnsafe.cs                unaligned little-endian memory access, ReadBool, array allocation, type queries; used by
                              Reader, Writer and generated code
 NinoUnsafe.Copy.cs           NinoUnsafe.Copy and its parts: block copies by size (overlapping moves, vector loops, Arm64
-                             paired loads, Memmove beyond)
+                             paired loads, Memmove beyond); CopyElements, the one copy of raw values into their storage
 Registration/                what a generated registry calls at startup:
   NinoGeneratedAttribute.cs  [NinoGenerated]: marks an assembly with generated code, names its registry
   INinoRegistry.cs           INinoRegistry: an assembly's generated registry (lazy registration by type id)
@@ -304,6 +304,8 @@ NinoRuns.cs                  the one write of a run (NinoRun) of any stride and 
                              pairs holding them handed to the string run kernels, one call out of line (WriteStrings,
                              ReadStrings); a polymorphic base's run loop (KeyOf: the keys a pair's run writes), a generic base's
                              closed read loop (ReadRun, from ReadClasses)
+NinoPayload.cs               the one read of a raw payload the caller bounded (#295): NinoUnsafe.CopyElements, or the
+                             checked copy (NinoRuns writes the same steps out)
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
                              cursor form (Part, Pair, Cursor; each item's bottom item picked outside the loop into the
@@ -330,7 +332,7 @@ NinoDictionary.cs            the dictionary's top layer: its entries reached and
                              (pairs holding strings through the string run kernels at the key's and value's offsets
                              in the entry: ReadStrings, FillStrings), or pairs merged one at a time into an existing
                              one; at the bottom its entries are elements of NinoRuns' loops (NinoMapEntryFormatter)
-NinoNullables.cs             fixed-stride nullable encoding and the host layout probe
+NinoNullables.cs             fixed-stride nullable encoding, the slot payload read and the host layout probe
 BclCollections.cs            runtime-owned collections using their checked views, gathered: SortedSet's tree, LinkedList's
                              ring (Ring) and its nodes linked as read (Links)
 RentedItems.cs               the first items of a rented array as one ICollection<T> that is its own enumerator, for
