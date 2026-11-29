@@ -367,9 +367,8 @@ internal sealed partial class BodyEmitter
         {
             var block = new RawBlock(AllMembers);
             _w.Open($"if ({_m.Self}.__Check.Read)");
-            _w.Line($"ref byte __body = ref {r}.ReadBlock({block.Total});");
-            _w.Line($"default({FlatEmitter.RawBlockType(_m, _m.Self + ".")}).ReadAt(ref __body, {block.Total}, " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {_mode.Target}), false);");
+            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {r}.ReadBlock({block.Total}), " +
+                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {_mode.Target}));");
             _w.Close();
             _w.Open("else");
             EmitMemberReadsCore(r, inPlace, eof);

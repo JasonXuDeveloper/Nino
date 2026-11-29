@@ -404,8 +404,9 @@ internal static class DispatchEmitter
         w.Open($"internal static void __ReadRun(in {run} run, ref {Core}Reader reader)");
         w.Line("ref byte entry = ref run.First;");
         w.Line("int stride = run.Stride;");
-        w.Open($"for (int left = run.Count; left > 0; left--, entry = ref {run}.Next(ref entry, stride))");
+        w.Open("for (int left = run.Count; left > 0; left--)");
         w.Line($"ref {t} value = ref {run}.Slot<{t}>(ref entry);");
+        w.Line($"entry = ref {run}.Next(ref entry, stride);");
         w.Line("int id = reader.UnsafeRead<int>();");
         w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
         w.Open();
