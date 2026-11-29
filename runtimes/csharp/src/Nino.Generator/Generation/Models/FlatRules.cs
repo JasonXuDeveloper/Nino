@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Nino.Generator.Common;
 
 namespace Nino.Generator.Generation;
@@ -40,7 +42,7 @@ internal static class FlatRules
             return null; // Reached again while its own body is decided: it holds itself, never flat.
         try
         {
-            return facts.Flattened(type, Decide(kind, rawStruct, format, generic, trackReferences, collection, pooled,
+            return facts.Flattened(type, Decide(type, kind, rawStruct, format, generic, trackReferences, collection, pooled,
                 callbacks, construction, members, symbols, facts));
         }
         finally
@@ -49,7 +51,7 @@ internal static class FlatRules
         }
     }
 
-    private static FlatModel? Decide(FormatterKind kind, bool rawStruct, NinoFormat format, bool generic,
+    private static FlatModel? Decide(INamedTypeSymbol type, FormatterKind kind, bool rawStruct, NinoFormat format, bool generic,
         bool trackReferences, bool collection, bool pooled, bool callbacks, ConstructionModel construction,
         IReadOnlyList<MemberModel> members, IReadOnlyList<ISymbol> symbols, TypeFacts facts)
     {
@@ -186,9 +188,22 @@ internal static class FlatRules
         int levels = Levels(items, members, nested, format);
         return levels <= MaxItems
             ? new FlatModel(new EquatableArray<FlatItem>(items.ToArray()), valueType, generic, format, depth, levels,
-                kind == FormatterKind.SealedClass, nestOnly, locals)
+                kind == FormatterKind.SealedClass, nestOnly, locals,
+                StableGetters: symbols.All(HasStableGetter) && nested.All(static inner => inner?.StableGetters != false),
+                ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
+                    .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint))
             : null;
     }
+
+    // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,
+    // virtual or partial getter can invalidate the reservation by returning a different value on the second load.
+    private static bool HasStableGetter(ISymbol symbol) =>
+        symbol is IFieldSymbol { IsVolatile: false } ||
+        symbol is IPropertySymbol { IsVirtual: false, IsOverride: false, GetMethod: { IsExtern: false } getter } &&
+        getter.DeclaringSyntaxReferences is { Length: 1 } references &&
+        references[0].GetSyntax() is AccessorDeclarationSyntax
+            { Body: null, ExpressionBody: null, Parent.Parent: PropertyDeclarationSyntax declaration } &&
+        !declaration.Modifiers.Any(SyntaxKind.PartialKeyword);
 
     /// <summary>
     /// The most locals a chain's read inlined whole may take (<see cref="FlatModel.Locals"/>), in the units of

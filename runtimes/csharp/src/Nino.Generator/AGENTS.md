@@ -94,8 +94,9 @@ FlatRules.cs                 whether a class's or struct's body is flat (#355) a
                              hooks of its own: FlatModel.NestOnly, #452); positional, version-tolerant and keyed
                              bodies; the chain as a balanced tree of groups (Tree, Fanout); the levels within the
                              JIT's inline depth (MaxItems) and the depth literal of the
-                             class bodies an element opens; runs only for a struct, a generic type, a body that is not
-                             positional or nests one (FlatModel.RunsOnly); the read's locals budgeted (Locals,
+                             class bodies an element opens; single writes of eligible classes (FlatModel.WriteSingle),
+                             including framed bodies with stable getters and generics constrained to value-type
+                             arguments; the read's locals budgeted (Locals,
                              MaxLocals: over it the heaviest nested body reads out of line, FlatItem.Called, #456)
 PrefetchRules.cs             which classes' top-level arrays and lists prefetch their objects (INinoFormatter.PrefetchBytes):
                              the object's estimated bytes for the cache budget, and which members' objects it prefetches
@@ -161,7 +162,8 @@ FlatEmitter.cs               a flat type's formatter members (#355): an accessor
                              property's), the layout, the chains of items (__Flat, and __Fields with the startup check
                              __Check; a struct's NinoFlatValues), the shared block and proof for raw class bodies,
                              the run hooks (a generic type's over value-type
-                             arguments only, with the depth literal) and bodies; keyed and version-tolerant chains (a
+                             arguments only, with the depth literal) and eligible single writes; a version-tolerant
+                             base's unframed WriteMembers stays in BodyEmitter; keyed and version-tolerant chains (a
                              region around them, a key item or a tolerant item per member) and the nested types' items,
                              reached through each chain class's non-generic Nested struct (#451: a node whose type
                              arguments hold a whole nested chain was refused as a "recursive" inline)
