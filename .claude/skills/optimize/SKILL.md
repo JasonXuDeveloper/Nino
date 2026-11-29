@@ -341,6 +341,21 @@ says which CPUs and cases moved.
   writer (through `NinoGather.Write`'s call, the writer's copies made 1,000 pairs 1.1 to 1.15 times as long to write),
   as four lines of its own: that step as a helper inlined into `NinoGather.Write` too kept every enumerated gather's
   source in memory (asm.py: 57 to 65 stack accesses by value, 60 to 65 by reference).
+- **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
+  unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
+  map's entries without references) as one block, one reservation; (2) a polymorphic base's generated `WriteRun`
+  (`NinoKind<TFormatter>.Runs`, elements with references); (3) the string run kernels (`NinoCursor.Own`, strings and
+  pairs holding them); (4) a flat class's `WriteFlat` (all entries in use); (5) values without references through a
+  local writer (`NinoElements.WritesOnLocal`); (6) the general loop, which stays in that method. Read (`NinoRuns.Read`):
+  (1) raw, as a block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2) slots; (3) a block (`ReadSize > 0`);
+  then empty returns; (4) the string run kernels; (5) value types through `ReadEach`, classes through `ReadClasses`:
+  `ReadFlat` (a run longer than one, or not `Forwards`), then a polymorphic root's `ReadRun`, then `ReadLoop`. A flat
+  struct's run shorter than `NinoFlatRuns.MinRun` skips the cursor and flat steps (`ShortFlatValues`). Prefetch is a
+  gated layer inside a step and never replaces an eligible flat, cursor or polymorphic run. Why: each test sits where
+  the measured listings put it, and moving one changes which kernel a type reaches. Reading `NinoKind<TFormatter>.Flat`
+  before the cursor test turned a string array's write from 4 to 29 stack accesses and a polymorphic base's from 86 to
+  234 (asm.py); the flat check placed after the local writes left sealed flat classes on the loop, and ScatteredTest's
+  write of a million items took 1.33 times the base's time.
 - **Pass a run by `in` and a writer or reader by `ref`; never copy a struct by value right after storing its fields.**
   A `NinoRun` (a ref and four ints) or a `Writer` passed or returned by value is copied with 16- to 32-byte loads just
   after the narrow stores that built it, which the CPU cannot forward: each copy waits for those stores to retire (a
