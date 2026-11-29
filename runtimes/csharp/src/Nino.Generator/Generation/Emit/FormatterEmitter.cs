@@ -154,7 +154,7 @@ internal static class FormatterEmitter
         }
 
         w.Line();
-        if (m.Flat is { RunsOnly: false })
+        if (m.Flat is { WriteSingle: true })
         {
             // Runs and one value's writes go through the flat kernels; one value's read member by member, as any
             // other body (FlatEmitter's summary says why).
@@ -164,7 +164,10 @@ internal static class FormatterEmitter
             if (m.Inheritance.EmitMembers)
             {
                 w.Line();
-                body.EmitReadMembers();
+                if (m.Tolerant)
+                    body.EmitMembersMethods();
+                else
+                    body.EmitReadMembers();
             }
         }
         else if (m.RawStruct)
@@ -176,8 +179,7 @@ internal static class FormatterEmitter
             body.EmitWriteBody();
             w.Line();
             body.EmitReadBody();
-            // A struct or generic type whose body is flat: its runs through the chain of items, one value member by
-            // member.
+            // Other flat bodies keep their member-by-member single writes.
             if (m.Flat != null)
             {
                 w.Line();
@@ -269,8 +271,10 @@ internal static class FormatterEmitter
         // have it created in a method of its own (__WriteTop, see INinoTopFormatter), where the JIT keeps it in
         // registers and knows it starts empty (no region open, no context) instead of loading it from the caller's
         // memory and storing it back.
-        // A flat body (TypeModel.Flat) the same way, through its chain inlined into __WriteTop.
-        bool serializeTop = !m.TopInline && (m.LocalWriter || m.Flat is { RunsOnly: false });
+        // Positional flat bodies also use __WriteTop. A framed body uses its existing top-level entry point,
+        // which calls the same chain either in __WriteTop (LocalWriter) or through the regular WriteBody.
+        bool serializeTop = !m.TopInline &&
+                            (m.LocalWriter || m.Flat is { WriteSingle: true, Format: NinoFormat.Positional });
         bool readTop = m.ReadTop;
         if (serializeTop)
         {
@@ -374,7 +378,7 @@ internal static class FormatterEmitter
         w.Line($"byte __present = (byte)(value == null ? {NinoWire.Null} : {NinoWire.NotNull});");
         w.Line("__w.UnsafeWrite(__present);");
         w.Line($"if (__present != {NinoWire.Null})");
-        w.IndentedLine(m.Flat is { RunsOnly: false } ? $"{FlatEmitter.Body(m)}.WriteInline(value, ref __w);" : "__WriteBodyInline(value, ref __w);");
+        w.IndentedLine(m.Flat is { WriteSingle: true } ? $"{FlatEmitter.Body(m)}.WriteInline(value, ref __w);" : "__WriteBodyInline(value, ref __w);");
     }
 
     /// <summary>
