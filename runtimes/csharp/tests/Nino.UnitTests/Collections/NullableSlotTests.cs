@@ -112,6 +112,11 @@ public class NullableSlotTests
         byte[] array = NinoSerializer.Serialize(items);
         Assert.AreEqual(4 + items.Length * stride, array.Length, typeof(T).Name);
         CollectionAssert.AreEqual(items, NinoDeserializer.Deserialize<T[]>(array));
+        var storage = new T[items.Length];
+        var reused = storage;
+        NinoDeserializer.Deserialize(array, ref reused);
+        Assert.AreSame(storage, reused);
+        CollectionAssert.AreEqual(items, reused);
 
         Same(array, items.ToList(), l => l);
         Same(array, new Queue<T>(items), q => q);
@@ -385,9 +390,9 @@ public class NullableSlotTests
         var items = Values(40, Int);
         byte[] bytes = NinoSerializer.Serialize(items);
 
-        Rejected<int?[]>(bytes);
-        Rejected<List<int?>>(bytes);
-        Rejected<Queue<int?>>(bytes);
+        Rejected(bytes, () => new int?[items.Length]);
+        Rejected(bytes, () => new List<int?>(items));
+        Rejected(bytes, () => new Queue<int?>(items));
         Rejected<Stack<int?>>(bytes);
         Rejected<HashSet<int?>>(NinoSerializer.Serialize(new HashSet<int?>(items)));
         Rejected<SortedSet<int?>>(NinoSerializer.Serialize(new SortedSet<int?>(items)));
@@ -415,7 +420,31 @@ public class NullableSlotTests
         Rejected<Queue<bool?>>(NinoSerializer.Serialize(Values(40, Bool)));
     }
 
-    private static void Rejected<TCollection>(byte[] bytes)
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(7)]
+    [DataRow(300)]
+    public void PresentBoolSlotsRejectInvalidValues(int count)
+    {
+        var items = Values(count, Bool);
+        byte[] bytes = NinoSerializer.Serialize(items);
+        bytes[5] = 2; // The first slot is present. Its bool value follows its presence byte.
+        RejectInvalid(bytes, () => new bool?[count], "array");
+        RejectInvalid(bytes, () => new List<bool?>(items), "list");
+        RejectInvalid(bytes, () => new Queue<bool?>(items), "queue");
+    }
+
+    private static void RejectInvalid<TCollection>(byte[] invalid, Func<TCollection> reuse, string message)
+    {
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TCollection>(invalid), message);
+        if (reuse != null)
+        {
+            var existing = reuse();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(invalid, ref existing), message);
+        }
+    }
+
+    private static void Rejected<TCollection>(byte[] bytes, Func<TCollection> reuse = null)
     {
         string name = typeof(TCollection).Name;
         int count = BitConverter.ToInt32(bytes, 0);
@@ -427,13 +456,11 @@ public class NullableSlotTests
         {
             byte[] invalid = (byte[])bytes.Clone();
             invalid[4 + slot * stride] = 2;
-            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TCollection>(invalid),
-                name + " flag at " + slot);
+            RejectInvalid(invalid, reuse, name + " flag at " + slot);
         }
 
         // The last slot cut short, and cut to the presence byte a single value would take.
-        Assert.ThrowsExactly<NinoDataException>(
-            () => NinoDeserializer.Deserialize<TCollection>(bytes.AsSpan(0, bytes.Length - 1)), name + " truncated");
+        RejectInvalid(bytes.AsSpan(0, bytes.Length - 1).ToArray(), reuse, name + " truncated");
         Assert.ThrowsExactly<NinoDataException>(
             () => NinoDeserializer.Deserialize<TCollection>(bytes.AsSpan(0, bytes.Length - stride + 1)), name);
 

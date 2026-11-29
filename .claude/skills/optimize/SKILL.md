@@ -329,7 +329,21 @@ says which CPUs and cases moved.
   it) spent `Events`' budget. Tried and dropped: a call to the full `NinoRuns.Read` from a set's fill (shared code
   read `NinoKind<Entries>.Cursor` as a lookup: `NinoEntries<MapEntry<int, __Canon>>` 450 to 922 bytes; it calls
   `ReadLoop`), `NinoCollections.WriteSpan` as `NinoRuns.Write(values, length)` (classes' array writes inlined every
-  path, `List<ICommand>` 343 to 1,289 bytes; it keeps its block test and length). A collection's own fast paths are
+  path, `List<ICommand>` 343 to 1,289 bytes; it keeps its block test and length). A collection's formatter keeps only
+  what is its own (the owner's rule): taking its storage (a view of its internal memory through its fields or
+  `Unsafe.As`, a set's entries rather than a dictionary's), its count, null, fresh or reused storage and publishing,
+  and an optimization no other collection can have; every copy, bounds check, kernel choice and element loop is the
+  shared layer's. A fast path that depends only on the data (element kind, byte count, stride, CPU) belongs in the
+  kernel; the formatter's own code is the storage view, the semantics only it has (described as a storage shape where
+  one fits: a ring as two runs, a stack walked backwards; else shared with its kind, as `NinoEntries` for hash tables),
+  and its bulk path: building or reading its internal structure in one go through its fields instead of an `Add`
+  or a `Get` per element (a set's or a dictionary's entries filled then linked, `SortedList`'s two arrays split,
+  `PriorityQueue`'s heap adopted, `SortedSet`'s tree built in one pass, a `ConcurrentDictionary` built, a ring read in
+  place), the only code that should be the collection's own, and little of it,
+  and how the kernel is called: the instantiation picked where the JIT needs it (a non-generic entry such as
+  `NinoStringRuns.ReadSet` in code shared over a class, no extra call level in a top-level read), so an array, a list and a ring read raw values through the same `NinoRuns` kernel (the array's,
+  the list's and `NinoRuns`' own short-copy choices, each measured apart, were three answers to one question:
+  #295). A collection's own fast paths are
   layers inside its one read and one write, never entry points beside them (#350: `SortedList`'s int-only read, its
   `TypeCode` split and its hand zip became `BclDictionaries.SplitInPlace` and `Zip` under the gather); keep that one
   read out of line with the reader by value once it holds every path (inlined into a top-level `SortedList<int, int>`
@@ -653,6 +667,15 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   `--filter TupleList` showed `NinoBlockCollections.WriteEach<(int, long)>` with its permute loop moved, dumps of
   `--filter SerializeTupleList` the same listing on both sides. Before calling a listing changed, dump both sides
   again with the narrowest filter and compare the instructions with addresses and labels normalized.
+- Find where a case spends its time before reading its listing when the hot method is not obvious (EgorBo's
+  BlazingFastDotnet skill, MIT, has the full recipes): on Linux, `perf` over the JIT's frames
+  (`DOTNET_PerfMapEnabled=1 DOTNET_PerfMapStubGranularity=3 DOTNET_JitFramed=1 DOTNET_EnableWriteXorExecute=0` for
+  the profiling run only, `perf record -k 1 -g -F 3999 -p <pid>`, `perf inject --jit`, `perf annotate --stdio2`),
+  with BenchmarkDotNet in process (`[InProcess]` or `-i`) and long iterations so one process holds the case; a
+  sample lands a few instructions after the stall (skid), so read the instructions before it. Allocations:
+  `dotnet-trace collect --providers Microsoft-Windows-DotNETRuntime:0x80000000000:4` (.NET 10's randomized sampling)
+  names the types and stacks, which `asm.py dump --boxes` does for boxes only. `DOTNET_JitDisasmDiffable=1` prints
+  listings without addresses, for a hand diff outside `asm.py`.
 - Timings on a shared machine vary by ±15 %: read the code before trusting a local difference, and take the decision
   from runners (`benchmark`). The wire format must not change unless that is the point: compare the bytes.
 
