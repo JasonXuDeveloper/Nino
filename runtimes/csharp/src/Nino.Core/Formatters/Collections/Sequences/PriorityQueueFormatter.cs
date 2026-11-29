@@ -105,12 +105,9 @@ namespace Nino.Core
                     return reader;
             }
 #endif
-            var enqueues = new NinoGather.Adds<PriorityQueue<TElement, TPriority>, (TElement, TPriority), Enqueue>(queue);
-            reader = NinoGather.ReadAll<(TElement, TPriority),
-                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
-                NinoGather.Adds<PriorityQueue<TElement, TPriority>, (TElement, TPriority), Enqueue>>(ref enqueues,
-                length, reader);
-            return reader;
+            return NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
+                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>, Enqueue>(
+                queue, length, reader);
         }
 
         private struct Enqueue : INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>

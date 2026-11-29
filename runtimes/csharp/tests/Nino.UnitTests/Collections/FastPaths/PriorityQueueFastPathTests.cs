@@ -82,5 +82,46 @@ public class PriorityQueueFastPathTests
             }
         }
     }
+
+#if NET8_0
+    [TestMethod]
+    public void PriorityQueueFallbackEnqueuesInWireOrderAndRejectsTruncation()
+    {
+        // The .NET 8 build always enqueues through the formatter's fallback.
+        Check(10, 20, 30, 40, 50);
+        Check("ten", "twenty", "thirty", "forty", "fifty");
+
+        static void Check<T>(T first, T second, T third, T fourth, T fifth)
+        {
+            var pairs = new[] { (first, 2), (second, 1), (third, 3), (fourth, 1), (fifth, 3) };
+            byte[] bytes = NinoSerializer.Serialize(pairs);
+            var comparer = Comparer<int>.Create((a, b) => b.CompareTo(a));
+
+            var fresh = NinoDeserializer.Deserialize<PriorityQueue<T, int>>(bytes);
+            AssertOrder(fresh, Comparer<int>.Default);
+
+            var reused = new PriorityQueue<T, int>(comparer);
+            reused.Enqueue(first, 99);
+            var original = reused;
+            NinoDeserializer.Deserialize(bytes, ref reused);
+            Assert.AreSame(original, reused);
+            Assert.AreSame(comparer, reused.Comparer);
+            AssertOrder(reused, comparer);
+
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<PriorityQueue<T, int>>(bytes.AsSpan(0, bytes.Length - 1)));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref reused));
+
+            void AssertOrder(PriorityQueue<T, int> actual, IComparer<int> priorityComparer)
+            {
+                var expected = new PriorityQueue<T, int>(priorityComparer);
+                foreach (var (element, priority) in pairs)
+                    expected.Enqueue(element, priority);
+                CollectionAssert.AreEqual(expected.UnorderedItems.ToArray(), actual.UnorderedItems.ToArray());
+            }
+        }
+    }
+#endif
 }
 #endif
