@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using Nino.UnitTests.Et;
 using Nino.UnitTests.Subset.Blocks;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
 
@@ -436,6 +437,94 @@ namespace Nino.UnitTests
             default(TFormatter).Serialize(value, ref writer);
             writer.Flush();
             return buffer.WrittenSpan.ToArray();
+        }
+
+        [TestMethod]
+        public void StackAndQueueFallbackReadManagedElementsInOrder()
+        {
+            CheckSequenceFallback<string, StringFormatter>(new[] { "first", "second" }, "stale", s => s);
+            CheckSequenceFallback<DispatchRoot, RootFormatter>(new[] { Root(0), Root(1) }, Root(3), item => item.A);
+        }
+
+        private static void CheckSequenceFallback<T, TFormatter>(T[] items, T stale, Func<T, object> project)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var stack = new Stack<T>(new[] { stale });
+            var queue = new Queue<T>(new[] { stale });
+            var existingStack = stack;
+            var existingQueue = queue;
+            byte[] stackBytes = Write<Stack<T>, StackFormatter<Stack<T>, T, TFormatter>>(new Stack<T>(items));
+            byte[] queueBytes = Write<Queue<T>, QueueFormatter<Queue<T>, T, TFormatter>>(new Queue<T>(items));
+
+            // Exercise the public-API fill on runtimes whose backing arrays are recognized as well.
+            Stack<T> freshStack = null;
+            Queue<T> freshQueue = null;
+            ReadStack(stackBytes, ref freshStack);
+            ReadQueue(queueBytes, ref freshQueue);
+            ReadStack(stackBytes, ref stack);
+            ReadQueue(queueBytes, ref queue);
+            Assert.AreSame(existingStack, stack);
+            Assert.AreSame(existingQueue, queue);
+            CollectionAssert.AreEqual(items.Reverse().Select(project).ToArray(), freshStack.Select(project).ToArray());
+            CollectionAssert.AreEqual(items.Select(project).ToArray(), freshQueue.Select(project).ToArray());
+            CollectionAssert.AreEqual(items.Reverse().Select(project).ToArray(), stack.Select(project).ToArray());
+            CollectionAssert.AreEqual(items.Select(project).ToArray(), queue.Select(project).ToArray());
+
+            Assert.ThrowsExactly<NinoDataException>(() => ReadStack(stackBytes.AsSpan(0, stackBytes.Length - 1), ref stack));
+            Assert.ThrowsExactly<NinoDataException>(() => ReadQueue(queueBytes.AsSpan(0, queueBytes.Length - 1), ref queue));
+            CollectionAssert.AreEqual(new[] { project(items[0]) }, stack.Select(project).ToArray());
+            CollectionAssert.AreEqual(new[] { project(items[0]) }, queue.Select(project).ToArray());
+
+            static void ReadStack(ReadOnlySpan<byte> bytes, ref Stack<T> value)
+            {
+                var reader = new Reader(bytes);
+                StackFormatter<Stack<T>, T, TFormatter>.Read(ref reader, ref value, useBackingArray: false);
+            }
+
+            static void ReadQueue(ReadOnlySpan<byte> bytes, ref Queue<T> value)
+            {
+                var reader = new Reader(bytes);
+                QueueFormatter<Queue<T>, T, TFormatter>.Read(ref reader, ref value, useBackingArray: false);
+            }
+        }
+
+        [TestMethod]
+        public void DictionaryLikeFallbackReadsManagedPairsAndRejectsInvalidData()
+        {
+            CheckDictionaryFallback(new[] { "first", "second" }, "stale", s => s);
+            CheckDictionaryFallback(new[] { Root(0), Root(1) }, Root(3), item => item.A);
+        }
+
+        private static void CheckDictionaryFallback<T>(T[] items, T stale, Func<T, object> project)
+        {
+            var original = new SortedMap<string, T> { ["a"] = items[0], ["b"] = items[1] };
+            byte[] bytes = NinoSerializer.Serialize(original);
+            var fresh = NinoDeserializer.Deserialize<SortedMap<string, T>>(bytes);
+            var target = new SortedMap<string, T> { ["stale"] = stale };
+            var existing = target;
+            NinoDeserializer.Deserialize(bytes, ref target);
+            Assert.AreSame(existing, target);
+            foreach (var map in new[] { fresh, target })
+            {
+                Assert.AreEqual(2, map.Count);
+                Assert.AreEqual(project(items[0]), project(map["a"]));
+                Assert.AreEqual(project(items[1]), project(map["b"]));
+            }
+
+            var cut = bytes.AsSpan(0, bytes.Length - 1).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref target));
+            Assert.AreEqual(1, target.Count);
+            Assert.AreEqual(project(items[0]), project(target["a"]));
+
+            byte[] duplicate = NinoSerializer.Serialize(new[]
+            {
+                new KeyValuePair<string, T>("a", items[0]),
+                new KeyValuePair<string, T>("b", items[0]),
+                new KeyValuePair<string, T>("b", items[1]),
+            });
+            var error = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(duplicate, ref target));
+            StringAssert.Contains(error.Message, "twice");
+            Assert.AreEqual(2, target.Count);
         }
 
         private static byte[] ExpectedPairs<TKey>(ICollection<KeyValuePair<TKey, DispatchRoot>> pairs)

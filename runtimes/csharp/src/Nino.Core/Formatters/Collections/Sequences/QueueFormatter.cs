@@ -62,7 +62,11 @@ namespace Nino.Core
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, Queue<T>.Enumerator>>(
                 new(((Queue<T>)value).GetEnumerator()), value.Count, writer);
 
-        public void Deserialize(ref Reader reader, ref TQueue value)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Deserialize(ref Reader reader, ref TQueue value) =>
+            Read(ref reader, ref value, CollectionViews.Queue);
+
+        internal static void Read(ref Reader reader, ref TQueue value, bool useBackingArray)
         {
             // Each element takes at least its fewest bytes (NinoElements.MinWireSize), which bounds what the
             // collection allocates ahead of them (NinoElements.Heavy).
@@ -78,7 +82,7 @@ namespace Nino.Core
             if (NinoRecycler.DiscardAll<T, TFormatter>(queue, queue.Count))
                 queue.Clear();
 
-            if (CollectionViews.Queue)
+            if (useBackingArray)
             {
                 // Read in place from the start of the backing array (a block for raw elements), then the ring set
                 // around them: no capacity check and version bump per element.
@@ -91,19 +95,7 @@ namespace Nino.Core
                 return;
             }
 
-            // Slots (raw T?): read as one run, as an array of them is, then added.
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-            {
-                reader = NinoCollections.AddAll<TQueue, T, TFormatter, Adder>(queue, length, reader);
-                return;
-            }
-
-            for (int i = 0; i < length; i++)
-            {
-                T item = default;
-                NinoElements.ReadOne<T, TFormatter>(ref reader, ref item);
-                queue.Enqueue(item);
-            }
+            reader = NinoCollections.AddAllWithSlots<TQueue, T, TFormatter, Adder>(queue, length, reader);
         }
 
         private struct Adder : INinoAdder<TQueue, T>

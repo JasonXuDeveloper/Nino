@@ -161,7 +161,7 @@ namespace Nino.Core
             return left >> 32 != 0 ? -1 : available - (int)left;
         }
 
-        /// <summary>The count and the pairs through the enumerator, out of line, the writer by value and
+        /// <summary>The count and standalone pairs through the enumerator, out of line, the writer by value and
         /// returned.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Writer WriteEnumerated(Dictionary<TKey, TValue> value, int count, Writer writer)

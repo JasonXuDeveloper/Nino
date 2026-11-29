@@ -243,6 +243,23 @@ namespace Nino.Core.Internal
             return NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, reader);
         }
 
+        /// <summary>
+        /// The stack and queue fallback: only slots use the chunked read. Out of line, so the reader goes by value
+        /// and comes back.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static Reader AddAllWithSlots<TTarget, T, TFormatter, TAdder>(TTarget target, int length, Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TAdder : struct, INinoAdder<TTarget, T>
+        {
+            var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+                return NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, reader);
+            NinoGather.ReadEach<T, NinoGather.Formatted<T, TFormatter>, NinoGather.Adds<TTarget, T, TAdder>>(
+                ref adds, length, ref reader);
+            return reader;
+        }
+
         /// <summary><see cref="ReadRented{T,TFormatter}"/> for pairs.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static KeyValuePair<TKey, TValue>[] ReadPairsRented<TKey, TValue, TKeyFormatter, TValueFormatter>(
