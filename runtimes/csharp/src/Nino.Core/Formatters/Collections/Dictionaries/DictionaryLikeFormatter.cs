@@ -62,13 +62,43 @@ namespace Nino.Core
             if (BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryRead(dictionary, length, ref reader))
                 return;
 
-            for (int i = 0; i < length; i++)
+            var adds = new UniqueAdds(dictionary);
+            NinoGather.ReadEach<KeyValuePair<TKey, TValue>, PairReader, UniqueAdds>(ref adds, length, ref reader);
+        }
+
+        private struct PairReader : NinoGather.IElementReader<KeyValuePair<TKey, TValue>>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref Reader reader, ref KeyValuePair<TKey, TValue> pair)
             {
+                // Keep the key and value reads separate, even when the standalone pair has a block read.
                 TKey key = default;
                 TValue item = default;
                 default(TKeyFormatter).Deserialize(ref reader, ref key);
                 default(TValueFormatter).Deserialize(ref reader, ref item);
-                NinoCollections.AddUnique(dictionary, key, item, i);
+                pair = new KeyValuePair<TKey, TValue>(key, item);
+            }
+        }
+
+        private struct UniqueAdds : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+        {
+            private readonly TDictionary _dictionary;
+            private int _count;
+
+            public UniqueAdds(TDictionary dictionary)
+            {
+                _dictionary = dictionary;
+                _count = 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
+            {
+                foreach (var pair in chunk)
+                {
+                    NinoCollections.AddUnique(_dictionary, pair.Key, pair.Value, _count);
+                    _count++;
+                }
             }
         }
     }

@@ -74,7 +74,11 @@ namespace Nino.Core
             return writer;
         }
 
-        public void Deserialize(ref Reader reader, ref TStack value)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Deserialize(ref Reader reader, ref TStack value) =>
+            Read(ref reader, ref value, CollectionViews.Stack);
+
+        internal static void Read(ref Reader reader, ref TStack value, bool useBackingArray)
         {
             // Each element takes at least its fewest bytes (NinoElements.MinWireSize), which bounds what the
             // collection allocates ahead of them (NinoElements.Heavy).
@@ -90,7 +94,7 @@ namespace Nino.Core
             if (NinoRecycler.DiscardAll<T, TFormatter>(stack, stack.Count))
                 stack.Clear();
 
-            if (CollectionViews.Stack)
+            if (useBackingArray)
             {
                 // Bottom to top is the backing array's order: read in place, then set the count.
                 NinoCollectionViews.ReadInto<T, TFormatter>(ref CollectionFields.Array<T>(stack), length, ref reader);
@@ -99,19 +103,7 @@ namespace Nino.Core
                 return;
             }
 
-            // Slots (raw T?): read as one run, as an array of them is, then added.
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-            {
-                reader = NinoCollections.AddAll<TStack, T, TFormatter, Adder>(stack, length, reader);
-                return;
-            }
-
-            for (int i = 0; i < length; i++)
-            {
-                T item = default;
-                NinoElements.ReadOne<T, TFormatter>(ref reader, ref item);
-                stack.Push(item);
-            }
+            reader = NinoCollections.AddAllWithSlots<TStack, T, TFormatter, Adder>(stack, length, reader);
         }
 
         private struct Adder : INinoAdder<TStack, T>
