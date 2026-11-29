@@ -111,7 +111,8 @@ namespace Nino.Core
 
             var array = NinoUnsafe.NewArray<T>(length, uninitialized: true);
             ref byte target = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
-            NinoUnsafe.CopyToNew(ref target, ref Unsafe.Add(ref start, NinoWire.LengthSize), (uint)bytes);
+            NinoPayload.ReadRaw<T>(ref target, ref Unsafe.Add(ref start, NinoWire.LengthSize), length, fresh: true,
+                mayOverlap: false);
             return array;
         }
 
@@ -124,7 +125,12 @@ namespace Nino.Core
             // Also bools, checked there (NinoLayout<T>.CopiesAsIs).
             if (!NinoLayout<T>.CopiesAsIs)
             {
-                DeserializeConverted(ref reader, ref value);
+                if (reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int count))
+                {
+                    var current = value;
+                    reader = DeserializeConverted(current, count, reader, out var filled);
+                    NinoElements.Publish(ref value, current, filled);
+                }
                 return;
             }
 
@@ -143,25 +149,17 @@ namespace Nino.Core
             var array = NinoElements.EnsureLength<T, UnmanagedFormatter<T>>(ref value, length, uninitialized: true);
             ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
             ref byte source = ref reader.UnsafeAdvance((int)bytes);
-#if NET8_0_OR_GREATER
-            if (NinoUnsafe.IsArm64Short((nuint)bytes))
-                NinoUnsafe.CopyArm64Short(ref destination, ref source, (uint)bytes);
-            else
-#endif
-                NinoUnsafe.CopyToNew(ref destination, ref source, (uint)bytes);
+            NinoPayload.ReadRaw<T>(ref destination, ref source, length, fresh: false, mayOverlap: false);
         }
 
-        private static void DeserializeConverted(ref Reader reader, ref T[] value)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Reader DeserializeConverted(T[] current, int length, Reader reader, out T[] array)
         {
-            if (!reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int length))
-                return;
-
             // Bools and Untrusted mode's values are checked by the read: a new array takes the slot once filled, so
             // its values are checked while they are copied.
-            var current = value;
-            var array = NinoElements.NewOrSame(current, length);
+            array = NinoElements.NewOrSame(current, length);
             reader.ReadUnmanagedRaw(array.AsSpan(), fresh: array != current);
-            NinoElements.Publish(ref value, current, array);
+            return reader;
         }
     }
 }

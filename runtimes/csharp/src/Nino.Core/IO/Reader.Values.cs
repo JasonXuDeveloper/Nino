@@ -336,8 +336,10 @@ namespace Nino.Core
             // One bounds check and a block copy (NinoUnsafe.CopyToNew): AsBytes, Slice and CopyTo would add an overflow
             // check, two more bounds checks and a call through SpanHelpers.Memmove's indirection cell.
             int count = destination.Length;
-            NinoUnsafe.CopyToNew(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)),
-                ref ReadElements(count, Unsafe.SizeOf<T>()), (uint)count * (uint)Unsafe.SizeOf<T>());
+            ref byte source = ref ReadElements(count, Unsafe.SizeOf<T>());
+            NinoPayload.ReadRaw<T>(
+                ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)), ref source, count, fresh,
+                mayOverlap: Unsafe.SizeOf<T>() == 1);
         }
 
         /// <summary>
@@ -352,10 +354,10 @@ namespace Nino.Core
             if (NinoLayout<T>.IsCanonical)
             {
                 int count = destination.Length;
-                ref byte src = ref reader.ReadElements(count, Unsafe.SizeOf<T>());
-                if (count != 0)
-                    NinoChecks.CopyValues<T>(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)),
-                        ref src, count, fresh);
+                ref byte source = ref reader.ReadElements(count, Unsafe.SizeOf<T>());
+                NinoPayload.ReadRaw<T>(
+                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)), ref source, count, fresh,
+                    mayOverlap: false);
                 return reader;
             }
 

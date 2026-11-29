@@ -399,6 +399,9 @@ namespace Nino.Core.Internal
                     return;
                 }
 
+                // NinoUnsafe.CopyElements' steps for these lists and rings, written out (#295): called, or with its
+                // Arm64 copy of 65 to 128 bytes for any T, it left NinoRuns.Read out of line in IList<int?>'s read
+                // (asm.py --inline: "inline exceeds budget", 16 to 24 stack accesses); the JIT prices every IL byte.
                 uint bytes = (uint)count * (uint)Unsafe.SizeOf<T>();
 #if NET8_0_OR_GREATER
                 if (Unsafe.SizeOf<T>() == 1 && NinoUnsafe.IsArm64Short(bytes))
