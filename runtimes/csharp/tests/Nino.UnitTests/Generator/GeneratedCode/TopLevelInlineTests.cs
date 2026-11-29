@@ -11,9 +11,8 @@ namespace Nino.UnitTests;
 
 /// <summary>
 /// Sealed classes that nest nothing get a <c>__Top</c> twin of their formatter, which the interceptors of top-level
-/// calls use: no depth check, and a small body is inlined into the caller. Positional types: they are compiled here
-/// (this assembly's types are version tolerant, and no such type has one), and their bytes and reads through
-/// <c>__Top</c> compared with the regular formatter's.
+/// calls use: no depth check, and a small positional body is inlined into the caller. The fixtures compare the
+/// bytes and reads through <c>__Top</c> with the regular formatter's, including flat version-tolerant and keyed bodies.
 /// </summary>
 [TestClass]
 public class TopLevelInlineTests
@@ -35,6 +34,33 @@ namespace Top
     [NinoType] public struct Wide { public string A, B, C; }
     [NinoType] public struct Holder { public int Id; public Text T; }
     [NinoType] public sealed class Nullables { public int? A; public long? B; public Guid? C; public decimal? D; public string E; }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class Tolerant { public int Id; [NinoUtf8] public string Text { get; set; } }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TolerantTwin
+    {
+        [NinoMemberFormatter(typeof(CachedFormatter<int>))] public int Id;
+        [NinoUtf8] public string Text;
+    }
+    [NinoType(format: NinoFormat.Keyed)] public sealed class Keyed { public int Id; public string Text; }
+    [NinoType(format: NinoFormat.Keyed)] public sealed class KeyedTwin
+    {
+        public int Id;
+        [NinoMemberFormatter(typeof(CachedFormatter<string>))] public string Text;
+    }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public class TolerantBase { public string Text; }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TolerantDerived : TolerantBase { public int[] Values; }
+    [NinoType] public sealed class Exact<T> where T : struct { public string Text; }
+    [NinoType] public sealed class Shared<T> { public string Text; }
+    [NinoType] public sealed class Nested { public Text Child; }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class CustomGetter
+    {
+        private string text;
+        public string Text { get => text ?? ""fallback""; set => text = value; }
+    }
 
     public static class Api
     {
@@ -129,6 +155,20 @@ namespace Top
                     new Nullables { B = -3, D = 1m, E = ""é"" }),
                 CheckTop<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(null),
                 CheckTop<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(null),
+                CheckTop<Tolerant, NinoGen.Top_TolerantFormatter.__Top, NinoGen.Top_TolerantFormatter>(
+                    new Tolerant { Id = 3, Text = ""héllo"" }),
+                CheckTop<Keyed, NinoGen.Top_KeyedFormatter.__Top, NinoGen.Top_KeyedFormatter>(
+                    new Keyed { Id = 4, Text = ""wörld"" }),
+                Hex(NinoDirect.Serialize<Tolerant, NinoGen.Top_TolerantFormatter>(new Tolerant { Id = 3, Text = ""héllo"" })) ==
+                    Hex(NinoDirect.Serialize<TolerantTwin, NinoGen.Top_TolerantTwinFormatter>(
+                        new TolerantTwin { Id = 3, Text = ""héllo"" })) ? ""ok"" : ""tolerant bytes"",
+                Hex(NinoDirect.Serialize<Keyed, NinoGen.Top_KeyedFormatter>(new Keyed { Id = 4, Text = ""wörld"" })) ==
+                    Hex(NinoDirect.Serialize<KeyedTwin, NinoGen.Top_KeyedTwinFormatter>(
+                        new KeyedTwin { Id = 4, Text = ""wörld"" })) ? ""ok"" : ""keyed bytes"",
+                Hex(NinoDirect.Serialize<Exact<int>, NinoGen.Top_Exact_1Formatter<int, UnmanagedFormatter<int>>>(
+                    new Exact<int> { Text = ""exact"" })) ==
+                    Hex(NinoDirect.Serialize<Shared<int>, NinoGen.Top_Shared_1Formatter<int, UnmanagedFormatter<int>>>(
+                        new Shared<int> { Text = ""exact"" })) ? ""ok"" : ""generic bytes"",
                 Throws(() => default(NinoGen.Top_NullablesFormatter.__Top).Read(new byte[] { 2 })),
                 Throws(() => default(NinoGen.Top_NullablesFormatter.__Top).Read(Array.Empty<byte>())),
                 CheckStruct<Pair, NinoGen.Top_PairFormatter>(new Pair { Id = 7, Name = ""é"" }, new Pair { Id = -1 }),
@@ -184,6 +224,26 @@ namespace Top
         StringAssert.Contains(nullables, "{ if (value == null) __CS.NinoDirect.WriteNull(buffer); else __WriteTop(value, buffer); }");
         StringAssert.Contains(nullables, "=> __CS.NinoDirect.ReadsNull(data) ? null : __ReadTop(data);");
         StringAssert.Contains(nullables, "private static __T __ReadTop(global::System.ReadOnlySpan<byte> data)");
+
+        foreach (var type in new[] { "Tolerant", "Keyed", "TolerantBase", "Exact_1" })
+        {
+            string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
+            StringAssert.Contains(formatter, "=> __Flat.WriteBody(value, ref writer);");
+            Assert.IsFalse(formatter.Contains("static void __WriteBody("), type);
+        }
+
+        string tolerantBase = sources["NinoGen.Top_TolerantBaseFormatter.g.cs"];
+        StringAssert.Contains(tolerantBase, "static void WriteMembers(");
+        Assert.IsFalse(tolerantBase.Contains("=> __Flat.WriteInline(value, ref writer);"));
+        StringAssert.Contains(sources["NinoGen.Top_TolerantDerivedFormatter.g.cs"],
+            "Top_TolerantBaseFormatter.WriteMembers(value, ref writer);");
+
+        foreach (var type in new[] { "Shared_1", "Nested", "CustomGetter" })
+        {
+            string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
+            StringAssert.Contains(formatter, "class __Flat");
+            Assert.IsFalse(formatter.Contains("=> __Flat.WriteBody(value, ref writer);"), type);
+        }
 
         return TestCompilation.EmitAndLoad(compilation.AddSyntaxTrees(run.GeneratedTrees));
     }

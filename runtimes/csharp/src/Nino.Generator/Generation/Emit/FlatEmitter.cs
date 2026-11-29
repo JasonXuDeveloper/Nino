@@ -7,10 +7,10 @@ using static Nino.Generator.Generation.TypeNames;
 namespace Nino.Generator.Generation.Emit;
 
 /// <summary>
-/// The members of a formatter whose body is flat (<see cref="TypeModel.Flat"/>, #355): no member-by-member bodies,
-/// only the facts Nino.Core's flat kernels need. A member accessor struct per item (one line each), a layout struct,
+/// The members of a formatter whose body is flat (<see cref="TypeModel.Flat"/>, #355). A member accessor struct per
+/// item (one line each), a layout struct,
 /// the chain of items as the base class of <c>__Flat</c> (and of <c>__Fields</c>, one item per member, the fallback),
-/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and the bodies.
+/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and eligible single writes.
 /// </summary>
 internal static class FlatEmitter
 {
@@ -80,7 +80,7 @@ internal static class FlatEmitter
             return;
         w.Line();
         EmitHooks(w, m, names, m.Self);
-        if (flat.RunsOnly)
+        if (!flat.WriteSingle)
             return;
         w.Line();
         EmitBodies(w, m, names);
@@ -181,7 +181,7 @@ internal static class FlatEmitter
     }
 
     /// <summary>
-    /// <c>WriteBody</c> (and a base's <c>WriteMembers</c>): one body through the chain of fields, which needs no check
+    /// <c>WriteBody</c> (and a positional base's <c>WriteMembers</c>): one body through the chain of fields, which needs no check
     /// (a block's copy pays off in runs, not in one body). A sealed class's writes are out of line on a local copy of
     /// the writer whatever their size: the chain inlined into its callers (a polymorphic base's dispatch, a union's
     /// cases) took their inlining budgets, which then left the accessors themselves as calls (PolymorphicTest's
@@ -199,7 +199,8 @@ internal static class FlatEmitter
         string write = m.InlineBody && m.Kind != FormatterKind.SealedClass ? "WriteInline" : "WriteBody";
         w.Line(names.Inline);
         w.Line($"{Signature.WriteBody(t)} => {body}.{write}(value, ref writer);");
-        if (!m.Inheritance.EmitMembers)
+        // A subtype supplies its own region, so a version-tolerant base's unframed WriteMembers stays in BodyEmitter.
+        if (!m.Inheritance.EmitMembers || m.Format != NinoFormat.Positional)
             return;
         // A base's WriteMembers, inline in its subtypes' bodies.
         w.Line();
@@ -436,7 +437,7 @@ internal static class FlatEmitter
 
     private static string PropertyName(MemberModel member) => "__P_" + member.Name;
 
-    /// <summary>The class one body is written and read through: the chain of fields where there is one.</summary>
+    /// <summary>The class one body is written through: the chain of fields where there is one.</summary>
     public static string Body(TypeModel m) => m.Flat!.Checks ? "__Fields" : "__Flat";
 
     private static string MemberName(MemberModel member) => "__M_" + member.Name; // never __F_: a generic formatter's parameters

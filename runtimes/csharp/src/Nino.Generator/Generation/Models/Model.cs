@@ -281,8 +281,7 @@ internal sealed record TypeModel(
     // differs from a type without the feature.
     CallbackModel? Callbacks = null,
     EquatableArray<UnionCase> Cases = default,
-    // The items of a flat body (FlatRules), or null: its runs and bodies go through Nino.Core's flat kernels and it has
-    // no member-by-member bodies of its own.
+    // The items of a flat body (FlatRules), or null: the chain serves runs, eligible single writes, or nesting only.
     FlatModel? Flat = null)
 {
     public bool IsGeneric => TypeParameters.Length != 0;
@@ -526,10 +525,9 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// one item per member and a startup check read once per call (<see cref="Checks"/>): the fallback.
 /// </summary>
 /// <param name="ValueType">A struct: its runs only, each element in place, through one chain of one item per member.</param>
-/// <param name="Generic">A generic type: its runs only (one value member by member: code shared over a class argument
-/// would call each accessor), and its hooks only where every type argument is a value type.</param>
+/// <param name="Generic">A generic type: its run hooks take the chain only over value-type arguments.</param>
 /// <param name="Format">Positional, or a version-tolerant body (the members in a region, NinoRegionItem, each one
-/// NinoTolerantItem), or a keyed one (each member NinoKeyItem in the region, NinoEntriesItem): runs only, every member
+/// NinoTolerantItem), or a keyed one (each member NinoKeyItem in the region, NinoEntriesItem): every member
 /// its own item.</param>
 /// <param name="Depth">The class bodies the members nested in the chain open (<see cref="FlatItemKind.Nested"/>), the
 /// element's own not counted: runs that would open one past the inline depth go element by element (NinoFlatRuns).</param>
@@ -540,9 +538,11 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// nested in other flat bodies, with no run hooks of its own.</param>
 /// <param name="Locals">The locals its chain's read takes inlined whole (FlatRules.Locals), its nested bodies read out
 /// of line (<see cref="FlatItem.Called"/>) counted as calls: at most <see cref="FlatRules.MaxLocals"/> where it can be.</param>
+/// <param name="StableGetters">The chain reads only ordinary fields and non-virtual auto-getters, including nested items.</param>
+/// <param name="ValueTypeArgumentsOnly">Every generic parameter, including a containing type's, requires a value type.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
-    int Locals = 0)
+    int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false)
 {
     // A raw field body tests its entire layout at startup, even when the predicted offsets disagree.
     // Both its own formatter and any outer chain select the same block or the same field order.
@@ -551,11 +551,13 @@ internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType 
         : Items;
 
     /// <summary>
-    /// Whether only runs take the chain, one value its member-by-member body: a struct, a generic type, a
-    /// version-tolerant or keyed body, a body nesting a class (whose one body checks the depth itself), and a raw body
-    /// (nested only).
+    /// Whether a single write takes the chain. A nested class needs the formatter's dispatch and depth checks,
+    /// including deferral past the inline limit. Generic code shared over class arguments would call each accessor.
+    /// Newly eligible bodies need stable getters because the chain loads a property both to size it and to write it.
     /// </summary>
-    public bool RunsOnly => ValueType || Generic || Format != NinoFormat.Positional || Depth != 0 || NestOnly;
+    public bool WriteSingle => !ValueType && !NestOnly && Depth == 0 &&
+                               (!Generic && Format == NinoFormat.Positional ||
+                                StableGetters && (!Generic || ValueTypeArgumentsOnly));
 
     /// <summary>Whether the body has a fallback chain and a startup check: a block among a positional class's items, or
     /// a nested body that has one.</summary>
