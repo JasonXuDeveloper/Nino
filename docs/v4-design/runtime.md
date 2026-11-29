@@ -457,7 +457,7 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     too wrote 4.5% fewer instructions for an array of 20 subtypes, but more where the bodies would have been inlined,
     and cost about 2.5% more compile time on the 330-type workload.
   * A subtype whose body is one raw block (a class that is not version tolerant, keyed or tracked, whose members
-    are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoObject.WriteExactRaw`: one capacity
+    are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoWriteCursor.Raw`: one capacity
     check (`Reserve`) for its type id and body together, then constant-offset stores, instead of one check for the
     id and another for the body. The same merge applies where the formatter writes its own subtype (`TryWriteOwnRaw`,
     `SerializeRaw`, `SerializeSealedRaw`: id or presence byte with the body) and to the top-level twins

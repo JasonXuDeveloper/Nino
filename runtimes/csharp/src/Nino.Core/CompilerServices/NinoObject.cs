@@ -66,45 +66,6 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// <see cref="WriteExact{TSub,TFormatter}"/> of a subtype whose body is one raw block: the type id and the body
-        /// in one reservation.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteExactRaw<TSub, TFormatter>(object value, ref Writer writer)
-            where TSub : class
-            where TFormatter : struct, INinoRawBodyFormatter<TSub>
-        {
-            // WriteOwnRaw's body written out, not called: one more level of inlining per subtype used up the inlining
-            // budget of a dispatch of 20 subtypes on Arm64, which then called the last one's WriteRawWithId with the
-            // writer's address and kept the writer in memory (an array of them serialized 10% slower than in rc.6).
-            var sub = Unsafe.As<TSub>(value);
-            if (writer.Depth >= NinoDepth.Inline)
-            {
-                writer.UnsafeWrite(default(TFormatter).TypeId);
-                WriteDeep<TSub, TFormatter>(sub, ref writer);
-                return;
-            }
-
-            WriteRawWithId<TSub, TFormatter>(sub, ref writer);
-        }
-
-        /// <summary>
-        /// <see cref="WriteExactRaw{TSub,TFormatter}"/> where the caller checked that the body is not too deep
-        /// (<see cref="IsDeep"/> is false): the type id and the body in one reservation.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteExactRawShallow<TSub, TFormatter>(object value, ref Writer writer)
-            where TSub : class
-            where TFormatter : struct, INinoRawBodyFormatter<TSub>
-        {
-            // WriteRawWithId's body written out, not called, as in WriteExactRaw: one more level of inlining per
-            // subtype used up the inlining budget of PolymorphicTest's dispatch of 20 subtypes (asm.py).
-            ref byte block = ref writer.Reserve(sizeof(int) + default(TFormatter).BodySize);
-            NinoUnsafe.Write(ref block, default(TFormatter).TypeId);
-            default(TFormatter).WriteRawBody(Unsafe.As<TSub>(value), ref block, sizeof(int));
-        }
-
-        /// <summary>
         /// The type id and the raw body of <paramref name="value"/> (exactly <typeparamref name="T"/>): in one
         /// reservation, or deferred when <see cref="NinoDepth.Inline"/> bodies are open.
         /// </summary>
