@@ -114,13 +114,15 @@ namespace Nino.Core
         // Whether both items have a cursor form and known offsets: a single pair is then written through their chain,
         // one bound and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The pair goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed pairs).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed pairs). Only a pair
+        // holding references (a string) takes it, a test the JIT folds: imported for KeyValuePair<int, int> too, the
+        // test and the call took the top-level write's inlining budget (its stack accesses stayed 9 to 39).
         private static readonly bool Cursor = NinoItems.Part<TKey, TKeyFormatter>() &&
                                                NinoItems.Part<TValue, TValueFormatter>() && KeyAt >= 0 && ValueAt >= 0;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(KeyValuePair<TKey, TValue> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref value),
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref value),
                 new NinoItemPlan<TValue, TValueFormatter, NinoItemPlan<TKey, TKeyFormatter, NinoItemPlanEnd>>(
                     ValueAt, new(KeyAt, default)), ref writer);
 
@@ -134,7 +136,8 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>() &&
+                NinoItems.MayChain<TKey, TKeyFormatter>() && NinoItems.MayChain<TValue, TValueFormatter>() && WriteChain(value, ref writer))
                 return;
 
             default(TKeyFormatter).Serialize(value.Key, ref writer);

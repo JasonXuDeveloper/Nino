@@ -254,6 +254,17 @@ namespace Nino.Core.Internal
             plan.WriteLast<NinoItemRunWrite>(run, ref writer);
 
         /// <summary>
+        /// Whether <typeparamref name="T"/> may be an item of a single value's chain (<see cref="TryWriteInline"/>):
+        /// unmanaged, or a string. A test the JIT folds, in code shared over a class too, before the cached
+        /// <see cref="Part{T,TFormatter}"/>: a tuple holding a class item read that cache per value there (a
+        /// runtime lookup of the static).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool MayChain<T, TFormatter>() =>
+            !RuntimeHelpers.IsReferenceOrContainsReferences<T>() || typeof(TFormatter) == typeof(StringFormatter) ||
+            typeof(TFormatter) == typeof(Utf8StringFormatter);
+
+        /// <summary>
         /// Writes a single composite through the same chain as a run: one bound, one reservation. Every item must have
         /// a cursor form (<see cref="Part{T,TFormatter}"/>) and a known offset. A bound that is too large leaves the
         /// writer untouched so the caller can try its item-by-item write. <paramref name="value"/> is the caller's

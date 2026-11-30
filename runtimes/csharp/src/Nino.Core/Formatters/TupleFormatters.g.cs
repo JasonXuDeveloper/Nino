@@ -42,7 +42,9 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -127,12 +129,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -247,7 +251,10 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -349,12 +356,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -499,7 +508,11 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -618,12 +631,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -776,7 +791,12 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                NinoItems.MayChain<T4, TF4>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -912,12 +932,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3, T4> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -1084,7 +1106,13 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                NinoItems.MayChain<T4, TF4>() &&
+                NinoItems.MayChain<T5, TF5>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -1237,12 +1265,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -1423,7 +1453,14 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                NinoItems.MayChain<T4, TF4>() &&
+                NinoItems.MayChain<T5, TF5>() &&
+                NinoItems.MayChain<T6, TF6>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -1593,12 +1630,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -1793,7 +1832,15 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                NinoItems.MayChain<T4, TF4>() &&
+                NinoItems.MayChain<T5, TF5>() &&
+                NinoItems.MayChain<T6, TF6>() &&
+                NinoItems.MayChain<T7, TF7>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -1980,12 +2027,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {
@@ -2195,7 +2244,16 @@ namespace Nino.Core
                 return;
             }
 
-            if (Cursor && WriteChain(value, ref writer))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() &&
+                NinoItems.MayChain<T1, TF1>() &&
+                NinoItems.MayChain<T2, TF2>() &&
+                NinoItems.MayChain<T3, TF3>() &&
+                NinoItems.MayChain<T4, TF4>() &&
+                NinoItems.MayChain<T5, TF5>() &&
+                NinoItems.MayChain<T6, TF6>() &&
+                NinoItems.MayChain<T7, TF7>() &&
+                NinoItems.MayChain<TRest, TF8>() &&
+                WriteChain(value, ref writer))
                 return;
 
             default(TF1).Serialize(value.Item1, ref writer);
@@ -2399,12 +2457,14 @@ namespace Nino.Core
         // Whether every item has a cursor form: a single value is then written through the items' chain, one bound
         // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which
         // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address
-        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).
+        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a
+        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the
+        // test and the call took their top-level writes' inlining budget.
         private static readonly bool Cursor = ItemsHaveCursor;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool WriteChain(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer) =>
-            NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, byte>(ref value), Items, ref writer);
+            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, byte>(ref value), Items, ref writer);
 
         private static bool ItemsHaveCursor
         {

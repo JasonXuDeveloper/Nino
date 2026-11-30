@@ -159,7 +159,10 @@ namespace Nino.CodeGen
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");
-            sb.Append("            if (Cursor && WriteChain(value, ref writer))\n");
+            sb.Append($"            if (RuntimeHelpers.IsReferenceOrContainsReferences<{type}>() &&\n");
+            foreach (int i in s.Items)
+                sb.Append($"                NinoItems.MayChain<{s.Type(i)}, TF{i}>() &&\n");
+            sb.Append("                WriteChain(value, ref writer))\n");
             sb.Append("                return;\n");
             sb.Append("\n");
             foreach (int i in s.Items)
@@ -286,12 +289,14 @@ namespace Nino.CodeGen
             sb.Append("        // Whether every item has a cursor form: a single value is then written through the items' chain, one bound\n");
             sb.Append("        // and one reservation. Read once (a field): the chain's write is out of line, so the fixed path, which\n");
             sb.Append("        // returns before it, imports none of it where the JIT cannot fold Fixed. The value goes by value: its address\n");
-            sb.Append("        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples).\n");
+            sb.Append("        // taken here kept every caller's copy of it in memory (9 to 39 stack accesses in a run of fixed tuples). Only a\n");
+            sb.Append("        // tuple holding references (a string) takes it, a test the JIT folds: imported for unmanaged tuples too, the\n");
+            sb.Append("        // test and the call took their top-level writes' inlining budget.\n");
             sb.Append("        private static readonly bool Cursor = ItemsHaveCursor;\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.NoInlining)]\n");
             sb.Append($"        private static bool WriteChain({type} value, ref Writer writer) =>\n");
-            sb.Append($"            NinoItems.TryWriteInline(ref Unsafe.As<{type}, byte>(ref value), Items, ref writer);\n");
+            sb.Append($"            Cursor && NinoItems.TryWriteInline(ref Unsafe.As<{type}, byte>(ref value), Items, ref writer);\n");
             sb.Append("\n");
             sb.Append("        private static bool ItemsHaveCursor\n");
             sb.Append("        {\n");
