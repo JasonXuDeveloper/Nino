@@ -22,8 +22,9 @@ namespace Nino.UnitTests
         [TestMethod]
         public void LongUtf8Strings()
         {
-            // Past the worst-case reservation's limit the byte count is computed first: the same bytes, and a buffer
-            // sized for them rather than for three bytes per char. The counts are the same either way.
+            // A long string whose shortest and longest byte counts take a header of one width is encoded once into
+            // the worst case (three bytes per char, as MemoryPack reserves); the rest count their bytes first. The
+            // bytes are the same either way, and the buffer grows to at most the worst case.
             var text = string.Concat(Enumerable.Repeat("ascii é ニ 😀 ", 400)) + "\ud800 tail";
             foreach (var value in new[] { text, text.Substring(0, 1024), text.Substring(0, 1025), new string('a', 100_000) })
             {
@@ -38,7 +39,7 @@ namespace Nino.UnitTests
                 var reader = new Reader(buffer.WrittenSpan);
                 Assert.AreEqual(System.Text.Encoding.UTF8.GetString(expected), reader.ReadUtf8());
                 if (value.Length == 100_000)
-                    Assert.IsTrue(buffer.Capacity < 200_000, buffer.Capacity.ToString());
+                    Assert.IsTrue(buffer.Capacity <= 2 * (3 * 100_000 + 20), buffer.Capacity.ToString());
             }
         }
 

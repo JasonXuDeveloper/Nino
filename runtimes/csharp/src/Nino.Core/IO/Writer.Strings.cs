@@ -2,6 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 namespace Nino.Core
@@ -17,8 +18,9 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Write(string value) => Skip(NinoStrings.Write(ref Ensure(NinoStrings.MaxSize(value)), value));
 
-        /// <summary>Longest string <see cref="WriteUtf8"/> reserves 3 bytes per char for.</summary>
+        /// <summary>Longest string encoded before the byte count's header width is known.</summary>
         private const int Utf8WorstCaseMaxChars = 1024;
+        private const int Utf8HeaderSlack = 2 * NinoStrings.MaxHeaderSize;
 
         /// <summary>
         /// Writes a string as UTF-8: its UTF-16 length (char count) plus one (0 for null, 1 for empty, with nothing
@@ -39,23 +41,29 @@ namespace Nino.Core
 
             int maxBytes = Utf8Capacity(value);
             // Room for the worst case; only the bytes written (counts included) are kept.
-            ref byte dst = ref Ensure(2 * NinoStrings.MaxHeaderSize + maxBytes);
+            ref byte dst = ref Ensure(Utf8HeaderSlack + maxBytes);
             Skip(EncodeUtf8(value, ref dst, maxBytes));
         }
 
         /// <summary>
-        /// The bytes <see cref="EncodeUtf8"/> may write for the chars of <paramref name="value"/> (not null): short
-        /// strings the worst case (3 bytes per char), encoded in one pass; long ones their count, so the buffer does
-        /// not grow to three times the string (or overflow the count).
+        /// The payload capacity used by both the reservation and the encoder.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int Utf8Capacity(string value) =>
-            value.Length <= Utf8WorstCaseMaxChars ? value.Length * 3 : Utf8ByteCount(value);
+        private static int Utf8Capacity(string value)
+        {
+            int length = value.Length;
+            if (length <= Utf8WorstCaseMaxChars ||
+                length <= (NinoUnsafe.MaxArrayLength - Utf8HeaderSlack) / 3 &&
+                NinoStrings.HeaderSize((uint)length) == NinoStrings.HeaderSize((uint)length * 3))
+                return length * 3;
+
+            return Utf8ByteCount(value);
+        }
 
         /// <summary>The most bytes <see cref="WriteUtf8At"/> writes for <paramref name="value"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int Utf8MaxSize(string value) =>
-            value == null ? 1 : 2 * NinoStrings.MaxHeaderSize + Utf8Capacity(value);
+            value == null ? 1 : Utf8HeaderSlack + Utf8Capacity(value);
 
         /// <summary>
         /// The bytes of <see cref="WriteUtf8"/> at <paramref name="destination"/>, which has room for
@@ -70,17 +78,7 @@ namespace Nino.Core
                 return 1;
             }
 
-            // The room was sized by Utf8MaxSize, which counted a long string's bytes. Counting them again here took a
-            // flat class of one 100,000-char UTF-8 string 1.35 times as long to write as WriteUtf8: where the
-            // shortest and the longest count (1 and 3 bytes per char) take a header of one size, the bound is
-            // enough, as the transcoder writes only the bytes it encodes and the header's size is the same.
-            int length = value.Length;
-            int capacity = length <= Utf8WorstCaseMaxChars ||
-                           length <= int.MaxValue / 3 - NinoStrings.MaxHeaderSize &&
-                           NinoStrings.HeaderSize((uint)length) == NinoStrings.HeaderSize((uint)length * 3)
-                ? length * 3
-                : Utf8ByteCount(value);
-            return EncodeUtf8(value, ref destination, capacity);
+            return EncodeUtf8(value, ref destination, Utf8Capacity(value));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -88,7 +86,10 @@ namespace Nino.Core
         {
             int count = Encoding.UTF8.GetByteCount(value);
             // The counts and the bytes must fit in an int (see Grow).
-            return count > int.MaxValue - 2 * NinoStrings.MaxHeaderSize ? -1 : count;
+            if (count > int.MaxValue - Utf8HeaderSlack)
+                NinoThrow.TooLarge();
+
+            return count;
         }
 
         /// <summary>
@@ -107,8 +108,8 @@ namespace Nino.Core
 
             int countSize = NinoStrings.WriteHeader(ref destination, (uint)length + 1);
             ref byte sizeAt = ref Unsafe.Add(ref destination, countSize);
-            // Long strings already have an exact byte count. For short ones, leave room for the smallest
-            // possible count and move the bytes up only if they need a wider header.
+            // For long strings, capacity gives the final header width even when it is a worst-case bound.
+            // For short ones, start with the smallest possible width and move the bytes up if needed.
             int sizeSize = NinoStrings.HeaderSize((uint)(length <= Utf8WorstCaseMaxChars ? length : capacity));
             ref byte bytes = ref Unsafe.Add(ref sizeAt, sizeSize);
 #if NET8_0_OR_GREATER
