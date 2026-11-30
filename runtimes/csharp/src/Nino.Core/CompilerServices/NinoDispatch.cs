@@ -11,7 +11,7 @@ namespace Nino.Core.CompilerServices
         bool TryWrite(TBase value, ref NinoWriteCursor cursor, ref Writer writer);
 
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
-        bool TryRead(int id, ref Reader reader, ref TBase value);
+        bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
     }
 
     /// <summary>Run dispatch over a generated base's exact subtype cases.</summary>
@@ -49,7 +49,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader)
+        public static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -60,12 +60,28 @@ namespace Nino.Core.CompilerServices
                 ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
                 // Import the advance before the cases can exhaust the JIT's locals budget.
                 entry = ref NinoRun.Next(ref entry, stride);
-                int id = reader.UnsafeRead<int>();
-                if (!NinoObject.IsDeep(ref reader) && default(TCases).TryRead(id, ref reader, ref value))
+                int id = ReadTypeId(ref reader, prefixSize, out bool prefixChecked);
+                if (!NinoObject.IsDeep(ref reader) && default(TCases).TryRead(id, ref reader, ref value, prefixChecked))
                     continue;
 
                 NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
             }
         }
+
+        /// <summary>Reads the id and reports whether the generated switch's largest fixed prefix is also in bounds.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ReadTypeId(ref Reader reader, int prefixSize, out bool prefixChecked)
+        {
+            prefixChecked = prefixSize != 0 && HasDispatchPrefix(ref reader, prefixSize);
+            return prefixChecked ? ReadTypeIdUnchecked(ref reader) : reader.UnsafeRead<int>();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasDispatchPrefix(ref Reader reader, int prefixSize) =>
+            (uint)reader.Remaining >= (ulong)(uint)prefixSize + sizeof(int);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadTypeIdUnchecked(ref Reader reader) =>
+            NinoUnsafe.Read<int>(ref reader.UnsafeAdvance(sizeof(int)));
     }
 }

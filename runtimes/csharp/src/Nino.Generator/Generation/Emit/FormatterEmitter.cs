@@ -510,7 +510,7 @@ internal static class FormatterEmitter
         // one of its own (DispatchEmitter.ForwardTarget). A generic type is its own root: its dispatch selects one of
         // its closed instances.
         const string write = "__WriteSubtype(value, ref writer);";
-        const string read = "__ReadSubtype(id, ref reader, ref value);";
+        const string read = "__ReadSubtype(id, ref reader, ref value, prefixChecked);";
         w.Line(names.Inline);
         w.Open(Signature.Serialize(t));
         if (ownId)
@@ -529,7 +529,7 @@ internal static class FormatterEmitter
         w.Line();
         w.Line(names.Inline);
         w.Open(Signature.Deserialize(t));
-        w.Line("int id = reader.UnsafeRead<int>();");
+        w.Line($"int id = {CoreCompilerServices}NinoDispatch.ReadTypeId(ref reader, __MaxDispatchPrefix, out bool prefixChecked);");
         if (ownId)
         {
             w.Line($"if (!{CoreCompilerServices}NinoObject.TryReadOwn<{t}, {self}>(id, ref reader, ref value))");

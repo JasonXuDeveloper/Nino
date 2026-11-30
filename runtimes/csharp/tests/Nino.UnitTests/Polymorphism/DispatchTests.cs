@@ -394,6 +394,37 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void TruncatedFlatSubtypeBodyIsEndOfDataInArraysAndLists()
+        {
+            ForwardRoot last = new ForwardOther { A = 7, F = 2.5 };
+            ForwardRoot[] values = { new ForwardA { A = 1, B = 2, C = 3 }, last };
+            byte[] bytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values.ToList()));
+
+            byte[] element = NinoSerializer.Serialize(last);
+            int lastId = bytes.Length - element.Length;
+            for (int length = lastId; length < bytes.Length; length++)
+            {
+                byte[] data = bytes.AsSpan(0, length).ToArray();
+                ForwardRoot[] array = { new ForwardA(), new ForwardOther() };
+                var list = new List<ForwardRoot> { new ForwardA(), new ForwardOther() };
+                Check(() => NinoDeserializer.Deserialize<ForwardRoot[]>(data));
+                Check(() => NinoDeserializer.Deserialize<List<ForwardRoot>>(data));
+                Check(() => NinoDeserializer.Deserialize(data, ref array));
+                Check(() => NinoDeserializer.Deserialize(data, ref list));
+            }
+
+            for (int length = 0; length < element.Length; length++)
+            {
+                byte[] data = element.AsSpan(0, length).ToArray();
+                Check(() => NinoDeserializer.Deserialize<ForwardRoot>(data));
+            }
+
+            static void Check(Action read) =>
+                Assert.AreEqual("Nino: unexpected end of data.", Assert.ThrowsExactly<NinoDataException>(read).Message);
+        }
+
+        [TestMethod]
         public void EveryDispatchingBaseWritesElementsAsAlone()
         {
             // An instantiable base (its own id first), a middle class, a generic root and a generic subtype's base.
