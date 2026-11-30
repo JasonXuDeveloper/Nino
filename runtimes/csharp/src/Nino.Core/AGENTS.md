@@ -64,6 +64,8 @@ FormatterInterfaces.cs       INinoBodyFormatter<T> (+ NinoBodyTraits), INinoRawB
 NinoPrefetched.cs            NinoPrefetched.At: the prefetch generated INinoFormatter.PrefetchMembers calls
 NinoObject.cs                header handling of generated class formatters: presence byte / type id / reference header,
                              then the body; the ...Raw forms write header and raw body into one reservation
+NinoDispatch.cs              INinoSubtypeCases<TBase>: a generated base's exact writes and type-id reads for runs;
+                             NinoDispatch: dense or keyed/free-entry loops over those cases
 NinoItemChain.cs             the one item chain of #355, every composite's (a pair, a value tuple, a dictionary's entry,
                              a generated flat type): INinoItem (one interface over one base, `ref byte item`: a run's
                              element, a chain, a bottom item), INinoMember (where a member lies: a generated field
@@ -103,8 +105,8 @@ NinoRun.cs                   NinoRun: the run cursor over any contiguous storage
                              through NinoRuns.WriteLoop);
                              what INinoFormatter.WriteRun and ReadRun take
 NinoWriteCursor.cs           NinoWriteCursor: the writer's cursor and free bytes a generated subtype dispatch holds in a
-                             local (taken once, given back around any other write), and the pieces its run loop and
-                             __WriteSubtype compose (Null, Raw, Body, Other, Key; #460)
+                             local (taken once, given back around any other write), and the pieces NinoDispatch
+                             and the generated cases compose (Null, Raw, Body, Other, Key; #460)
 NinoBlockMap.cs              NinoBlockMap: where a block's bytes lie in a value's memory, built item by item (Item)
 NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize, WriteItem, ReadItem: raw, or a block through
                              constrained calls), and the offsets NinoBlockMap is built from

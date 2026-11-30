@@ -170,7 +170,7 @@ FlatEmitter.cs               a flat type's formatter members (#355): an accessor
 RawBlock.cs                  consecutive raw members in one reservation (offsets as expressions)
 MemberCode.cs                expressions and statements reading or assigning a member, whatever its accessibility
 AccessorEmitter.cs           non-public member access: [UnsafeAccessor] (.NET 8+, generic .NET 9+) or a partial class
-DispatchEmitter.cs           per-assembly subtype dispatch of base formatters (type checks on write, id switch on read)
+DispatchEmitter.cs           single-value subtype dispatch and a case struct per base for NinoDispatch's run loops
 UnionEmitter.cs              C# union case dispatch and calls to the selected case's formatter
 RegistryEmitter.cs           the assembly registry and the registrations of built-in formatters it uses
 LayoutEmitter.cs             the [assembly: NinoTypeLayout] of a type
