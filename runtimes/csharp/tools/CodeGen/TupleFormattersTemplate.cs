@@ -144,7 +144,6 @@ namespace Nino.CodeGen
                 ? $"    /// <c>{doc}</c>: the items in order, then the rest's (itself a value tuple), so every item in order as the\n    /// shorter tuples write theirs. A block where every item is raw or a block (the rest one when its items are).\n"
                 : $"    /// <c>{doc}</c>: the items in order. A block where every item is raw or a block\n    /// (<see cref=\"NinoBlocks.ItemSize{{TItem, TFormatter}}\"/>), its map built from theirs.\n");
             sb.Append("    /// </summary>\n");
-            sb.Append("    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]\n");
             AppendPreservesReadContext(sb);
             sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
             AppendConstraints(sb, s);
