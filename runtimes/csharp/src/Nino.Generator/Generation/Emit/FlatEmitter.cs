@@ -148,8 +148,13 @@ internal static class FlatEmitter
         string kind = m.Kind == FormatterKind.SealedClass ? "Sealed" : "Typed";
         // A generic type's chain is exact where every type argument is a value type; shared over a class, each accessor
         // would be a call, and its runs go element by element.
+        var eligibility = m.TypeParameters.Select(static p => $"typeof({p}).IsValueType")
+            .Concat(flat.Items.Where(static i => i.Kind == FlatItemKind.GenericRaw)
+                .Select(i => m.Members[i.Member])
+                .Select(member => $"{Services}NinoRawFormatterItem<{member.TypeName}>.CanUse<{member.Formatter}>()")
+                .Distinct());
         w.Line(m.IsGeneric
-            ? $"public bool HasFlat => {string.Join(" && ", m.TypeParameters.Select(static p => $"typeof({p}).IsValueType"))};"
+            ? $"public bool HasFlat => {string.Join(" && ", eligibility)};"
             : "public bool HasFlat => true;");
         // The class bodies an element opens, a literal: runs deeper than the inline depth allows go element by element.
         string depth = flat.RunDepth.ToString(CultureInfo.InvariantCulture);
@@ -363,6 +368,7 @@ internal static class FlatEmitter
                     FlatItemKind.Utf8 => Services + "NinoUtf8Item",
                     FlatItemKind.Bool => Services + "NinoBoolItem",
                     FlatItemKind.Struct => $"{Services}NinoStructItem<{member.TypeName}>",
+                    FlatItemKind.GenericRaw => $"{Services}NinoRawFormatterItem<{member.TypeName}>",
                     FlatItemKind.Slot => $"{Services}NinoSlotItem<{member.TypeName}, {member.Formatter}, " +
                                          $"{(item.Property ? PropertyName(member) : MemberName(member))}>",
                     // The chain of blocks nests the type's blocks (its check is in this one's), the chain of fields its

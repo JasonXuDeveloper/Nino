@@ -1038,6 +1038,49 @@ namespace Nino.Core.CompilerServices
         }
     }
 
+    /// <summary>
+    /// A generic member written by its raw formatter. The run checks eligibility once through
+    /// <see cref="CanUse{TFormatter}"/> before using the host size and the formatter's raw layout operations.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public readonly struct NinoRawFormatterItem<T> : INinoItem
+    {
+        /// <summary>Whether the formatter writes the canonical raw layout on this runtime.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool CanUse<TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            RawFormatter.Is<T, TFormatter>();
+
+        /// <inheritdoc/>
+        public bool Leaves
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => false;
+        }
+
+        /// <inheritdoc/>
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>();
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public long MaxSize(ref byte item) => Unsafe.SizeOf<T>();
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int WriteAt(ref byte destination, int available, ref byte item) =>
+            default(NinoStructItem<T>).WriteAt(ref destination, available, ref item);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            typeof(T) == typeof(bool)
+                ? default(NinoBoolItem).ReadAt(ref source, available, ref item, fresh)
+                : default(NinoStructItem<T>).ReadAt(ref source, available, ref item, fresh);
+    }
+
     /// <summary>A bool: one byte, checked on every read (0 or 1), as the generated bodies check it.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoBoolItem : INinoItem
