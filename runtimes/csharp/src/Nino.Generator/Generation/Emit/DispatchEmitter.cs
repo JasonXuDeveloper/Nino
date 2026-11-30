@@ -163,6 +163,8 @@ internal static class DispatchEmitter
             if (closed is { Count: > 0 })
                 w.Line();
             EmitClosedSelection(w, t, closed, first, genericServices, write: false);
+            // A single value selects the closed dispatch after reading its id. Runs already have a closed dispatch.
+            w.Line("internal const int __MaxDispatchPrefix = 0;");
             EmitClosedReadRun(w, t, closed, first, genericServices);
             w.Close();
             w.Line();
@@ -234,7 +236,7 @@ internal static class DispatchEmitter
         {
             // The subtype's name after the id: the ids alone do not say which type a case reads.
             var s = subtypes[i];
-            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: __ReadExact{i}(ref reader, ref value); return; // {Display(s.TypeName)}");
+            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: __ReadExact{i}(ref reader, ref value, prefixChecked); return; // {Display(s.TypeName)}");
         }
         w.Close();
         w.Close();
@@ -252,7 +254,10 @@ internal static class DispatchEmitter
         for (int i = 0; i < subtypes.Count; i++)
         {
             var s = subtypes[i];
-            w.Line($"{(s.Flat ? GeneratedCode.Inline : GeneratedCode.NoInline)} static void __ReadExact{i}(ref {Core}Reader reader, ref {t} value) => {services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);");
+            w.Line(s.Flat ? GeneratedCode.Inline : GeneratedCode.NoInline);
+            w.Open($"static void __ReadExact{i}(ref {Core}Reader reader, ref {t} value, bool prefixChecked)");
+            w.Line(ReadCase(s, t, services));
+            w.Close();
         }
     }
 
@@ -313,10 +318,11 @@ internal static class DispatchEmitter
     private static void EmitForward(CodeWriter w, string t, DispatchEntry via, string services)
     {
         w.Line($"{WriteSubtype(t)} => {via.Self}.__WriteSubtype(value, ref writer);");
+        w.Line($"internal static int __MaxDispatchPrefix => {via.Self}.__MaxDispatchPrefix;");
         w.Line();
         w.Line(GeneratedCode.Inline);
         w.Open(ReadSubtype(t));
-        w.Line($"{via.Self}.__ReadSubtype(id, ref reader, ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value));");
+        w.Line($"{via.Self}.__ReadSubtype(id, ref reader, ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value), prefixChecked);");
         w.Line($"{services}NinoObject.EnsureSubtype<{t}>(value);");
         w.Close();
     }
@@ -363,11 +369,15 @@ internal static class DispatchEmitter
 
         if (subtypes is not { Count: > 0 })
         {
+            w.Line("internal const int __MaxDispatchPrefix = 0;");
             w.Line($"{ReadSubtype(t)} => {ReadOther(t, services)};");
             return;
         }
 
+        var cases = root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes;
         w.Line();
+        string prefix = MaxDispatchPrefix(cases);
+        w.Line($"internal static int __MaxDispatchPrefix {{ {GeneratedCode.Inline} get => {prefix}; }}");
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
             EmitReadRun(w, t, services);
@@ -380,8 +390,22 @@ internal static class DispatchEmitter
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
         if (closedForm || runLoop)
-            EmitRunCases(w, t, root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes,
-                runLoop && subtypes.Count <= MaxWriteChain, services);
+            EmitRunCases(w, t, cases, runLoop && subtypes.Count <= MaxWriteChain, services);
+    }
+
+    private static string MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
+    {
+        var sizes = cases.Where(static s => s.Flat).Select(static s => s.FormatterName + ".__DispatchPrefixSize").ToArray();
+        return Max(0, sizes.Length);
+
+        // Balance the expression so a large hierarchy doesn't give the compiler a deeply nested chain.
+        string Max(int start, int count)
+        {
+            if (count <= 1)
+                return count == 0 ? "0" : sizes[start];
+            int left = count / 2;
+            return $"global::System.Math.Max({Max(start, left)}, {Max(start + left, count - left)})";
+        }
     }
 
     // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the
@@ -390,7 +414,7 @@ internal static class DispatchEmitter
     {
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader);");
+        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, __MaxDispatchPrefix);");
     }
 
     private static void EmitRunCases(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, bool writeCases,
@@ -415,14 +439,23 @@ internal static class DispatchEmitter
 
         w.Line();
         w.Line(GeneratedCode.Inline);
-        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value)");
+        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked)");
         w.Open("switch (id)");
         foreach (var subtype in subtypes)
-            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {subtype.TypeName}, {subtype.FormatterName}>(ref reader, ref value); return true; // {Display(subtype.TypeName)}");
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {ReadCase(subtype, t, services)} return true; // {Display(subtype.TypeName)}");
         w.Close();
         w.Line("return false;");
         w.Close();
         w.Close();
+    }
+
+    private static string ReadCase(DispatchEntry s, string t, string services)
+    {
+        string obj = services + "NinoObject";
+        return s.Flat
+            ? $"if (!{obj}.ReadOtherIfDifferent<{t}, {s.TypeName}>({s.TypeId.ToString(CultureInfo.InvariantCulture)}, ref reader, ref value)) " +
+              $"{s.FormatterName}.__ReadDispatchBody(ref reader, ref {obj}.SameTypeSlot<{t}, {s.TypeName}>(ref value), prefixChecked);"
+            : $"{obj}.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);";
     }
 
     /// <summary>
@@ -545,7 +578,7 @@ internal static class DispatchEmitter
     private static string WriteSubtype(string t) => $"internal static void __WriteSubtype({t} value, ref {Core}Writer writer)";
 
     private static string ReadSubtype(string t) =>
-        $"internal static void __ReadSubtype(int id, ref {Core}Reader reader, ref {t} value)";
+        $"internal static void __ReadSubtype(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked)";
 
     /// <summary>The write of a subtype the dispatch does not know: through the registry.</summary>
     private static string WriteOther(string t, string services, string writer = "writer") =>
@@ -599,7 +632,7 @@ internal static class DispatchEmitter
         {
             w.Line(write
                 ? $$"""if (typeof({{t}}) == typeof({{c}})) { __NinoDispatch{{first}}.__WriteSubtype({{services}}NinoObject.SameType<{{c}}>(value), ref writer); return; }"""
-                : $$"""if (typeof({{t}}) == typeof({{c}})) { __NinoDispatch{{first}}.__ReadSubtype(id, ref reader, ref {{services}}NinoObject.SameTypeSlot<{{t}}, {{c}}>(ref value)); return; }""");
+                : $$"""if (typeof({{t}}) == typeof({{c}})) { __NinoDispatch{{first}}.__ReadSubtype(id, ref reader, ref {{services}}NinoObject.SameTypeSlot<{{t}}, {{c}}>(ref value), prefixChecked); return; }""");
             first++;
         }
         w.Line(fallback + ";");

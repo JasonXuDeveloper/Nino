@@ -121,12 +121,8 @@ namespace Nino.Core.CompilerServices
             where TSub : class, TBase
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
-            var old = value;
-            if (old != null && old.GetType() != typeof(TSub))
-            {
-                NinoSubtypes<TBase>.DeserializeOther(default(TFormatter).TypeId, ref reader, ref value);
+            if (ReadOtherIfDifferent<TBase, TSub>(default(TFormatter).TypeId, ref reader, ref value))
                 return;
-            }
 
             // The slot itself, seen as a TSub slot (it holds null or a TSub): a local copy would reach the body by
             // address, an untracked GC slot zeroed in the prolog (and stored back through a second write barrier).
@@ -141,6 +137,18 @@ namespace Nino.Core.CompilerServices
             reader.Depth = depth + 1;
             default(TFormatter).ReadBody(ref reader, ref slot);
             reader.ExitBody(depth);
+        }
+
+        /// <summary>Handles a reused slot containing a different subtype through the registry.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ReadOtherIfDifferent<TBase, TSub>(int id, ref Reader reader, ref TBase value)
+            where TBase : class
+            where TSub : class, TBase
+        {
+            if (value == null || value.GetType() == typeof(TSub))
+                return false;
+            NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
+            return true;
         }
 
         /// <summary>
