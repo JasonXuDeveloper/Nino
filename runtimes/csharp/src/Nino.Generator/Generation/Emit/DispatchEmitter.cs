@@ -377,7 +377,7 @@ internal static class DispatchEmitter
             w.Line();
             w.Line($"bool {loops}.HasReadRun => true;");
             w.Line();
-            w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
+            w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader, bool fresh) => __ReadRun(run, ref reader, fresh);");
         }
         if (closedForm || runLoop)
             EmitRunCases(w, t, root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes,
@@ -388,9 +388,16 @@ internal static class DispatchEmitter
     // concrete base and case types are known.
     private static void EmitReadRun(CodeWriter w, string t, string services)
     {
+        string dispatch = $"{services}NinoDispatch";
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Open($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader, bool fresh)");
+        w.Line($"if (fresh) __ReadRun<{dispatch}.FreshStorage>(in run, ref reader);");
+        w.Line($"else __ReadRun<{dispatch}.ReusedStorage>(in run, ref reader);");
+        w.Close();
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader);");
+        w.Line($"private static void __ReadRun<TStorage>(in {services}NinoRun run, ref {Core}Reader reader) where TStorage : struct => {dispatch}.ReadRun<{t}, __Cases, TStorage>(in run, ref reader);");
     }
 
     private static void EmitRunCases(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, bool writeCases,
@@ -415,10 +422,10 @@ internal static class DispatchEmitter
 
         w.Line();
         w.Line(GeneratedCode.Inline);
-        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value)");
+        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool fresh)");
         w.Open("switch (id)");
         foreach (var subtype in subtypes)
-            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {subtype.TypeName}, {subtype.FormatterName}>(ref reader, ref value); return true; // {Display(subtype.TypeName)}");
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {subtype.TypeName}, {subtype.FormatterName}>(ref reader, ref value, fresh); return true; // {Display(subtype.TypeName)}");
         w.Close();
         w.Line("return false;");
         w.Close();
@@ -569,12 +576,12 @@ internal static class DispatchEmitter
         w.Line();
         w.Line($"bool {loops}.HasReadRun => {string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c})"))};");
         w.Line();
-        w.Open($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
+        w.Open($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader, bool fresh)");
         // Called only where HasReadRun is true: the last instance needs no test.
         int i = 0;
         foreach (var c in closed)
         {
-            string read = $"__NinoDispatch{first++}.__ReadRun(run, ref reader);";
+            string read = $"__NinoDispatch{first++}.__ReadRun(run, ref reader, fresh);";
             w.Line(++i < closed.Count ? $"if (typeof({t}) == typeof({c})) {{ {read} return; }}" : read);
         }
         w.Close();

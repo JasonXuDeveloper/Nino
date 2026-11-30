@@ -394,6 +394,67 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void ElementLoopReadsFreshAndReusedArraysAndLists()
+        {
+            var random = new Random(305);
+            var values = new DispatchRoot[64];
+            for (int i = 0; i < values.Length; i++)
+            {
+                values[i] = random.Next(5) switch
+                {
+                    0 => null,
+                    1 => new DispatchSibling { A = i, D = i * 0.5 },
+                    2 => new DispatchLeaf { A = i, B = "leaf" + i, C = -i },
+                    3 => new DispatchMid { A = i, B = "mid" + i },
+                    _ => new DispatchHolder { A = i, Kids = new List<DispatchRoot> { null } },
+                };
+            }
+
+            var bytes = Elements(values, values.Length);
+            Check(NinoDeserializer.Deserialize<DispatchRoot[]>(bytes));
+            Check(NinoDeserializer.Deserialize<List<DispatchRoot>>(bytes));
+
+            var array = new DispatchRoot[values.Length];
+            var resized = new DispatchRoot[values.Length - 1];
+            var list = new List<DispatchRoot>(values.Length);
+            // Existing sibling slots are kept for exact matches, replaced for other subtypes, and cleared for nulls.
+            for (int i = 0; i < values.Length; i++)
+            {
+                array[i] = new DispatchSibling();
+                list.Add(new DispatchSibling());
+                if (i < resized.Length)
+                    resized[i] = new DispatchSibling();
+            }
+
+            var oldArray = array.ToArray();
+            var oldResized = resized.ToArray();
+            var oldList = list.ToArray();
+            NinoDeserializer.Deserialize(bytes, ref array);
+            NinoDeserializer.Deserialize(bytes, ref resized);
+            NinoDeserializer.Deserialize(bytes, ref list);
+            Check(array, oldArray);
+            Check(resized, oldResized);
+            Check(list, oldList);
+
+            void Check(IReadOnlyList<DispatchRoot> actual, DispatchRoot[] old = null)
+            {
+                Assert.AreEqual(values.Length, actual.Count);
+                for (int i = 0; i < values.Length; i++)
+                {
+                    Assert.AreEqual(values[i]?.GetType(), actual[i]?.GetType());
+                    if (old == null || i >= old.Length)
+                        continue;
+                    if (values[i] is DispatchSibling)
+                        Assert.AreSame(old[i], actual[i]);
+                    else
+                        Assert.AreNotSame(old[i], actual[i]);
+                }
+
+                CollectionAssert.AreEqual(bytes, Elements(actual, actual.Count));
+            }
+        }
+
+        [TestMethod]
         public void EveryDispatchingBaseWritesElementsAsAlone()
         {
             // An instantiable base (its own id first), a middle class, a generic root and a generic subtype's base.

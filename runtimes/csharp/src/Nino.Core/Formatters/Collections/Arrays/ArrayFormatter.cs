@@ -44,9 +44,11 @@ namespace Nino.Core
                 return;
             }
 
+            // EnsureLength can carry existing elements into a replacement array.
+            bool fresh = !typeof(T).IsValueType && value == null;
             NinoRuns.Read<T, TFormatter>(
                 NinoElements.EnsureLength<T, TFormatter>(ref value, length, NinoElements.CopiedWhole<T, TFormatter>(),
-                    NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true);
+                    NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true, fresh: fresh);
         }
     }
 }

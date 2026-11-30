@@ -348,6 +348,7 @@ namespace Nino.Core.Internal
         /// The elements are new storage that nobody sees before the read returns (a rented chunk, the slots past an
         /// empty ring's count): raw values Nino checks are then checked while they are copied
         /// (<see cref="NinoChecks.CopyValues{T}"/>).
+        /// For polymorphic references, each slot is known to hold null.
         /// </param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read<T, TFormatter>(Span<T> values, ref Reader reader, bool prechecked = false,
@@ -448,7 +449,7 @@ namespace Nino.Core.Internal
             if (typeof(T).IsValueType)
                 reader = ReadEach<T, TFormatter>(ref first, count, reader);
             else
-                reader = ReadClasses<T, TFormatter>(ref first, count, reader);
+                reader = ReadClasses<T, TFormatter>(ref first, count, reader, fresh);
         }
 
         /// <summary>
@@ -565,7 +566,7 @@ namespace Nino.Core.Internal
         /// (asm.py: 8 to 21 stack accesses, ChatMessage, ScatteredItem).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadClasses<T, TFormatter>(scoped ref T item, int count, Reader reader)
+        private static Reader ReadClasses<T, TFormatter>(scoped ref T item, int count, Reader reader, bool fresh)
             where TFormatter : struct, INinoFormatter<T>
         {
             // A single value reached through CachedFormatter is read as one: the run's construction and calls on top of
@@ -583,7 +584,7 @@ namespace Nino.Core.Internal
             if (NinoKind<TFormatter>.ReadRuns)
             {
                 default(TFormatter).ReadRun(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
-                    Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
+                    Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader, fresh);
                 return reader;
             }
 

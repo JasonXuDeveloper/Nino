@@ -76,6 +76,8 @@ namespace Nino.Core
         private static void Fill(ref TList value, int length, ref Reader reader)
         {
             var list = value;
+            // Only a plain new list is known to be empty: a derived list's factory can return populated storage.
+            bool fresh = !typeof(T).IsValueType && typeof(TList) == typeof(List<T>) && list == null;
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
@@ -90,7 +92,7 @@ namespace Nino.Core
                 NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
 
             var span = ListAccess.Open(list, length, overwritten, out var buffer);
-            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
+            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true, fresh: fresh);
             ListAccess.Close(list, length, buffer);
         }
     }

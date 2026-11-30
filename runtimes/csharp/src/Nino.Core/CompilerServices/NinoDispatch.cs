@@ -11,7 +11,8 @@ namespace Nino.Core.CompilerServices
         bool TryWrite(TBase value, ref NinoWriteCursor cursor, ref Writer writer);
 
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
-        bool TryRead(int id, ref Reader reader, ref TBase value);
+        /// <param name="fresh">Whether the slot is known to hold null.</param>
+        bool TryRead(int id, ref Reader reader, ref TBase value, bool fresh);
     }
 
     /// <summary>Run dispatch over a generated base's exact subtype cases.</summary>
@@ -47,12 +48,21 @@ namespace Nino.Core.CompilerServices
             cursor.Back(ref writer);
         }
 
-        /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
+        /// <summary>Specializes a read run for slots known to hold null.</summary>
+        public readonly struct FreshStorage { }
+
+        /// <summary>Specializes a read run for slots that may contain existing values.</summary>
+        public readonly struct ReusedStorage { }
+
+        /// <summary>Reads a dense run of polymorphic values, reusing each slot in place where possible.</summary>
+        /// <typeparam name="TStorage">The run's storage marker, selected once before entering the loop.</typeparam>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader)
+        public static void ReadRun<TBase, TCases, TStorage>(in NinoRun run, ref Reader reader)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
+            where TStorage : struct
         {
+            bool fresh = typeof(TStorage) == typeof(FreshStorage);
             ref byte entry = ref run.First;
             int stride = run.Stride;
             for (int left = run.Count; left > 0; left--)
@@ -61,7 +71,7 @@ namespace Nino.Core.CompilerServices
                 // Import the advance before the cases can exhaust the JIT's locals budget.
                 entry = ref NinoRun.Next(ref entry, stride);
                 int id = reader.UnsafeRead<int>();
-                if (!NinoObject.IsDeep(ref reader) && default(TCases).TryRead(id, ref reader, ref value))
+                if (!NinoObject.IsDeep(ref reader) && default(TCases).TryRead(id, ref reader, ref value, fresh))
                     continue;
 
                 NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);

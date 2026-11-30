@@ -119,9 +119,17 @@ namespace Nino.Core.CompilerServices
         public static void ReadExactShallow<TBase, TSub, TFormatter>(ref Reader reader, ref TBase value)
             where TBase : class
             where TSub : class, TBase
+            where TFormatter : struct, INinoBodyFormatter<TSub> =>
+            ReadExactShallow<TBase, TSub, TFormatter>(ref reader, ref value, fresh: false);
+
+        /// <summary>Reads a shallow subtype body, skipping the replacement check for a slot known to hold null.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadExactShallow<TBase, TSub, TFormatter>(ref Reader reader, ref TBase value, bool fresh)
+            where TBase : class
+            where TSub : class, TBase
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
-            var old = value;
+            var old = fresh ? null : value;
             if (old != null && old.GetType() != typeof(TSub))
             {
                 NinoSubtypes<TBase>.DeserializeOther(default(TFormatter).TypeId, ref reader, ref value);

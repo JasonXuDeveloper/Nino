@@ -62,7 +62,8 @@ namespace Nino.Core
         /// <see cref="HasReadRun"/> is true. Not generic, as <see cref="WriteRun"/>: from code shared over a class the
         /// call is the one indirect call per collection, never one per value.
         /// </summary>
-        void ReadRun(in NinoRun run, ref Reader reader) => NinoThrow.MissingCapability(null, nameof(ReadRun));
+        /// <param name="fresh">Whether each slot is known to hold null.</param>
+        void ReadRun(in NinoRun run, ref Reader reader, bool fresh) => NinoThrow.MissingCapability(null, nameof(ReadRun));
 
         /// <summary>
         /// Whether a run of the formatter's values is written and read by the flat kernels (false, the default):
@@ -470,7 +471,7 @@ namespace Nino.Core
         internal virtual bool HasReadRun => false;
 
         /// <summary><see cref="INinoFormatter.ReadRun"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
-        internal virtual void ReadRun(in NinoRun run, ref Reader reader) =>
+        internal virtual void ReadRun(in NinoRun run, ref Reader reader, bool fresh) =>
             NinoThrow.MissingCapability(typeof(T), nameof(ReadRun));
 
         /// <summary><see cref="INinoFormatter.HasFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
@@ -574,8 +575,8 @@ namespace Nino.Core
 
         internal sealed override bool HasReadRun => NinoKind<TFormatter>.ReadRuns;
 
-        internal sealed override void ReadRun(in NinoRun run, ref Reader reader) =>
-            default(TFormatter).ReadRun(in run, ref reader);
+        internal sealed override void ReadRun(in NinoRun run, ref Reader reader, bool fresh) =>
+            default(TFormatter).ReadRun(in run, ref reader, fresh);
 
         internal sealed override bool HasFlat => NinoKind<TFormatter>.Flat;
 
@@ -729,8 +730,8 @@ namespace Nino.Core
 
         bool INinoFormatter.HasReadRun => NinoTopFormatter<T>.Formatter.HasReadRun;
 
-        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoTopFormatter<T>.Formatter.ReadRun(in run, ref reader);
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader, bool fresh) =>
+            NinoTopFormatter<T>.Formatter.ReadRun(in run, ref reader, fresh);
 
         bool INinoFormatter.HasFlat => NinoTopFormatter<T>.Formatter.HasFlat;
 
