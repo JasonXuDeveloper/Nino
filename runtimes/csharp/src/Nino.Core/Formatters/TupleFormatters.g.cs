@@ -14,6 +14,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, TF1> : INinoFormatter<ValueTuple<T1>>
         where TF1 : struct, INinoFormatter<T1>
     {
@@ -106,6 +109,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, TF1> : INinoFormatter<Tuple<T1>>
         where TF1 : struct, INinoFormatter<T1>
     {
@@ -179,6 +184,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<ValueTuple<T1, T2>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -318,6 +326,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<Tuple<T1, T2>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -401,6 +411,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<ValueTuple<T1, T2, T3>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -564,6 +577,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2, T3&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<Tuple<T1, T2, T3>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -657,6 +672,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3, T4&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<ValueTuple<T1, T2, T3, T4>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -841,6 +859,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<Tuple<T1, T2, T3, T4>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -944,6 +964,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3, T4, T5&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1149,6 +1172,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<Tuple<T1, T2, T3, T4, T5>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1262,6 +1287,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3, T4, T5, T6&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1488,6 +1516,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5, T6&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1611,6 +1641,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3, T4, T5, T6, T7&gt;</c>: the items in order. A block where every item is raw or a block
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), its map built from theirs.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1858,6 +1891,8 @@ namespace Nino.Core
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5, T6, T7&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct TupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7>>
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -1991,6 +2026,9 @@ namespace Nino.Core
     /// <c>ValueTuple&lt;T1, T2, T3, T4, T5, T6, T7, TRest&gt;</c>: the items in order, then the rest's (itself a value tuple), so every item in order as the
     /// shorter tuples write theirs. A block where every item is raw or a block (the rest one when its items are).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, all: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>
         where TRest : struct
         where TF1 : struct, INinoFormatter<T1>

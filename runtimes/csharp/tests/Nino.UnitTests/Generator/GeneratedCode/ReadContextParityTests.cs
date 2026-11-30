@@ -12,6 +12,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
+using IntFormatter = Nino.Core.UnmanagedFormatter<int>;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -28,7 +29,7 @@ namespace Nino.UnitTests;
 /// The check is at the reader: the read context is rented from a one-slot cache per thread
 /// (<c>NinoReadContext.Rent</c>) the first time a reader needs one, so each read starts with a sentinel in that slot
 /// and passes when the sentinel is still there afterwards. Every formatter the generator marks, and every composition
-/// of them it marks (arrays, collections, memory, segments, sequences, nullables and pairs over such elements),
+/// of them it marks (arrays, collections, memory, segments, sequences, nullables, pairs and tuples over such elements),
 /// has a case here, read fresh and into the value it returned; a control case that tracks references proves the probe
 /// sees a context being created. A non-generic Nino.Core formatter the generator newly marks fails the test until it has
 /// a case; a generic one is checked through the compositions listed (add a case with each new composition).
@@ -129,6 +130,16 @@ public class ReadContextParityTests
             new KeyValuePair<int, string>(1, "a"));
         yield return P<KeyValuePair<Version, Uri>, KeyValuePairFormatter<Version, Uri, VersionFormatter, UriFormatter>>(
             new KeyValuePair<Version, Uri>(versions[0], uris[0]));
+        yield return P<(int, int), ValueTupleFormatter<int, int, IntFormatter, IntFormatter>>((1, 2));
+        yield return P<Tuple<int, int>, TupleFormatter<int, int, IntFormatter, IntFormatter>>(Tuple.Create(1, 2));
+        yield return P<(int, string, int), ValueTupleFormatter<int, string, int, IntFormatter, StringFormatter, IntFormatter>>(
+            (1, strings[2], 3));
+        yield return P<Tuple<int, string, int>, TupleFormatter<int, string, int, IntFormatter, StringFormatter, IntFormatter>>(
+            Tuple.Create(1, strings[2], 3));
+        yield return P<(int, int, int, int, int, int, int, string),
+            ValueTupleFormatter<int, int, int, int, int, int, int, ValueTuple<string>,
+                IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter,
+                ValueTupleFormatter<string, StringFormatter>>>((1, 2, 3, 4, 5, 6, 7, strings[2]));
         yield return P<Dictionary<int, string>, DictionaryFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>>(
             new Dictionary<int, string> { [1] = "a", [2] = null });
         yield return P<Dictionary<int, string>, DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>>(
@@ -161,6 +172,14 @@ public class ReadContextParityTests
         Assert.IsTrue(P<DeepTracked, CachedFormatter<DeepTracked>>(tracked).ReadCreatesContext());
         Assert.IsTrue(P<DeepTracked[], ArrayFormatter<DeepTracked, CachedFormatter<DeepTracked>>>(new[] { tracked, tracked })
             .ReadCreatesContext());
+        Assert.IsTrue(P<(DeepTracked, int, int),
+            ValueTupleFormatter<DeepTracked, int, int, CachedFormatter<DeepTracked>, IntFormatter, IntFormatter>>(
+                (tracked, 2, 3)).ReadCreatesContext());
+        Assert.IsTrue(P<(int, int, int, int, int, int, int, DeepTracked),
+            ValueTupleFormatter<int, int, int, int, int, int, int, ValueTuple<DeepTracked>,
+                IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter,
+                ValueTupleFormatter<DeepTracked, CachedFormatter<DeepTracked>>>>(
+                (1, 2, 3, 4, 5, 6, 7, tracked)).ReadCreatesContext());
     }
 
     [TestMethod]
@@ -247,6 +266,29 @@ public class ReadContextParityTests
             (typeof(KeyValuePairFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>), preserves),
             (typeof(KeyValuePairFormatter<object, int, ObjectFormatter, UnmanagedFormatter<int>>), FormatterTraits.None),
             (typeof(KeyValuePairFormatter<int, object, UnmanagedFormatter<int>, ObjectFormatter>), FormatterTraits.None),
+            (typeof(ValueTupleFormatter<int, int, IntFormatter, IntFormatter>), flat),
+            (typeof(ValueTupleFormatter<string, int, StringFormatter, IntFormatter>), preserves),
+            (typeof(ValueTupleFormatter<DeepTracked, int, CachedFormatter<DeepTracked>, IntFormatter>), FormatterTraits.None),
+            (typeof(TupleFormatter<int, int, IntFormatter, IntFormatter>), preserves),
+            (typeof(TupleFormatter<string, int, StringFormatter, IntFormatter>), preserves),
+            (typeof(TupleFormatter<DeepTracked, int, CachedFormatter<DeepTracked>, IntFormatter>), FormatterTraits.None),
+            (typeof(ValueTupleFormatter<int, int, int, IntFormatter, IntFormatter, IntFormatter>), flat),
+            (typeof(ValueTupleFormatter<string, int, int, StringFormatter, IntFormatter, IntFormatter>), preserves),
+            (typeof(ValueTupleFormatter<DeepTracked, int, int, CachedFormatter<DeepTracked>, IntFormatter, IntFormatter>),
+                FormatterTraits.None),
+            (typeof(TupleFormatter<int, int, int, IntFormatter, IntFormatter, IntFormatter>), preserves),
+            (typeof(TupleFormatter<string, int, int, StringFormatter, IntFormatter, IntFormatter>), preserves),
+            (typeof(TupleFormatter<DeepTracked, int, int, CachedFormatter<DeepTracked>, IntFormatter, IntFormatter>),
+                FormatterTraits.None),
+            (typeof(ValueTupleFormatter<int, int, int, int, int, int, int, ValueTuple<int>,
+                IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter,
+                ValueTupleFormatter<int, IntFormatter>>), preserves),
+            (typeof(ValueTupleFormatter<int, int, int, int, int, int, int, ValueTuple<string>,
+                IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter,
+                ValueTupleFormatter<string, StringFormatter>>), preserves),
+            (typeof(ValueTupleFormatter<int, int, int, int, int, int, int, ValueTuple<DeepTracked>,
+                IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter, IntFormatter,
+                ValueTupleFormatter<DeepTracked, CachedFormatter<DeepTracked>>>), FormatterTraits.None),
             (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>), flat),
             (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), flat),
             (typeof(DictionaryFormatter<Dictionary<int, string>, int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), flat),
@@ -305,6 +347,11 @@ public class ReadContextParityTests
         AssertRoundTripAndCuts(new QueueMember { Value = new Queue<int>(new[] { 3, 1, 2 }) });
         AssertRoundTripAndCuts(new StackMember { Value = new Stack<string>(new[] { "one", null, "你好" }) });
         AssertRoundTripAndCuts(new PairMember { Value = new KeyValuePair<int, long>(-1, 4_000_000_000) });
+        AssertRoundTripAndCuts(new ValueTupleMember { Value = (1, 2, 3, 4, 5, 6, 7, "héllo 你好") });
+        AssertRoundTripAndCuts(new TupleMember { Value = Tuple.Create("héllo 你好", 2, 3) });
+        var tracked = new DeepTracked { Value = 1 };
+        tracked.Next = tracked;
+        AssertRoundTripAndCuts(new TrackedTupleMember { Value = Tuple.Create(tracked, 2, 3) });
         AssertRoundTripAndCuts(new Utf8DictionaryMember
         {
             Value = new Dictionary<int, string> { [1] = "héllo 你好", [2] = null }
@@ -361,6 +408,24 @@ public class ReadContextParityTests
     public sealed class PairMember
     {
         public KeyValuePair<int, long> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class ValueTupleMember
+    {
+        public (int, int, int, int, int, int, int, string) Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TupleMember
+    {
+        public Tuple<string, int, int> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TrackedTupleMember
+    {
+        public Tuple<DeepTracked, int, int> Value;
     }
 
     [NinoType(format: NinoFormat.VersionTolerant)]
