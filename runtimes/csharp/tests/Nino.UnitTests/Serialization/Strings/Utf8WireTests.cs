@@ -51,7 +51,7 @@ public class Utf8WireTests
     public void Layout()
     {
         // ASCII (bytes == chars), 2-byte, 3-byte (bytes == 3 * chars), surrogate pairs (4 bytes for 2 chars), mixed,
-        // and past the worst-case reservation (the byte count computed first).
+        // and strings past the short-string cutoff.
         foreach (var s in new[] { "a", "héllo", "ニノ", "😀", "a😀b", new string('x', 5000) + "é", new string('ニ', 2000) })
             CollectionAssert.AreEqual(Wire(s.Length, Encoding.UTF8.GetBytes(s)), Write(s), s);
 
@@ -79,6 +79,25 @@ public class Utf8WireTests
         // Both the consumed char count and the written byte count matter when replacing after a non-ASCII prefix.
         string malformed = new string('é', 3000) + "\ud800😀\udc00x";
         CollectionAssert.AreEqual(Wire(malformed.Length, Encoding.UTF8.GetBytes(malformed)), Write(malformed));
+    }
+
+    [TestMethod]
+    public void WritesMatchCountFirstBytesAtHeaderBoundaries()
+    {
+        int[] lengths = { 42, 43, 44, 126, 127, 128, 1024, 1025, 21845, 21846, 32768, 32769, 65534, 65535, 65536, 100000 };
+        foreach (int length in lengths)
+        foreach (char character in new[] { 'a', 'é', 'ニ', '\ud800' })
+        {
+            string value = new string(character, length - 1) + 'a';
+            byte[] payload = Encoding.UTF8.GetBytes(value);
+            byte[] expected = Wire(length, Encoding.UTF8.GetByteCount(value), payload);
+            string testCase = $"length {length}, U+{(int)character:X4}";
+            CollectionAssert.AreEqual(expected, Write(value), testCase);
+
+            var buffer = new byte[Writer.Utf8MaxSize(value)];
+            int written = Writer.WriteUtf8At(ref buffer[0], value);
+            CollectionAssert.AreEqual(expected, buffer.AsSpan(0, written).ToArray(), testCase);
+        }
     }
 
     [TestMethod]
