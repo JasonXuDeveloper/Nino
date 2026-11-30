@@ -52,6 +52,14 @@ namespace Top
     public class TolerantBase { public string Text; }
     [NinoType(format: NinoFormat.VersionTolerant)]
     public sealed class TolerantDerived : TolerantBase { public int[] Values; }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TolerantNested { public Text Child; }
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class TolerantConstructor
+    {
+        public readonly int Id;
+        [NinoConstructor(nameof(Id))] public TolerantConstructor(int id) => Id = id;
+    }
     [NinoType] public sealed class Exact<T> where T : struct { public string Text; }
     [NinoType] public sealed class Shared<T> { public string Text; }
     [NinoType] public sealed class Nested { public Text Child; }
@@ -234,9 +242,29 @@ namespace Top
 
         string tolerantBase = sources["NinoGen.Top_TolerantBaseFormatter.g.cs"];
         StringAssert.Contains(tolerantBase, "static void WriteMembers(");
+        StringAssert.Contains(tolerantBase, "=> __Flat.ReadMembersInline(ref reader, value);");
         Assert.IsFalse(tolerantBase.Contains("=> __Flat.WriteInline(value, ref writer);"));
         StringAssert.Contains(sources["NinoGen.Top_TolerantDerivedFormatter.g.cs"],
             "Top_TolerantBaseFormatter.WriteMembers(value, ref writer);");
+
+        string tolerant = sources["NinoGen.Top_TolerantFormatter.g.cs"];
+        StringAssert.Contains(tolerant, "=> __Flat.ReadInline(ref reader, ref value);");
+        Assert.IsFalse(tolerant.Contains(".Eof"));
+        Assert.IsFalse(tolerant.Contains("__ReadBodyFresh"));
+
+        string keyed = sources["NinoGen.Top_KeyedFormatter.g.cs"];
+        StringAssert.Contains(keyed, "__Flat.ReadKeyedInline<");
+        StringAssert.Contains(keyed, ".ReadMember(ref source, available, ref item, false);");
+        Assert.IsFalse(keyed.Contains("while ("));
+        Assert.IsFalse(keyed.Contains("TryReadKeyed"));
+
+        foreach (var type in new[] { "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
+        {
+            string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
+            StringAssert.Contains(formatter, ".ReadRegion()");
+            StringAssert.Contains(formatter, ".Eof");
+            Assert.IsFalse(formatter.Contains("=> __Flat.ReadInline("), type);
+        }
 
         foreach (var type in new[] { "Shared_1", "Nested", "CustomGetter" })
         {

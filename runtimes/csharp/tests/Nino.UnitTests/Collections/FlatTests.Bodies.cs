@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -216,6 +217,141 @@ namespace Nino.UnitTests
             Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatTolerant[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatTolerant[] read");
             MutationsReadAlike<FlatTolerant, FlatTolerantTwin>(NinoSerializer.Serialize(Tolerants(20)), "tolerant");
+        }
+
+        [TestMethod]
+        public void SingleTolerantBodiesReadAcrossVersionsAndReuse()
+        {
+            var value = new FlatTolerant { Id = 3, Name = "name", Count = 8, Score = 1.5, Note = "keep" };
+            byte[] current = NinoSerializer.Serialize(value);
+            var old = NinoDeserializer.Deserialize<FlatTolerantOld>(current);
+            Assert.AreEqual(value.Id, old.Id);
+            Assert.AreEqual(value.Name, old.Name);
+
+            old.Id++;
+            byte[] older = NinoSerializer.Serialize(old);
+            var fresh = NinoDeserializer.Deserialize<FlatTolerant>(older);
+            Assert.AreEqual(old.Id, fresh.Id);
+            Assert.AreEqual("unset", fresh.Note);
+
+            var existing = value;
+            NinoDeserializer.Deserialize(older, ref existing);
+            Assert.AreSame(value, existing);
+            Assert.AreEqual(old.Id, existing.Id);
+            Assert.AreEqual((8, 1.5, "keep"), (existing.Count.GetValueOrDefault(), existing.Score, existing.Note));
+            AssertSingleCuts<FlatTolerant>(current);
+            AssertSingleCuts<FlatTolerant>(older);
+            AssertSingleDeferredSection<FlatTolerant>(current);
+        }
+
+        [TestMethod]
+        public void SingleKeyedBodiesReadReorderedUnknownAndFormerKeysAndReuse()
+        {
+            var value = new FlatKeyed { Id = 3, Name = "name", Big = 8, Flag = true, Tag = "keep" };
+            byte[] current = NinoSerializer.Serialize(value);
+            // The old formatter knows Flag by its former key, reorders Id and Name, and skips the other keys.
+            var old = NinoDeserializer.Deserialize<FlatKeyedOld>(current);
+            Assert.AreEqual(value.Id, old.Id);
+            Assert.AreEqual(value.Name, old.Name);
+            Assert.IsTrue(old.Enabled);
+
+            old.Id++;
+            old.Name = "older";
+            old.Enabled = false;
+            byte[] older = NinoSerializer.Serialize(old);
+            var fresh = NinoDeserializer.Deserialize<FlatKeyed>(older);
+            Assert.AreEqual(old.Id, fresh.Id);
+            Assert.AreEqual(old.Name, fresh.Name);
+            Assert.IsFalse(fresh.Flag);
+
+            var existing = value;
+            NinoDeserializer.Deserialize(older, ref existing);
+            Assert.AreSame(value, existing);
+            Assert.AreEqual(old.Id, existing.Id);
+            Assert.AreEqual(old.Name, existing.Name);
+            Assert.AreEqual(8L, existing.Big.GetValueOrDefault());
+            Assert.IsTrue(existing.Flag);
+            Assert.AreEqual("keep", existing.Tag);
+            AssertSingleCuts<FlatKeyed>(current);
+            AssertSingleCuts<FlatKeyedOld>(current);
+            AssertSingleCuts<FlatKeyed>(older);
+            AssertSingleDeferredSection<FlatKeyed>(current);
+
+            const int firstLength = 1 + sizeof(int) + sizeof(int);
+            int end = firstLength + sizeof(int) + BitConverter.ToInt32(current, firstLength);
+            byte[] overlong = new byte[current.Length + 1];
+            current.AsSpan(0, end).CopyTo(overlong);
+            current.AsSpan(end).CopyTo(overlong.AsSpan(end + 1));
+            BitConverter.GetBytes(overlong.Length - 1 - sizeof(int)).CopyTo(overlong, 1);
+            BitConverter.GetBytes(end - firstLength - sizeof(int) + 1).CopyTo(overlong, firstLength);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatKeyed>(overlong));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatKeyedTwin>(overlong));
+        }
+
+        private static void AssertSingleDeferredSection<T>(byte[] bytes)
+        {
+            const int header = 1 + sizeof(int);
+            const int section = 3 * sizeof(int);
+            int members = bytes.Length - header;
+            byte[] framed = new byte[bytes.Length + section];
+            bytes.CopyTo(framed, 0);
+            // A deferred entry for an unread member, followed by the offset of the section.
+            BitConverter.GetBytes(int.MinValue | (members + section)).CopyTo(framed, 1);
+            BitConverter.GetBytes(members).CopyTo(framed, framed.Length - sizeof(int));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T>(framed)));
+
+            BitConverter.GetBytes(members + sizeof(int)).CopyTo(framed, framed.Length - sizeof(int));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(framed));
+        }
+
+        private static void AssertSingleCuts<T>(byte[] bytes)
+        {
+            for (int cut = 0; cut < bytes.Length; cut++)
+            {
+                byte[] prefix = bytes.AsSpan(0, cut).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(prefix), $"cut {cut}");
+            }
+        }
+
+        [TestMethod]
+        public void SingleFramedBodiesRejectMalformedMembersLikeTheirTwins()
+        {
+            // End the body inside Id, then try a complete Id followed by a Latin-1 header claiming 63 chars.
+            AssertSingleRejected<FlatTolerant, FlatTolerantTwin>(SingleRegion(0, 0, 0), "partial Id");
+            AssertSingleRejected<FlatTolerant, FlatTolerantTwin>(SingleRegion(0, 0, 0, 0, 127, (byte)'a'),
+                "out-of-range Name length");
+
+            AssertSingleRejected<FlatKeyed, FlatKeyedTwin>(SingleKeyedRegion(nameof(FlatKeyed.Id), 0, 0, 0),
+                "Id entry shorter than its raw value");
+            AssertSingleRejected<FlatKeyed, FlatKeyedTwin>(SingleKeyedRegion(nameof(FlatKeyed.Name), 127, (byte)'a'),
+                "out-of-range Name length");
+            // One UTF-16 code unit, one UTF-8 byte, then a lone continuation byte.
+            AssertSingleRejected<FlatKeyed, FlatKeyedTwin>(SingleKeyedRegion(nameof(FlatKeyed.Tag), 2, 1, 0x80),
+                "invalid UTF-8 Tag");
+        }
+
+        private static byte[] SingleKeyedRegion(string member, params byte[] payload)
+        {
+            var entry = new byte[NinoWire.KeySize + NinoWire.LengthSize + payload.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(entry, NinoHash.Compute(member));
+            BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(NinoWire.KeySize), payload.Length);
+            payload.CopyTo(entry, NinoWire.KeySize + NinoWire.LengthSize);
+            return SingleRegion(entry);
+        }
+
+        private static byte[] SingleRegion(params byte[] members)
+        {
+            var bytes = new byte[1 + NinoWire.LengthSize + members.Length];
+            bytes[0] = NinoWire.NotNull;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(1), members.Length);
+            members.CopyTo(bytes, 1 + NinoWire.LengthSize);
+            return bytes;
+        }
+
+        private static void AssertSingleRejected<T, TTwin>(byte[] bytes, string what)
+        {
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(bytes), what);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TTwin>(bytes), what);
         }
 
         [TestMethod]
