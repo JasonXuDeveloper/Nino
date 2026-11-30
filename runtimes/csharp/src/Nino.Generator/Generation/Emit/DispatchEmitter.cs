@@ -10,8 +10,8 @@ namespace Nino.Generator.Generation.Emit;
 /// <summary>
 /// Emits, for each base formatter that dispatches subtypes, the dispatch to the subtypes declared in this assembly:
 /// on write a chain of exact runtime type checks (one method table compare each), in <c>__WriteSubtype</c> and in the
-/// run loop; on read a switch on the type id whose cases read a subtype's body. Nino.Core owns the rest: the depth
-/// (checked once, before the chain or the switch), the deep path, a slot holding another type, null, and anything the
+/// run cases; on read a switch on the type id whose cases read a subtype's body. The run loops live in Nino.Core,
+/// with generated entry points preserving the call boundaries. The deep path, a slot holding another type, null, and anything the
 /// dispatch does not know (subtypes in other assemblies, generic subtypes, tracked types), all through
 /// <c>NinoSubtypes&lt;T&gt;</c>. A generic base dispatches each of its closed instances that subtypes here derive from
 /// in the same way.
@@ -370,7 +370,7 @@ internal static class DispatchEmitter
         w.Line();
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
-            EmitReadRun(w, t, root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes, services);
+            EmitReadRun(w, t, services);
         if (runLoop)
         {
             string loops = $"{Core}INinoFormatter";
@@ -379,44 +379,48 @@ internal static class DispatchEmitter
             w.Line();
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
+        if (closedForm || runLoop)
+            EmitRunCases(w, t, root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes,
+                runLoop && subtypes.Count <= MaxWriteChain, services);
     }
 
-    /// <summary>
-    /// <c>__ReadRun</c> of a non-generic root's or a closed generic base's dispatch: the values of a run in a row (an
-    /// array's, a list's), each read as <c>Deserialize</c> reads one, in a loop of this non-generic type with the switch
-    /// inline (a root that is a class of its own first, as its own case). A non-generic root's read value by value
-    /// through Nino.Core's loop paid the id read and the switch per value through <c>Deserialize</c>; this loop read
-    /// PolymorphicClass's 1,000-value list in 18.5 against 20.1 us and NonGenericBase in 16.9 against 17.4
-    /// (LuminPack/Nino 0.90 to 0.95 and 1.02 to 1.09; local x64, quiet machine, alternated, 3 rounds; FooArray and
-    /// PolymorphicClassArray on par, #305). Over a type
-    /// argument holding a class the base formatter is shared generic code, where each value took a runtime lookup for
-    /// <c>Deserialize</c>, the selection of this class through the generic context, then the case's calls (#441); the
-    /// base formatter's <c>ReadRun</c> selects this loop once per collection instead. Each case reads the subtype's
-    /// body inline (<c>NinoObject.ReadExactShallow</c>: one call per value, the body's), not through
-    /// <c>__ReadExactN</c>: the loop calling <c>__ReadSubtype</c> per value read 1,000 ProbeBox&lt;(ProbeOpenItem,
-    /// int)&gt; in LuminPack/Nino 0.95 against 0.99 inline (base 0.82; local x64, Tier1, 6 rounds).
-    /// </summary>
-    private static void EmitReadRun(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, string services)
+    // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the
+    // concrete base and case types are known.
+    private static void EmitReadRun(CodeWriter w, string t, string services)
     {
-        string run = $"{services}NinoRun";
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Open($"internal static void __ReadRun(in {run} run, ref {Core}Reader reader)");
-        w.Line("ref byte entry = ref run.First;");
-        w.Line("int stride = run.Stride;");
-        w.Open("for (int left = run.Count; left > 0; left--)");
-        w.Line($"ref {t} value = ref {run}.Slot<{t}>(ref entry);");
-        w.Line($"entry = ref {run}.Next(ref entry, stride);");
-        w.Line("int id = reader.UnsafeRead<int>();");
-        w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
-        w.Open();
-        w.Open("switch (id)");
-        foreach (var s in subtypes)
-            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value); continue; // {Display(s.TypeName)}");
-        w.Close();
-        w.Close();
+        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader);");
+    }
+
+    private static void EmitRunCases(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, bool writeCases,
+        string services)
+    {
         w.Line();
-        w.Line(ReadOther(t, services) + ";");
+        w.Open($"private readonly struct __Cases : {services}INinoSubtypeCases<{t}>");
+        w.Line(GeneratedCode.Inline);
+        string write = $"public bool TryWrite({t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)";
+        if (writeCases)
+        {
+            w.Open(write);
+            foreach (var subtype in subtypes)
+                w.Line(WriteCase(subtype, services, "ref cursor, ref writer", "return true;"));
+            w.Line("return false;");
+            w.Close();
+        }
+        else
+        {
+            w.Line($"{write} => false;");
+        }
+
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value)");
+        w.Open("switch (id)");
+        foreach (var subtype in subtypes)
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {services}NinoObject.ReadExactShallow<{t}, {subtype.TypeName}, {subtype.FormatterName}>(ref reader, ref value); return true; // {Display(subtype.TypeName)}");
+        w.Close();
+        w.Line("return false;");
         w.Close();
         w.Close();
     }
@@ -445,8 +449,8 @@ internal static class DispatchEmitter
     /// <c>Serialize</c>, each value took a call into the dispatch (too large to inline into a Nino.Core loop) with the
     /// writer in memory: LuminPack's List&lt;IFoo&gt; of 1,000 values of 20 subtypes took 5.0 us that way and 3.85 in
     /// this form (LuminPack 4.4; local x64, #305). A loop in Nino.Core calling a generated step per value lost on
-    /// large hierarchies (#355's probe, run 44379569172: 1.4-1.8x the time of this loop for 20 subtypes), so the
-    /// generator writes the loop and Nino.Core its pieces. A root that is a class of its own tests its own type first.
+    /// large hierarchies (#355's probe, run 44379569172: 1.4-1.8x the time of this loop for 20 subtypes). The
+    /// generated cases must inline into the Core loop. A concrete root tests its own type first.
     /// </summary>
     private static void EmitWriteRun(CodeWriter w, string t, DispatchEntry root, List<DispatchEntry> subtypes,
         string services)
@@ -470,7 +474,7 @@ internal static class DispatchEmitter
         w.Line("return;");
         w.Close();
         w.Line();
-        EmitRunSplit(w, t, root, subtypes, services);
+        EmitRunSplit(w, t, root, services);
     }
 
     /// <summary>
@@ -479,8 +483,7 @@ internal static class DispatchEmitter
     /// which tests both. One loop testing a local for them held the key and the in-use test in two callee-saved
     /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
     /// </summary>
-    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry? root, List<DispatchEntry> subtypes,
-        string services)
+    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, string services)
     {
         string run = $"{services}NinoRun";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
@@ -498,15 +501,14 @@ internal static class DispatchEmitter
             w.Line();
         }
 
-        EmitRunLoop(w, t, root, subtypes, services, entries: false);
+        string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
+        w.Line($"{writeRun}(run, ref target, entries: false);");
         w.Close();
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Open($"private static void __WriteEntries({run} run, ref {Core}Writer target)");
-        EmitRunLoop(w, t, root, subtypes, services, entries: true);
-        w.Close();
+        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {writeRun}(run, ref target, entries: true);");
         if (flat)
-            EmitWriteFlat(w, t, root!.Self, services);
+            EmitWriteFlat(w, t, root.Self, services);
     }
 
     /// <summary>
@@ -538,50 +540,6 @@ internal static class DispatchEmitter
         w.Line($"default({self}).WriteFlat(in run, ref target);");
         w.Line("return true;");
         w.Close();
-    }
-
-    /// <summary>
-    /// The loop of <c>WriteRun</c> over a run's values, with the cursor in locals; <paramref name="entries"/>: the run's
-    /// entries may be free or carry keys (a set's or a dictionary's), tested per entry.
-    /// </summary>
-    private static void EmitRunLoop(CodeWriter w, string t, DispatchEntry? root, List<DispatchEntry> subtypes,
-        string services, bool entries)
-    {
-        string run = $"{services}NinoRun";
-        const string at = "ref cursor, ref target";
-        w.Line("ref byte entry = ref run.First;");
-        w.Line("int stride = run.Stride;");
-        // The cursor and the free bytes in a local the JIT keeps in two registers; each piece gives them back to the
-        // target writer around anything else that writes (a key, a body that is not one raw block, the registry).
-        w.Line($"var cursor = new {services}NinoWriteCursor(ref target);");
-        w.Line($"for (int left = run.Count; left > 0; left--, entry = ref {run}.Next(ref entry, stride))");
-        w.Open();
-        if (entries)
-        {
-            w.Line($"if ({run}.Skips(ref entry, run.InUse))");
-            w.Line("    continue;");
-            w.Line($"{services}NinoWriteCursor.Key(ref entry, run.Key, {at});");
-        }
-        w.Line($"var value = {run}.Value<{t}>(ref entry);");
-        w.Line($"if (value == null) {{ {services}NinoWriteCursor.Null({at}); continue; }}");
-        // A root that is a class of its own (not abstract) tests its own type first, as its Serialize does. Left to the
-        // registry (NinoSubtypes.Serialize: a lookup and a virtual call), 1,000 values of a root with four subtypes,
-        // most of its own type, wrote in 0.76-0.80 of the time (local x64, #355). Classes below the root keep no loop of
-        // their own: one per class with subtypes (its own type, then its subtypes) wrote 1,000 values 1.14-1.22x as
-        // long for three subtypes and 1.04-1.06x for twelve, against the value-by-value loop with the root's dispatch.
-        if (root is { IsTarget: true })
-            w.Line(WriteCase(root, services, at, "continue;"));
-        // The chain written out here again (the same calls as __WriteSubtype's), not shared with __WriteSubtype through
-        // one AggressiveInlining method (returning whether it wrote, or ending in the registry): the run loop of
-        // PolymorphicFooBase's 20 subtypes then called it per element at Tier1 ("too many locals": the inlinee's
-        // argument temporaries on top of the loop's; WriteRun 2,620 to 1,391 bytes plus the call), and at FullOpts the
-        // chain was a root of its own.
-        foreach (var s in subtypes)
-            w.Line(WriteCase(s, services, at, "continue;"));
-        w.Line(WriteOtherCase(services, at));
-        w.Close();
-        w.Line();
-        w.Line("cursor.Back(ref target);");
     }
 
     private static string WriteSubtype(string t) => $"internal static void __WriteSubtype({t} value, ref {Core}Writer writer)";
