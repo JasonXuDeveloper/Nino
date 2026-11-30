@@ -121,6 +121,13 @@ namespace Nino.Fuzz
                 if (!ok) missing++;
                 Console.WriteLine($"  {(ok ? "found  " : "MISSING")} {e}");
             }
+            // Data that matches only some phases of the pattern is not stale: every element of an int?[] holding a
+            // value whose bytes 4 and 5 are those of the pattern matched 16 bytes of each line (#492).
+            var repeated = new int?[11_000];
+            Array.Fill(repeated, BitConverter.ToInt32(new byte[] { 0x47, 0xE1, 0x00, 0x00 }));
+            bool clean = StaleMemory.Find(repeated) == null;
+            if (!clean) missing++;
+            Console.WriteLine($"  {(clean ? "clean  " : "FLAGGED")} repeated values matching two phases of the pattern");
             foreach (var f in found) Console.WriteLine($"  saved: {f}");
             if (missing == 0) Directory.Delete(dir, true);
             else Console.WriteLine($"  findings kept in {dir}");

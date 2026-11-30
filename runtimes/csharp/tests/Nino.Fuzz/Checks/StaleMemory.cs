@@ -18,13 +18,18 @@ namespace Nino.Fuzz
     public static class StaleMemory
     {
         /// <summary>
-        /// The byte at address <c>a</c> of poisoned memory is <c>Pattern[a % 8]</c>: none is 0 or 1 (a bool), and
-        /// input bytes cannot line up with it by chance (the mutator only copies bytes of the seeds, which hold none of
-        /// it, and random ones).
+        /// The byte at address <c>a</c> of poisoned memory is <c>Pattern[a % 8]</c>: none is 0 or 1 (a bool). Input
+        /// bytes can match some of its eight phases (a value the mutator repeats in every element), never all of them
+        /// by chance: the seeds hold no whole pattern.
         /// </summary>
         static readonly byte[] Pattern = { 0xCD, 0x9A, 0x5E, 0xB3, 0x47, 0xE1, 0x2C, 0x78 };
 
-        /// <summary>A 64-byte line with this many poisoned bytes is stale (random bytes match 1 in 256).</summary>
+        /// <summary>
+        /// A 64-byte line with this many poisoned bytes, every phase of the pattern among them, is stale (random bytes
+        /// match 1 in 256). The phases rule out repeated input: a List&lt;int?&gt; whose elements all held a value
+        /// with the bytes 0x47 0xE1 at offsets 4 and 5 matched 16 bytes of every line in two phases (Fuzz run
+        /// 46360916228, #492).
+        /// </summary>
         const int Threshold = 16;
 
         /// <summary>
@@ -95,7 +100,10 @@ namespace Nino.Fuzz
             return null;
         }
 
-        /// <summary>The bytes of <paramref name="array"/> in 64-byte lines (by address) with <see cref="Threshold"/> poisoned bytes or more.</summary>
+        /// <summary>
+        /// The bytes of <paramref name="array"/> in 64-byte lines (by address) with <see cref="Threshold"/> poisoned
+        /// bytes or more, in all eight phases of the pattern.
+        /// </summary>
         static unsafe long Poisoned(Array array, Type element)
         {
             long length = array.LongLength * TypeLayout.Size(element);
@@ -105,14 +113,19 @@ namespace Nino.Fuzz
                 byte* end = start + length;
                 for (byte* line = (byte*)((nuint)start & ~(nuint)63); line < end; line += 64)
                 {
-                    int matches = 0, bytes = 0;
+                    int matches = 0, bytes = 0, phases = 0;
                     for (byte* p = line; p < line + 64; p++)
                     {
                         if (p < start || p >= end) continue;
                         bytes++;
-                        if (*p == Pattern[(int)((nuint)p & 7)]) matches++;
+                        int phase = (int)((nuint)p & 7);
+                        if (*p == Pattern[phase])
+                        {
+                            matches++;
+                            phases |= 1 << phase;
+                        }
                     }
-                    if (matches >= Threshold) stale += bytes;
+                    if (matches >= Threshold && phases == 0xFF) stale += bytes;
                 }
             }
             return stale;
