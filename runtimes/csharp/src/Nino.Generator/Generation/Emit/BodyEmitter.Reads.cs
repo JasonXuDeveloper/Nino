@@ -28,6 +28,14 @@ internal sealed partial class BodyEmitter
 
     public void EmitReadBody()
     {
+        if (!_mode.Shallow && _m.Flat is { ReadSingle: true })
+        {
+            string read = _m.Keyed ? $"ReadKeyedInline<{T}, __ReadKeys>" : "ReadInline";
+            _w.Line(_names.Inline);
+            _w.Line($"{Signature.ReadBody(T)} => {FlatEmitter.Body(_m)}.{read}(ref reader, ref value);");
+            return;
+        }
+
         if (SplitFresh)
         {
             EmitSplitReadBody();

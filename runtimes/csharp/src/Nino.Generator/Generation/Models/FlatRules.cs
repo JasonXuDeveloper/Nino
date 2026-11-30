@@ -186,13 +186,20 @@ internal static class FlatRules
         }
 
         int levels = Levels(items, members, nested, format);
-        return levels <= MaxItems
-            ? new FlatModel(new EquatableArray<FlatItem>(items.ToArray()), valueType, generic, format, depth, levels,
-                kind == FormatterKind.SealedClass, nestOnly, locals,
-                StableGetters: symbols.All(HasStableGetter) && nested.All(static inner => inner?.StableGetters != false),
-                ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
-                    .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint))
-            : null;
+        if (levels > MaxItems)
+            return null;
+
+        bool stableGetters = symbols.All(HasStableGetter) && nested.All(static inner => inner?.StableGetters != false);
+        // Nested cursor items can leave after reading some members, and cannot dispatch a subtype or defer its body.
+        // A property item reads the getter even for a raw value, and can store before a keyed length check.
+        bool readSingle = !valueType && !positional && stableGetters &&
+                          nested.All(static inner => inner == null) && members.All(static m => m.PlainStore);
+        return new FlatModel(new EquatableArray<FlatItem>(items.ToArray()), valueType, generic, format, depth, levels,
+            kind == FormatterKind.SealedClass, nestOnly, locals,
+            StableGetters: stableGetters,
+            ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
+                .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
+            ReadSingle: readSingle);
     }
 
     // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,

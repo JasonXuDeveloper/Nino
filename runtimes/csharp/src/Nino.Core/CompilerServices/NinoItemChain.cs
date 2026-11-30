@@ -904,9 +904,14 @@ namespace Nino.Core.CompilerServices
             int length = NinoUnsafe.Read<int>(ref Unsafe.Add(ref source, NinoWire.KeySize));
             if ((uint)length > (uint)(available - Header))
                 return NinoFlatRuns.Left;
-            int read = default(TItem).ReadAt(ref Unsafe.Add(ref source, Header), length, ref item, fresh);
+            int read = ReadMember(ref Unsafe.Add(ref source, Header), length, ref item, fresh);
             return read == length ? Header + length : NinoFlatRuns.Left;
         }
+
+        /// <summary>Reads a member whose key and region were already read by the keyed dispatcher.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ReadMember(ref byte source, int available, ref byte item, bool fresh) =>
+            default(TItem).ReadAt(ref source, available, ref item, fresh);
     }
 
     /// <summary>

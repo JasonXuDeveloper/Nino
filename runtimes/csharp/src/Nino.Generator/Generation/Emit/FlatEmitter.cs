@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -10,7 +11,7 @@ namespace Nino.Generator.Generation.Emit;
 /// The members of a formatter whose body is flat (<see cref="TypeModel.Flat"/>, #355). A member accessor struct per
 /// item (one line each), a layout struct,
 /// the chain of items as the base class of <c>__Flat</c> (and of <c>__Fields</c>, one item per member, the fallback),
-/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and eligible single writes.
+/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and eligible single bodies.
 /// </summary>
 internal static class FlatEmitter
 {
@@ -66,7 +67,12 @@ internal static class FlatEmitter
         w.Close();
         w.Line();
         string element = m.Kind == FormatterKind.SealedClass ? "Sealed" : "Typed";
-        ChainClass(w, m, names, "__Flat", $"{Services}NinoFlat<__Layout, {Chain(m, fields: false)}>", element);
+        bool tolerantRead = flat.ReadSingle && m.Tolerant;
+        string chain = Chain(m, fields: false, out var parts, unframed: tolerantRead);
+        string kernel = tolerantRead ? "NinoFlatRegion" : "NinoFlat";
+        ChainClass(w, m, names, "__Flat", $"{Services}{kernel}<__Layout, {chain}>", element);
+        if (flat.ReadSingle && m.Keyed)
+            EmitKeyDispatch(w, m, names, parts);
         if (flat.Checks)
         {
             ChainClass(w, m, names, "__Fields", $"{Services}NinoFlat<__Layout, {Chain(m, fields: true)}>", element);
@@ -185,8 +191,8 @@ internal static class FlatEmitter
     /// (a block's copy pays off in runs, not in one body). A sealed class's writes are out of line on a local copy of
     /// the writer whatever their size: the chain inlined into its callers (a polymorphic base's dispatch, a union's
     /// cases) took their inlining budgets, which then left the accessors themselves as calls (PolymorphicTest's
-    /// UnionArray, 1.08 times the base's time to write), and its own JIT budget inlines the whole chain. One body's
-    /// read is the member-by-member one (BodyEmitter): through the chain, a body in a dispatch kept more on the stack
+    /// UnionArray, 1.08 times the base's time to write), and its own JIT budget inlines the whole chain. A positional
+    /// single read stays in BodyEmitter: through the chain, a body in a dispatch kept more on the stack
     /// (ChatMessage's 14 stack accesses became 33) and UnionArray read in up to 1.16 times the base's time.
     /// </summary>
     private static void EmitBodies(CodeWriter w, TypeModel m, FormatterNames names)
@@ -206,6 +212,27 @@ internal static class FlatEmitter
         w.Line();
         w.Line(names.Inline);
         w.Line($"{Signature.WriteMembers(t)} => {body}.WriteInline(value, ref writer);");
+    }
+
+    /// <summary>Maps each accepted key to the same member item the run uses in declaration order.</summary>
+    private static void EmitKeyDispatch(CodeWriter w, TypeModel m, FormatterNames names, List<string> parts)
+    {
+        w.Line();
+        w.Open($"private readonly struct __ReadKeys : {Services}INinoKeyedRead");
+        w.Line(names.Inline);
+        w.Open("public int ReadKey(int key, ref byte source, int available, ref byte item)");
+        w.Open("switch (key)");
+        for (int i = 0; i < parts.Count; i++)
+        {
+            var member = m.Members[i];
+            foreach (int key in member.FormerKeys)
+                w.Line($"case {key.ToString(CultureInfo.InvariantCulture)}:");
+            w.Line($"case {member.Key.ToString(CultureInfo.InvariantCulture)}: return {parts[i]}.ReadMember(ref source, available, ref item, false);");
+        }
+        w.Line("default: return __Flat.UnknownKey;");
+        w.Close();
+        w.Close();
+        w.Close();
     }
 
     /// <summary>
@@ -302,15 +329,19 @@ internal static class FlatEmitter
     /// (<c>NinoGroup</c>, <see cref="FlatRules.Tree"/>): the one chain of items every composite is (Nino.Core's
     /// NinoItemChain.cs).
     /// </summary>
-    private static string Chain(TypeModel m, bool fields)
+    private static string Chain(TypeModel m, bool fields) => Chain(m, fields, out _);
+
+    private static string Chain(TypeModel m, bool fields, out List<string> memberParts, bool unframed = false)
     {
         // Each part: "NinoBlockAt<__B_A, __C_A>" or "NinoItemAt<__M_S, NinoUtf16Item>". A version-tolerant or keyed
         // body: one item per member, each wrapped (NinoTolerantItem, NinoKeyItem), the chain in its region
         // (NinoRegionItem; a keyed one's entries NinoEntriesItem).
-        var format = m.Flat!.Format;
+        var flat = m.Flat!;
+        var format = flat.Format;
         fields |= format != NinoFormat.Positional;
-        var parts = new System.Collections.Generic.List<string>();
-        foreach (var item in m.Flat!.Items)
+        var parts = new List<string>();
+        memberParts = parts;
+        foreach (var item in flat.Items)
         {
             if (!fields && item.Kind == FlatItemKind.Block)
             {
@@ -342,18 +373,24 @@ internal static class FlatEmitter
                     FlatItemKind.Nested => item.Nested + (fields && item.NestedChecks ? ".__Fields" : ".__Flat") + ".Nested",
                     _ => $"{Services}NinoRawItem<{member.TypeName}>",
                 };
-                if (format == NinoFormat.VersionTolerant)
-                    bottom = $"{Services}NinoTolerantItem<{bottom}>";
-                else if (format == NinoFormat.Keyed)
-                    bottom = $"{Services}NinoKeyItem<{(item.Property ? PropertyName(member) : MemberName(member))}, {bottom}>";
-                parts.Add(item.Property
-                    ? $"{Services}NinoPropertyAt<{PropertyName(member)}, {PropertyValue(item, member)}, {bottom}>"
-                    : $"{Services}NinoItemAt<{MemberName(member)}, {bottom}>");
+                string accessor = item.Property ? PropertyName(member) : MemberName(member);
+                string At(string inner) => item.Property
+                    ? $"{Services}NinoPropertyAt<{accessor}, {PropertyValue(item, member)}, {inner}>"
+                    : $"{Services}NinoItemAt<{accessor}, {inner}>";
+                string Wrap(string inner) => format switch
+                {
+                    NinoFormat.VersionTolerant => $"{Services}NinoTolerantItem<{inner}>",
+                    NinoFormat.Keyed => $"{Services}NinoKeyItem<{accessor}, {inner}>",
+                    _ => inner,
+                };
+                // Check the frame before touching the member. The keyed dispatcher also uses this item
+                // after reading the entry header itself.
+                parts.Add(flat.ReadSingle ? Wrap(At(bottom)) : At(Wrap(bottom)));
             }
         }
 
         var text = new StringBuilder();
-        if (format == NinoFormat.VersionTolerant)
+        if (format == NinoFormat.VersionTolerant && !unframed)
             text.Append(Services).Append("NinoRegionItem<");
         else if (format == NinoFormat.Keyed)
             text.Append(Services).Append("NinoRegionItem<").Append(Services).Append("NinoEntriesItem<");
@@ -385,7 +422,7 @@ internal static class FlatEmitter
                 left.Pop();
                 Next();
             });
-        text.Append('>', format == NinoFormat.Keyed ? 2 : format == NinoFormat.VersionTolerant ? 1 : 0);
+        text.Append('>', format == NinoFormat.Keyed ? 2 : format == NinoFormat.VersionTolerant && !unframed ? 1 : 0);
         return text.ToString();
     }
 

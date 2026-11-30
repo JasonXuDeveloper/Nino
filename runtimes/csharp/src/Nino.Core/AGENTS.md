@@ -84,11 +84,14 @@ NinoItemChain.cs             the one item chain of #355, every composite's (a pa
                              INinoProperty and NinoPropertyAt, a member reached through its accessors (the bottom item
                              over a local copy); the leaves of keyed and version-tolerant bodies (NinoRegionItem: the
                              length-prefixed region, NinoEntriesItem: a keyed region read whole, NinoKeyItem: a member's
-                             key and length, INinoKey, NinoTolerantItem: a member past the region's end keeps its value);
+                             key and length or an already framed payload, INinoKey, NinoTolerantItem: a member past the
+                             region's end keeps its value);
                              an item that leaves the element (NinoFlatRuns.Left) ends the chain's read
 NinoFlat.cs                  the generator seam of #355: INinoFlatLayout (construction, exact type, type id) and
                              NinoFlat<TLayout, TBody>, which a generated flat class derives over its chain of items: runs
-                             (Write/ReadSealed, Write/ReadTyped) and one body's write (WriteBody out of line, WriteInline);
+                             (Write/ReadSealed, Write/ReadTyped), one body's write (WriteBody out of line, WriteInline),
+                             and keyed reads through INinoKeyedRead; NinoFlatRegion<TLayout, TMembers> reads a
+                             version-tolerant body or its unframed members through the same chain;
                              NinoFlatValues<TBody>, a generated flat struct's runs, each element in place (Write, Read);
                              the element items of a class (NinoFlat.Sealed: presence byte, NinoFlat.Typed: type id
                              and exact type), which also make a flat body nested in another one item of its chain
