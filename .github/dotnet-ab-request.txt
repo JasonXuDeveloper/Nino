@@ -459,3 +459,4 @@
 # done (run 46304396353): cpu='EPYC|Xeon|Neoverse' 26eef944 e2ee4181 3 *StringsTest.NinoSerialize* *CollectionsTest.NinoSerializeString* *SimpleTest.NinoSerialize*
 # done (run 46304396353): cpu='EPYC|Xeon|Neoverse' 1d5ee8e9 af122e3b 3 *PolymorphicTest.NinoDeserialize*
 # done (run 46331987796): cpu='EPYC|Xeon|Neoverse' 9657e68e b654a023 3 *PolymorphicTest*
+cpu='EPYC|Xeon|Neoverse' d60b14de 9c1481a7 3 *PolymorphicTest*TupleBase*
