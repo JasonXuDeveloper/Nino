@@ -406,10 +406,7 @@ internal sealed partial class BodyEmitter
         _w.Line(_names.Inline);
         _w.Line($"{Signature.WriteMembers(T)} => default({self}).WriteBody(value, ref writer);");
         _w.Line();
-        _w.Line(_names.Inline);
-        _w.Open(Signature.ReadMembers(T));
-        EmitMemberReads("reader", inPlace: true, eof: "return;");
-        _w.Close();
+        EmitReadMembers();
     }
 
     /// <summary>Static member (de)serializers that derived types call instead of repeating these members.</summary>
@@ -435,8 +432,12 @@ internal sealed partial class BodyEmitter
         }
 
         // Version tolerant: reading the region of the type that called it, which may end before any member.
-        _w.Open(Signature.ReadMembers(T));
+        bool dispatchPrefix = HasDispatchRead && DispatchPrefixSize() != "0";
+        string signature = Signature.ReadMembers(T);
+        _w.Open(dispatchPrefix ? signature.Insert(signature.Length - 1, ", bool prefixChecked = false") : signature);
+        _readDispatchPrefix = dispatchPrefix;
         EmitMemberReads("reader", inPlace: true, eof: "return;");
+        _readDispatchPrefix = false;
         _w.Close();
     }
 

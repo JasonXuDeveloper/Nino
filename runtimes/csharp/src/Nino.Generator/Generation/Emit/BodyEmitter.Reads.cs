@@ -26,8 +26,57 @@ internal sealed partial class BodyEmitter
 
     private bool SplitFresh => _m.SplitFresh;
 
+    private bool _readDispatchPrefix;
+
+    private bool HasDispatchRead => _m.IsDispatchTarget && !_m.Depth.Nests &&
+        (_m.DispatchesSubtypes || _m.Inheritance.NinoBaseClasses.Length != 0 ||
+         _m.Inheritance.NinoInterfaces.Length != 0 || _m.Inheritance.NinoGenericAncestors.Length != 0);
+
+    // Only the leading fixed block can use the outer reader's bounds. Framed bodies have their own
+    // boundary. The raw-field path reads its whole block even when the field-by-field path delegates.
+    private string DispatchPrefixSize()
+    {
+        if (Region || _m.IsCollection || (_m.OutOfLineBody && !_m.InlineBody))
+            return "0";
+
+        if (_m.RawBodyFields && !_m.Construction.Recreate)
+            return new RawBlock(AllMembers).Total;
+        if (Delegates)
+            return "0";
+
+        foreach (var group in RawBlock.Groups(AllMembers))
+        {
+            if (group[0].Raw == null)
+                break;
+            return new RawBlock(group).Total;
+        }
+        return "0";
+    }
+
     public void EmitReadBody()
     {
+        if (!_mode.Shallow && HasDispatchRead)
+        {
+            string size = DispatchPrefixSize();
+            _w.Line($"internal static int __DispatchPrefixSize {{ {_names.Inline} get => {size}; }}");
+            if (size != "0")
+            {
+                string parameters = Signature.ReadParameters(T);
+                _w.Line(EmitForwardersReturningSignature("ReadBody", parameters) +
+                        " => __ReadDispatchBody(ref reader, ref value, false);");
+                _w.Line(_names.Inline);
+                _w.Open($"internal static void __ReadDispatchBody({parameters}, bool prefixChecked)");
+                _readDispatchPrefix = true;
+                EmitReadBodyContents(fresh: false, local: false);
+                _readDispatchPrefix = false;
+                _w.Close();
+                return;
+            }
+
+            _w.Line(_names.Inline);
+            _w.Line($"internal static void __ReadDispatchBody({Signature.ReadParameters(T)}, bool prefixChecked) => default({_m.Self}).ReadBody(ref reader, ref value);");
+        }
+
         if (!_mode.Shallow && _m.Flat is { ReadSingle: true })
         {
             string read = _m.Keyed ? $"ReadKeyedInline<{T}, __ReadKeys>" : "ReadInline";
@@ -258,7 +307,7 @@ internal sealed partial class BodyEmitter
             r = BeginRegionRead(r);
 
         if (_m.Inheritance.EmitMembers && !_mode.Shallow && !_mode.Fresh)
-            _w.Line($"ReadMembers(ref {r}, {_mode.Target});");
+            _w.Line($"ReadMembers(ref {r}, {_mode.Target}{(_readDispatchPrefix ? ", prefixChecked" : "")});");
         else
             EmitMemberReads(r, inPlace: true, eof: $"goto {EndLabel};");
 
@@ -375,7 +424,7 @@ internal sealed partial class BodyEmitter
         {
             var block = new RawBlock(AllMembers);
             _w.Open($"if ({_m.Self}.__Check.Read)");
-            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {r}.ReadBlock({block.Total}), " +
+            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {ReadRawBlock(r, block, _readDispatchPrefix)}, " +
                     $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {_mode.Target}));");
             _w.Close();
             _w.Open("else");
@@ -402,8 +451,16 @@ internal sealed partial class BodyEmitter
             return;
         }
 
+        bool dispatchPrefix = _readDispatchPrefix && !delegates;
         foreach (var group in RawBlock.Groups(members))
         {
+            if (dispatchPrefix)
+            {
+                EmitRawBlockRead(group, new RawBlock(group), r, inPlace, dispatchPrefix: true);
+                dispatchPrefix = false;
+                continue;
+            }
+
             if (group.Count == 1)
             {
                 if (Tolerant)
@@ -445,12 +502,16 @@ internal sealed partial class BodyEmitter
     };
 
     /// <summary>The raw members of <paramref name="group"/>, read from one block of <paramref name="r"/>.</summary>
-    private void EmitRawBlockRead(MemberRange group, RawBlock block, string r, bool inPlace)
+    private void EmitRawBlockRead(MemberRange group, RawBlock block, string r, bool inPlace, bool dispatchPrefix = false)
     {
         string p = "__p" + _blocks++;
-        _w.Line($"ref byte {p} = ref {r}.ReadBlock({block.Total});");
+        _w.Line($"ref byte {p} = ref {ReadRawBlock(r, block, dispatchPrefix)};");
         EmitRawBlockStores(group, block, p, inPlace);
     }
+
+    private static string ReadRawBlock(string reader, RawBlock block, bool dispatchPrefix) => dispatchPrefix
+        ? $"{reader}.ReadDispatchPrefix({block.Total}, prefixChecked)"
+        : $"{reader}.ReadBlock({block.Total})";
 
     /// <summary>The raw members of <paramref name="group"/> stored from block <paramref name="p"/>, one by one.</summary>
     private void EmitRawBlockStores(MemberRange group, RawBlock block, string p, bool inPlace)

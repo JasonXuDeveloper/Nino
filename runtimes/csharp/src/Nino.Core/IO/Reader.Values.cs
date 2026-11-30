@@ -51,6 +51,12 @@ namespace Nino.Core
             return ref block;
         }
 
+        /// <summary>Generated dispatch reads a fixed prefix whose bounds may already have been checked with the id.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte ReadDispatchPrefix(int size, bool prefixChecked) =>
+            ref (prefixChecked ? ref UnsafeAdvance(size) : ref ReadBlock(size));
+
         /// <summary>
         /// Consumes <paramref name="count"/> (not negative) elements of <paramref name="elementSize"/> bytes each and
         /// returns a reference to the first one. The size in 64 bits, so it cannot overflow: one compare, where a
