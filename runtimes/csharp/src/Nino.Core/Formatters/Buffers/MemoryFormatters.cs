@@ -21,6 +21,8 @@ namespace Nino.Core
     /// block). Read into the current memory when its length matches, as an array is, else into a new array; an
     /// array's null reads as empty memory.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct MemoryFormatter<T, TFormatter> : INinoFormatter<Memory<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -64,6 +66,8 @@ namespace Nino.Core
     /// <c>ReadOnlyMemory&lt;T&gt;</c>: as <see cref="MemoryFormatter{T,TFormatter}"/>, always read into a new array
     /// (its memory is not the reader's to overwrite).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ReadOnlyMemoryFormatter<T, TFormatter> : INinoFormatter<ReadOnlyMemory<T>>
         where TFormatter : struct, INinoFormatter<T>
     {

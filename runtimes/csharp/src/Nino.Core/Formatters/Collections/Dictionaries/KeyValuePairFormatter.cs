@@ -13,6 +13,9 @@ namespace Nino.Core
     /// <c>KeyValuePair&lt;TKey, TValue&gt;</c>: key, then value. A block where both items are raw or blocks
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), as a value tuple of them.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext, argumentCount: 4,
+        last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext,
+        previous: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<KeyValuePair<TKey, TValue>>
         where TKeyFormatter : struct, INinoFormatter<TKey>

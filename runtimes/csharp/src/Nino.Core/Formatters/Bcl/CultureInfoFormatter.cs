@@ -20,6 +20,7 @@ namespace Nino.Core
     /// <c>CultureInfo</c>: its name (null for null; "" is the invariant culture), read back read-only. On .NET 8 and
     /// later only the cultures the runtime ships read back (see <see cref="GetCulture"/>).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct CultureInfoFormatter : INinoFormatter<CultureInfo>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

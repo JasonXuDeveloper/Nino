@@ -64,8 +64,8 @@ internal sealed class FormatterResolver
     public static FormatterRef Cached(ITypeSymbol type) =>
         FormatterRef.Generic(Core + "CachedFormatter", new[] { FormatterRef.Of(type) });
 
-    private static ResolvedFormatter CachedFormatter(ITypeSymbol type) =>
-        new(Cached(type), false, WireEncoding.Type(type), Traits: FormatterTraitsOf.Of("CachedFormatter"));
+    private ResolvedFormatter CachedFormatter(ITypeSymbol type) =>
+        new(Cached(type), false, WireEncoding.Type(type), Traits: FormatterTraitsOf.Of(_symbols, _symbols.CachedFormatter));
 
     /// <summary>
     /// The generated formatter of <paramref name="type"/>: for a generic type, its type arguments and then the
@@ -225,11 +225,11 @@ internal sealed class FormatterResolver
                 return new ResolvedFormatter(FormatterRef.Named(Core + name), true,
                     utf8 ? WireEncoding.Utf8 : WireEncoding.String,
                     OpensBodies: false, Elements: ImmutableArray<ITypeSymbol>.Empty,
-                    Traits: FormatterTraitsOf.Of(name));
+                    Traits: FormatterTraitsOf.Of(_symbols, utf8 ? _symbols.Utf8Formatter : _symbols.StringFormatter));
             }
             case SpecialType.System_Object:
                 return new ResolvedFormatter(FormatterRef.Named(Core + "ObjectFormatter"), true, WireEncoding.Object,
-                    Traits: FormatterTraitsOf.Of("ObjectFormatter"));
+                    Traits: FormatterTraitsOf.Of(_symbols, _symbols.ObjectFormatter));
         }
 
         if (type.IsTupleType && type.TupleUnderlyingType is { } underlying)
@@ -242,7 +242,7 @@ internal sealed class FormatterResolver
             return new ResolvedFormatter(
                 FormatterRef.Generic(Core + "UnmanagedFormatter", new[] { FormatterRef.Of(type) }), true,
                 RawLayout.Describe(type), OpensBodies: false, Elements: ImmutableArray<ITypeSymbol>.Empty,
-                Traits: FormatterTraitsOf.Of("UnmanagedFormatter"));
+                Traits: FormatterTraitsOf.Of(_symbols, _symbols.UnmanagedFormatter));
 
         // Checked before the open registrations: walking the base types and interfaces of a type is the most
         // expensive part of a model build.
@@ -284,14 +284,14 @@ internal sealed class FormatterResolver
             : new EquatableArray<FactoryRegistration>(created.Distinct());
         // Nino.Core's formatters open no class body themselves (object is ObjectFormatter's, resolved above), only
         // through their element formatters; any other library's formatter may.
-        if (!FormatterTraitsOf.IsCore(rule.Formatter))
+        if (!_symbols.IsCoreFormatter(rule.Formatter))
             return new ResolvedFormatter(code, true, WireEncoding.Formatter(code.ToString()), factories);
         string encoding = WireEncoding.OfCore(rule.Formatter.Name, types,
             ElementEncodings(formatters, parameters.Encodings, parameters.Slots,
                 WireEncoding.SequenceElement(rule.Formatter.Name)), _compilation) ??
                           WireEncoding.Formatter(code.ToString());
         int count = formatters.Length;
-        var traits = FormatterTraitsOf.Of(rule.Formatter.Name, count,
+        var traits = FormatterTraitsOf.Of(_symbols, rule.Formatter, count,
             count > 0 && formatters[count - 1] is { } last ? parameters.Traits[last] : FormatterTraits.None,
             count > 1 && formatters[count - 2] is { } previous ? parameters.Traits[previous] : FormatterTraits.None);
         return new ResolvedFormatter(code, true, encoding, factories, parameters.ElementsOpenBodies,

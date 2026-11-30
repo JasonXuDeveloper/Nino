@@ -8,6 +8,7 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary>Unmanaged <c>T[]</c>: length (-1 = null), then one block copy.</summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedArrayFormatter<[NinoRaw] T> : INinoFormatter<T[]>, INinoRawArrayFormatter where T : unmanaged
     {
         // Elements with a non-canonical layout take the formatter path, which converts them.

@@ -23,6 +23,7 @@ namespace Nino.Core
     /// its serialized form. System zones are not read from their serialized form: the runtime cannot read back that
     /// of many IANA zones, whose adjustment rules overlap.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct TimeZoneInfoFormatter : INinoFormatter<TimeZoneInfo>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

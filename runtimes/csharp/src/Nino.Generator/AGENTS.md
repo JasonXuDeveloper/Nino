@@ -117,7 +117,7 @@ FormatterRef.cs              a formatter name kept in parts (twins, type paramet
 FormatterResolver.cs         the formatter (as C#) for a member type: built-ins, then [NinoFormatter] registrations;
                              the nesting formatters of types that hold themselves (class Tree : List<Tree>)
 FormatterRules.cs            the [assembly: NinoFormatter] registrations visible to a compilation, indexed
-FormatterTraits.cs           flags of what a formatter is and how it reads and writes, decided once from symbols
+FormatterTraits.cs           reads Nino.Core's formatter trait declarations and applies their type argument conditions
 SymbolTypeSystem.cs          ITypeSymbol for NinoFormatterBinding (the binding shared with the runtime)
 TypeNames.cs                 type names as generated code and the runtime spell them, and the ids hashed from them
 ```
