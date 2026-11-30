@@ -14,7 +14,7 @@ namespace Nino.Core
     /// refilled in place (merged by key), keeping its comparer.
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 4,
-        last: FormatterTraits.Raw | FormatterTraits.String, previous: FormatterTraits.Raw)]
+        last: FormatterTraits.Raw | FormatterTraits.String | FormatterTraits.Utf8String, previous: FormatterTraits.Raw)]
     public struct DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<Dictionary<TKey, TValue>>
         where TKeyFormatter : struct, INinoFormatter<TKey>
@@ -37,7 +37,7 @@ namespace Nino.Core
     /// its comparer.
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 5,
-        last: FormatterTraits.Raw | FormatterTraits.String, previous: FormatterTraits.Raw)]
+        last: FormatterTraits.Raw | FormatterTraits.String | FormatterTraits.Utf8String, previous: FormatterTraits.Raw)]
     public struct DictionaryFormatter<[NinoCreated] TDictionary, TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<TDictionary>
         where TDictionary : Dictionary<TKey, TValue>
