@@ -709,6 +709,7 @@ namespace Nino.Core
     /// where it has them (a polymorphic base's loops, a flat type's kernels: <see cref="INinoFormatter.HasRunLoop"/>,
     /// <see cref="INinoFormatter.HasReadRun"/>, <see cref="INinoFormatter.HasFlat"/>), one virtual call per run (#440).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Cached)]
     public struct CachedFormatter<T> : INinoFormatter<T>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

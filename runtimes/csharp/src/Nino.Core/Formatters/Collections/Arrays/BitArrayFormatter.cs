@@ -20,6 +20,7 @@ namespace Nino.Core
     /// <c>BitArray</c>: bit count (-1 = null), then the bits, eight to a byte, the first in the lowest bit.
     /// On .NET 10 and later a read reuses an existing array of the same length.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct BitArrayFormatter : INinoFormatter<BitArray>
     {
         public void Serialize(BitArray value, ref Writer writer)

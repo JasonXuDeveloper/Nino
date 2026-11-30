@@ -7,6 +7,7 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary>Writes an unmanaged value (primitive, enum, or plain struct) as its raw bytes.</summary>
+    [NinoFormatterTraits(FormatterTraits.Raw)]
     public struct UnmanagedFormatter<[NinoRaw] T> : INinoFormatter<T>, INinoRawFormatter where T : unmanaged
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -59,6 +60,7 @@ namespace Nino.Core
     /// widens the minutes, which no byte copy does, so each value is moved by <see cref="WriteFixed"/> and
     /// <see cref="ReadBlock"/>.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct DateTimeOffsetFormatter : INinoFormatter<DateTimeOffset>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -143,6 +145,7 @@ namespace Nino.Core
     }
 
     /// <summary>Writes a string: one byte per char for Latin-1 text, UTF-16 otherwise (the default).</summary>
+    [NinoFormatterTraits(FormatterTraits.String | FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct StringFormatter : INinoFormatter<string>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -157,6 +160,7 @@ namespace Nino.Core
     /// <c>[NinoMemberFormatter]</c> of this formatter is read as <c>[NinoUtf8]</c> (NINO031 suggests the attribute).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [NinoFormatterTraits(FormatterTraits.Utf8String | FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct Utf8StringFormatter : INinoFormatter<string>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -167,6 +171,9 @@ namespace Nino.Core
     }
 
     /// <summary>Writes a nullable value: a presence byte, then the value.</summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw)]
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext, argumentCount: 2, last: FormatterTraits.PreservesReadContext)]
     public struct NullableFormatter<T, TFormatter> : INinoFormatter<T?>
         where T : struct
         where TFormatter : struct, INinoFormatter<T>
@@ -236,6 +243,7 @@ namespace Nino.Core
     /// alignment, then T, zero when absent: <see cref="NinoNullables{T}"/>), so every collection of them is one
     /// block, as <c>T?[]</c> and <c>List&lt;T?&gt;</c> are (<see cref="NullableArrayFormatter{T}"/>).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedNullableFormatter<[NinoRaw] T> : INinoFormatter<T?> where T : unmanaged
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -303,6 +311,7 @@ namespace Nino.Core
     /// <c>[NinoType]</c>, which is slower than the generated dispatch of a common <c>[NinoType]</c> base class or
     /// interface: prefer that base as the member or argument type.
     /// </remarks>
+    [NinoFormatterTraits(FormatterTraits.Object)]
     public struct ObjectFormatter : INinoFormatter<object>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

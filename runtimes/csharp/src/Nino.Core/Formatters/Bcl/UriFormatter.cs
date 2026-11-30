@@ -17,6 +17,7 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>Uri</c>: its original string (null for null), read back relative or absolute.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct UriFormatter : INinoFormatter<Uri>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

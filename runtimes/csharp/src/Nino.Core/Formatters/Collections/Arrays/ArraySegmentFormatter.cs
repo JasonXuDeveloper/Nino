@@ -8,6 +8,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>ArraySegment&lt;T&gt;</c>: written like an array; read into a new array.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ArraySegmentFormatter<T, TFormatter> : INinoFormatter<ArraySegment<T>>
         where TFormatter : struct, INinoFormatter<T>
     {

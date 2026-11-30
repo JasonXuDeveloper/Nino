@@ -17,8 +17,8 @@ using Nino.Core.CompilerServices;
 namespace Nino.UnitTests;
 
 /// <summary>
-/// Parity of the generator's <c>FormatterTraits.PreservesReadContext</c> (<c>FormatterTraitsOf.Of</c>, a hand list of
-/// Nino.Core formatters) with what those formatters do at run time. A member read through such a formatter is
+/// Parity of the generator's <c>FormatterTraits.PreservesReadContext</c> with what the formatters declare and do at run
+/// time. A member read through such a formatter is
 /// assumed never to register a back reference or defer a body, so the emitted reads skip <c>Reader.EndRegion</c> at
 /// the end of a version-tolerant region and keep only the length check of <c>Reader.EndMember</c> in a keyed one.
 /// Both hand the region's read context (references, deferred bodies) back to the outer reader: if one of these
@@ -165,17 +165,86 @@ public class ReadContextParityTests
     }
 
     private static readonly Assembly GeneratorAssembly = typeof(Generator.Generation.NinoGenerator).Assembly;
+    private static readonly Type NinoSymbolsType = GeneratorAssembly.GetType("Nino.Generator.Generation.NinoSymbols", true)!;
+    private static readonly MethodInfo TraitsOf = GeneratorAssembly.GetType("Nino.Generator.Generation.FormatterTraitsOf", true)!
+        .GetMethod("Of", BindingFlags.Public | BindingFlags.Static, null,
+            new[] { NinoSymbolsType, typeof(INamedTypeSymbol) }, null)!;
 
-    /// <summary>Whether the generator's <c>FormatterTraitsOf.Of</c> gives <paramref name="formatter"/> PreservesReadContext.</summary>
-    private static bool Preserves(Compilation compilation, Type formatter)
+    [TestMethod]
+    public void FormatterTraitsMatchThePreviousClassification()
     {
-        var of = GeneratorAssembly.GetType("Nino.Generator.Generation.FormatterTraitsOf", true)!
-            .GetMethod("Of", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(INamedTypeSymbol) }, null)!;
-        var traits = GeneratorAssembly.GetType("Nino.Generator.Generation.FormatterTraits", true)!;
-        int flag = Convert.ToInt32(Enum.Parse(traits, "PreservesReadContext"));
-        int value = Convert.ToInt32(of.Invoke(null, new object[] { (INamedTypeSymbol)Symbol(compilation, formatter) }));
-        return (value & flag) != 0;
+        var compilation = TestCompilation.Create("FormatterTraits", new[]
+        {
+            "namespace Nino.Core { public struct StringFormatter { } }",
+        });
+        var symbols = Activator.CreateInstance(NinoSymbolsType, compilation);
+        const FormatterTraits preserves = FormatterTraits.PreservesReadContext;
+        const FormatterTraits flat = FormatterTraits.Flat | preserves;
+        var cases = new (Type Formatter, FormatterTraits Traits)[]
+        {
+            (typeof(StringFormatter), FormatterTraits.String | flat),
+            (typeof(Utf8StringFormatter), FormatterTraits.Utf8String | flat),
+            (typeof(UnmanagedFormatter<int>), FormatterTraits.Raw),
+            (typeof(ObjectFormatter), FormatterTraits.Object),
+            (typeof(CachedFormatter<string>), FormatterTraits.Cached),
+            (typeof(DateTimeOffsetFormatter), preserves),
+            (typeof(BigIntegerFormatter), preserves),
+            (typeof(UriFormatter), preserves),
+            (typeof(VersionFormatter), preserves),
+            (typeof(StringBuilderFormatter), preserves),
+            (typeof(CultureInfoFormatter), preserves),
+            (typeof(TimeZoneInfoFormatter), preserves),
+            (typeof(BitArrayFormatter), preserves),
+            (typeof(UnmanagedArrayFormatter<int>), flat),
+            (typeof(UnmanagedListFormatter<List<int>, int>), flat),
+            (typeof(UnmanagedNullableFormatter<int>), flat),
+            (typeof(NullableArrayFormatter<int>), preserves),
+            (typeof(NullableListFormatter<List<int?>, int>), preserves),
+            (typeof(NullableFormatter<int, UnmanagedFormatter<int>>), flat),
+            (typeof(NullableFormatter<DateTimeOffset, DateTimeOffsetFormatter>), preserves),
+            (typeof(NullableFormatter<int, CachedFormatter<int>>), FormatterTraits.None),
+            (typeof(ArrayFormatter<int, UnmanagedFormatter<int>>), preserves),
+            (typeof(ArrayFormatter<string, StringFormatter>), preserves),
+            (typeof(ArrayFormatter<int[], ArrayFormatter<int, UnmanagedFormatter<int>>>), preserves),
+            (typeof(ArrayFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(MemoryFormatter<int, UnmanagedFormatter<int>>), preserves),
+            (typeof(MemoryFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(ReadOnlyMemoryFormatter<string, StringFormatter>), preserves),
+            (typeof(ReadOnlyMemoryFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(ArraySegmentFormatter<int, UnmanagedFormatter<int>>), preserves),
+            (typeof(ArraySegmentFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(ReadOnlySequenceFormatter<string, StringFormatter>), preserves),
+            (typeof(ReadOnlySequenceFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(ListFormatter<List<int>, int, UnmanagedFormatter<int>>), preserves),
+            (typeof(ListFormatter<List<string>, string, StringFormatter>), preserves),
+            (typeof(ListFormatter<List<object>, object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(KeyValuePairFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), preserves),
+            (typeof(KeyValuePairFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>), preserves),
+            (typeof(KeyValuePairFormatter<object, int, ObjectFormatter, UnmanagedFormatter<int>>), FormatterTraits.None),
+            (typeof(KeyValuePairFormatter<int, object, UnmanagedFormatter<int>, ObjectFormatter>), FormatterTraits.None),
+            (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>), flat),
+            (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), FormatterTraits.None),
+            (typeof(DictionaryFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>), FormatterTraits.None),
+            (typeof(DictionaryFormatter<Dictionary<int, int>, int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>), flat),
+            (typeof(DictionaryFormatter<Dictionary<int, object>, int, object, UnmanagedFormatter<int>, ObjectFormatter>),
+                FormatterTraits.None),
+        };
+        foreach (var (formatter, traits) in cases)
+            Assert.AreEqual(FormatterTraits.Core | traits, ReadTraits(symbols, (INamedTypeSymbol)Symbol(compilation, formatter)),
+                Display(formatter));
+
+        var foreign = compilation.Assembly.GetTypeByMetadataName("Nino.Core.StringFormatter");
+        Assert.IsNotNull(foreign);
+        Assert.AreEqual(FormatterTraits.None, ReadTraits(symbols, foreign));
     }
+
+    /// <summary>Whether the generator gives <paramref name="formatter"/> PreservesReadContext.</summary>
+    private static bool Preserves(Compilation compilation, Type formatter) =>
+        (ReadTraits(Activator.CreateInstance(NinoSymbolsType, compilation), (INamedTypeSymbol)Symbol(compilation, formatter)) &
+         FormatterTraits.PreservesReadContext) != 0;
+
+    private static FormatterTraits ReadTraits(object symbols, INamedTypeSymbol formatter) =>
+        (FormatterTraits)Convert.ToInt32(TraitsOf.Invoke(null, new[] { symbols, formatter }));
 
     /// <summary>The symbol of <paramref name="type"/> (closed generics and arrays included) in <paramref name="compilation"/>.</summary>
     private static ITypeSymbol Symbol(Compilation compilation, Type type)

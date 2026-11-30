@@ -14,6 +14,7 @@ namespace Nino.Core
     /// <see cref="NullableFormatter{T,TFormatter}"/> (a presence byte, then the value only when present), which
     /// sequences declared as interfaces (<c>IList&lt;T?&gt;</c>, <c>IEnumerable&lt;T?&gt;</c>) write.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct NullableArrayFormatter<[NinoRaw] T> : INinoFormatter<T?[]> where T : unmanaged
     {
         public void Serialize(T?[] value, ref Writer writer)

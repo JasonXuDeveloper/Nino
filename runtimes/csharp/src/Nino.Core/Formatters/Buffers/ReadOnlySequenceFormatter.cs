@@ -20,6 +20,8 @@ namespace Nino.Core
     /// <c>ReadOnlySequence&lt;T&gt;</c>: as <see cref="MemoryFormatter{T,TFormatter}"/>, its segments written one
     /// after another. Read back as one segment.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ReadOnlySequenceFormatter<T, TFormatter> : INinoFormatter<ReadOnlySequence<T>>
         where TFormatter : struct, INinoFormatter<T>
     {

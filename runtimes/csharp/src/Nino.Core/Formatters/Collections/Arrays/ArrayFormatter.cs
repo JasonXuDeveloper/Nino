@@ -8,6 +8,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>T[]</c>: length (-1 = null), then the elements. Reuses an existing array of the same length.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ArrayFormatter<T, TFormatter> : INinoFormatter<T[]>
         where TFormatter : struct, INinoFormatter<T>
     {

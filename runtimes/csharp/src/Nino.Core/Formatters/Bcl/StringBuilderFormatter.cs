@@ -19,6 +19,7 @@ namespace Nino.Core
     /// <summary>
     /// <c>StringBuilder</c>: its text, as a string is written. An existing builder is cleared and refilled.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct StringBuilderFormatter : INinoFormatter<StringBuilder>
     {
         public void Serialize(StringBuilder value, ref Writer writer)
