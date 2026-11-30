@@ -75,7 +75,7 @@ Docs site change: in the nino.docs clone, `bun run check && bun run build`, and 
   itself is at fault); after the owner merges, watch `main`'s runs the same way. Judge "green" by every workflow run
   of the head commit (`gh run list --commit <sha>`: all completed, all success), never by `gh pr checks` alone: a
   run still queued for its runner (Unity's license seat) has no checks yet, so `gh pr checks --watch` returned with
-  23 passed while Unity was pending, and #488 was merged into feat/storage-layer before its Unity run.
+  23 passed while Unity was pending, and #488 was merged into feat/storage-layer before its Unity run. A Unity run that ends `cancelled` was displaced, not failed: unity.yml's one `unity-license` group keeps a single pending run, so a newer pull request's run cancels the waiting one; rerun it (`gh run rerun <id>`) and wait for it (#489, #491).
 - After landing a user-facing change, the nino.docs changelog gets its entry (`audit-docs`).
 
 ## Releases (the owner's)
