@@ -72,7 +72,10 @@ Docs site change: in the nino.docs clone, `bun run check && bun run build`, and 
   trailers a user-facing change needs, merge `origin/main` into it; then open the pull request to `main` (AGENTS.md,
   Rules, Landing: a merge commit, never squash). The test branch takes merges only.
 - Watch the pull request's runs to the end and fix a red one at once on the same branch (`audit-ci` when the workflow
-  itself is at fault); after the owner merges, watch `main`'s runs the same way.
+  itself is at fault); after the owner merges, watch `main`'s runs the same way. Judge "green" by every workflow run
+  of the head commit (`gh run list --commit <sha>`: all completed, all success), never by `gh pr checks` alone: a
+  run still queued for its runner (Unity's license seat) has no checks yet, so `gh pr checks --watch` returned with
+  23 passed while Unity was pending, and #488 was merged into feat/storage-layer before its Unity run.
 - After landing a user-facing change, the nino.docs changelog gets its entry (`audit-docs`).
 
 ## Releases (the owner's)

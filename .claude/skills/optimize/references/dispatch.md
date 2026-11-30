@@ -281,7 +281,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   `__WriteSubtype` and in the run loop: one shared `AggressiveInlining` chain (returning whether it wrote, or ending in
   the registry) stayed a call per element in PolymorphicFooBase's run loop at Tier1 ("too many locals"; `WriteRun`
   2,620 to 1,391 bytes plus the call) and was a root of its own at FullOpts; serialize 1.06-1.15x as long (FooList
-  random 1.12-1.15x, PolymorphicClass grouped 1.13-1.17x; local, three rounds). Never mark `WriteRun` `NoInlining` to
+  random 1.12-1.15x, PolymorphicClass grouped 1.13-1.17x; local, three rounds). The run loops themselves live in Nino.Core (`NinoDispatch.WriteRun`, `ReadRun` over the base's generated `__Cases`, `INinoSubtypeCases`), called from the generated `WriteRun`, `__WriteEntries` and `__ReadRun`, which keep their inlining boundaries: the cases inline into the Core loop (PolymorphicFooBase's Tier1 `WriteRun` 3,144 bytes, all 20 cases inline; `asm.py compare --filter Polymorphic`: 606 methods, none worse) and `Dispatch.g.cs` lost a sixth (11,516 to 9,598 lines). Keep the single-value dispatch cursor-free and its read cases `AggressiveInlining`: through the cursor, single writes went from 45-49 to 55-57 stack accesses, and the case methods became calls. Never mark `WriteRun` `NoInlining` to
   silence the "too many locals" a body holding the collection reports: callers inline it for small hierarchies
   (ProbeBase, CardAction, Shape, AoiEvent), which then became calls. Nor loop over a run of one subtype inside its
   case (`while (next.GetType() == typeof(Sub))`, arrays and lists only): grouped order wrote no faster (FooArray
