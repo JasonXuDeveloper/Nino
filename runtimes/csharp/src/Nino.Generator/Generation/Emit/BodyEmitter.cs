@@ -428,6 +428,12 @@ internal sealed partial class BodyEmitter
     public void EmitReadMembers()
     {
         _w.Line(_names.Inline);
+        if (_m.Tolerant && _m.Flat is { ReadSingle: true })
+        {
+            _w.Line($"{Signature.ReadMembers(T)} => {FlatEmitter.Body(_m)}.ReadMembersInline(ref reader, value);");
+            return;
+        }
+
         // Version tolerant: reading the region of the type that called it, which may end before any member.
         _w.Open(Signature.ReadMembers(T));
         EmitMemberReads("reader", inPlace: true, eof: "return;");

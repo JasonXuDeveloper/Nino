@@ -156,8 +156,7 @@ internal static class FormatterEmitter
         w.Line();
         if (m.Flat is { WriteSingle: true })
         {
-            // Runs and one value's writes go through the flat kernels; one value's read member by member, as any
-            // other body (FlatEmitter's summary says why).
+            // Runs and one value's writes go through the flat kernels. BodyEmitter selects the single read path.
             FlatEmitter.Emit(w, m, names);
             w.Line();
             body.EmitReadBody();

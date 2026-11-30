@@ -32,13 +32,16 @@ namespace Nino.Core.CompilerServices
     /// What a generated formatter of a flat class calls, over its layout and its chain of items (a generated class
     /// derives this one to name both once): the runs of a collection (<see cref="INinoFormatter.WriteFlat"/>,
     /// <see cref="INinoFormatter.ReadFlat"/>) and one body's write (the formatter's <c>WriteBody</c>, a base's
-    /// <c>WriteMembers</c>; one body is read member by member).
+    /// <c>WriteMembers</c>). Framed single reads use the same member items within a checked reader region.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public abstract class NinoFlat<TLayout, TBody>
         where TLayout : struct, INinoFlatLayout
         where TBody : struct, INinoItem
     {
+        /// <summary>The keyed dispatcher found no member for the entry's key.</summary>
+        public const int UnknownKey = -1;
+
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) of a
         /// sealed class: each its presence byte, then its body; an element the items do not take goes through
@@ -273,6 +276,81 @@ namespace Nino.Core.CompilerServices
             long max = default(TBody).MaxSize(ref item);
             int available = max < 0 || max > int.MaxValue ? -1 : (int)max;
             writer.Commit(default(TBody).WriteAt(ref writer.Ensure(available), available, ref item));
+        }
+
+        /// <summary>Reads a keyed body through its member items, including former keys and entries in any order.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void ReadKeyedInline<T, TKeys>(ref Reader reader, ref T value)
+            where T : class
+            where TKeys : struct, INinoKeyedRead
+        {
+            var instance = value ??= (T)default(TLayout).Create();
+            var region = reader.ReadRegion();
+            ref byte item = ref Unsafe.As<T, byte>(ref instance);
+            ref byte source = ref region.Peek();
+            int available = region.Remaining;
+            const int header = NinoWire.KeySize + NinoWire.LengthSize;
+            while (available != 0)
+            {
+                if (available < header)
+                    NinoThrow.EndOfData();
+                int key = NinoUnsafe.Read<int>(ref source);
+                int length = NinoUnsafe.Read<int>(ref source, NinoWire.KeySize);
+                // Entries are nested regions, so none can contain a deferred section (a negative length).
+                if ((uint)length > (uint)(available - header))
+                    NinoThrow.InvalidLength(length);
+                ref byte payload = ref Unsafe.Add(ref source, header);
+                int size = default(TKeys).ReadKey(key, ref payload, length, ref item);
+                if (size != UnknownKey)
+                {
+                    if (size < 0)
+                        NinoThrow.InvalidData("invalid keyed member.");
+                    if (size != length)
+                        NinoThrow.InvalidData("bytes left over at the end of a keyed member.");
+                }
+                source = ref Unsafe.Add(ref payload, length);
+                available -= header + length;
+            }
+
+            // EndRegion needs the region's end and context, both unchanged by the cursor-only reads.
+            reader.EndRegion(in region);
+        }
+    }
+
+    /// <summary>The generated dispatch from current and former keys to the member items of a flat keyed body.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoKeyedRead
+    {
+        /// <summary>Reads the member's payload, returning bytes consumed, -1 for an unknown key, or the item's
+        /// negative result for a known member whose payload the item did not read.</summary>
+        int ReadKey(int key, ref byte source, int available, ref byte item);
+    }
+
+    /// <summary>A flat class whose version-tolerant members can be read without changing the reader's context.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public abstract class NinoFlatRegion<TLayout, TMembers> : NinoFlat<TLayout, NinoRegionItem<TMembers>>
+        where TLayout : struct, INinoFlatLayout
+        where TMembers : struct, INinoItem
+    {
+        /// <summary>Reads one body, validating its region and preserving members absent from older data.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void ReadInline<T>(ref Reader reader, ref T value) where T : class
+        {
+            var instance = value ??= (T)default(TLayout).Create();
+            var region = reader.ReadRegion();
+            ReadMembersInline(ref region, instance);
+            reader.EndRegion(in region);
+        }
+
+        /// <summary>Reads the unframed members, including when a derived formatter owns the region.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadMembersInline(ref Reader reader, object value)
+        {
+            ref byte item = ref Unsafe.As<object, byte>(ref value);
+            int size = default(TMembers).ReadAt(ref reader.Peek(), reader.Remaining, ref item, fresh: false);
+            if (size < 0)
+                NinoThrow.InvalidData("invalid version-tolerant member.");
+            reader.Advance(size);
         }
     }
 

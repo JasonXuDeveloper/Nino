@@ -339,8 +339,7 @@ internal sealed record TypeModel(
     public bool TopInline => HasTop && InlineBody && Flat is null or { NestOnly: true };
 
     /// <summary>
-    /// <see cref="TopInline"/> for reads: a flat body (<see cref="Flat"/>) reads one value member by member, as any
-    /// other body (Nino.Core's flat kernels read runs only), so its reads are inlined at the top as the others'.
+    /// <see cref="TopInline"/> for positional reads, including a positional flat body's single-value read.
     /// </summary>
     public bool ReadTopInline => HasTop && InlineBody;
 
@@ -429,7 +428,7 @@ internal sealed record TypeModel(
     /// then an inlinable method that the out-of-line one calls on its local copy. Not for pooled types, whose new
     /// value comes from the pool first.
     /// </summary>
-    public bool ReadTop => HasTop && !ReadTopInline && LocalReader && !Pooled;
+    public bool ReadTop => HasTop && !ReadTopInline && LocalReader && !Pooled && Flat is not { ReadSingle: true };
 
     /// <summary>
     /// Whether an out-of-line body reads a new instance in a method of its own (<c>__ReadBodyFresh</c>, see
@@ -540,9 +539,10 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// of line (<see cref="FlatItem.Called"/>) counted as calls: at most <see cref="FlatRules.MaxLocals"/> where it can be.</param>
 /// <param name="StableGetters">The chain reads only ordinary fields and non-virtual auto-getters, including nested items.</param>
 /// <param name="ValueTypeArgumentsOnly">Every generic parameter, including a containing type's, requires a value type.</param>
+/// <param name="ReadSingle">A framed class with ordinary fields and auto-accessors whose items preserve reader context.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
-    int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false)
+    int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false, bool ReadSingle = false)
 {
     // A raw field body tests its entire layout at startup, even when the predicted offsets disagree.
     // Both its own formatter and any outer chain select the same block or the same field order.

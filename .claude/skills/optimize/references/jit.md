@@ -291,6 +291,17 @@ where that is so, and its x64 sizes are listings, not throughput.
   `NinoLayout` field or call is left (`NinoLayout<T>.Size` compiles to `mov eax, 32`, `CopyToWire` to a tail jump
   into `NinoMask.Copy`), for `Vector<int>[]` and raw structs holding tuples alike (round of the Vector<T> layout).
 
+- Put a rare path of an inlined formatter (a single tuple's or pair's chain write) in a `NoInlining` method that takes
+  the value by value, behind tests the JIT folds in every instantiation (`RuntimeHelpers.IsReferenceOrContainsReferences<T>()`,
+  `typeof(TFormatter) ==`), with any cached flag read inside that method. Why: where a gate is a static field the JIT
+  cannot fold (`Fixed` in some callers), the path is imported whole. Taking `ref value` of the parameter, even on
+  that cold path, kept every caller's copy in memory. The test and the call alone took the budget of the top-level
+  write. A static read in code shared over a class is a runtime lookup per value. Evidence (#463, asm.py Arm64): an
+  inlined `NinoItems.TryWriteInline` took `KeyValuePairs` and `FiveTuples` from 9 to 35-39 stack accesses. Out of
+  line with `ref value`, still 9 to 39. By value with a cached flag, still 9 to 39 (19 more inlinees). With the folded
+  reference gate, no method worse. A `(T, int)` over a class item called `CORINFO_HELP_GET_NONGCSTATIC_BASE` per
+  value until the flag moved into the out-of-line method.
+
 ## Locals, listing size and arithmetic
 
 - Scope a captured local inside the branch that needs its closure. Why: the then netstandard2.0 `Lazy<T>` formatter
