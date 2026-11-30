@@ -254,7 +254,11 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   a fresh-storage flag skipping the old slot's load in `ReadExactShallow` (whether the storage is new is not known at
   `NinoRuns.Read`, which reads into reused and resized arrays alike, and on a new slot the load and the null test are
   all that would go: the `GetType` compare never runs; plumbing a flag through every run read buys two instructions a
-  value), and one length check per value (the id's check would fold into the body's only by reserving four bytes per
+  value). Measured anyway in #494 (a `FreshStorage` / `ReusedStorage` marker on `NinoDispatch.ReadRun`, the flag from
+  `ArrayFormatter` and `ListFormatter`): on par on every runner CPU (run 46375573701, 0.96-1.08), and the flag's local
+  in the array and list reads cost each nesting level's Tier0 frame about 100 bytes even behind `NinoKind.ReadRuns`
+  (500 levels of `SelfArrays`: 3,000 to 3,114 bytes a level, macOS arm64), so `EveryCollectionKindThrowsPastTheLimit`
+  failed on Windows' 2 MB stack; closed unmerged. And one length check per value (the id's check would fold into the body's only by reserving four bytes per
   value left in the reader's end, a Reader change for the same few instructions).
   Give each case the subtype's body and nothing else (`NinoObject.ReadExactShallow` in `__ReadExactN`, each case a
   tail call), the depth checked once before the switch (`NinoObject.IsDeep(ref Reader)`), and leave a body too deep,
