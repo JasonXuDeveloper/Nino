@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Nino.Generator.Common;
 using MemberRange = Nino.Generator.Generation.Emit.RawBlock.MemberRange;
@@ -28,38 +29,46 @@ internal sealed partial class BodyEmitter
 
     private bool _readDispatchPrefix;
 
-    private bool HasDispatchRead => _m.IsDispatchTarget && !_m.Depth.Nests &&
-        (_m.DispatchesSubtypes || _m.Inheritance.NinoBaseClasses.Length != 0 ||
-         _m.Inheritance.NinoInterfaces.Length != 0 || _m.Inheritance.NinoGenericAncestors.Length != 0);
+    private static bool HasDispatchRead(TypeModel m) => m.IsDispatchTarget && !m.Depth.Nests &&
+        (m.DispatchesSubtypes || m.Inheritance.NinoBaseClasses.Length != 0 ||
+         m.Inheritance.NinoInterfaces.Length != 0 || m.Inheritance.NinoGenericAncestors.Length != 0);
 
     // Only the leading fixed block can use the outer reader's bounds. Framed bodies have their own
     // boundary. The raw-field path reads its whole block even when the field-by-field path delegates.
-    private string DispatchPrefixSize()
+    internal static int DispatchPrefixSize(TypeModel m)
     {
-        if (Region || _m.IsCollection || (_m.OutOfLineBody && !_m.InlineBody))
-            return "0";
+        if (!HasDispatchRead(m) || m.Tolerant || m.Keyed || m.IsCollection || (m.OutOfLineBody && !m.InlineBody))
+            return 0;
 
-        if (_m.RawBodyFields && !_m.Construction.Recreate)
-            return new RawBlock(AllMembers).Total;
-        if (Delegates)
-            return "0";
+        var members = new MemberRange(m.Members, 0, m.Members.Length);
+        if (m.RawBodyFields && !m.Construction.Recreate)
+            return ConstantSize(members);
+        if (m.Inheritance.BaseFormatter.Length != 0)
+            return 0;
 
-        foreach (var group in RawBlock.Groups(AllMembers))
+        var groups = RawBlock.Groups(members);
+        return groups.MoveNext() ? ConstantSize(groups.Current) : 0;
+
+        static int ConstantSize(MemberRange block)
         {
-            if (group[0].Raw == null)
-                break;
-            return new RawBlock(group).Total;
+            int size = 0;
+            for (int i = 0; i < block.Count; i++)
+            {
+                if (block[i].Raw is not { IsConstant: true } raw)
+                    return 0;
+                size += raw.Bytes;
+            }
+            return size;
         }
-        return "0";
     }
 
     public void EmitReadBody()
     {
-        if (!_mode.Shallow && HasDispatchRead)
+        if (!_mode.Shallow && HasDispatchRead(_m))
         {
-            string size = DispatchPrefixSize();
-            _w.Line($"internal static int __DispatchPrefixSize {{ {_names.Inline} get => {size}; }}");
-            if (size != "0")
+            int size = DispatchPrefixSize(_m);
+            _w.Line($"internal const int __DispatchPrefixSize = {size.ToString(CultureInfo.InvariantCulture)};");
+            if (size != 0)
             {
                 string parameters = Signature.ReadParameters(T);
                 _w.Line(EmitForwardersReturningSignature("ReadBody", parameters) +

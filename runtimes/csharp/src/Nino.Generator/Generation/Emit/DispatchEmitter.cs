@@ -318,7 +318,7 @@ internal static class DispatchEmitter
     private static void EmitForward(CodeWriter w, string t, DispatchEntry via, string services)
     {
         w.Line($"{WriteSubtype(t)} => {via.Self}.__WriteSubtype(value, ref writer);");
-        w.Line($"internal static int __MaxDispatchPrefix => {via.Self}.__MaxDispatchPrefix;");
+        w.Line($"internal const int __MaxDispatchPrefix = {via.Self}.__MaxDispatchPrefix;");
         w.Line();
         w.Line(GeneratedCode.Inline);
         w.Open(ReadSubtype(t));
@@ -376,8 +376,8 @@ internal static class DispatchEmitter
 
         var cases = root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes;
         w.Line();
-        string prefix = MaxDispatchPrefix(cases);
-        w.Line($"internal static int __MaxDispatchPrefix {{ {GeneratedCode.Inline} get => {prefix}; }}");
+        int prefix = MaxDispatchPrefix(cases);
+        w.Line($"internal const int __MaxDispatchPrefix = {prefix.ToString(CultureInfo.InvariantCulture)};");
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
             EmitReadRun(w, t, services);
@@ -393,19 +393,12 @@ internal static class DispatchEmitter
             EmitRunCases(w, t, cases, runLoop && subtypes.Count <= MaxWriteChain, services);
     }
 
-    private static string MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
+    private static int MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
     {
-        var sizes = cases.Where(static s => s.Flat).Select(static s => s.FormatterName + ".__DispatchPrefixSize").ToArray();
-        return Max(0, sizes.Length);
-
-        // Balance the expression so a large hierarchy doesn't give the compiler a deeply nested chain.
-        string Max(int start, int count)
-        {
-            if (count <= 1)
-                return count == 0 ? "0" : sizes[start];
-            int left = count / 2;
-            return $"global::System.Math.Max({Max(start, left)}, {Max(start + left, count - left)})";
-        }
+        int max = 0;
+        foreach (var subtype in cases)
+            max = Math.Max(max, subtype.DispatchPrefixSize);
+        return max;
     }
 
     // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the

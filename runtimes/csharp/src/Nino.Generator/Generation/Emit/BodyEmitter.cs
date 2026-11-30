@@ -432,7 +432,7 @@ internal sealed partial class BodyEmitter
         }
 
         // Version tolerant: reading the region of the type that called it, which may end before any member.
-        bool dispatchPrefix = HasDispatchRead && DispatchPrefixSize() != "0";
+        bool dispatchPrefix = DispatchPrefixSize(_m) != 0;
         string signature = Signature.ReadMembers(T);
         _w.Open(dispatchPrefix ? signature.Insert(signature.Length - 1, ", bool prefixChecked = false") : signature);
         _readDispatchPrefix = dispatchPrefix;
