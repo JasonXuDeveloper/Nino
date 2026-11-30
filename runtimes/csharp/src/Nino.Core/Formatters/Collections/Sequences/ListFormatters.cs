@@ -77,7 +77,7 @@ namespace Nino.Core
         {
             var list = value;
             // Only a plain new list is known to be empty: a derived list's factory can return populated storage.
-            bool fresh = !typeof(T).IsValueType && typeof(TList) == typeof(List<T>) && list == null;
+            bool fresh = !typeof(T).IsValueType && NinoKind<TFormatter>.ReadRuns && typeof(TList) == typeof(List<T>) && list == null;
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();

@@ -44,8 +44,10 @@ namespace Nino.Core
                 return;
             }
 
+            // Only a polymorphic run loop uses it: elsewhere it folds away and keeps nothing alive across EnsureLength in
+            // the frame of every nesting level (EveryCollectionKindThrowsPastTheLimit on Windows, 2 MB for 512 levels).
             // EnsureLength can carry existing elements into a replacement array.
-            bool fresh = !typeof(T).IsValueType && value == null;
+            bool fresh = !typeof(T).IsValueType && NinoKind<TFormatter>.ReadRuns && value == null;
             NinoRuns.Read<T, TFormatter>(
                 NinoElements.EnsureLength<T, TFormatter>(ref value, length, NinoElements.CopiedWhole<T, TFormatter>(),
                     NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true, fresh: fresh);
