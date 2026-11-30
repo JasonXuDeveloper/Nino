@@ -17,6 +17,9 @@ internal sealed class NinoSymbols
     public readonly INamedTypeSymbol? Member, Ignore, CustomFormatter, Utf8, FormerName,
         Constructor, Factory, Created, Raw, Pooled, IFormatter, FormatterAttribute,
         Serializer, Deserializer, Writer, Reader, Direct, Utf8Formatter, Layouts;
+    public readonly INamedTypeSymbol? FormatterTraitsAttribute, StringFormatter, ObjectFormatter,
+        CachedFormatter, UnmanagedFormatter;
+    private readonly IAssemblySymbol? _coreAssembly;
 
     /// <summary>
     /// The serialization callback attributes, indexed by <see cref="CallbackKind"/> (an entry is null when the
@@ -39,7 +42,15 @@ internal sealed class NinoSymbols
         IFormatter = Core("INinoFormatter`1");
         FormatterAttribute = Core("NinoFormatterAttribute");
         Utf8 = Core("NinoUtf8Attribute");
-        Utf8Formatter = Core("Utf8StringFormatter");
+        if (IFormatter?.ContainingAssembly is { Name: NinoNames.CoreAssembly } coreAssembly)
+            _coreAssembly = coreAssembly;
+        INamedTypeSymbol? CoreFormatter(string name) => _coreAssembly?.GetTypeByMetadataName(NinoNames.Core(name));
+        FormatterTraitsAttribute = CoreFormatter("NinoFormatterTraitsAttribute");
+        StringFormatter = CoreFormatter("StringFormatter");
+        Utf8Formatter = CoreFormatter("Utf8StringFormatter");
+        ObjectFormatter = CoreFormatter("ObjectFormatter");
+        CachedFormatter = CoreFormatter("CachedFormatter`1");
+        UnmanagedFormatter = CoreFormatter("UnmanagedFormatter`1");
         FormerName = Core("NinoFormerNameAttribute");
         Constructor = Core("NinoConstructorAttribute");
         Factory = Core("NinoFactoryAttribute");
@@ -57,6 +68,10 @@ internal sealed class NinoSymbols
             .OfType<IPropertySymbol>().Any(static p => p.Type.SpecialType == SpecialType.System_Boolean &&
                                                        p.SetMethod is { DeclaredAccessibility: Accessibility.Public });
     }
+
+    /// <summary>Whether <paramref name="formatter"/> comes from the referenced Nino.Core.</summary>
+    public bool IsCoreFormatter(INamedTypeSymbol formatter) =>
+        _coreAssembly != null && SymbolEqualityComparer.Default.Equals(formatter.ContainingAssembly, _coreAssembly);
 
     /// <summary>Whether <paramref name="type"/> is <c>INinoFormatter&lt;T&gt;</c> or implements it.</summary>
     public bool IsFormatter(ITypeSymbol type)

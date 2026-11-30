@@ -29,6 +29,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)..\Nino.Core\Internal\Layout\NinoLayoutCore.cs" Link="Shared\NinoLayoutCore.cs"/>
         <Compile Include="$(MSBuildThisFileDirectory)..\Nino.Core\IO\NinoWire.cs" Link="Shared\NinoWire.cs"/>
         <Compile Include="$(MSBuildThisFileDirectory)..\Nino.Core\Attributes\NinoFormat.cs" Link="Shared\NinoFormat.cs"/>
+        <Compile Include="$(MSBuildThisFileDirectory)..\Nino.Core\Attributes\FormatterTraits.cs" Link="Shared\FormatterTraits.cs"/>
         <Compile Include="$(MSBuildThisFileDirectory)..\Nino.Core\Internal\Metadata\NinoFormatterBinding.cs" Link="Shared\NinoFormatterBinding.cs"/>
     </ItemGroup>
 

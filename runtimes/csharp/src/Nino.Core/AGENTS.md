@@ -36,6 +36,8 @@ Properties.cs                [module: SkipLocalsInit]
 NinoTypeAttribute.cs         [NinoType]: marks a type for the generator (autoCollect, includeNonPublicMembers,
                              inheritedBySubtypes, format, trackReferences)
 NinoFormat.cs                NinoFormat: Positional, VersionTolerant, Keyed (also compiled into the generator)
+FormatterTraits.cs           formatter flags shared with the generator
+NinoFormatterTraitsAttribute.cs  the internal declarations of formatter traits and their type argument conditions
 NinoMemberAttribute.cs       [NinoMember(index)]: selects and orders members under [NinoType(false)]
 NinoIgnoreAttribute.cs       [NinoIgnore]: skips a member a [NinoType] collects
 NinoUtf8Attribute.cs         [NinoUtf8]: a string member written as UTF-8
@@ -466,7 +468,7 @@ NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compa
 - `Formatters/*.g.cs` are written by `runtimes/csharp/tools/CodeGen` from its templates: change the template and run
   `dotnet run --project runtimes/csharp/tools/CodeGen`; `TupleFormattersGenerationTests` / `MultiDimFormattersGenerationTests` fail
   while a file is stale.
-- `NinoHash.cs`, `NinoLayoutCore.cs`, `NinoWire.cs`, `NinoFormat.cs` and `NinoFormatterBinding.cs` are compiled into
+- `NinoHash.cs`, `NinoLayoutCore.cs`, `NinoWire.cs`, `NinoFormat.cs`, `FormatterTraits.cs` and `NinoFormatterBinding.cs` are compiled into
   the generator too (netstandard2.0, `NINO_GENERATOR` picks its namespace; `Generator.Build.props`), `ObjectTypes.cs`
   into Nino.Immutable: keep them free of what those builds lack.
 - A formatter for a BCL type is a struct declared in `BuiltInFormatters.cs` with `[assembly: NinoFormatter]`, so the

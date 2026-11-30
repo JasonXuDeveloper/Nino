@@ -12,6 +12,8 @@ namespace Nino.Core
     /// <c>List&lt;T&gt;</c> (or a type derived from it): count (-1 = null), then the elements.
     /// An existing list is reused, and its elements are reused by index.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 3, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ListFormatter<[NinoCreated] TList, T, TFormatter> : INinoFormatter<TList>
         where TList : List<T>
         where TFormatter : struct, INinoFormatter<T>
@@ -94,6 +96,7 @@ namespace Nino.Core
     }
 
     /// <summary>Unmanaged <c>List&lt;T&gt;</c>: count (-1 = null), then one block copy.</summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedListFormatter<[NinoCreated] TList, [NinoRaw] T> : INinoFormatter<TList>
         where TList : List<T>
         where T : unmanaged
@@ -180,6 +183,7 @@ namespace Nino.Core
     /// <c>List&lt;T?&gt;</c> of raw <typeparamref name="T"/>: the bytes of <see cref="NullableArrayFormatter{T}"/>
     /// (fixed stride), not the per-element encoding of <c>IList&lt;T?&gt;</c>.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct NullableListFormatter<[NinoCreated] TList, [NinoRaw] T> : INinoFormatter<TList>
         where TList : List<T?>
         where T : unmanaged

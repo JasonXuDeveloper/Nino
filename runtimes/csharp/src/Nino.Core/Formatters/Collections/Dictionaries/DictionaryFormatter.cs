@@ -13,6 +13,8 @@ namespace Nino.Core
     /// <c>Dictionary&lt;TKey, TValue&gt;</c>: count (-1 = null), then key/value pairs. An existing dictionary is
     /// refilled in place (merged by key), keeping its comparer.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 4,
+        last: FormatterTraits.Raw | FormatterTraits.String, previous: FormatterTraits.Raw)]
     public struct DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<Dictionary<TKey, TValue>>
         where TKeyFormatter : struct, INinoFormatter<TKey>
@@ -34,6 +36,8 @@ namespace Nino.Core
     /// count (-1 = null), then key/value pairs. An existing dictionary is refilled in place (merged by key), keeping
     /// its comparer.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 5,
+        last: FormatterTraits.Raw | FormatterTraits.String, previous: FormatterTraits.Raw)]
     public struct DictionaryFormatter<[NinoCreated] TDictionary, TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<TDictionary>
         where TDictionary : Dictionary<TKey, TValue>

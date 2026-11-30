@@ -50,7 +50,7 @@ internal static partial class ModelBuilder
         {
             formatter = FormatterRef.Of(customType);
             encoding = WireEncoding.Formatter(formatter.ToString());
-            traits = FormatterTraitsOf.Of(customType);
+            traits = FormatterTraitsOf.Of(known, customType);
         }
         else
         {

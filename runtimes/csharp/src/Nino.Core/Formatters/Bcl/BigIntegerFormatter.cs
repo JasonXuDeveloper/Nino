@@ -17,6 +17,7 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>BigInteger</c>: byte count, then its two's complement bytes, least significant first.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct BigIntegerFormatter : INinoFormatter<BigInteger>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

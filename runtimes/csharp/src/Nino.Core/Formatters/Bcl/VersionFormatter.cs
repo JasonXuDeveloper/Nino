@@ -19,6 +19,7 @@ namespace Nino.Core
     /// <summary>
     /// <c>Version</c>: major (-1 = null), minor, build and revision as int32s; an undefined build or revision is -1.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct VersionFormatter : INinoFormatter<Version>
     {
         public void Serialize(Version value, ref Writer writer)
