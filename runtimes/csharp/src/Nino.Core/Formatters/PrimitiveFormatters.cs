@@ -60,7 +60,7 @@ namespace Nino.Core
     /// widens the minutes, which no byte copy does, so each value is moved by <see cref="WriteFixed"/> and
     /// <see cref="ReadBlock"/>.
     /// </summary>
-    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct DateTimeOffsetFormatter : INinoFormatter<DateTimeOffset>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -10,6 +10,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>Queue&lt;T&gt;</c>: count (-1 = null), then the elements from head to tail.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct QueueFormatter<T, TFormatter> : INinoFormatter<Queue<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -26,6 +28,8 @@ namespace Nino.Core
     /// A type derived from <c>Queue&lt;T&gt;</c> (and <c>Queue&lt;T&gt;</c> itself): count (-1 = null), then the
     /// elements from head to tail. An existing queue is cleared and refilled.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 3, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct QueueFormatter<[NinoCreated] TQueue, T, TFormatter> : INinoFormatter<TQueue>
         where TQueue : Queue<T>
         where TFormatter : struct, INinoFormatter<T>

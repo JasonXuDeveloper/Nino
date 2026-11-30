@@ -28,7 +28,7 @@ namespace Nino.UnitTests;
 /// The check is at the reader: the read context is rented from a one-slot cache per thread
 /// (<c>NinoReadContext.Rent</c>) the first time a reader needs one, so each read starts with a sentinel in that slot
 /// and passes when the sentinel is still there afterwards. Every formatter the generator marks, and every composition
-/// of them it marks (arrays, lists, memory, segments, sequences, nullables, pairs and dictionaries over such elements),
+/// of them it marks (arrays, collections, memory, segments, sequences, nullables and pairs over such elements),
 /// has a case here, read fresh and into the value it returned; a control case that tracks references proves the probe
 /// sees a context being created. A non-generic Nino.Core formatter the generator newly marks fails the test until it has
 /// a case; a generic one is checked through the compositions listed (add a case with each new composition).
@@ -117,12 +117,25 @@ public class ReadContextParityTests
         yield return P<ReadOnlySequence<string>, ReadOnlySequenceFormatter<string, StringFormatter>>(
             new ReadOnlySequence<string>(strings));
         yield return P<List<Uri>, ListFormatter<List<Uri>, Uri, UriFormatter>>(uris.ToList());
+        yield return P<HashSet<string>, HashSetFormatter<HashSet<string>, string, StringFormatter>>(
+            new HashSet<string>(strings));
+        yield return P<Queue<int>, QueueFormatter<int, UnmanagedFormatter<int>>>(new Queue<int>(new[] { 1, 2, 3 }));
+        yield return P<Queue<Uri>, QueueFormatter<Queue<Uri>, Uri, UriFormatter>>(new Queue<Uri>(uris));
+        yield return P<Stack<int>, StackFormatter<int, UnmanagedFormatter<int>>>(new Stack<int>(new[] { 1, 2, 3 }));
+        yield return P<Stack<Uri>, StackFormatter<Stack<Uri>, Uri, UriFormatter>>(new Stack<Uri>(uris));
+        yield return P<KeyValuePair<int, long>, KeyValuePairFormatter<int, long, UnmanagedFormatter<int>, UnmanagedFormatter<long>>>(
+            new KeyValuePair<int, long>(1, 2));
         yield return P<KeyValuePair<int, string>, KeyValuePairFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>>(
             new KeyValuePair<int, string>(1, "a"));
         yield return P<KeyValuePair<Version, Uri>, KeyValuePairFormatter<Version, Uri, VersionFormatter, UriFormatter>>(
             new KeyValuePair<Version, Uri>(versions[0], uris[0]));
         yield return P<Dictionary<int, string>, DictionaryFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>>(
             new Dictionary<int, string> { [1] = "a", [2] = null });
+        yield return P<Dictionary<int, string>, DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>>(
+            new Dictionary<int, string> { [1] = strings[2], [2] = null });
+        yield return P<Dictionary<int, string>,
+            DictionaryFormatter<Dictionary<int, string>, int, string, UnmanagedFormatter<int>, Utf8StringFormatter>>(
+            new Dictionary<int, string> { [1] = strings[2], [2] = null });
         yield return P<Dictionary<int, long>,
             DictionaryFormatter<Dictionary<int, long>, int, long, UnmanagedFormatter<int>, UnmanagedFormatter<long>>>(
             new Dictionary<int, long> { [1] = 2, [3] = 4 });
@@ -171,7 +184,7 @@ public class ReadContextParityTests
             new[] { NinoSymbolsType, typeof(INamedTypeSymbol) }, null)!;
 
     [TestMethod]
-    public void FormatterTraitsMatchThePreviousClassification()
+    public void FormatterTraitsMatchTheDeclaredClassification()
     {
         var compilation = TestCompilation.Create("FormatterTraits", new[]
         {
@@ -187,7 +200,7 @@ public class ReadContextParityTests
             (typeof(UnmanagedFormatter<int>), FormatterTraits.Raw),
             (typeof(ObjectFormatter), FormatterTraits.Object),
             (typeof(CachedFormatter<string>), FormatterTraits.Cached),
-            (typeof(DateTimeOffsetFormatter), preserves),
+            (typeof(DateTimeOffsetFormatter), flat),
             (typeof(BigIntegerFormatter), preserves),
             (typeof(UriFormatter), preserves),
             (typeof(VersionFormatter), preserves),
@@ -218,12 +231,26 @@ public class ReadContextParityTests
             (typeof(ListFormatter<List<int>, int, UnmanagedFormatter<int>>), preserves),
             (typeof(ListFormatter<List<string>, string, StringFormatter>), preserves),
             (typeof(ListFormatter<List<object>, object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(HashSetFormatter<HashSet<int>, int, UnmanagedFormatter<int>>), preserves),
+            (typeof(HashSetFormatter<HashSet<string>, string, StringFormatter>), preserves),
+            (typeof(HashSetFormatter<HashSet<object>, object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(QueueFormatter<int, UnmanagedFormatter<int>>), preserves),
+            (typeof(QueueFormatter<Queue<Uri>, Uri, UriFormatter>), preserves),
+            (typeof(QueueFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(QueueFormatter<Queue<object>, object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(StackFormatter<int, UnmanagedFormatter<int>>), preserves),
+            (typeof(StackFormatter<Stack<Uri>, Uri, UriFormatter>), preserves),
+            (typeof(StackFormatter<object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(StackFormatter<Stack<object>, object, ObjectFormatter>), FormatterTraits.None),
+            (typeof(KeyValuePairFormatter<int, long, UnmanagedFormatter<int>, UnmanagedFormatter<long>>), flat),
             (typeof(KeyValuePairFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), preserves),
             (typeof(KeyValuePairFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>), preserves),
             (typeof(KeyValuePairFormatter<object, int, ObjectFormatter, UnmanagedFormatter<int>>), FormatterTraits.None),
             (typeof(KeyValuePairFormatter<int, object, UnmanagedFormatter<int>, ObjectFormatter>), FormatterTraits.None),
             (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>), flat),
-            (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), FormatterTraits.None),
+            (typeof(DictionaryFormatter<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), flat),
+            (typeof(DictionaryFormatter<Dictionary<int, string>, int, string, UnmanagedFormatter<int>, Utf8StringFormatter>), flat),
+            (typeof(DictionaryFormatter<string, string, StringFormatter, Utf8StringFormatter>), FormatterTraits.None),
             (typeof(DictionaryFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>), FormatterTraits.None),
             (typeof(DictionaryFormatter<Dictionary<int, int>, int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>), flat),
             (typeof(DictionaryFormatter<Dictionary<int, object>, int, object, UnmanagedFormatter<int>, ObjectFormatter>),
@@ -269,5 +296,77 @@ public class ReadContextParityTests
     private static string Display(Type type) => type.IsGenericType
         ? type.Name.Substring(0, type.Name.IndexOf('`')) + "<" + string.Join(", ", type.GetGenericArguments().Select(Display)) + ">"
         : type.Name;
+
+    [TestMethod]
+    public void VersionTolerantMembersRoundTripAndRejectEveryCut()
+    {
+        AssertRoundTripAndCuts(new OffsetMember { Value = new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.FromHours(8)) });
+        AssertRoundTripAndCuts(new SetMember { Value = new HashSet<string> { "one", null, "你好" } });
+        AssertRoundTripAndCuts(new QueueMember { Value = new Queue<int>(new[] { 3, 1, 2 }) });
+        AssertRoundTripAndCuts(new StackMember { Value = new Stack<string>(new[] { "one", null, "你好" }) });
+        AssertRoundTripAndCuts(new PairMember { Value = new KeyValuePair<int, long>(-1, 4_000_000_000) });
+        AssertRoundTripAndCuts(new Utf8DictionaryMember
+        {
+            Value = new Dictionary<int, string> { [1] = "héllo 你好", [2] = null }
+        });
+    }
+
+    private static void AssertRoundTripAndCuts<T>(T value) where T : class, new()
+    {
+        byte[] bytes = NinoSerializer.Serialize(value);
+        var fresh = NinoDeserializer.Deserialize<T>(bytes);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(fresh));
+
+        T reused = new T();
+        var original = reused;
+        NinoDeserializer.Deserialize(bytes, ref reused);
+        Assert.AreSame(original, reused);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(reused));
+
+        for (int cut = 0; cut < bytes.Length; cut++)
+        {
+            byte[] prefix = bytes.AsSpan(0, cut).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(prefix),
+                $"{typeof(T).Name}, fresh read, cut {cut}");
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(prefix, ref reused),
+                $"{typeof(T).Name}, reuse read, cut {cut}");
+        }
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class OffsetMember
+    {
+        public DateTimeOffset Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class SetMember
+    {
+        public HashSet<string> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class QueueMember
+    {
+        public Queue<int> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class StackMember
+    {
+        public Stack<string> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class PairMember
+    {
+        public KeyValuePair<int, long> Value;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class Utf8DictionaryMember
+    {
+        [NinoUtf8] public Dictionary<int, string> Value;
+    }
 }
 #endif

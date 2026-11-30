@@ -13,6 +13,8 @@ namespace Nino.Core
     /// <c>KeyValuePair&lt;TKey, TValue&gt;</c>: key, then value. A block where both items are raw or blocks
     /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), as a value tuple of them.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 4,
+        last: FormatterTraits.Raw, previous: FormatterTraits.Raw)]
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext, argumentCount: 4,
         last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext,
         previous: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]

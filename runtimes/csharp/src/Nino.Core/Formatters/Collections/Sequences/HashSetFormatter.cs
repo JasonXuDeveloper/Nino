@@ -17,6 +17,8 @@ namespace Nino.Core
     /// TTable}"/>, as a dictionary's are; what is the set's own is reaching the entries, its slots, and the add of one
     /// value (<see cref="SetTable{T}"/>).
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 3, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct HashSetFormatter<[NinoCreated] TSet, T, TFormatter> : INinoFormatter<TSet>
         where TSet : HashSet<T>
         where TFormatter : struct, INinoFormatter<T>

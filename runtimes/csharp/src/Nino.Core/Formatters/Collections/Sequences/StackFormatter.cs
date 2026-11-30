@@ -10,6 +10,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>Stack&lt;T&gt;</c>: count (-1 = null), then the elements from bottom to top.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct StackFormatter<T, TFormatter> : INinoFormatter<Stack<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -26,6 +28,8 @@ namespace Nino.Core
     /// A type derived from <c>Stack&lt;T&gt;</c> (and <c>Stack&lt;T&gt;</c> itself): count (-1 = null), then the
     /// elements from bottom to top, so reading is a sequence of pushes. An existing stack is cleared and refilled.
     /// </summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 3, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct StackFormatter<[NinoCreated] TStack, T, TFormatter> : INinoFormatter<TStack>
         where TStack : Stack<T>
         where TFormatter : struct, INinoFormatter<T>
