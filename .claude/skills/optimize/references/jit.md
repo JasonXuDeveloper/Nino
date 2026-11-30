@@ -191,7 +191,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   back, for every element of a collection of such classes. Evidence (local Xeon, AVX-512, processes alternated):
   `CombatEventLog.__WriteBody` 1,766 to 1,533 bytes and 57 to 25 stack accesses; LuminPack's `CharacterSaveData`
   serialize 0.89-0.92 of the base, a `List<ItemBase>` of 40 subtypes 0.88-0.91, `GuildInfo` 0.89, the whole read
-  0.97. A region a flat body opens ends the same with the default fields (nothing was deferred inside it).
+  0.97. A region a flat body opens ends the same with the default fields (nothing was deferred inside it). Declare a formatter `Flat` (`[NinoFormatterTraits]`) only with a runner A/B of a class holding it: a raw value tuple declared Flat made ProbeTupA..H write their bodies inline and `__SerializeTop`, and PolymorphicTest's GenericUnmanagedTupleBase serialized at 0.84-0.90 of the base's speed on 9V74, 7763 and N2 (run 46354325994, #491); value tuples stay PreservesReadContext only.
 - Give a collection loop whose element formatter is a call (a dispatch, a body too large to inline) a generated loop
   of its own with that work inline and the writer or reader in a local, instead of a call per element with the cursor
   in memory. Why: the call and the cursor's round trip through memory cost more than the work they wrap. Evidence:

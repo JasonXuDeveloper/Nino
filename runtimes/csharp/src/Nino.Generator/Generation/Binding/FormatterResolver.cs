@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -291,9 +292,12 @@ internal sealed class FormatterResolver
                 WireEncoding.SequenceElement(rule.Formatter.Name)), _compilation) ??
                           WireEncoding.Formatter(code.ToString());
         int count = formatters.Length;
-        var traits = FormatterTraitsOf.Of(_symbols, rule.Formatter, count,
-            count > 0 && formatters[count - 1] is { } last ? parameters.Traits[last] : FormatterTraits.None,
-            count > 1 && formatters[count - 2] is { } previous ? parameters.Traits[previous] : FormatterTraits.None);
+        Span<FormatterTraits?> argumentTraits = count <= 32
+            ? stackalloc FormatterTraits?[count]
+            : new FormatterTraits?[count];
+        for (int i = 0; i < count; i++)
+            argumentTraits[i] = formatters[i] is { } formatter ? parameters.Traits[formatter] : null;
+        var traits = FormatterTraitsOf.Of(_symbols, rule.Formatter, argumentTraits);
         return new ResolvedFormatter(code, true, encoding, factories, parameters.ElementsOpenBodies,
             Elements: parameters.ElementTypes.ToImmutableArray(), Traits: traits,
             Slot: WireEncoding.SlotOf(rule.Formatter.Name, types, _compilation));

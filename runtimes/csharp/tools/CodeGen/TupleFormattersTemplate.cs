@@ -144,6 +144,7 @@ namespace Nino.CodeGen
                 ? $"    /// <c>{doc}</c>: the items in order, then the rest's (itself a value tuple), so every item in order as the\n    /// shorter tuples write theirs. A block where every item is raw or a block (the rest one when its items are).\n"
                 : $"    /// <c>{doc}</c>: the items in order. A block where every item is raw or a block\n    /// (<see cref=\"NinoBlocks.ItemSize{{TItem, TFormatter}}\"/>), its map built from theirs.\n");
             sb.Append("    /// </summary>\n");
+            AppendPreservesReadContext(sb);
             sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
             AppendConstraints(sb, s);
             sb.Append("    {\n");
@@ -325,6 +326,12 @@ namespace Nino.CodeGen
             sb.Append($"            {pairs}.WriteRun{items}(run, Offset1, Offset2, ref writer);\n");
         }
 
+        private static void AppendPreservesReadContext(StringBuilder sb)
+        {
+            sb.Append("    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,\n");
+            sb.Append("        all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]\n");
+        }
+
         private static void AppendTuple(StringBuilder sb, Shape s)
         {
             string type = $"Tuple<{s.Types}>";
@@ -333,6 +340,7 @@ namespace Nino.CodeGen
                 s.Items.Select(i => $"!RuntimeHelpers.IsReferenceOrContainsReferences<{s.Type(i)}>()"));
             sb.Append($"    /// <summary><c>Tuple&lt;{s.Types}&gt;</c>: a presence byte, then the items in order (one block where every item\n");
             sb.Append("    /// is raw or a block).</summary>\n");
+            AppendPreservesReadContext(sb);
             sb.Append($"    public struct TupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
             AppendConstraints(sb, s);
             sb.Append("    {\n");
