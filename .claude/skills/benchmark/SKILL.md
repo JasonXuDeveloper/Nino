@@ -19,7 +19,7 @@ Every number that counts comes from a GitHub runner. Local runs only choose betw
 
 | Question | Run |
 |---|---|
-| .NET case against competitors, locally | `QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh` (any BenchmarkDotNet filter; quick mode stops each case at 6 to 10 iterations under 2 % error, about 30-45 min for everything) |
+| .NET case against competitors, locally | `QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh` (any BenchmarkDotNet filter; quick mode stops each case at 6 to 10 iterations under 2 % error, about 30-45 min for everything; on macOS run it with Homebrew's bash, `/opt/homebrew/bin/bash runtimes/csharp/benchmarks/run.sh`: macOS's /bin/bash 3.2 has no `mapfile` and the script stops at its line 35) |
 | Every case still reads back right | `Nino.Benchmark --verify` (Verify.cs) |
 | One member's cost, v3 against v4 | `runtimes/csharp/benchmarks/members/run.sh` (`DISASM=1` for listings) |
 | Did the machine code change | `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` (`optimize`) |

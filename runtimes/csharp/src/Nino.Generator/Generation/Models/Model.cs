@@ -482,6 +482,9 @@ internal enum FlatItemKind
     /// <summary>A bool, checked on read (NinoBoolItem).</summary>
     Bool,
 
+    /// <summary>A type parameter whose closed formatter must write its canonical raw layout.</summary>
+    GenericRaw,
+
     /// <summary>A string in the default encoding (NinoUtf16Item).</summary>
     String,
 
@@ -557,7 +560,8 @@ internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType 
     /// </summary>
     public bool WriteSingle => !ValueType && !NestOnly && Depth == 0 &&
                                (!Generic && Format == NinoFormat.Positional ||
-                                StableGetters && (!Generic || ValueTypeArgumentsOnly));
+                                StableGetters && (!Generic || ValueTypeArgumentsOnly &&
+                                    Items.All(static i => i.Kind != FlatItemKind.GenericRaw)));
 
     /// <summary>Whether the body has a fallback chain and a startup check: a block among a positional class's items, or
     /// a nested body that has one.</summary>

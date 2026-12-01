@@ -88,10 +88,11 @@ namespace Nino.Core.Internal
             }
         }
 
-        private static bool ComputeIsMemory()
+        private static bool ComputeIsMemory() =>
+            Map != null && Unsafe.SizeOf<T>() == Size && HasIdentityOffsets();
+
+        private static bool HasIdentityOffsets()
         {
-            if (Map == null || Unsafe.SizeOf<T>() != NinoBlockCollections.FixedSize<T, TFormatter>())
-                return false;
             for (int i = 0; i < Map.Length; i += 3)
                 if (Map[i] != Map[i + 1])
                     return false;
@@ -135,6 +136,23 @@ namespace Nino.Core.Internal
 
 #endif
 #if NET8_0_OR_GREATER
+        /// <summary>Whether a 32-byte value's block is a prefix covered by two overlapping vectors.</summary>
+        public static readonly bool IsPrefix = Map != null && Unsafe.SizeOf<T>() == 32 && Size > 16 && Size < 32 &&
+                                               !Rejects && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) &&
+                                               HasIdentityOffsets();
+
+        /// <summary>Moves the final block vector to offset 16 in memory, filling its trailing padding with zero.</summary>
+        public static readonly Vector128<byte> PrefixTail = IsPrefix ? BuildPrefixTail() : default;
+
+        private static Vector128<byte> BuildPrefixTail()
+        {
+            Span<byte> indices = stackalloc byte[16];
+            indices.Fill(0x80);
+            for (int i = 0; i < Size - 16; i++)
+                indices[i] = (byte)(i + 32 - Size);
+            return Vector128.Create(indices);
+        }
+
         /// <summary>The bytes of a value and of its block matched, which every table below is read from.</summary>
         private static readonly NinoBlockBytes Bytes = Map != null
             ? new NinoBlockBytes(Map, NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>())
@@ -283,6 +301,9 @@ namespace Nino.Core.Internal
         public static readonly bool Permutes = Shuffles && PerVector >= 2 &&
                                                (Avx512Vbmi.IsSupported ||
                                                 AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<T>() <= 8);
+
+        /// <summary>Whether short runs can use the Arm64 table lookups without a bool prepass.</summary>
+        public static readonly bool ShortPermutes = AdvSimd.Arm64.IsSupported && Permutes && !Rejects;
 
         /// <summary>
         /// Values written per two-source 64-byte byte permute (<see cref="NinoBlockCollections"/>.WritePairs), 0 when

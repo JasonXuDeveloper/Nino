@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
@@ -98,6 +99,42 @@ public class CompositeBlockTests
             i => (Date(i), (byte)i, Date(i + 500)), v => Items(Bytes(v.Item1), Bytes(v.Item2), Bytes(v.Item3)), 21);
         // A generated block struct as an item.
         ComposesResolved(i => ((short)-i, Tuple(i)), v => Items(Bytes(v.Item1), Bytes(v.Item2)), 19);
+    }
+
+    [TestMethod, DoNotParallelize]
+    public void ShortPaddedTupleRunsKeepTheirPackedBytes()
+    {
+        CheckPackedRuns(i => ((byte)(i + 17), i * 0x10001));
+        CheckPackedRuns(i => (1.5, i * 0x10001L, -2.25, 3.75f, (byte)i));
+    }
+
+    private static void CheckPackedRuns<T>(Func<int, T> create) where T : unmanaged
+    {
+        foreach (int length in new[] { 0, 1, 4, 8, 9, 10, 11, 31, 32, 33, 63, 64, 65, 129 })
+        {
+            var values = Enumerable.Range(0, length).Select(create).ToArray();
+            var expected = OneByOne(values);
+            using var buffer = new NinoArrayBufferWriter();
+            NinoSerializer.Serialize(values, buffer);
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));
+
+            var existing = new T[length];
+            MemoryMarshal.AsBytes(existing.AsSpan()).Fill(0xAB);
+#if NET8_0_OR_GREATER
+            var guarded = GuardedMemory.AtEnd(expected);
+            ReadOnlySpan<byte> data = guarded.IsEmpty ? expected : guarded;
+#else
+            ReadOnlySpan<byte> data = expected;
+#endif
+            var fresh = NinoDeserializer.Deserialize<T[]>(data);
+            NinoDeserializer.Deserialize(data, ref existing);
+            CollectionAssert.AreEqual(values, fresh);
+            CollectionAssert.AreEqual(values, existing);
+            CollectionAssert.DoesNotContain(MemoryMarshal.AsBytes(existing.AsSpan()).ToArray(), (byte)0xAB);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T[]>(expected.AsSpan(0,
+                expected.Length - 1)));
+        }
     }
 
     [TestMethod]

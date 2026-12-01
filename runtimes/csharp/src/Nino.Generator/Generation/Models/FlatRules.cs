@@ -12,7 +12,8 @@ namespace Nino.Generator.Generation;
 /// decided from the body the generator would write, never from a list of member types. A body is flat where it is a
 /// sequence of raw members, bools, raw <c>T?</c>s, strings and members whose type is itself flat, and nothing else runs
 /// around it: a positional, version-tolerant (its members in a region) or keyed (each a key, a length and its value)
-/// class or struct (a generic one whose members name no type parameter), neither tracked, pooled, made by a factory or
+/// class or struct (open items of a positional sealed class can take the run path when closed over raw formatters),
+/// neither tracked, pooled, made by a factory or
 /// a constructor with arguments, a collection, nor calling callbacks; every member a field or property generated code
 /// reads and assigns directly (a field by reference, NinoItemAt; a property through its accessors, NinoPropertyAt),
 /// raw, a raw <c>T?</c> or a string written by the built-in formatters, or of a flat non-generic type generated here
@@ -62,10 +63,8 @@ internal static class FlatRules
         // never in blocks (no startup check).
         bool valueType = kind == FormatterKind.Struct;
         bool positional = format == NinoFormat.Positional;
-        // A generic type: its members' types name no type parameter (each a constant item, whatever the arguments);
-        // its hooks hold only where every argument is a value type (FlatEmitter), where its code is exact.
+        // Generic chains run only over value-type arguments, where their accessors have specialized code.
         if (!(valueType ? !rawStruct : kind is FormatterKind.Class or FormatterKind.SealedClass) ||
-            generic && members.Any(static m => m.Formatter.Open) ||
             trackReferences || collection || pooled || callbacks ||
             construction.Recreate || construction.Factory.Length != 0 ||
             !valueType && !construction.Creator.StartsWith("new ", System.StringComparison.Ordinal) ||
@@ -73,12 +72,22 @@ internal static class FlatRules
             return null;
 
         var nested = new FlatModel?[members.Count];
-        bool holdsReference = false, needsChain = !positional;
+        bool holdsReference = false, needsChain = !positional, conditionalRaw = false;
         for (int i = 0; i < members.Count; i++)
         {
             var member = members[i];
             if (member.Access != MemberAccess.Direct || member.ConstructionOnly || member.Unassignable)
                 return null;
+            if (generic && member.Formatter.Open)
+            {
+                if (!positional || kind != FormatterKind.SealedClass ||
+                    TypeOf(symbols[i]) is not ITypeParameterSymbol { HasReferenceTypeConstraint: false } ||
+                    facts.Symbols.HasCustomFormatter(symbols[i]))
+                    return null;
+                conditionalRaw = needsChain = true;
+                continue;
+            }
+
             if (member.IsString)
             {
                 holdsReference = needsChain = true;
@@ -116,6 +125,12 @@ internal static class FlatRules
         {
             var member = members[i];
             bool property = member.IsProperty;
+            if (generic && member.Formatter.Open)
+            {
+                items.Add(new FlatItem(FlatItemKind.GenericRaw, i++, 1, property));
+                continue;
+            }
+
             if (nested[i] is { } inner)
             {
                 // The type's generated Nested (its chain as one item, a type without arguments: #451).
@@ -190,6 +205,8 @@ internal static class FlatRules
             return null;
 
         bool stableGetters = symbols.All(HasStableGetter) && nested.All(static inner => inner?.StableGetters != false);
+        if (conditionalRaw && !stableGetters)
+            return null;
         // Nested cursor items can leave after reading some members, and cannot dispatch a subtype or defer its body.
         // A property item reads the getter even for a raw value, and can store before a keyed length check.
         bool readSingle = !valueType && !positional && stableGetters &&

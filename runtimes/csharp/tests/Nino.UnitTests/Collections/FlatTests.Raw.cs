@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -16,6 +17,147 @@ namespace Nino.UnitTests
     /// </summary>
     public partial class FlatTests
     {
+#if NET8_0_OR_GREATER
+        [TestMethod]
+        public void GenericRawMembersAreCheckedInUntrustedRuns() =>
+            SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedGenericRawRuns));
+#endif
+
+        [TestMethod]
+        public void GenericRawMembersMatchTrustedTwins() => CheckGenericRawRuns(rejectInvalid: false);
+
+        internal static void CheckGenericRawRuns(bool rejectInvalid)
+        {
+            var raw = new FlatRawBool { Flag = true, Value = 42 };
+            CheckGenericRawRun(new FlatGenericBox<FlatRawBool> { A = raw }, new FlatRawBoolBox { A = raw },
+                new byte[] { 2 }, rejectInvalid);
+            var date = new DateTime(123, DateTimeKind.Utc);
+            // All four encoded kind patterns are used, including ambiguous local time. Corrupt the ticks
+            // under the ambiguous local kind bits so the runtime's raw DateTime check rejects the value.
+            byte[] invalidDate = BitConverter.GetBytes(((ulong)DateTime.MaxValue.Ticks + 1) | (3UL << 62));
+            CheckGenericRawRun(new FlatGenericBox<DateTime> { A = date }, new FlatDateTimeBox { A = date },
+                invalidDate, rejectInvalid);
+        }
+
+        private static void CheckGenericRawRun<T, TTwin>(FlatGenericBox<T> box, TTwin twin, byte[] invalid,
+            bool rejectInvalid) where T : unmanaged where TTwin : class
+        {
+            var boxes = new[] { box, box };
+            var twins = new[] { twin, twin };
+            byte[] bytes = NinoSerializer.Serialize(boxes);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(twins), bytes);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(twins.ToList()), bytes);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(boxes.ToList()), bytes);
+            int secondBody = sizeof(int) + NinoSerializer.Serialize(box).Length + 1;
+            invalid.CopyTo(bytes, secondBody);
+
+            void Check<TBoxes, TTwins>()
+            {
+                if (rejectInvalid)
+                {
+                    var expected = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TTwins>(bytes));
+                    var actual = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TBoxes>(bytes));
+                    Assert.AreEqual(expected.Message, actual.Message);
+                    if (RawFormatter.Is<T, UnmanagedFormatter<T>>())
+                        StringAssert.Contains(actual.StackTrace, "NinoFlat`2.ReadSealed");
+                }
+                else
+                {
+                    _ = NinoDeserializer.Deserialize<TTwins>(bytes);
+                    _ = NinoDeserializer.Deserialize<TBoxes>(bytes);
+                }
+            }
+
+            Check<FlatGenericBox<T>[], TTwin[]>();
+            Check<List<FlatGenericBox<T>>, List<TTwin>>();
+        }
+
+        [TestMethod]
+        public void GenericRawRunsClearPaddingLikeTheTwin()
+        {
+            var raw = new FlatRawBool { Flag = true, Value = 42 };
+            var box = new FlatGenericBox<FlatRawBool> { A = raw };
+            var twin = new FlatRawBoolBox { A = raw };
+            var boxes = new[] { box, box };
+            var twins = new[] { twin, twin };
+            byte[] expected = NinoSerializer.Serialize(twins);
+
+            static void DirtyPadding(ref FlatRawBool value)
+            {
+                ref byte first = ref Unsafe.As<FlatRawBool, byte>(ref value);
+                int valueOffset = (int)Unsafe.ByteOffset(ref first, ref Unsafe.As<int, byte>(ref value.Value));
+                Assert.IsTrue(valueOffset > sizeof(bool));
+                for (int offset = sizeof(bool); offset < valueOffset; offset++)
+                    Unsafe.Add(ref first, offset) = 0xAB;
+            }
+
+            DirtyPadding(ref box.A);
+            DirtyPadding(ref twin.A);
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(boxes));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(boxes.ToList()));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(twins));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(twins.ToList()));
+            CollectionAssert.DoesNotContain(expected, (byte)0xAB);
+        }
+
+        [TestMethod]
+        public void GenericClassesUseFlatRunsForRawFormatters()
+        {
+            GenericBoxes(i => i * 1_000_000_003L, v => new FlatLongBox { A = v.A, B = v.B, C = v.C, D = v.D },
+                flat: true);
+            GenericBoxes(i => new FlatRawPair { Tag = (byte)i, Value = -3L * i },
+                v => new FlatRawPairBox { A = v.A, B = v.B, C = v.C, D = v.D },
+                flat: RawFormatter.Is<FlatRawPair, UnmanagedFormatter<FlatRawPair>>());
+            GenericBoxes(i => i % 3 == 0 ? null : $"box {i} 箱",
+                v => new FlatStringBox { A = v.A, B = v.B, C = v.C, D = v.D }, flat: false);
+        }
+
+        private static void GenericBoxes<T, TTwin>(Func<int, T> item, Func<FlatGenericBox<T>, TTwin> twin, bool flat)
+            where TTwin : class
+        {
+            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+                .Select(i => i == 3 ? null : new FlatGenericBox<T>
+                {
+                    A = item(i), B = item(i + 1), C = item(i + 2), D = item(i + 3),
+                }).ToArray();
+            var twins = values.Select(v => v == null ? null : twin(v)).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(twins);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(twins.ToList()));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values.ToList()));
+
+            var array = NinoDeserializer.Deserialize<FlatGenericBox<T>[]>(bytes);
+            var list = NinoDeserializer.Deserialize<List<FlatGenericBox<T>>>(bytes);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(array));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
+
+            var (writes, reads) = GenericStacks(values, "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter", typeof(T));
+            Assert.AreEqual(flat, writes.Contains("NinoFlat`2.WriteSealed"), writes);
+            Assert.AreEqual(flat, reads.Contains("NinoFlat`2.ReadSealed"), reads);
+
+            var originalArray = array;
+            var originalList = list;
+            var arrayItem = array[0];
+            var listItem = list[0];
+            arrayItem.A = item(-1);
+            listItem.D = item(-2);
+            NinoDeserializer.Deserialize(bytes, ref array);
+            NinoDeserializer.Deserialize(bytes, ref list);
+            Assert.AreSame(originalArray, array);
+            Assert.AreSame(originalList, list);
+            Assert.AreSame(arrayItem, array[0]);
+            Assert.AreSame(listItem, list[0]);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(array));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
+
+            for (int cut = 0; cut < bytes.Length; cut++)
+            {
+                var prefix = bytes.AsSpan(0, cut).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatGenericBox<T>[]>(prefix));
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<List<FlatGenericBox<T>>>(prefix));
+            }
+        }
+
         private static FlatUser User(Random random, int i) => i % 17 == 9 ? null : new FlatUser
         {
             UserId = i % 3 == 0 ? null : random.Next(), Name = i % 5 == 1 ? null : Text(random, 0, 16, i % 4 == 0),
@@ -166,4 +308,16 @@ namespace Nino.UnitTests
             }
         }
     }
+
+#if NET8_0_OR_GREATER
+    public static partial class SettingsProbes
+    {
+        public static string UntrustedGenericRawRuns(byte[] _)
+        {
+            NinoSettings.Untrusted = true;
+            FlatTests.CheckGenericRawRuns(rejectInvalid: true);
+            return "ok";
+        }
+    }
+#endif
 }
