@@ -192,6 +192,8 @@ internal static class FormatterEmitter
             body.EmitFixed();
         }
 
+        EmitRawRun(w, m, names);
+
         if (m.HasTop)
         {
             w.Line();
@@ -332,6 +334,7 @@ internal static class FormatterEmitter
         ForwardReadBody(w, m, names, m.ReadTopInline ? "__ReadBodyInline" : null);
         if (m.Flat is { NestOnly: false })
             FlatEmitter.EmitHooks(w, m, names, top);
+        EmitRawRun(w, m, names);
         EmitPrefetch(w, m, names, twin: true);
         w.Close();
     }
@@ -414,7 +417,29 @@ internal static class FormatterEmitter
             ForwardReadBody(w, m, names, m.ShallowBodies ? "__ReadBodyShallow" : null);
         }
 
+        EmitRawRun(w, m, names);
         EmitPrefetch(w, m, names, twin: true);
+        w.Close();
+    }
+
+    internal static bool HasRawRun(TypeModel m) => m.Kind == FormatterKind.SealedClass && m.RawBodyFields;
+
+    private static void EmitRawRun(CodeWriter w, TypeModel m, FormatterNames names)
+    {
+        if (!HasRawRun(m))
+            return;
+
+        string run = $"{CoreCompilerServices}NinoRun";
+        string loops = $"{Core}INinoFormatter";
+        w.Line();
+        w.Line($"bool {loops}.HasRunLoop => __Check.Write;");
+        w.Line(names.Inline);
+        w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer writer)");
+        w.Line($"if (run.Count > 1 && run.Key == {run}.NoKey && run.InUse == {run}.AllInUse)");
+        string kernel = $"{CoreCompilerServices}NinoFlat<__Layout, {FlatEmitter.RawBlockType(m)}>";
+        w.IndentedLine($"{kernel}.WriteSealed<{m.TypeName}, {m.Self}>(in run, ref writer, 1);");
+        w.Line("else");
+        w.IndentedLine($"{run}.WriteEach<{m.TypeName}, {m.Self}>(run, ref writer);");
         w.Close();
     }
 

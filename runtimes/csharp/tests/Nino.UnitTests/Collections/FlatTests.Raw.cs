@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -17,6 +18,50 @@ namespace Nino.UnitTests
     /// </summary>
     public partial class FlatTests
     {
+        [TestMethod]
+        [DataRow(0, 1)]
+        [DataRow(1, 0)]
+        [DataRow(1, 1)]
+        [DataRow(2, 1)]
+        [DataRow(3, 1)]
+        [DataRow(1000, 1)]
+        public void SealedRawRunsMatchTheWireFormat(int count, int nullOffset)
+        {
+            var values = new FlatLongBox[count];
+            using var stream = new MemoryStream();
+            using var wire = new BinaryWriter(stream);
+            wire.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                if (i % 5 == nullOffset)
+                {
+                    wire.Write((byte)0);
+                    continue;
+                }
+
+                long x = 1_000_000_003L * (i + 1);
+                values[i] = new FlatLongBox { A = x, B = -x, C = x + 1, D = ~x };
+                wire.Write((byte)1);
+                wire.Write(x);
+                wire.Write(-x);
+                wire.Write(x + 1);
+                wire.Write(~x);
+            }
+
+            byte[] expected = stream.ToArray();
+            var list = values.ToList();
+            // The small buffer fits one full element after the count. The large buffer fits the entire run.
+            foreach (int capacity in new[] { 64, sizeof(int) + count * 33 })
+            {
+                using var arrayBuffer = new NinoArrayBufferWriter(capacity);
+                using var listBuffer = new NinoArrayBufferWriter(capacity);
+                NinoSerializer.Serialize(values, arrayBuffer);
+                NinoSerializer.Serialize(list, listBuffer);
+                CollectionAssert.AreEqual(expected, arrayBuffer.ToArray());
+                CollectionAssert.AreEqual(expected, listBuffer.ToArray());
+            }
+        }
+
 #if NET8_0_OR_GREATER
         [TestMethod]
         public void GenericRawMembersAreCheckedInUntrustedRuns() =>

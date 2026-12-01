@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
@@ -42,6 +43,9 @@ namespace Nino.Core.CompilerServices
         /// <summary>The keyed dispatcher found no member for the entry's key.</summary>
         public const int UnknownKey = -1;
 
+        private static readonly bool RawBlock = typeof(TBody).IsGenericType &&
+            typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>);
+
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) of a
         /// sealed class: each its presence byte, then its body; an element the items do not take goes through
@@ -52,8 +56,17 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteSealed<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
             where T : class
-            where TFormatter : struct, INinoFormatter<T> =>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (RawBlock && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
+                writer.Depth + depth <= NinoDepth.Inline)
+            {
+                NinoFlatRuns.WriteSealedBlock<TBody>(in run, ref writer);
+                return;
+            }
+
             NinoFlatRuns.WriteRun<T, TFormatter, Sealed>(in run, ref writer, depth);
+        }
 
         /// <summary>As <see cref="WriteSealed{T,TFormatter}"/>, a class that is not sealed: each its type id, then its
         /// body; a subtype through <typeparamref name="TFormatter"/>.</summary>

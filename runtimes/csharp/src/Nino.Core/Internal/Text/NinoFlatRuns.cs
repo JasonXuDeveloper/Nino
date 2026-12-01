@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -27,6 +28,71 @@ namespace Nino.Core.Internal
         /// runs take them at every length.
         /// </summary>
         public const int MinRun = 16;
+
+        /// <summary>Writes a sealed class with a proven raw body, reserving space for a chunk's longest form once.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteSealedBlock<TBody>(scoped in NinoRun run, ref Writer writer)
+            where TBody : struct, INinoItem
+        {
+            int bodySize = default(TBody).RequiredWriteSpace;
+            int size = bodySize + 1;
+            ref object element = ref NinoRun.Slot<object>(ref run.First);
+            int remaining = run.Count;
+            while (remaining > 0)
+            {
+                ref byte start = ref writer.FreeSpace(out int available);
+                int count = Math.Min(remaining, available / size);
+                if (count == 0)
+                {
+                    // Grow for the actual next value. Nulls need only one byte, even in a run of large bodies.
+                    object value = element;
+                    if (value == null)
+                        writer.UnsafeWrite(NinoWire.Null);
+                    else
+                        WriteSealedBlockBody<TBody>(value, ref writer.Reserve(size), bodySize);
+                    count = 1;
+                }
+                else
+                    writer.Commit(WriteSealedBlockChunk<TBody>(ref element, count, ref start));
+
+                element = ref Unsafe.Add(ref element, count);
+                remaining -= count;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteSealedBlockChunk<TBody>(scoped ref object element, int count, ref byte destination)
+            where TBody : struct, INinoItem
+        {
+            int bodySize = default(TBody).RequiredWriteSpace;
+            ref object end = ref Unsafe.Add(ref element, count);
+            ref byte cursor = ref destination;
+            do
+            {
+                object value = element;
+                element = ref Unsafe.Add(ref element, 1);
+                if (value != null)
+                {
+                    WriteSealedBlockBody<TBody>(value, ref cursor, bodySize);
+                    cursor = ref Unsafe.Add(ref cursor, bodySize + 1);
+                }
+                else
+                {
+                    cursor = NinoWire.Null;
+                    cursor = ref Unsafe.Add(ref cursor, 1);
+                }
+            } while (Unsafe.IsAddressLessThan(ref element, ref end));
+
+            return (int)Unsafe.ByteOffset(ref destination, ref cursor);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteSealedBlockBody<TBody>(object value, ref byte destination, int bodySize)
+            where TBody : struct, INinoItem
+        {
+            destination = NinoWire.NotNull;
+            default(TBody).WriteAt(ref Unsafe.Add(ref destination, 1), bodySize, ref Unsafe.As<object, byte>(ref value));
+        }
 
         /// <summary>
         /// The write of a run of <typeparamref name="T"/> (not empty; a class's every element in use, a struct's free
