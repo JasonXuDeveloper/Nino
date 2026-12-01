@@ -34,6 +34,28 @@ namespace Nino.UnitTests
         }
 
         [NinoType(format: NinoFormat.VersionTolerant)]
+        public struct ManagedValue
+        {
+            public int Id;
+            public string Name;
+        }
+
+        [TestMethod]
+        public void FreshManagedNullableReadsPresenceThenPayload()
+        {
+            var item = new ManagedValue { Id = 42, Name = "player" };
+            var bytes = NinoSerializer.Serialize<ManagedValue?>(item);
+            CollectionAssert.AreEqual(new byte[] { 1 }.Concat(NinoSerializer.Serialize(item)).ToArray(), bytes);
+            Assert.AreEqual<ManagedValue?>(item, NinoDeserializer.Deserialize<ManagedValue?>(bytes));
+            Assert.IsFalse(NinoDeserializer.Deserialize<ManagedValue?>(new byte[] { 0 }).HasValue);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ManagedValue?>(Array.Empty<byte>()));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ManagedValue?>(new byte[] { 1 }));
+
+            bytes[0] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ManagedValue?>(bytes));
+        }
+
+        [NinoType(format: NinoFormat.VersionTolerant)]
         public sealed class WithNullable
         {
             public long? Total;
