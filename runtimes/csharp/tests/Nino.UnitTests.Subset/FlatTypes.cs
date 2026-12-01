@@ -10,6 +10,72 @@ namespace Nino.UnitTests.Subset.Flat
 {
     public enum FlatKind : byte { None, Small, Large }
 
+    [NinoType]
+    public sealed class FlatGenericBox<T>
+    {
+        public T A;
+        public T B;
+        public T C;
+        public T D;
+    }
+
+    [NinoType]
+    public sealed class FlatLongBox
+    {
+        public long A;
+        public long B;
+        public long C;
+        public long D;
+    }
+
+    public struct FlatRawPair
+    {
+        public byte Tag;
+        public long Value;
+    }
+
+    [NinoType]
+    public sealed class FlatRawPairBox
+    {
+        public FlatRawPair A;
+        public FlatRawPair B;
+        public FlatRawPair C;
+        public FlatRawPair D;
+    }
+
+    public struct FlatRawBool
+    {
+        public bool Flag;
+        public int Value;
+    }
+
+    [NinoType]
+    public sealed class FlatRawBoolBox
+    {
+        public FlatRawBool A;
+        public FlatRawBool B;
+        public FlatRawBool C;
+        public FlatRawBool D;
+    }
+
+    [NinoType]
+    public sealed class FlatDateTimeBox
+    {
+        public DateTime A;
+        public DateTime B;
+        public DateTime C;
+        public DateTime D;
+    }
+
+    [NinoType]
+    public sealed class FlatStringBox
+    {
+        public string A;
+        public string B;
+        public string C;
+        public string D;
+    }
+
     /// <summary>
     /// A flat class that is not sealed (#355): one string after primitives declared largest first, which CoreCLR lays
     /// out as the wire does (one block of 21 bytes); a subtype leaves the run.
