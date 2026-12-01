@@ -1,5 +1,7 @@
 #if NET8_0_OR_GREATER
+using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
@@ -10,6 +12,37 @@ namespace Nino.Core.Internal
     // Values moved by one 64-byte permute a step (AVX-512 VBMI, Arm64 table lookups).
     internal static partial class NinoBlockCollections
     {
+        /// <summary>Short Arm64 runs use the existing table lookups from the start of the run, without aligning
+        /// the destination or selecting a second vector kernel for the tail.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PermuteShort<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+        {
+            bool write = typeof(TDirection) == typeof(NinoWrites);
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            int from = write ? Unsafe.SizeOf<T>() : size;
+            int to = write ? size : Unsafe.SizeOf<T>();
+            int tables = write ? NinoBlockPlan<T, TFormatter>.WireTables64 : NinoBlockPlan<T, TFormatter>.MemoryTables64;
+            var indices = write ? NinoBlockPlan<T, TFormatter>.ToWire64 : NinoBlockPlan<T, TFormatter>.ToMemory64;
+            int step = NinoBlockPlan<T, TFormatter>.PerVector;
+
+            // Only the marked quarters are loaded or stored. Bound both ranges before the first permute.
+            int loaded = 16 * (1 + BitOperations.Log2((uint)tables >> Loaded));
+            int stored = 16 * (1 + BitOperations.Log2((uint)tables >> Written & 15));
+            int last = count - Math.Max(step, Math.Max((loaded + from - 1) / from, (stored + to - 1) / to));
+            int i = Permute64(ref source, from, ref destination, to, 0, last, step, indices, tables, default, false);
+            if (last >= 0 && i < last + step)
+            {
+                Permute64(ref source, (nint)last * from, ref destination, (nint)last * to, indices, tables,
+                    default, false);
+                i = last + step;
+            }
+
+            for (; i < count; i++)
+                Move<T, TFormatter, TDirection>(ref source, ref destination, i, size);
+        }
+
         /// <summary>
         /// <see cref="Permute64(ref byte, nint, ref byte, nint, Vector512{byte}, int, Vector512{byte}, bool)"/> of the
         /// values from value <paramref name="i"/> to value <paramref name="last"/>, <paramref name="step"/> at a time

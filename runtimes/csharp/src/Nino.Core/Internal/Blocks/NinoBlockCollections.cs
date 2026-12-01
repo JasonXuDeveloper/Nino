@@ -12,6 +12,8 @@ namespace Nino.Core.Internal
     internal static partial class NinoBlockCollections
     {
 #if NET8_0_OR_GREATER
+        private const int MaxShortRun = 64;
+
         /// <summary>
         /// The bits of an Arm64 lookup plan (<see cref="NinoBlockPlan{T, TFormatter}.WireTables64"/>): from bit
         /// <see cref="TableBits"/> times q, quarter q's table (two bits its first quarter, two its quarters less one);
@@ -52,6 +54,17 @@ namespace Nino.Core.Internal
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            if (NinoBlockPlan<T, TFormatter>.IsPrefix || NinoBlockPlan<T, TFormatter>.ShortPermutes)
+            {
+                if ((uint)(count - 1) < MaxShortRun)
+                {
+                    MoveShort<T, TFormatter, NinoWrites>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
+                    return;
+                }
+            }
+            else
+#endif
             if (NinoUnsafe.Is64Bit && count == 1)
             {
                 int last = NinoBlockPlan<T, TFormatter>.SingleWrite.LastByte;
@@ -195,8 +208,53 @@ namespace Nino.Core.Internal
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            if ((NinoBlockPlan<T, TFormatter>.IsPrefix || NinoBlockPlan<T, TFormatter>.ShortPermutes) &&
+                (uint)(count - 1) < MaxShortRun)
+            {
+                MoveShort<T, TFormatter, NinoReads>(ref source, ref Unsafe.As<T, byte>(ref first), count);
+                return;
+            }
+#endif
             ReadEach<T, TFormatter>(ref source, ref first, count);
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void MoveShort<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+        {
+            if (NinoBlockPlan<T, TFormatter>.IsPrefix)
+                CopyPrefix<T, TFormatter, TDirection>(ref source, ref destination, count);
+            else
+                PermuteShort<T, TFormatter, TDirection>(ref source, ref destination, count);
+        }
+
+        // A short run can copy each contiguous prefix directly. On read the omitted tail is initialized too,
+        // including in a new uninitialized array. The caller has already bounded both ranges.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CopyPrefix<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+        {
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            bool write = typeof(TDirection) == typeof(NinoWrites);
+            var mask = NinoBlockPlan<T, TFormatter>.PrefixTail;
+            do
+            {
+                var first = Vector128.LoadUnsafe(ref source);
+                var last = Vector128.LoadUnsafe(ref source, (nuint)(size - 16));
+                first.StoreUnsafe(ref destination);
+                if (write)
+                    last.StoreUnsafe(ref destination, (nuint)(size - 16));
+                else
+                    NinoBlockPlan<T, TFormatter>.Shuffle(last, mask).StoreUnsafe(ref destination, 16);
+                source = ref Unsafe.Add(ref source, write ? 32 : size);
+                destination = ref Unsafe.Add(ref destination, write ? size : 32);
+            } while (--count != 0);
+        }
+#endif
 
         /// <summary>
         /// <see cref="ReadAll{T, TFormatter}"/> of values whose read can reject the data after it has written some
