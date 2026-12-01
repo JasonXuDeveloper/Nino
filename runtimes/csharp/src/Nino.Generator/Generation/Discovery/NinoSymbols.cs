@@ -14,6 +14,8 @@ namespace Nino.Generator.Generation;
 /// </summary>
 internal sealed class NinoSymbols
 {
+    public const string DeserializeNullableMethod = "DeserializeNullable";
+
     public readonly INamedTypeSymbol? Member, Ignore, CustomFormatter, Utf8, FormerName,
         Constructor, Factory, Created, Raw, Pooled, IFormatter, FormatterAttribute,
         Serializer, Deserializer, Writer, Reader, Direct, Utf8Formatter, Layouts;
@@ -32,6 +34,9 @@ internal sealed class NinoSymbols
     /// the published layouts set (<c>LayoutEmitter</c>); older versions have none.
     /// </summary>
     public readonly bool LayoutDeferrable;
+
+    /// <summary>Whether the referenced Nino.Core exposes the fresh nullable span read on this target.</summary>
+    public readonly bool SupportsDeserializeNullable;
 
     public NinoSymbols(Compilation compilation)
     {
@@ -62,6 +67,7 @@ internal sealed class NinoSymbols
         Writer = Core("Writer");
         Reader = Core("Reader");
         Direct = Core("CompilerServices.NinoDirect");
+        SupportsDeserializeNullable = Direct?.GetMembers(DeserializeNullableMethod).Length > 0;
         Layouts = Core(NinoNames.NinoLayoutsAttribute);
         Callbacks = Generation.Callbacks.AttributeNames.Select(name => Core(name + "Attribute")).ToArray();
         LayoutDeferrable = Core("NinoTypeLayoutAttribute") is { } layout && layout.GetMembers("Deferrable")

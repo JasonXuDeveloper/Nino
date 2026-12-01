@@ -66,9 +66,10 @@ internal static class Interceptors
         // Raw values and arrays of raw elements are copied directly by the regular calls already, except a raw value
         // read into a new one, which NinoDirect.DeserializeRaw returns without a stack temporary.
         bool raw = facts.Raw.IsRawUnmanaged(type);
-        if (raw && SymbolEqualityComparer.Default.Equals(owner, facts.Symbols.Deserializer) &&
+        bool readsSpan = SymbolEqualityComparer.Default.Equals(owner, facts.Symbols.Deserializer) &&
             method.Name == "Deserialize" && method.Parameters.Length == 1 &&
-            method.Parameters[0].Type is INamedTypeSymbol { Name: "ReadOnlySpan" })
+            method.Parameters[0].Type is INamedTypeSymbol { Name: "ReadOnlySpan" };
+        if (raw && readsSpan)
             return Intercept(ctx, invocation, method, type, "DeserializeRaw", null, ct);
         if (raw || type is IArrayTypeSymbol { ElementType: var element } && facts.Raw.IsRawUnmanaged(element))
             return null;
@@ -76,6 +77,12 @@ internal static class Interceptors
         if (facts.Resolver.Resolve(type, false) is not { } formatter ||
             (formatter.Traits & FormatterTraits.Cached) != 0)
             return null;
+        if (readsSpan && facts.Symbols.SupportsDeserializeNullable &&
+            type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+            formatter.Code is { Name: TypeNames.Core + "NullableFormatter", Args.Length: 2 } wrapper &&
+            wrapper.Args[1].Generated)
+            return Intercept(ctx, invocation, method, nullable.TypeArguments[0], NinoSymbols.DeserializeNullableMethod,
+                wrapper.Args[1], ct);
         // A value of fixed size serialized into a new array: allocated at that size and written straight into.
         if (SymbolEqualityComparer.Default.Equals(owner, facts.Symbols.Serializer) && method.Name == "Serialize" &&
             method.Parameters.Length == 1 && method.ReturnType is IArrayTypeSymbol &&
@@ -88,7 +95,8 @@ internal static class Interceptors
     /// <summary>
     /// The interceptor of <paramref name="invocation"/>: a call to the <c>NinoDirect</c> method
     /// <paramref name="target"/> with <paramref name="formatter"/> (none when null), passing the arguments on. Only
-    /// a call to the method of the same name may use the <c>__Top</c> twins (<see cref="InterceptedCall.Inlinable"/>).
+    /// a call to the method of the same name or a fresh nullable read may use the <c>__Top</c> twins
+    /// (<see cref="InterceptedCall.Inlinable"/>).
     /// </summary>
     private static InterceptedCall? Intercept(GeneratorSyntaxContext ctx, InvocationExpressionSyntax invocation,
         IMethodSymbol method, ITypeSymbol type, string target, FormatterRef? formatter, CancellationToken ct)
@@ -96,7 +104,7 @@ internal static class Interceptors
         if (Location(ctx, invocation, ct) is not { } location)
             return null;
         // Overloads given a reader or writer leave its fields in the caller's memory.
-        bool inlinable = target == method.Name;
+        bool inlinable = target == method.Name || target == NinoSymbols.DeserializeNullableMethod;
         string signature, arguments;
         var parameters = method.Parameters;
         var text = TextScratch.Rent(128);

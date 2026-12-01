@@ -254,6 +254,26 @@ namespace Nino.Core.CompilerServices
             return value;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Reads a new nullable value that wraps a generated non-raw struct formatter.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T? DeserializeNullable<T, TFormatter>(ReadOnlySpan<byte> data)
+            where T : struct
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (NinoLimits.Untrusted)
+                return NinoUntrusted.Read<T?, NullableFormatter<T, TFormatter>>(data);
+
+            var reader = new Reader(data);
+            if (!reader.ReadPresent())
+                return null;
+
+            T value = Deserialize<T, TFormatter>(ref reader);
+            reader.ReleaseReferences();
+            return value;
+        }
+#endif
+
         /// <summary>
         /// <see cref="Deserialize{T,TFormatter}(ReadOnlySpan{byte})"/> with a <c>__Top</c> twin that creates its own
         /// reader (<see cref="INinoTopFormatter{T}.Read"/>).
