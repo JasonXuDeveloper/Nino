@@ -1,3 +1,4 @@
+using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
@@ -221,6 +222,38 @@ namespace Nino.UnitTests
             AbsentValuesAreZero<System.DateTime>(i => new System.DateTime(2024, 1, 1).AddDays(i));
             AbsentValuesAreZero<System.Guid>(i => new System.Guid(i + 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
             AbsentValuesAreZero<decimal>(i => i + 0.25m);
+        }
+
+        [TestMethod]
+        public void FiveVectorMaskPeriodsClearOnlyPadding()
+        {
+            foreach (int stride in new[] { 20, 40 })
+            {
+                byte[] mask = NinoMask.Whole(stride);
+                mask.AsSpan(4, 4).Clear();
+                var kernel = NinoMask.Create(mask);
+                int threshold = 320 / stride;
+                foreach (int count in new[] { threshold - 1, threshold, threshold + 1, 129 })
+                for (int destinationOffset = 1; destinationOffset <= 16; destinationOffset++)
+                {
+                    int sourceOffset = 17 - destinationOffset;
+                    int length = count * stride;
+                    var source = new byte[length + 32];
+                    var expected = new byte[length + 32];
+                    var destination = new byte[length + 32];
+                    expected.AsSpan().Fill(0xAB);
+                    destination.AsSpan().Fill(0xAB);
+                    for (int i = 0; i < length; i++)
+                    {
+                        byte value = (byte)(i * 29 + 7);
+                        source[sourceOffset + i] = value;
+                        expected[destinationOffset + i] = (byte)(value & mask[i % stride]);
+                    }
+
+                    kernel.Copy(ref destination[destinationOffset], ref source[sourceOffset], count);
+                    CollectionAssert.AreEqual(expected, destination, $"stride {stride}, count {count}, offset {destinationOffset}");
+                }
+            }
         }
 
         private static void AbsentValuesAreZero<T>(System.Func<int, T> make) where T : unmanaged
