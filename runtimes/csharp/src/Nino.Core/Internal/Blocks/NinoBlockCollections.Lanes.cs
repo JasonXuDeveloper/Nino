@@ -10,6 +10,45 @@ namespace Nino.Core.Internal
     // Groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, WebAssembly), as LanePlan describes.
     internal static partial class NinoBlockCollections
     {
+        // The same six-value lane plan, starting at zero. Skip alignment and run two groups per
+        // iteration. A replay from the last safe start leaves just one scalar value.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteCompactLanes<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var masks = NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites>.Masks32;
+            var first = masks[0];
+            var second = masks[1];
+            while (count >= 13)
+            {
+                var low = Lane32<T, TFormatter, NinoWrites>(ref source, 0, first, second);
+                var high = Lane32<T, TFormatter, NinoWrites>(ref Unsafe.Add(ref source, 48), 0, first, second);
+                low.StoreUnsafe(ref destination);
+                high.StoreUnsafe(ref destination, 30);
+                source = ref Unsafe.Add(ref source, 96);
+                destination = ref Unsafe.Add(ref destination, 60);
+                count -= 12;
+            }
+            if (count >= 7)
+            {
+                Lane32<T, TFormatter, NinoWrites>(ref source, 0, first, second).StoreUnsafe(ref destination);
+                source = ref Unsafe.Add(ref source, 48);
+                destination = ref Unsafe.Add(ref destination, 30);
+                count -= 6;
+            }
+
+            if (count > 1)
+            {
+                int back = count - 7;
+                Lane32<T, TFormatter, NinoWrites>(ref Unsafe.Add(ref source, back * 8), 0, first, second)
+                    .StoreUnsafe(ref Unsafe.Add(ref destination, back * 5));
+                source = ref Unsafe.Add(ref source, (count - 1) * 8);
+                destination = ref Unsafe.Add(ref destination, (count - 1) * 5);
+            }
+
+            default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref source), ref destination);
+        }
+
         /// <summary>
         /// Moves values a group at a time as <see cref="NinoBlockPlan{T, TFormatter}.LanePlan{TDirection}"/> describes,
         /// from their memory to their blocks (<see cref="NinoWrites"/>) or back: returns the values moved. Not inlined,

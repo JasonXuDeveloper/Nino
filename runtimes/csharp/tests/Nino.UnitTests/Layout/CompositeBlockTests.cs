@@ -108,6 +108,40 @@ public class CompositeBlockTests
         CheckPackedRuns(i => (1.5, i * 0x10001L, -2.25, 3.75f, (byte)i));
     }
 
+    [TestMethod]
+    public void CompactPaddedTupleWritesMatchIndividualValues()
+    {
+        CheckCompactWrites<(byte, int)>((values, i) =>
+        {
+            values[i].Item1 = (byte)(i + 17);
+            values[i].Item2 = i * 0x10001;
+        });
+        CheckCompactWrites<(double, long, double, float, byte)>((values, i) =>
+        {
+            values[i].Item1 = i + 0.5;
+            values[i].Item2 = i * 0x10001L;
+            values[i].Item3 = -2.25 - i;
+            values[i].Item4 = 3.75f + i;
+            values[i].Item5 = (byte)i;
+        });
+    }
+
+    private static void CheckCompactWrites<T>(Action<T[], int> setFields) where T : unmanaged
+    {
+        var lengths = Enumerable.Range(0, 49).Concat(Enumerable.Range(60, 10)).Concat(Enumerable.Range(992, 42));
+        foreach (int length in lengths)
+        {
+            var values = new T[length];
+            MemoryMarshal.AsBytes(values.AsSpan()).Fill(0xAB);
+            for (int i = 0; i < length; i++)
+                setFields(values, i);
+
+            var expected = OneByOne(values);
+            CollectionAssert.AreEqual(expected, Bytes(values), $"array of {length} {typeof(T)}");
+            CollectionAssert.AreEqual(expected, Bytes(values.ToList()), $"list of {length} {typeof(T)}");
+        }
+    }
+
     private static void CheckPackedRuns<T>(Func<int, T> create) where T : unmanaged
     {
         foreach (int length in new[] { 0, 1, 4, 8, 9, 10, 11, 31, 32, 33, 63, 64, 65, 129 })

@@ -13,6 +13,8 @@ namespace Nino.Core.Internal
     {
 #if NET8_0_OR_GREATER
         private const int MaxShortRun = 64;
+        // Use the shorter x64 setup from three eight-value groups through 8 KiB of eight-byte values.
+        private const int MinCompactRun = 24, MaxCompactRun = 1024;
 
         /// <summary>
         /// The bits of an Arm64 lookup plan (<see cref="NinoBlockPlan{T, TFormatter}.WireTables64"/>): from bit
@@ -55,6 +57,22 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
+            if (X86Base.X64.IsSupported && Avx2.IsSupported && Unsafe.SizeOf<T>() == 8 && size == 5 &&
+                (uint)(count - MinCompactRun) <= MaxCompactRun - MinCompactRun && NinoBlockPlan<T, TFormatter>.Shuffles)
+            {
+                ref byte source = ref Unsafe.As<T, byte>(ref first);
+                if (Avx512Vbmi.IsSupported)
+                {
+                    WriteCompactPermutes<T, TFormatter>(ref source, ref destination, count);
+                    return;
+                }
+                if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites>.SixValuesPerStore)
+                {
+                    WriteCompactLanes<T, TFormatter>(ref source, ref destination, count);
+                    return;
+                }
+            }
+
             if (NinoBlockPlan<T, TFormatter>.IsPrefix || NinoBlockPlan<T, TFormatter>.ShortPermutes)
             {
                 if ((uint)(count - 1) < MaxShortRun)
@@ -240,6 +258,18 @@ namespace Nino.Core.Internal
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
             bool write = typeof(TDirection) == typeof(NinoWrites);
+            bool wide = write && X86Base.X64.IsSupported && Avx2.IsSupported;
+            if (wide)
+            {
+                // A full 32-byte store overlaps the following block by less than 16 bytes. That block
+                // overwrites the overlap. The last block still takes the two bounded 16-byte stores.
+                while (--count != 0)
+                {
+                    Vector256.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+                    source = ref Unsafe.Add(ref source, 32);
+                    destination = ref Unsafe.Add(ref destination, size);
+                }
+            }
             var mask = NinoBlockPlan<T, TFormatter>.PrefixTail;
             do
             {
@@ -252,7 +282,7 @@ namespace Nino.Core.Internal
                     NinoBlockPlan<T, TFormatter>.Shuffle(last, mask).StoreUnsafe(ref destination, 16);
                 source = ref Unsafe.Add(ref source, write ? 32 : size);
                 destination = ref Unsafe.Add(ref destination, write ? size : 32);
-            } while (--count != 0);
+            } while (!wide && --count != 0);
         }
 #endif
 

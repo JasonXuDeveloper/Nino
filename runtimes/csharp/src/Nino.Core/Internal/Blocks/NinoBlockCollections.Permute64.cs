@@ -12,6 +12,49 @@ namespace Nino.Core.Internal
     // Values moved by one 64-byte permute a step (AVX-512 VBMI, Arm64 table lookups).
     internal static partial class NinoBlockCollections
     {
+        // Eight five-byte blocks per permute. Unroll the overlapping stores and finish with a
+        // bounded 40-byte store, so a whole final group does not fall through to a narrower kernel.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteCompactPermutes<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var indices = NinoBlockPlan<T, TFormatter>.ToWire64;
+            while (count >= 21)
+            {
+                var first = Avx512Vbmi.PermuteVar64x8(Vector512.LoadUnsafe(ref source), indices);
+                var second = Avx512Vbmi.PermuteVar64x8(Vector512.LoadUnsafe(ref source, 64), indices);
+                first.StoreUnsafe(ref destination);
+                second.StoreUnsafe(ref destination, 40);
+                source = ref Unsafe.Add(ref source, 128);
+                destination = ref Unsafe.Add(ref destination, 80);
+                count -= 16;
+            }
+
+            if (count >= 13)
+            {
+                Avx512Vbmi.PermuteVar64x8(Vector512.LoadUnsafe(ref source), indices).StoreUnsafe(ref destination);
+                source = ref Unsafe.Add(ref source, 64);
+                destination = ref Unsafe.Add(ref destination, 40);
+                count -= 8;
+            }
+            if (count >= 8)
+            {
+                var last = Avx512Vbmi.PermuteVar64x8(Vector512.LoadUnsafe(ref source), indices);
+                last.GetLower().StoreUnsafe(ref destination);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 32), last.GetUpper().AsUInt64().ToScalar());
+                source = ref Unsafe.Add(ref source, 64);
+                destination = ref Unsafe.Add(ref destination, 40);
+                count -= 8;
+            }
+
+            for (; count > 0; count--)
+            {
+                default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref source), ref destination);
+                source = ref Unsafe.Add(ref source, 8);
+                destination = ref Unsafe.Add(ref destination, 5);
+            }
+        }
+
         /// <summary>Short Arm64 runs use the existing table lookups from the start of the run, without aligning
         /// the destination or selecting a second vector kernel for the tail.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
