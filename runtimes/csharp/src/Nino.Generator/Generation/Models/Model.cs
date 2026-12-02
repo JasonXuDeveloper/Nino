@@ -543,9 +543,11 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// <param name="StableGetters">The chain reads only ordinary fields and non-virtual auto-getters, including nested items.</param>
 /// <param name="ValueTypeArgumentsOnly">Every generic parameter, including a containing type's, requires a value type.</param>
 /// <param name="ReadSingle">A framed class with ordinary fields and auto-accessors whose items preserve reader context.</param>
+/// <param name="GenericBlock">A positional sealed class whose fields may form one block in a closed instantiation.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
-    int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false, bool ReadSingle = false)
+    int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false, bool ReadSingle = false,
+    bool GenericBlock = false)
 {
     // A raw field body tests its entire layout at startup, even when the predicted offsets disagree.
     // Both its own formatter and any outer chain select the same block or the same field order.

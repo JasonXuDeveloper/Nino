@@ -335,12 +335,16 @@ namespace Nino.UnitTests
         /// <paramref name="argument"/> and its formatter.</summary>
         private static (string Writes, string Reads) GenericStacks<T>(T[] values, string formatter, Type argument)
         {
+            var (writes, reads) = ((string[], string[]))typeof(FlatTests).GetMethod(nameof(StacksWith), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(typeof(T), GenericFormatter<T>(formatter, argument)).Invoke(null, new object[] { values })!;
+            return (writes[0], reads[0]);
+        }
+
+        private static Type GenericFormatter<T>(string formatter, Type argument)
+        {
             var open = typeof(T).Assembly.GetType("NinoGen." + formatter + "`2", true)!;
             var argumentFormatter = argument == typeof(string) ? typeof(StringFormatter) : typeof(UnmanagedFormatter<>).MakeGenericType(argument);
-            var closed = open.MakeGenericType(argument, argumentFormatter);
-            var (writes, reads) = ((string[], string[]))typeof(FlatTests).GetMethod(nameof(StacksWith), BindingFlags.NonPublic | BindingFlags.Static)!
-                .MakeGenericMethod(typeof(T), closed).Invoke(null, new object[] { values })!;
-            return (writes[0], reads[0]);
+            return open.MakeGenericType(argument, argumentFormatter);
         }
 
         /// <summary>

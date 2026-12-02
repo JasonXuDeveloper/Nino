@@ -28,6 +28,22 @@ namespace Nino.UnitTests.Subset.Flat
         public long D;
     }
 
+    [NinoType]
+    public sealed class FlatIntBox
+    {
+        public int A;
+        public int B;
+        public int C;
+        public int D;
+    }
+
+    [NinoType(autoCollect: false)]
+    public sealed class FlatReversedBox<T>
+    {
+        [NinoMember(1)] public T B;
+        [NinoMember(0)] public T A;
+    }
+
     public struct FlatRawPair
     {
         public byte Tag;
