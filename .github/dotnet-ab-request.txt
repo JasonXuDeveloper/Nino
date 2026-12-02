@@ -476,3 +476,4 @@
 # done (run 46572901428): cpu='Neoverse' 66db90f2 88133150 3 *NullableTest*RawNullable*
 # done (run 46586680260): cpu='EPYC|Xeon|Neoverse' 2049759d 0541e44d 3 *RawArraysTest*
 # done (run 46797717681): cpu='EPYC|Xeon|Neoverse' d2adffa3 307af254 3 *RawArraysTest*Boxes*
+cpu='EPYC|Xeon|Neoverse' 2f2c381a c89d999b 3 *RawArraysTest*Boxes*
