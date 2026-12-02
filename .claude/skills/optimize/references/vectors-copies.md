@@ -46,6 +46,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   8-byte item stores with the block copy, measured 0.82 (7763) and 0.69 (8573C) with 8 + 8 + 16 and 1.00-1.61 with
   words (#504, run 46851965107). Try aligning the destination before another copy shape for LongBox on Zen 3.
 
+- Do not retry immediate-offset addressing in `NinoMask.CopyPeriods`' five-vector period on Arm64 for the plain `T?`
+  gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was 5.7% faster on a
+  local M4 but 1.02 on N2 (#505, run 46890469991), where RawNullables still write 2.51x MemoryPack's time while M4
+  is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first.
+
 ## Short copies on Arm64
 
 - Keep the 81–128-byte Arm64 shortcut at the checked raw array reader. An inline branch and a separate helper in the
