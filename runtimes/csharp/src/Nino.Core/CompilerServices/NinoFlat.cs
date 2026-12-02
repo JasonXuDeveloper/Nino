@@ -27,6 +27,9 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>The type id (a constant), written in front of each body of a class that is not sealed.</summary>
         int TypeId { get; }
+
+        /// <summary>Whether the closed layout's flat chain writes a fixed number of bytes per body.</summary>
+        bool HasFixedRunBody => false;
     }
 
     /// <summary>
@@ -43,8 +46,8 @@ namespace Nino.Core.CompilerServices
         /// <summary>The keyed dispatcher found no member for the entry's key.</summary>
         public const int UnknownKey = -1;
 
-        private static readonly bool RawBlock = typeof(TBody).IsGenericType &&
-            typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>);
+        private static readonly bool FixedRunBody = typeof(TBody).IsGenericType &&
+            typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>) || default(TLayout).HasFixedRunBody;
 
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) of a
@@ -58,7 +61,7 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (RawBlock && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
+            if (FixedRunBody && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
                 writer.Depth + depth <= NinoDepth.Inline)
             {
                 NinoFlatRuns.WriteSealedBlock<TBody>(in run, ref writer);

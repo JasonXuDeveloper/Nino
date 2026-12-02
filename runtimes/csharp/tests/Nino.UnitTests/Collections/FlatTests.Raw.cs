@@ -62,6 +62,46 @@ namespace Nino.UnitTests
             }
         }
 
+        [TestMethod]
+        [DataRow(0, 1)]
+        [DataRow(1, 0)]
+        [DataRow(1, 1)]
+        [DataRow(2, 1)]
+        [DataRow(3, 1)]
+        [DataRow(1000, 1)]
+        public void SealedGenericRunsMatchSingleValues(int count, int nullOffset)
+        {
+            CheckSealedGenericRun(count, nullOffset, i => -1_000_000_003L * (i + 1));
+            CheckSealedGenericRun(count, nullOffset, i => new FlatRawPair { Tag = (byte)i, Value = -3L * i });
+            CheckSealedGenericRun(count, nullOffset, i => i % 3 == 0 ? null : $"box {i} 箱");
+        }
+
+        private static void CheckSealedGenericRun<T>(int count, int nullOffset, Func<int, T> item)
+        {
+            var values = new FlatGenericBox<T>[count];
+            using var stream = new MemoryStream();
+            using var wire = new BinaryWriter(stream);
+            wire.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                if (i % 5 != nullOffset)
+                    values[i] = new FlatGenericBox<T> { A = item(i), B = item(i + 1), C = item(i + 2), D = item(i + 3) };
+                wire.Write(NinoSerializer.Serialize(values[i]));
+            }
+
+            byte[] expected = stream.ToArray();
+            var list = values.ToList();
+            foreach (int capacity in new[] { 64, expected.Length })
+            {
+                using var arrayBuffer = new NinoArrayBufferWriter(capacity);
+                using var listBuffer = new NinoArrayBufferWriter(capacity);
+                NinoSerializer.Serialize(values, arrayBuffer);
+                NinoSerializer.Serialize(list, listBuffer);
+                CollectionAssert.AreEqual(expected, arrayBuffer.ToArray(), $"array of {typeof(T)}, capacity {capacity}");
+                CollectionAssert.AreEqual(expected, listBuffer.ToArray(), $"list of {typeof(T)}, capacity {capacity}");
+            }
+        }
+
 #if NET8_0_OR_GREATER
         [TestMethod]
         public void GenericRawMembersAreCheckedInUntrustedRuns() =>
