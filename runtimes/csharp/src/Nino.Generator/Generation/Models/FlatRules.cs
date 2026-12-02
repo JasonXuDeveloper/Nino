@@ -119,6 +119,7 @@ internal static class FlatRules
         var joinable = new bool[members.Count];
         for (int i = 0; i < members.Count; i++)
             joinable[i] = Joinable(members[i], symbols[i], out sizes[i]);
+        bool genericBlock = conditionalRaw && members.Count > 1;
         var items = new List<FlatItem>(members.Count);
         int depth = 0;
         for (int i = 0; i < members.Count;)
@@ -127,10 +128,12 @@ internal static class FlatRules
             bool property = member.IsProperty;
             if (generic && member.Formatter.Open)
             {
+                genericBlock &= symbols[i] is IFieldSymbol;
                 items.Add(new FlatItem(FlatItemKind.GenericRaw, i++, 1, property));
                 continue;
             }
 
+            genericBlock &= joinable[i];
             if (nested[i] is { } inner)
             {
                 // The type's generated Nested (its chain as one item, a type without arguments: #451).
@@ -216,7 +219,7 @@ internal static class FlatRules
             StableGetters: stableGetters,
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
-            ReadSingle: readSingle);
+            ReadSingle: readSingle, GenericBlock: genericBlock);
     }
 
     // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,

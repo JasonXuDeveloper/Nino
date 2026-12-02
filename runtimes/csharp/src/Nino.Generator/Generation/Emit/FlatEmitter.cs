@@ -83,6 +83,18 @@ internal static class FlatEmitter
                 flat.Items.Where(static i => i.NestedChecks).Select(static i => i.Nested + ".__Check").Distinct().ToArray());
         }
 
+        if (flat.GenericBlock)
+        {
+            var block = RawBodyBlock(m);
+            w.Line();
+            Accessor(w, m, names, m.Members[0], GenericBlockAccessor, BlockOffset(m, block, block.Count));
+            BlockCheck(w, m, names, block, GenericBlockBools);
+            string check = HasBlockBools(m, block) ? GenericBlockBools : Services + "NinoUnchecked";
+            ChainClass(w, m, names, "__Block",
+                $"{Services}NinoFlat<__Layout, {Services}NinoBlockAt<{GenericBlockAccessor}, {check}>.Ordered>", element);
+            EmitCheck(w, m, new[] { block }, System.Array.Empty<string>(), genericBlock: true);
+        }
+
         // A raw body (#452) shares its block with nested bodies and needs no run hooks.
         if (flat.NestOnly)
             return;
@@ -116,6 +128,9 @@ internal static class FlatEmitter
     public static string RawBlockType(TypeModel m, string owner = "") => BlockType(m, RawBodyBlock(m), owner);
 
     private static FlatItem RawBodyBlock(TypeModel m) => new(FlatItemKind.Block, 0, m.Members.Length);
+
+    private const string GenericBlockAccessor = "__GenericBlock";
+    private const string GenericBlockBools = "__GenericBlockBools";
 
     private static string BlockType(TypeModel m, FlatItem item, string owner = "") =>
         $"{Services}NinoBlockAt<{owner}{BlockName(m, item)}, {CheckName(m, item, owner)}>";
@@ -179,26 +194,39 @@ internal static class FlatEmitter
         }
 
         Hook(w, names, flat.Checks, $"public void WriteFlat(in {Services}NinoRun run, ref {Core}Writer writer)",
-            "__Check.Write", $"Write{kind}<{t}, {formatter}>(in run, ref writer, {depth})");
+            "Write", $"Write{kind}<{t}, {formatter}>(in run, ref writer, {depth})", flat.GenericBlock);
         Hook(w, names, flat.Checks, $"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader)",
-            "__Check.Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})");
+            "Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
     }
 
-    private static void Hook(CodeWriter w, FormatterNames names, bool checks, string signature, string check,
-        string call)
+    private static void Hook(CodeWriter w, FormatterNames names, bool checks, string signature, string operation,
+        string call, bool genericBlock)
     {
         w.Line(names.Inline);
-        if (!checks)
+        if (!checks && !genericBlock)
         {
             w.Line($"{signature} => __Flat.{call};");
             return;
         }
 
         w.Open(signature);
-        w.Line($"if ({check})");
-        w.IndentedLine($"__Flat.{call};");
-        w.Line("else");
-        w.IndentedLine($"__Fields.{call};");
+        if (genericBlock)
+        {
+            w.Open($"if (__BlockCheck.{operation})");
+            w.Line($"__Block.{call};");
+            w.Line("return;");
+            w.Close();
+        }
+
+        if (checks)
+        {
+            w.Line($"if (__Check.{operation})");
+            w.IndentedLine($"__Flat.{call};");
+            w.Line("else");
+            w.IndentedLine($"__Fields.{call};");
+        }
+        else
+            w.Line($"__Flat.{call};");
         w.Close();
     }
 
@@ -257,13 +285,18 @@ internal static class FlatEmitter
     /// nested body that has a check (its blocks in the chain of blocks); the hooks read it once per call, never per
     /// element. Internal: the bodies nesting this one read it.
     /// </summary>
-    private static void EmitCheck(CodeWriter w, TypeModel m, FlatItem[] blocks, string[] inner)
+    private static void EmitCheck(CodeWriter w, TypeModel m, FlatItem[] blocks, string[] inner, bool genericBlock = false)
     {
-        w.Open("internal static class __Check");
+        w.Open($"internal static class {(genericBlock ? "__BlockCheck" : "__Check")}");
         // The block checks its bools in place. A checked struct needs the field path when its bytes require validation.
         var read = blocks.SelectMany(i => Enumerable.Range(i.Member, i.Count))
-            .Where(i => m.Members[i].Raw!.Read == RawRead.Checked)
-            .Select(i => $"{Services}NinoBlockCheck.ReadsAsIs<{m.Members[i].TypeName}>()").Distinct()
+            .Select(i => m.Members[i])
+            .Where(static member => member.Raw?.Read is null or RawRead.Checked)
+            .Select(member =>
+            {
+                string copies = $"{Services}NinoBlockCheck.ReadsAsIs<{member.TypeName}>()";
+                return member.Raw == null ? $"(typeof({member.TypeName}) == typeof(bool) || {copies})" : copies;
+            }).Distinct()
             .Concat(inner.Select(static c => c + ".Read")).ToArray();
         var write = inner.Select(static c => c + ".Write");
         if (blocks.Length != 0)
@@ -280,6 +313,12 @@ internal static class FlatEmitter
 
         w.Line();
         w.Open("private static bool Proves()");
+        if (genericBlock)
+        {
+            w.Line($"if (!global::System.BitConverter.IsLittleEndian || !default({m.Self}).HasFlat)");
+            w.IndentedLine("return false;");
+        }
+
         w.Line($"var value = {Services}NinoBlockCheck.Probe<{m.TypeName}>();");
         w.Line("return value != null");
         for (int c = 0; c < blocks.Length; c++)
@@ -291,7 +330,7 @@ internal static class FlatEmitter
                 var member = m.Members[i];
                 bool last = c == blocks.Length - 1 && i == item.Member + item.Count - 1;
                 w.Line($"    && {Services}NinoBlockCheck.IsAt(in {first}, in {MemberCode.Ref(m, member, "value")}, " +
-                       $"{BlockOffset(m, item, i - item.Member)}, {member.Raw!.Expression}){(last ? ";" : "")}");
+                       $"{BlockOffset(m, item, i - item.Member)}, {FieldSize(member)}){(last ? ";" : "")}");
             }
         }
 
@@ -310,32 +349,45 @@ internal static class FlatEmitter
         string symbolic = "";
         for (int i = item.Member; i < item.Member + index; i++)
         {
-            var raw = m.Members[i].Raw!;
-            if (raw.IsConstant)
+            var member = m.Members[i];
+            if (member.Raw is { IsConstant: true } raw)
                 constant += raw.Bytes;
             else
-                symbolic = RawBlock.AppendSymbolic(symbolic, raw.Expression);
+                symbolic = RawBlock.AppendSymbolic(symbolic, FieldSize(member));
         }
 
         return RawBlock.Offset(constant, symbolic);
     }
 
+    private static string FieldSize(MemberModel member) =>
+        member.Raw?.Expression ?? $"{Services}NinoUnsafe.SizeOf<{member.TypeName}>()";
+
     /// <summary>
     /// A block's check of its bytes before a read copies them (<c>INinoBlockCheck</c>, NinoBlockAt's TCheck): its bools'
     /// bytes, each 0 or 1, tested together. A block without a bool takes <c>NinoUnchecked</c>.
     /// </summary>
-    private static void BlockCheck(CodeWriter w, TypeModel m, FormatterNames names, FlatItem item)
+    private static void BlockCheck(CodeWriter w, TypeModel m, FormatterNames names, FlatItem item, string? name = null)
     {
-        var flags = Enumerable.Range(item.Member, item.Count).Where(i => m.Members[i].Raw!.Read == RawRead.Bool)
-            .Select(i => $"{Services}NinoBlockCheck.Flag(ref source, {BlockOffset(m, item, i - item.Member)})").ToArray();
+        var flags = Enumerable.Range(item.Member, item.Count).Where(i => MayBeBool(m.Members[i]))
+            .Select(i =>
+            {
+                var member = m.Members[i];
+                string flag = $"{Services}NinoBlockCheck.Flag(ref source, {BlockOffset(m, item, i - item.Member)})";
+                return member.Raw == null ? $"(typeof({member.TypeName}) == typeof(bool) ? {flag} : 0)" : flag;
+            }).ToArray();
         if (flags.Length == 0)
             return;
-        w.Line($"internal readonly struct {CheckName(m, item)} : {Services}INinoBlockCheck {{ {names.Inline} " +
+        w.Line($"internal readonly struct {name ?? CheckName(m, item)} : {Services}INinoBlockCheck {{ {names.Inline} " +
                $"public void Check(ref byte source) => {Services}NinoBlockCheck.Bools({string.Join(" | ", flags)}); }}");
     }
 
+    private static bool MayBeBool(MemberModel member) => member.Raw?.Read is null or RawRead.Bool;
+
+    private static bool HasBlockBools(TypeModel m, FlatItem item) =>
+        Enumerable.Range(item.Member, item.Count).Any(i => MayBeBool(m.Members[i]));
+
     private static string CheckName(TypeModel m, FlatItem item, string owner = "") =>
-        Enumerable.Range(item.Member, item.Count).Any(i => m.Members[i].Raw!.Read == RawRead.Bool)
+        HasBlockBools(m, item)
             ? owner + "__C_" + m.Members[item.Member].Name
             : Services + "NinoUnchecked";
 

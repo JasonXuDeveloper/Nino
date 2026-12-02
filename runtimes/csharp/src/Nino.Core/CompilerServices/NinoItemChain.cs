@@ -645,6 +645,74 @@ namespace Nino.Core.CompilerServices
             default(TCheck).Check(ref source);
             Unsafe.CopyBlockUnaligned(ref default(TMember).Ref(ref item), ref source, (uint)default(TMember).Size);
         }
+
+        /// <summary>A closed generic class's proven block, written in address order on x64 for small bodies.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly struct Ordered : INinoItem
+        {
+            /// <inheritdoc/>
+            public bool Leaves
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => false;
+            }
+
+            /// <inheritdoc/>
+            public int RequiredWriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TMember).Size;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public long MaxSize(ref byte item) => RequiredWriteSpace;
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int WriteAt(ref byte destination, int available, ref byte item)
+            {
+#if NET8_0_OR_GREATER
+                if (System.Runtime.Intrinsics.X86.X86Base.X64.IsSupported)
+                {
+                    int size = default(TMember).Size;
+                    // Use at most eight word stores. Larger bodies keep the shared copy's wider kernels.
+                    if ((uint)(size - 8) <= 56)
+                    {
+                        CopyWords(ref destination, ref default(TMember).Ref(ref item), size);
+                        return size;
+                    }
+                }
+#endif
+                return default(NinoBlockAt<TMember, TCheck>).WriteAt(ref destination, ref item);
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                default(NinoBlockAt<TMember, TCheck>).ReadAt(ref source, available, ref item, fresh);
+
+#if NET8_0_OR_GREATER
+            // The size folds per generated member. The final word ends at the end of the body.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static void CopyWords(ref byte destination, ref byte source, int size)
+            {
+                if (size > 8) CopyWordAt(ref destination, ref source, 0);
+                if (size > 16) CopyWordAt(ref destination, ref source, 8);
+                if (size > 24) CopyWordAt(ref destination, ref source, 16);
+                if (size > 32) CopyWordAt(ref destination, ref source, 24);
+                if (size > 40) CopyWordAt(ref destination, ref source, 32);
+                if (size > 48) CopyWordAt(ref destination, ref source, 40);
+                if (size > 56) CopyWordAt(ref destination, ref source, 48);
+                CopyWordAt(ref destination, ref source, size - 8);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static void CopyWordAt(ref byte destination, ref byte source, int offset) =>
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset),
+                    Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, offset)));
+#endif
+        }
     }
 
     /// <summary>

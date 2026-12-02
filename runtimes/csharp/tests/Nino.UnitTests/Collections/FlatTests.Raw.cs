@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
@@ -60,6 +61,72 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(expected, arrayBuffer.ToArray());
                 CollectionAssert.AreEqual(expected, listBuffer.ToArray());
             }
+        }
+
+        [TestMethod]
+        public void SealedRawRunsMatchTheWireFormatAtOtherBodySizes()
+        {
+            CheckSealedRawSize(12, i => new FlatThreeInts { A = i, B = -i, C = ~i }, (wire, i) =>
+            {
+                wire.Write(i);
+                wire.Write(-i);
+                wire.Write(~i);
+            });
+            CheckSealedRawSize(9, i => new FlatLongAndByte { A = -3_000_000_001L * i, B = (byte)i }, (wire, i) =>
+            {
+                wire.Write(-3_000_000_001L * i);
+                wire.Write((byte)i);
+            });
+            CheckSealedRawSize(40, i => new FlatFiveLongs { A = i, B = i + 1, C = i + 2, D = i + 3, E = i + 4 },
+                (wire, i) => WriteConsecutiveLongs(wire, i, 5));
+            CheckSealedRawSize(72, i => new FlatNineLongs
+            {
+                A = i, B = i + 1, C = i + 2, D = i + 3, E = i + 4,
+                F = i + 5, G = i + 6, H = i + 7, I = i + 8,
+            }, (wire, i) => WriteConsecutiveLongs(wire, i, 9));
+        }
+
+        private static void WriteConsecutiveLongs(BinaryWriter wire, long first, int count)
+        {
+            for (int i = 0; i < count; i++)
+                wire.Write(first + i);
+        }
+
+        private static void CheckSealedRawSize<T>(int bodySize, Func<int, T> create, Action<BinaryWriter, int> writeBody)
+            where T : class
+        {
+            if (BitConverter.IsLittleEndian && Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
+                Assert.IsTrue(Checked<T>("Write"), $"block layout for {typeof(T)}");
+
+            var values = new T[131];
+            using var stream = new MemoryStream();
+            using var wire = new BinaryWriter(stream);
+            wire.Write(values.Length);
+            for (int i = 0; i < values.Length; i++)
+            {
+                bool present = i % 17 != 3;
+                wire.Write((byte)(present ? 1 : 0));
+                if (present)
+                {
+                    values[i] = create(i);
+                    writeBody(wire, i);
+                }
+            }
+
+            byte[] expected = stream.ToArray();
+            var list = values.ToList();
+            foreach (int capacity in new[] { bodySize + 1, expected.Length })
+            {
+                using var arrayBuffer = new NinoArrayBufferWriter(capacity);
+                using var listBuffer = new NinoArrayBufferWriter(capacity);
+                NinoSerializer.Serialize(values, arrayBuffer);
+                NinoSerializer.Serialize(list, listBuffer);
+                CollectionAssert.AreEqual(expected, arrayBuffer.ToArray(), $"array, {bodySize} B, capacity {capacity}");
+                CollectionAssert.AreEqual(expected, listBuffer.ToArray(), $"list, {bodySize} B, capacity {capacity}");
+            }
+
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(expected)));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<T>>(expected)));
         }
 
         [TestMethod]
@@ -188,18 +255,73 @@ namespace Nino.UnitTests
         [TestMethod]
         public void GenericClassesUseFlatRunsForRawFormatters()
         {
+            bool packed = BitConverter.IsLittleEndian && Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null;
             GenericBoxes(i => i * 1_000_000_003L, v => new FlatLongBox { A = v.A, B = v.B, C = v.C, D = v.D },
-                flat: true);
+                flat: true, block: packed ? true : null);
+            GenericBoxes(i => i * -200_003, v => new FlatIntBox { A = v.A, B = v.B, C = v.C, D = v.D },
+                flat: true, block: packed ? true : null);
             GenericBoxes(i => new FlatRawPair { Tag = (byte)i, Value = -3L * i },
                 v => new FlatRawPairBox { A = v.A, B = v.B, C = v.C, D = v.D },
-                flat: RawFormatter.Is<FlatRawPair, UnmanagedFormatter<FlatRawPair>>());
+                flat: RawFormatter.Is<FlatRawPair, UnmanagedFormatter<FlatRawPair>>(), block: false);
             GenericBoxes(i => i % 3 == 0 ? null : $"box {i} 箱",
-                v => new FlatStringBox { A = v.A, B = v.B, C = v.C, D = v.D }, flat: false);
+                v => new FlatStringBox { A = v.A, B = v.B, C = v.C, D = v.D }, flat: false, block: false);
         }
 
-        private static void GenericBoxes<T, TTwin>(Func<int, T> item, Func<FlatGenericBox<T>, TTwin> twin, bool flat)
+        [TestMethod]
+        public void GenericBlockChecksTheClosedFieldOrder()
+        {
+            const string formatter = "Nino_UnitTests_Subset_Flat_FlatReversedBox_1Formatter";
+            var sample = new FlatReversedBox<long>();
+            bool contiguous = Unsafe.ByteOffset(ref sample.A, ref sample.B) == (IntPtr)sizeof(long);
+            AssertGenericBlock<FlatReversedBox<long>, long>(formatter, BitConverter.IsLittleEndian && contiguous);
+
+            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+                .Select(i => new FlatReversedBox<long> { A = -i, B = i + 1L }).ToArray();
+            using var stream = new MemoryStream();
+            using var wire = new BinaryWriter(stream);
+            wire.Write(values.Length);
+            foreach (var value in values)
+            {
+                wire.Write((byte)1);
+                wire.Write(value.A);
+                wire.Write(value.B);
+            }
+
+            byte[] bytes = stream.ToArray();
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatReversedBox<long>[]>(bytes)));
+        }
+
+        [TestMethod]
+        public void GenericBlockChecksBoolBytes()
+        {
+            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoFlatRuns.MinRun + 4)
+                .ToArray();
+            byte[] bytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatGenericBox<bool>[]>(bytes)));
+            bytes[^1] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatGenericBox<bool>[]>(bytes));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<List<FlatGenericBox<bool>>>(bytes));
+        }
+
+        private static void AssertGenericBlock<TBox, T>(string formatter, bool enabled)
+        {
+            var closed = GenericFormatter<TBox>(formatter, typeof(T));
+            var check = closed
+                .GetNestedType("__BlockCheck", BindingFlags.NonPublic)!
+                .MakeGenericType(closed.GetGenericArguments());
+            foreach (string flag in new[] { "Write", "Read" })
+                Assert.AreEqual(enabled, (bool)check.GetField(flag, BindingFlags.NonPublic | BindingFlags.Static)!
+                    .GetValue(null)!, $"{flag} for {typeof(TBox)}");
+        }
+
+        private static void GenericBoxes<T, TTwin>(Func<int, T> item, Func<FlatGenericBox<T>, TTwin> twin, bool flat,
+            bool? block)
             where TTwin : class
         {
+            const string formatter = "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter";
+            if (block.HasValue)
+                AssertGenericBlock<FlatGenericBox<T>, T>(formatter, block.Value);
             var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
                 .Select(i => i == 3 ? null : new FlatGenericBox<T>
                 {
@@ -216,7 +338,7 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(array));
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
 
-            var (writes, reads) = GenericStacks(values, "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter", typeof(T));
+            var (writes, reads) = GenericStacks(values, formatter, typeof(T));
             Assert.AreEqual(flat, writes.Contains("NinoFlat`2.WriteSealed"), writes);
             Assert.AreEqual(flat, reads.Contains("NinoFlat`2.ReadSealed"), reads);
 
