@@ -91,7 +91,7 @@ internal static class FlatEmitter
             BlockCheck(w, m, names, block, GenericBlockBools);
             string check = HasBlockBools(m, block) ? GenericBlockBools : Services + "NinoUnchecked";
             ChainClass(w, m, names, "__Block",
-                $"{Services}NinoFlat<__Layout, {Services}NinoBlockAt<{GenericBlockAccessor}, {check}>>", element);
+                $"{Services}NinoFlat<__Layout, {Services}NinoBlockAt<{GenericBlockAccessor}, {check}>.Ordered>", element);
             EmitCheck(w, m, new[] { block }, System.Array.Empty<string>(), genericBlock: true);
         }
 
