@@ -479,3 +479,4 @@
 # done (run 46808311579): cpu='EPYC|Xeon|Neoverse' 2f2c381a c89d999b 3 *RawArraysTest*Boxes*
 # done (run 46815138228): cpu='7763|Xeon' 2f2c381a b03aac7e 3 *RawArraysTest*Boxes*
 # done (run 46821990908): cpu='EPYC|Xeon|Neoverse' 2f2c381a f63011f2 3 *RawArraysTest*
+cpu='EPYC|Xeon|Neoverse' 2f2c381a 8acd6a1c 3 *RawArraysTest*
