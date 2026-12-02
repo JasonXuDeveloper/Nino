@@ -98,7 +98,7 @@ namespace Nino.Core
                 // fields in memory in the caller (a generated body's local copy), also on the path that never gets
                 // here. The section is written by a writer of its own; this one continues where it ended.
                 int pos = EndOuterRegion(_owner, Pos, Depth, _context, lengthPosition);
-                SetBuffer(_owner.Buffer, pos);
+                SetBuffer(_owner.Buffer, pos, _owner.Start);
                 return;
             }
 
@@ -120,7 +120,7 @@ namespace Nino.Core
             var d = context.Deferrals;
             if (d == null || d.Region.IsEmpty)
             {
-                NinoUnsafe.Write(ref owner.Buffer[lengthPosition], pos - lengthPosition - NinoWire.LengthSize);
+                NinoUnsafe.Write(ref owner.Buffer[owner.Start + lengthPosition], pos - lengthPosition - NinoWire.LengthSize);
                 return pos;
             }
 

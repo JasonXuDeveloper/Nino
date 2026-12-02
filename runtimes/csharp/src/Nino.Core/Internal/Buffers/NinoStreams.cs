@@ -42,18 +42,18 @@ namespace Nino.Core.Internal
         private const int MaxFirstRead = 1 << 20;
 
         /// <summary>Writes <paramref name="value"/> with <paramref name="writer"/>, then the bytes to <paramref name="stream"/>.</summary>
-        public static void Write<T, TWriter>(T value, TWriter writer, Stream stream)
+        public static void Write<T, TWriter>(T value, TWriter writer, Stream stream, Type boxedType = null)
             where TWriter : struct, INinoScratchWriter<T>
         {
             if (stream == null)
                 throw new ArgumentNullException(nameof(stream));
-            var buffer = NinoScratch.Rent();
+            var buffer = NinoScratch.Rent<T>(boxedType);
             try
             {
                 writer.Write(value, buffer);
                 // The array overload everywhere: Stream.Write(ReadOnlySpan) copies into a rented array on a stream
                 // that does not override it.
-                stream.Write(buffer.Buffer, 0, buffer.Index);
+                stream.Write(buffer.Buffer, buffer.Start, buffer.WrittenCount);
             }
             finally
             {
@@ -298,26 +298,26 @@ namespace Nino.Core.Internal
         /// <see cref="Write{T,TWriter}"/> with the stream's asynchronous write. The value is written into the scratch
         /// buffer at once (a <see cref="Writer"/> cannot live in an async method); a stream write that completes at
         /// once (a <see cref="MemoryStream"/>, a buffered <see cref="FileStream"/>) then allocates nothing. One that
-        /// is still pending takes the scratch buffer's array with it until it completes, and the scratch buffer goes
-        /// on with another of the same size, so other calls on this thread are not held up.
+        /// is still pending takes the scratch buffer's array with it until it completes, so other writes can continue
+        /// on this thread without overwriting it.
         /// </summary>
         public static ValueTask WriteAsync<T, TWriter>(T value, TWriter writer, Stream stream,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, Type boxedType = null)
             where TWriter : struct, INinoScratchWriter<T>
         {
             if (stream == null)
                 throw new ArgumentNullException(nameof(stream));
             if (cancellationToken.IsCancellationRequested)
                 return new ValueTask(Task.FromCanceled(cancellationToken));
-            var buffer = NinoScratch.Rent();
+            var buffer = NinoScratch.Rent<T>(boxedType);
             try
             {
                 writer.Write(value, buffer);
                 var pending = stream.WriteAsync(buffer.WrittenMemory, cancellationToken);
                 if (pending.IsCompleted)
                     return pending;
-                // The scratch buffer's arrays are rented from ArrayPool<byte>.Shared (NinoScratch).
-                return Complete(pending, buffer.TakeBuffer());
+                var taken = buffer.TakeBuffer(out var pool);
+                return Complete(pending, taken, pool);
             }
             catch (Exception e)
             {
@@ -330,7 +330,7 @@ namespace Nino.Core.Internal
             }
         }
 
-        private static async ValueTask Complete(ValueTask pending, byte[] taken)
+        private static async ValueTask Complete(ValueTask pending, byte[] taken, ArrayPool<byte> pool)
         {
             try
             {
@@ -338,7 +338,7 @@ namespace Nino.Core.Internal
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(taken);
+                pool?.Return(taken);
             }
         }
 

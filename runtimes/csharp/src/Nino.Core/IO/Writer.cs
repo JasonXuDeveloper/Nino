@@ -54,14 +54,14 @@ namespace Nino.Core
             // One block clear rather than a store per field (see Reader's constructor).
             this = default;
             _owner = buffer;
-            SetBuffer(buffer.Buffer, buffer.Index);
+            SetBuffer(buffer.Buffer, buffer.Index, buffer.Start);
         }
 
         // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
 
-        /// <summary>Writes into <paramref name="buffer"/> (null: none yet) from <paramref name="pos"/>.</summary>
+        /// <summary>Writes into <paramref name="buffer"/> at logical position <paramref name="pos"/> relative to <paramref name="offset"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void SetBuffer(byte[] buffer, int pos)
+        private void SetBuffer(byte[] buffer, int pos, int offset)
         {
 #if NET8_0_OR_GREATER
             // Through a local: a writer in memory would store a field and load it back. The array's data directly, not
@@ -71,8 +71,8 @@ namespace Nino.Core
             int length = 0;
             if (buffer != null)
             {
-                start = ref MemoryMarshal.GetArrayDataReference(buffer);
-                length = buffer.Length;
+                start = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buffer), (nuint)(uint)offset);
+                length = buffer.Length - offset;
             }
 
             _start = ref start;
@@ -181,7 +181,7 @@ namespace Nino.Core
 
         // ---- End of the cursor.
 
-        /// <summary>Absolute position in the underlying buffer.</summary>
+        /// <summary>Position in the written payload.</summary>
         public int Position
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -233,7 +233,7 @@ namespace Nino.Core
         internal byte[] ReserveArray(int size, out int offset)
         {
             Ensure(size);
-            offset = Pos;
+            offset = _owner.Start + Pos;
             Skip(size);
             return _owner.Buffer;
         }
@@ -254,7 +254,7 @@ namespace Nino.Core
         private void Grow(int size)
         {
             int pos = Pos;
-            SetBuffer(Grow(_owner, pos, size), pos);
+            SetBuffer(Grow(_owner, pos, size), pos, _owner.Start);
         }
 
         /// <summary>

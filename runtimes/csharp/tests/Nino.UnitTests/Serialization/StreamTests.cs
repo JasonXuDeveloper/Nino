@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.MemoryMappedFiles;
@@ -8,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 
 namespace Nino.UnitTests;
 
@@ -409,6 +411,142 @@ public class StreamTests
     }
 
     [TestMethod]
+    public async Task CollectionBytesMatchAcrossSerializeOverloads()
+    {
+        using var reused = new NinoArrayBufferWriter(0);
+        // The nullable runs straddle the initial 256-byte capacity at 16 longs or 32 ints.
+        foreach (int count in new[] { 0, 1, 15, 16, 31, 32, 1000, 1 })
+        {
+            await CheckCollection(Enumerable.Range(0, count).Select(i => i % 3 == 1 ? (int?)null : -i).ToArray(), reused);
+            await CheckCollection(Enumerable.Range(0, count).Select(i => i % 3 == 1 ? (long?)null : -i).ToArray(), reused);
+            await CheckCollection(Enumerable.Range(0, count).Select(i => (i, -(long)i)).ToArray(), reused);
+            await CheckCollection(Enumerable.Range(0, count).Select(i => i % 3 == 1 ? null : $"café {i}").ToArray(), reused);
+            await CheckSerializeOverloads(Sample(count, count), reused);
+            await CheckSerializeOverloads(count, reused);
+        }
+
+        await CheckCollection<long?>(null, reused);
+    }
+
+    private static async Task CheckCollection<T>(T[] values, NinoArrayBufferWriter reused)
+    {
+        await CheckSerializeOverloads(values, reused);
+        await CheckSerializeOverloads(values == null ? null : new List<T>(values), reused);
+    }
+
+    private static async Task CheckSerializeOverloads<T>(T value, NinoArrayBufferWriter reused)
+    {
+        using var fresh = new NinoArrayBufferWriter(0);
+        var expected = WriteByRef(value, fresh, boxed: false);
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(value));
+        CollectionAssert.AreEqual(expected, NinoSerializer.SerializeBoxed(value, typeof(T)));
+
+        reused.ResetWrittenCount();
+        CollectionAssert.AreEqual(expected, WriteByRef(value, reused, boxed: true));
+        reused.ResetWrittenCount();
+        NinoSerializer.Serialize(value, (IBufferWriter<byte>)reused);
+        CollectionAssert.AreEqual(expected, reused.ToArray());
+        reused.ResetWrittenCount();
+        NinoSerializer.SerializeBoxed(value, (IBufferWriter<byte>)reused, typeof(T));
+        CollectionAssert.AreEqual(expected, reused.ToArray());
+
+        CheckExternalWriter(value, expected);
+        CollectionAssert.AreEqual(expected, Written(stream => NinoSerializer.Serialize(value, stream)));
+        CollectionAssert.AreEqual(expected, Written(stream => NinoSerializer.SerializeBoxed(value, stream, typeof(T))));
+        using var stream = new MemoryStream();
+        await NinoSerializer.SerializeAsync(value, stream);
+        CollectionAssert.AreEqual(expected, stream.ToArray());
+        stream.SetLength(0);
+        await NinoSerializer.SerializeBoxedAsync(value, stream, typeof(T));
+        CollectionAssert.AreEqual(expected, stream.ToArray());
+    }
+
+    private static byte[] WriteByRef<T>(T value, NinoArrayBufferWriter buffer, bool boxed)
+    {
+        var writer = new Writer(buffer);
+        if (boxed)
+            NinoSerializer.SerializeBoxed(value, ref writer, typeof(T));
+        else
+            NinoSerializer.Serialize(value, ref writer);
+        writer.Flush();
+        return buffer.ToArray();
+    }
+
+    private static void CheckExternalWriter<T>(T value, byte[] expected)
+    {
+        var external = new ArrayBufferWriter<byte>();
+        external.GetSpan(1)[0] = 0xB7;
+        external.Advance(1);
+        NinoSerializer.Serialize(value, external);
+        NinoSerializer.SerializeBoxed(value, external, typeof(T));
+        Assert.AreEqual(1 + 2 * expected.Length, external.WrittenCount);
+        Assert.AreEqual((byte)0xB7, external.WrittenSpan[0]);
+        Assert.IsTrue(external.WrittenSpan.Slice(1, expected.Length).SequenceEqual(expected));
+        Assert.IsTrue(external.WrittenSpan.Slice(1 + expected.Length).SequenceEqual(expected));
+    }
+
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+    [TestMethod]
+    public unsafe void NullableElementsStayAlignedAfterGrowthAndReset()
+    {
+        var buffer = NinoScratch.Rent<long?[]>();
+        try
+        {
+            int growCount = buffer.Capacity / 16 + 1;
+            foreach (int count in new[] { 1, growCount, 2 })
+            {
+                buffer.ResetWrittenCount();
+                var values = new long?[count];
+                values[0] = -42;
+                NinoSerializer.Serialize(values, buffer);
+                fixed (byte* bytes = buffer.WrittenSpan)
+                    Assert.AreEqual((nuint)0, (nuint)(bytes + sizeof(int)) & 63);
+                Assert.AreEqual(sizeof(int) + 16 * count, buffer.WrittenCount);
+                Assert.IsTrue(buffer.WrittenMemory.Span.SequenceEqual(buffer.WrittenSpan));
+            }
+
+            buffer.ResetWrittenCount();
+            int capacity = buffer.Capacity;
+            buffer.GetMemory(1).Span[0] = 0x5A;
+            buffer.Advance(1);
+            var writer = new Writer(buffer);
+            int length = writer.ReserveInt32();
+            MemoryMarshal.CreateSpan(ref writer.Reserve(capacity), capacity).Fill(0x79);
+            writer.PatchLength(length);
+            writer.Flush();
+            Assert.AreEqual(1, length);
+            Assert.AreEqual(capacity + 5, buffer.WrittenCount);
+            Assert.AreEqual(buffer.Capacity - buffer.WrittenCount, buffer.FreeCapacity);
+            Assert.AreEqual((byte)0x5A, buffer.WrittenSpan[0]);
+            Assert.AreEqual(capacity, BitConverter.ToInt32(buffer.WrittenSpan.Slice(1)));
+            Assert.AreEqual((byte)0x79, buffer.WrittenSpan[5]);
+            buffer.GetSpan(1)[0] = 0x16;
+            buffer.Advance(1);
+            Assert.AreEqual((byte)0x16, buffer.ToArray()[capacity + 5]);
+        }
+        finally
+        {
+            NinoScratch.Return(buffer);
+        }
+    }
+
+    [TestMethod]
+    public async Task PendingCollectionWriteKeepsItsAlignedBuffer()
+    {
+        long?[] first = Enumerable.Range(0, 1000).Select(i => i % 3 == 1 ? (long?)null : i).ToArray();
+        var expected = NinoSerializer.Serialize(first);
+        using var stream = new PendingWriteStream();
+        var pending = NinoSerializer.SerializeBoxedAsync(first, stream, typeof(long?[]));
+        Assert.IsFalse(pending.IsCompleted);
+        stream.AssertAlignedElements();
+        NinoSerializer.Serialize(new long?[first.Length * 2]);
+        stream.Complete();
+        await pending;
+        CollectionAssert.AreEqual(expected, stream.Written);
+    }
+#endif
+
+    [TestMethod]
     public void TopLevelStreamCallsAreIntercepted()
     {
         // The interceptors of this assembly's calls (the Roslyn 4.8+ generator) call NinoDirect's Stream forms.
@@ -591,6 +729,12 @@ public class StreamTests
         private ReadOnlyMemory<byte> _pending;
 
         public byte[] Written { get; private set; }
+
+        public unsafe void AssertAlignedElements()
+        {
+            fixed (byte* bytes = _pending.Span)
+                Assert.AreEqual((nuint)0, (nuint)(bytes + sizeof(int)) & 63);
+        }
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {

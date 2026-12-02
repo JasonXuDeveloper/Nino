@@ -308,7 +308,7 @@ namespace Nino.Core
         {
             if (type == null)
                 throw new ArgumentNullException(nameof(type));
-            NinoStreams.Write(value, new BoxedWriter(BoxedFormatter.Get(type)), stream);
+            NinoStreams.Write(value, new BoxedWriter(BoxedFormatter.Get(type)), stream, type);
         }
 
         /// <summary>
@@ -320,7 +320,7 @@ namespace Nino.Core
         {
             if (type == null)
                 throw new ArgumentNullException(nameof(type));
-            return NinoStreams.WriteAsync(value, new BoxedWriter(BoxedFormatter.Get(type)), stream, cancellationToken);
+            return NinoStreams.WriteAsync(value, new BoxedWriter(BoxedFormatter.Get(type)), stream, cancellationToken, type);
         }
 
         /// <summary>Writes a boxed value with its type's <see cref="BoxedFormatter"/> (the Stream overloads).</summary>
