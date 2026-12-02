@@ -817,17 +817,31 @@ namespace Nino.Core.Internal
             TVector a4 = vectors > 4 ? Load<TVector>(ref first, m4) : default,
                 b4 = vectors > 4 ? Load<TVector>(ref second, m4) : default;
             nuint span = (nuint)vectors * width;
+            // On Arm64, advance the bases so the loads and stores use immediate offsets within the period.
+            bool advanceBases = AdvSimd.Arm64.IsSupported && typeof(TOp) == typeof(Tests) && TPeriod.Vectors == 5;
+            if (advanceBases)
+            {
+                source = ref Unsafe.Add(ref source, i);
+                destination = ref Unsafe.Add(ref destination, i);
+            }
+
             for (; i + span - width <= end; i += span)
             {
-                Step<TVector, TLanes, TOp>(ref destination, ref source, i, a0, b0);
+                nuint offset = advanceBases ? 0 : i;
+                Step<TVector, TLanes, TOp>(ref destination, ref source, offset, a0, b0);
                 if (vectors > 1)
-                    Step<TVector, TLanes, TOp>(ref destination, ref source, i + width, a1, b1);
+                    Step<TVector, TLanes, TOp>(ref destination, ref source, offset + width, a1, b1);
                 if (vectors > 2)
-                    Step<TVector, TLanes, TOp>(ref destination, ref source, i + 2 * width, a2, b2);
+                    Step<TVector, TLanes, TOp>(ref destination, ref source, offset + 2 * width, a2, b2);
                 if (vectors > 3)
-                    Step<TVector, TLanes, TOp>(ref destination, ref source, i + 3 * width, a3, b3);
+                    Step<TVector, TLanes, TOp>(ref destination, ref source, offset + 3 * width, a3, b3);
                 if (vectors > 4)
-                    Step<TVector, TLanes, TOp>(ref destination, ref source, i + 4 * width, a4, b4);
+                    Step<TVector, TLanes, TOp>(ref destination, ref source, offset + 4 * width, a4, b4);
+                if (advanceBases)
+                {
+                    source = ref Unsafe.Add(ref source, span);
+                    destination = ref Unsafe.Add(ref destination, span);
+                }
             }
 
             return i;

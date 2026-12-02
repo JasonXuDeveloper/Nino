@@ -52,6 +52,13 @@ namespace Nino.UnitTests
         public System.DateTime? When;
     }
 
+    public struct PaddedNullablePair<T> where T : unmanaged
+    {
+        public T Id;
+        public T? Left;
+        public T? Right;
+    }
+
     [StructLayout(LayoutKind.Explicit)]
     public struct ExplicitGap
     {
@@ -253,6 +260,42 @@ namespace Nino.UnitTests
                     kernel.Copy(ref destination[destinationOffset], ref source[sourceOffset], count);
                     CollectionAssert.AreEqual(expected, destination, $"stride {stride}, count {count}, offset {destinationOffset}");
                 }
+            }
+        }
+
+        [TestMethod]
+        public void FiveVectorNullablePeriodsMatchIndividualRawWrites()
+        {
+            NullablePeriodsMatchIndividualRawWrites<short>(i => (short)(i * 29 + 7));
+            NullablePeriodsMatchIndividualRawWrites<int>(i => i * 100_000 + 7);
+            NullablePeriodsMatchIndividualRawWrites<long>(i => i * 10_000_000_000L + 7);
+        }
+
+        private static void NullablePeriodsMatchIndividualRawWrites<T>(Func<int, T> make) where T : unmanaged
+        {
+            int size = Unsafe.SizeOf<PaddedNullablePair<T>>();
+            var random = new Random(7);
+            // Exercise the vector dispatch and the remainder after whole five-vector periods.
+            foreach (int count in new[] { 1, 2, 3, 5, 10, 17, 129 })
+            for (int pattern = 0; pattern < 4; pattern++)
+            {
+                var values = new PaddedNullablePair<T>[count];
+                MemoryMarshal.AsBytes(values.AsSpan()).Fill(0xAB);
+                var expected = new byte[count * size];
+                for (int i = 0; i < count; i++)
+                {
+                    bool left = pattern == 0 || (pattern == 2 && i % 2 == 0) || (pattern == 3 && random.Next(2) == 1);
+                    bool right = pattern == 0 || (pattern == 2 && i % 2 != 0) || (pattern == 3 && random.Next(2) == 1);
+                    ref var value = ref values[i];
+                    value.Id = make(i);
+                    Unsafe.WriteUnaligned(ref Unsafe.As<T?, byte>(ref value.Left), DirtyNullable<T>(left ? make(i + 1) : null));
+                    Unsafe.WriteUnaligned(ref Unsafe.As<T?, byte>(ref value.Right), DirtyNullable<T>(right ? make(i + 2) : null));
+                    NinoLayout<PaddedNullablePair<T>>.Write(ref expected[i * size], in value);
+                }
+
+                byte[] actual = NinoSerializer.Serialize(values);
+                CollectionAssert.AreEqual(expected, actual.AsSpan(sizeof(int)).ToArray(),
+                    $"{typeof(T).Name}, count {count}, pattern {pattern}");
             }
         }
 
