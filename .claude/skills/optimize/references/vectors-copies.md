@@ -37,6 +37,20 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   final store owning a one-vector period; the inclusive multi-vector bound and the phase check kept; mask tables built
   by doubling with the modulo loop (M4 timings; x64 listings).
 
+- On x64 copy a run element's raw body (presence byte, then 8 to 64 bytes, so the body lands at every alignment) as
+  address-ordered 8-byte words only for the block a closed generic sealed class gets (`NinoBlockAt<,>.Ordered`);
+  every other block keeps `NinoBlockAt`'s copy (8 + 8 + 16 for 32 bytes). Why: the best store shape differs by CPU
+  and no ISA flag separates them. Runners, `LongBox[]` (32-byte body, 33-byte stride): words 1.32x faster on EPYC
+  7763 and 1.47x on Xeon 8573C, but 0.87x / 0.88x on EPYC 9V45 / 9V74, and words on every block slowed
+  IntLongPairs32 writes 0.91-0.98 on x64 (runs 46815138228, 46821990908). `Box<long>[]`, which had replaced four
+  8-byte item stores with the block copy, measured 0.82 (7763) and 0.69 (8573C) with 8 + 8 + 16 and 1.00-1.61 with
+  words (#504, run 46851965107). Try aligning the destination before another copy shape for LongBox on Zen 3.
+
+- Do not retry immediate-offset addressing in `NinoMask.CopyPeriods`' five-vector period on Arm64 for the plain `T?`
+  gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was 5.7% faster on a
+  local M4 but 1.02 on N2 (#505, run 46890469991), where RawNullables still write 2.51x MemoryPack's time while M4
+  is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first.
+
 ## Short copies on Arm64
 
 - Keep the 81–128-byte Arm64 shortcut at the checked raw array reader. An inline branch and a separate helper in the

@@ -37,6 +37,10 @@ namespace Nino.Core.Internal
 
             private static readonly int End = Plan?.End ?? 0;
 
+            /// <summary>Six five-byte blocks per 32-byte store, with all loads inside their six values.</summary>
+            public static readonly bool SixValuesPerStore =
+                Width == 32 && Group == 6 && Vectors == 1 && Start == 0 && End <= 48;
+
             /// <summary>Arm64: the group's windows load once, on the 16-byte grid (NinoLanes.Gridded).</summary>
             public static readonly bool Gridded = Plan?.Gridded() == true;
 
