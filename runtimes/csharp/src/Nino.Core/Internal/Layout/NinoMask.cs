@@ -1153,8 +1153,8 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Vector copy with aligned stores (aligned loads on Arm64, <see cref="AlignedSide"/>): the destination usually
-        /// follows a 4-byte length, and unaligned vector stores straddle cache lines every other store. The first and
+        /// Vector copy with aligned stores (usually aligned loads on Arm64, <see cref="AlignedSide"/>): the destination
+        /// follows a 4-byte length, and unaligned vector stores can straddle cache lines. The first and
         /// last vectors are unaligned and overlap the aligned body; the mask of each vector is loaded at its offset
         /// in <paramref name="masks"/>, the mask repeated over <paramref name="repeat"/> bytes and one vector more.
         /// Offsets are native-sized (nuint): int offsets took a sign extension and an address add per vector, measured
@@ -1189,7 +1189,15 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            nuint i = width - ((nuint)Unsafe.AsPointer(ref AlignedSide(ref destination, ref source)) & (width - 1));
+            ref byte aligned = ref AlignedSide(ref destination, ref source);
+#if NET8_0_OR_GREATER
+            // Long five-vector runs amortize loading all five masks. Align the stores of the paired loop.
+            bool fiveVectorPeriods = AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<TVector>() == 16 &&
+                                     period == Arm64MaskPeriod && total >= 4 * Arm64MaskPeriod;
+            if (fiveVectorPeriods)
+                aligned = ref destination;
+#endif
+            nuint i = width - ((nuint)Unsafe.AsPointer(ref aligned) & (width - 1));
             nuint m = i; // i % period (i <= width <= period)
             if (period == width)
             {
@@ -1218,6 +1226,10 @@ namespace Nino.Core.Internal
             {
                 if (m >= period)
                     m -= period;
+#if NET8_0_OR_GREATER
+                if (fiveVectorPeriods)
+                    i = CopyFiveVectorPeriods(ref destination, ref source, i, end, ref mask, m);
+#endif
                 for (; i <= end; i += width)
                 {
                     ops.Store(ops.And(ops.Load(ref source, i), ops.Load(ref mask, m)), ref destination, i);
@@ -1248,6 +1260,42 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
+        private const int Arm64MaskPeriod = 5 * 16;
+
+        /// <summary>
+        /// Copies whole five-vector periods with aligned stores, keeping each mask in a register.
+        /// The pointers advance by one period, leaving the mask phase unchanged for the tail.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint CopyFiveVectorPeriods(ref byte destination, ref byte source, nuint i, nuint end,
+            ref byte mask, nuint phase)
+        {
+            var m0 = Vector128.LoadUnsafe(ref mask, phase);
+            var m1 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 16, Arm64MaskPeriod));
+            var m2 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 32, Arm64MaskPeriod));
+            var m3 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 48, Arm64MaskPeriod));
+            var m4 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 64, Arm64MaskPeriod));
+            ref byte from = ref Unsafe.Add(ref source, i);
+            ref byte to = ref Unsafe.Add(ref destination, i);
+            for (; i + 64 <= end; i += Arm64MaskPeriod)
+            {
+                var a = Vector128.LoadUnsafe(ref from);
+                var b = Vector128.LoadUnsafe(ref from, 16);
+                var c = Vector128.LoadUnsafe(ref from, 32);
+                var d = Vector128.LoadUnsafe(ref from, 48);
+                var e = Vector128.LoadUnsafe(ref from, 64);
+                (a & m0).StoreUnsafe(ref to);
+                (b & m1).StoreUnsafe(ref to, 16);
+                (c & m2).StoreUnsafe(ref to, 32);
+                (d & m3).StoreUnsafe(ref to, 48);
+                (e & m4).StoreUnsafe(ref to, 64);
+                from = ref Unsafe.Add(ref from, Arm64MaskPeriod);
+                to = ref Unsafe.Add(ref to, Arm64MaskPeriod);
+            }
+
+            return i;
+        }
+
         /// <summary>
         /// The body of <see cref="CopyVectors{TVector, TOps}"/> on Arm64, 64 bytes at a time as two load pairs and two store pairs
         /// (ldp/stp of q registers, as the C library's memcpy copies): from <paramref name="i"/> while a whole 64
