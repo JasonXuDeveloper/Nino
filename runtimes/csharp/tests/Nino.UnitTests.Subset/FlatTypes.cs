@@ -29,6 +29,33 @@ namespace Nino.UnitTests.Subset.Flat
     }
 
     [NinoType]
+    public sealed class FlatThreeInts
+    {
+        public int A;
+        public int B;
+        public int C;
+    }
+
+    [NinoType]
+    public sealed class FlatLongAndByte
+    {
+        public long A;
+        public byte B;
+    }
+
+    [NinoType]
+    public sealed class FlatFiveLongs
+    {
+        public long A, B, C, D, E;
+    }
+
+    [NinoType]
+    public sealed class FlatNineLongs
+    {
+        public long A, B, C, D, E, F, G, H, I;
+    }
+
+    [NinoType]
     public sealed class FlatIntBox
     {
         public int A;

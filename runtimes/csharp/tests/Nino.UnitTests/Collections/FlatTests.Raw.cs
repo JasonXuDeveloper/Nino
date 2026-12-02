@@ -64,6 +64,72 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void SealedRawRunsMatchTheWireFormatAtOtherBodySizes()
+        {
+            CheckSealedRawSize(12, i => new FlatThreeInts { A = i, B = -i, C = ~i }, (wire, i) =>
+            {
+                wire.Write(i);
+                wire.Write(-i);
+                wire.Write(~i);
+            });
+            CheckSealedRawSize(9, i => new FlatLongAndByte { A = -3_000_000_001L * i, B = (byte)i }, (wire, i) =>
+            {
+                wire.Write(-3_000_000_001L * i);
+                wire.Write((byte)i);
+            });
+            CheckSealedRawSize(40, i => new FlatFiveLongs { A = i, B = i + 1, C = i + 2, D = i + 3, E = i + 4 },
+                (wire, i) => WriteConsecutiveLongs(wire, i, 5));
+            CheckSealedRawSize(72, i => new FlatNineLongs
+            {
+                A = i, B = i + 1, C = i + 2, D = i + 3, E = i + 4,
+                F = i + 5, G = i + 6, H = i + 7, I = i + 8,
+            }, (wire, i) => WriteConsecutiveLongs(wire, i, 9));
+        }
+
+        private static void WriteConsecutiveLongs(BinaryWriter wire, long first, int count)
+        {
+            for (int i = 0; i < count; i++)
+                wire.Write(first + i);
+        }
+
+        private static void CheckSealedRawSize<T>(int bodySize, Func<int, T> create, Action<BinaryWriter, int> writeBody)
+            where T : class
+        {
+            if (BitConverter.IsLittleEndian && Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
+                Assert.IsTrue(Checked<T>("Write"), $"block layout for {typeof(T)}");
+
+            var values = new T[131];
+            using var stream = new MemoryStream();
+            using var wire = new BinaryWriter(stream);
+            wire.Write(values.Length);
+            for (int i = 0; i < values.Length; i++)
+            {
+                bool present = i % 17 != 3;
+                wire.Write((byte)(present ? 1 : 0));
+                if (present)
+                {
+                    values[i] = create(i);
+                    writeBody(wire, i);
+                }
+            }
+
+            byte[] expected = stream.ToArray();
+            var list = values.ToList();
+            foreach (int capacity in new[] { bodySize + 1, expected.Length })
+            {
+                using var arrayBuffer = new NinoArrayBufferWriter(capacity);
+                using var listBuffer = new NinoArrayBufferWriter(capacity);
+                NinoSerializer.Serialize(values, arrayBuffer);
+                NinoSerializer.Serialize(list, listBuffer);
+                CollectionAssert.AreEqual(expected, arrayBuffer.ToArray(), $"array, {bodySize} B, capacity {capacity}");
+                CollectionAssert.AreEqual(expected, listBuffer.ToArray(), $"list, {bodySize} B, capacity {capacity}");
+            }
+
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(expected)));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<T>>(expected)));
+        }
+
+        [TestMethod]
         [DataRow(0, 1)]
         [DataRow(1, 0)]
         [DataRow(1, 1)]

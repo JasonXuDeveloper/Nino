@@ -1,9 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics.X86;
-#endif
 
 namespace Nino.Core.Internal
 {
@@ -76,15 +73,7 @@ namespace Nino.Core.Internal
                 element = ref Unsafe.Add(ref element, 1);
                 if (value != null)
                 {
-#if NET8_0_OR_GREATER
-                    if (X86Base.X64.IsSupported && default(TBody) is INinoSealedBlock && bodySize == 32)
-                    {
-                        cursor = NinoWire.NotNull;
-                        default(TBody).WriteSealedBlock32(ref Unsafe.Add(ref cursor, 1), ref Unsafe.As<object, byte>(ref value));
-                    }
-                    else
-#endif
-                        WriteSealedBlockBody<TBody>(value, ref cursor, bodySize);
+                    WriteSealedBlockBody<TBody>(value, ref cursor, bodySize);
                     cursor = ref Unsafe.Add(ref cursor, bodySize + 1);
                 }
                 else

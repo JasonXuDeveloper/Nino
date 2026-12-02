@@ -44,13 +44,6 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         int WriteAt(ref byte destination, int available, ref byte item);
 
-#if NET8_0_OR_GREATER
-        // The x64 sealed-run loop calls this only on items implementing INinoSealedBlock.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void WriteSealedBlock32(ref byte destination, ref byte item) =>
-            throw new NotSupportedException();
-#endif
-
         /// <summary>
         /// Reads the bytes at <paramref name="source"/> (<paramref name="available"/> bytes) into
         /// <paramref name="item"/>; returns the bytes read (negative: an element its run leaves, nothing read). Each
@@ -578,11 +571,6 @@ namespace Nino.Core.CompilerServices
         }
     }
 
-#if NET8_0_OR_GREATER
-    // Keeps the default interface method off chains, which would box the struct receiver.
-    internal interface INinoSealedBlock;
-#endif
-
     /// <summary>
     /// Consecutive members from <typeparamref name="TMember"/> on whose memory is their bytes on the wire (primitives,
     /// bools, raw structs without padding: #444), laid out in the composite as on the wire: one copy of
@@ -592,9 +580,6 @@ namespace Nino.Core.CompilerServices
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem
-#if NET8_0_OR_GREATER
-        , INinoSealedBlock
-#endif
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
@@ -624,8 +609,23 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item) =>
-            WriteAt(ref destination, ref item);
+        public int WriteAt(ref byte destination, int available, ref byte item)
+        {
+#if NET8_0_OR_GREATER
+            if (System.Runtime.Intrinsics.X86.X86Base.X64.IsSupported)
+            {
+                int size = _member.Size;
+                // An element's header can put its body at any alignment. Use at most eight word stores for up
+                // to one cache line of body, then let Copy use its wider kernels for bigger blocks.
+                if ((uint)(size - 8) <= 56)
+                {
+                    CopyWords(ref destination, ref _member.Ref(ref item), size);
+                    return size;
+                }
+            }
+#endif
+            return WriteAt(ref destination, ref item);
+        }
 
         /// <summary>Copies a raw body block for the generated formatter, which already reserved the block's size.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -636,17 +636,25 @@ namespace Nino.Core.CompilerServices
         }
 
 #if NET8_0_OR_GREATER
+        // The generated member gives the JIT a constant size. Each store starts after the previous one, including
+        // the final word, which ends at the end of the body and may overlap the previous word.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoItem.WriteSealedBlock32(ref byte destination, ref byte item)
+        private static void CopyWords(ref byte destination, ref byte source, int size)
         {
-            // The presence byte makes densely packed bodies advance by 33 bytes. Keep the stores in address order
-            // and at most eight bytes wide so an unaligned body never pays for a split vector store.
-            ref byte source = ref _member.Ref(ref item);
-            Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<ulong>(ref source));
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8)));
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 16), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 16)));
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 24), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 24)));
+            if (size > 8) CopyWordAt(ref destination, ref source, 0);
+            if (size > 16) CopyWordAt(ref destination, ref source, 8);
+            if (size > 24) CopyWordAt(ref destination, ref source, 16);
+            if (size > 32) CopyWordAt(ref destination, ref source, 24);
+            if (size > 40) CopyWordAt(ref destination, ref source, 32);
+            if (size > 48) CopyWordAt(ref destination, ref source, 40);
+            if (size > 56) CopyWordAt(ref destination, ref source, 48);
+            CopyWordAt(ref destination, ref source, size - 8);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyWordAt(ref byte destination, ref byte source, int offset) =>
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset),
+                Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, offset)));
 #endif
 
         /// <inheritdoc/>
