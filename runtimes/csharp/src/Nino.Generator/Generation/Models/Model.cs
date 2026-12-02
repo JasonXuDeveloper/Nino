@@ -568,6 +568,12 @@ internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType 
     public bool Checks => !ValueType && Format == NinoFormat.Positional &&
                           Items.Any(static i => i.Kind == FlatItemKind.Block || i.NestedChecks);
 
+    /// <summary>Whether both chains write fixed-size bodies when the generic members' formatters are raw.</summary>
+    public bool HasGenericRawRunBody => Generic && Sealed && Format == NinoFormat.Positional &&
+        Items.Any(static i => i.Kind == FlatItemKind.GenericRaw) &&
+        Items.All(static i => i.Kind is FlatItemKind.GenericRaw or FlatItemKind.Block or FlatItemKind.Value
+            or FlatItemKind.Struct or FlatItemKind.Bool);
+
     /// <summary>The class bodies an element of a run opens: its own (a class's) and those nested in its chain.</summary>
     public int RunDepth => (ValueType ? 0 : 1) + Depth;
 }

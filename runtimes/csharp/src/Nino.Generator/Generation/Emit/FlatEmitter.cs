@@ -64,6 +64,8 @@ internal static class FlatEmitter
             ? $"{names.Inline} public bool IsExact(object value) => true;"
             : $"{names.Inline} public bool IsExact(object value) => value.GetType() == typeof({t});");
         w.Line($"public int TypeId => {FormatterEmitter.TypeIdValue(m)};"); // a generic class's from its formatter
+        if (flat.HasGenericRawRunBody)
+            w.Line($"public bool HasFixedRunBody => default({m.Self}).HasFlat;");
         w.Close();
         w.Line();
         string element = m.Kind == FormatterKind.SealedClass ? "Sealed" : "Typed";
