@@ -100,6 +100,15 @@ internal static class FlatEmitter
         Accessor(w, m, names, m.Members[0], BlockName(m, item), BlockOffset(m, item, item.Count));
         BlockCheck(w, m, names, item);
         EmitCheck(w, m, new[] { item }, System.Array.Empty<string>());
+        if (FormatterEmitter.HasRawRun(m))
+        {
+            w.Line();
+            w.Open($"internal readonly struct __Layout : {Services}INinoFlatLayout");
+            w.Line($"{names.Inline} public object Create() => default({m.Self}).Create();");
+            w.Line($"{names.Inline} public bool IsExact(object value) => true;");
+            w.Line($"public int TypeId => {FormatterEmitter.TypeIdValue(m)};");
+            w.Close();
+        }
     }
 
     public static string RawBlockType(TypeModel m, string owner = "") => BlockType(m, RawBodyBlock(m), owner);
