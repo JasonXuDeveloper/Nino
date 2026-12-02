@@ -483,3 +483,6 @@
 # done (run 46890469991): cpu='Neoverse' d7026d69 ec90adca 3 *NullableTest*Raw*
 # done (run 46903449673): cpu='EPYC|Xeon|Neoverse' d7026d69 26d9601f 3 *RawArraysTest*
 # done (run 46933777063): cpu='EPYC|Xeon' d7026d69 26d9601f 3 *RawArraysTest*Serialize*PaddedRaws* *RawArraysTest*Serialize*Pairs100000* # recheck
+cpu='EPYC|Xeon|Neoverse' 11bb4935 5159ca1e 3 *NullableTest*
+cpu='EPYC|Xeon|Neoverse' 11bb4935 5159ca1e 3 *SimpleTest*
+cpu='EPYC|Xeon|Neoverse' 11bb4935 5159ca1e 3 *CollectionsTest*Ints* *RawArraysTest*Ints* *RawArraysTest*Doubles*
