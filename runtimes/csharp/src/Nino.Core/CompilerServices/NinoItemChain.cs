@@ -44,6 +44,13 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         int WriteAt(ref byte destination, int available, ref byte item);
 
+#if NET8_0_OR_GREATER
+        // The x64 sealed-run loop calls this only on items implementing INinoSealedBlock.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void WriteSealedBlock32(ref byte destination, ref byte item) =>
+            throw new NotSupportedException();
+#endif
+
         /// <summary>
         /// Reads the bytes at <paramref name="source"/> (<paramref name="available"/> bytes) into
         /// <paramref name="item"/>; returns the bytes read (negative: an element its run leaves, nothing read). Each
@@ -571,6 +578,11 @@ namespace Nino.Core.CompilerServices
         }
     }
 
+#if NET8_0_OR_GREATER
+    // Keeps the default interface method off chains, which would box the struct receiver.
+    internal interface INinoSealedBlock;
+#endif
+
     /// <summary>
     /// Consecutive members from <typeparamref name="TMember"/> on whose memory is their bytes on the wire (primitives,
     /// bools, raw structs without padding: #444), laid out in the composite as on the wire: one copy of
@@ -580,6 +592,9 @@ namespace Nino.Core.CompilerServices
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem
+#if NET8_0_OR_GREATER
+        , INinoSealedBlock
+#endif
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
@@ -619,6 +634,20 @@ namespace Nino.Core.CompilerServices
             NinoUnsafe.Copy(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
             return _member.Size;
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoItem.WriteSealedBlock32(ref byte destination, ref byte item)
+        {
+            // The presence byte makes densely packed bodies advance by 33 bytes. Keep the stores in address order
+            // and at most eight bytes wide so an unaligned body never pays for a split vector store.
+            ref byte source = ref _member.Ref(ref item);
+            Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<ulong>(ref source));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8)));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 16), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 16)));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 24), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 24)));
+        }
+#endif
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
