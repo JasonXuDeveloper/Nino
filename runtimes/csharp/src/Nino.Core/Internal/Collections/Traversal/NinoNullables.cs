@@ -389,9 +389,28 @@ namespace Nino.Core
                 return i;
             }
 
+            nuint left = total;
+            if (AdvSimd.Arm64.IsSupported && Stride is 8 or 16)
+            {
+                // Use four independent vectors and store at the slot phase to avoid the two EXT instructions
+                // and the carried vector in each realigned pair. The stores may cross cache lines.
+                for (; left >= 64; left -= 64)
+                {
+                    var a = Spread(Vector128.LoadUnsafe(ref source), spread);
+                    var b = Spread(Vector128.LoadUnsafe(ref source, 16), spread);
+                    var c = Spread(Vector128.LoadUnsafe(ref source, 32), spread);
+                    var d = Spread(Vector128.LoadUnsafe(ref source, 48), spread);
+                    a.StoreUnsafe(ref destination);
+                    b.StoreUnsafe(ref destination, 16);
+                    c.StoreUnsafe(ref destination, 32);
+                    d.StoreUnsafe(ref destination, 48);
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                }
+            }
             // A destination off its 16-byte grid (a run after a 4-byte count: 4 or 12 bytes off) has the elements'
             // results moved onto it (CopySpreadRealigned): a quarter of the stores would split a cache line.
-            if (AdvSimd.Arm64.IsSupported && total >= 64)
+            else if (AdvSimd.Arm64.IsSupported && total >= 64)
             {
                 switch (NinoUnsafe.BytesToAligned(ref destination, 16))
                 {
@@ -408,7 +427,6 @@ namespace Nino.Core
             }
 
             // Cursors bumped, so the two vectors of a step are at constant offsets (ldp, stp).
-            nuint left = total;
             for (; left >= 32; left -= 32)
             {
                 var a = Spread(Vector128.LoadUnsafe(ref source), spread);
