@@ -224,6 +224,139 @@ namespace Nino.UnitTests
             AbsentValuesAreZero<decimal>(i => i + 0.25m);
         }
 
+        private struct WordRawNullable
+        {
+            public int Id;
+            public long? Total;
+            public double? Score;
+        }
+
+        private struct WordWideNullable
+        {
+            public long Id;
+            public decimal? Value;
+        }
+
+        private struct WordMixedNullable
+        {
+            public long? Total;
+            public decimal? Tag;
+            public decimal? Score;
+        }
+
+        private struct WordShortNullable
+        {
+            public short Id;
+            public short? Total;
+            public ushort? Score;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Size = 11)]
+        private struct WordOddNullable
+        {
+            public WordShortNullable Fields;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Size = 41)]
+        private struct WordOddRawNullable
+        {
+            public WordRawNullable Fields;
+        }
+
+        private struct WordSmallNullable
+        {
+            public int Id;
+            public byte? Kind;
+            public int? Total;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 48)]
+        private struct WordSplitSmallNullables
+        {
+            [FieldOffset(7)] public byte? Kind;
+            [FieldOffset(22)] public short? Size;
+            [FieldOffset(36)] public int? Total;
+        }
+
+        [TestMethod]
+        public void NullableWordsMatchTheSharedPath()
+        {
+            MatchNullableWords<WordRawNullable>(40, 2, MakeRawNullable);
+            MatchNullableWords<WordOddRawNullable>(41, 2, (i, flags) => new() { Fields = MakeRawNullable(i, flags) });
+            MatchNullableWords<WordWideNullable>(32, 1, (i, flags) => new()
+            {
+                Id = i * 7919 + 1, Value = (flags & 1) != 0 ? i + 0.25m : null,
+            });
+            MatchNullableWords<WordMixedNullable>(64, 3, (i, flags) => new()
+            {
+                Total = (flags & 1) != 0 ? -i : null,
+                Tag = (flags & 2) != 0 ? i + 0.5m : null,
+                Score = (flags & 4) != 0 ? i + 0.25m : null,
+            });
+            MatchNullableWords<WordShortNullable>(10, 2, MakeShortNullable);
+            MatchNullableWords<WordOddNullable>(11, 2, (i, flags) => new() { Fields = MakeShortNullable(i, flags) });
+            MatchNullableWords<WordSplitSmallNullables>(48, 3, (i, flags) => new()
+            {
+                Kind = (flags & 1) != 0 ? (byte)(i + 1) : null,
+                Size = (flags & 2) != 0 ? (short)-i : null,
+                Total = (flags & 4) != 0 ? i * 7919 : null,
+            });
+            MatchNullableWords<WordSmallNullable>(16, 2, (i, flags) => new()
+            {
+                Id = i * 7919 + 1, Kind = (flags & 1) != 0 ? (byte)(i + 1) : null,
+                Total = (flags & 2) != 0 ? -i : null,
+            });
+        }
+
+        private static WordRawNullable MakeRawNullable(int i, int flags) => new()
+        {
+            Id = i * 7919 + 1,
+            Total = (flags & 1) != 0 ? (long)i * 1000003 : null,
+            Score = (flags & 2) != 0 ? i * 1.5 + 0.25 : null,
+        };
+
+        private static WordShortNullable MakeShortNullable(int i, int flags) => new()
+        {
+            Id = (short)(i * 97 + 1), Total = (flags & 1) != 0 ? (short)-i : null,
+            Score = (flags & 2) != 0 ? (ushort)(i + 1) : null,
+        };
+
+        private static void MatchNullableWords<T>(int stride, int flagCount, Func<int, int, T> make)
+            where T : unmanaged
+        {
+            var layout = NinoLayout<T>.Info;
+            Assert.IsTrue(layout.Canonical, typeof(T).Name);
+            Assert.AreEqual(stride, layout.Size, typeof(T).Name);
+            Assert.AreEqual(flagCount * 3, layout.Absent.Length, typeof(T).Name);
+            int patterns = 1 << flagCount;
+            var random = new Random(305);
+            foreach (int count in new[] { 0, 1, 63, 64, 65, 127, 128, 129, 256, 1000 })
+            for (int pattern = 0; pattern <= patterns + 1; pattern++)
+            {
+                var values = new T[count];
+                var expected = new byte[sizeof(int) + count * stride];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(expected, count);
+                for (int i = 0; i < count; i++)
+                {
+                    int flags = pattern < patterns ? pattern : pattern == patterns ? i % patterns : random.Next(patterns);
+                    values[i] = make(i, flags);
+                    var bytes = MemoryMarshal.AsBytes(values.AsSpan(i, 1));
+                    if (layout.Mask != null)
+                        for (int b = 0; b < stride; b++)
+                            if (layout.Mask[b] == 0)
+                                bytes[b] = 0xA5;
+                    for (int a = 0; a < layout.Absent.Length; a += 3)
+                        if (bytes[layout.Absent[a]] == 0)
+                            bytes.Slice(layout.Absent[a + 1], layout.Absent[a + 2]).Fill(0xA5);
+                    NinoLayout<T>.CopyToWire(ref expected[sizeof(int) + i * stride], ref bytes[0], 1);
+                }
+
+                string context = $"{typeof(T).Name}, count {count}, pattern {pattern}";
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values), $"Array: {context}");
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<T>(values)), $"List: {context}");
+            }
+        }
+
         [TestMethod]
         public void FiveVectorMaskPeriodsClearOnlyPadding()
         {

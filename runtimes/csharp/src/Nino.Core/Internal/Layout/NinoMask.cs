@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
@@ -47,6 +48,8 @@ namespace Nino.Core.Internal
         // 16-byte lane: the run's offset of the vectors modulo 16, over d) and 1 in every other byte kept; Arm64 the
         // flag byte of each value lane (cmtst) and the mask of the bytes outside the values.
         private readonly byte[][] _laneIndex;
+        // Arm64 may append the scalar word plan to _laneOthers. When it does, _laneDistance is the
+        // bitwise complement of the original distance, so the run branch admits scalar-only layouts too.
         private readonly byte[] _laneOnes, _laneFlags, _laneOthers;
 #endif
 #if !NET8_0_OR_GREATER
@@ -72,7 +75,10 @@ namespace Nino.Core.Internal
         /// Whether <see cref="Copy"/> clears absent values a vector at a time without CopyCleared (CopyLanes: every
         /// value a Nullable of a primitive, its flag in the lane before it).
         /// </summary>
-        public bool ClearsByLanes => _laneDistance != 0;
+        public bool ClearsByLanes =>
+            !Sse2.IsSupported && AdvSimd.Arm64.IsSupported && _laneDistance < 0
+                ? _laneDistance != -1
+                : _laneDistance != 0;
 #endif
 
         /// <summary>
@@ -157,6 +163,13 @@ namespace Nino.Core.Internal
                     }
                 }
             }
+
+            if (!Sse2.IsSupported && AdvSimd.Arm64.IsSupported &&
+                TryBuildNullableWordTable(mask, absent, _laneOthers, out var table))
+            {
+                _laneOthers = table;
+                _laneDistance = ~_laneDistance;
+            }
 #endif
             var words = Repeat(mask, 8, 0, out _);
             _words = new ulong[words.Length / 8];
@@ -228,7 +241,21 @@ namespace Nino.Core.Internal
             if (_laneDistance != 0 && count * _mask.Length >= 3 * Vector256<byte>.Count)
             {
                 int total = count * _mask.Length;
-                switch (_laneDistance)
+                int distance = _laneDistance;
+                if (!Sse2.IsSupported && AdvSimd.Arm64.IsSupported && distance < 0)
+                {
+                    if (count >= NullableWordTile)
+                    {
+                        CopyNullableWords(ref destination, ref source, count);
+                        return;
+                    }
+
+                    distance = ~distance;
+                    if (distance == 0)
+                        goto Shared;
+                }
+
+                switch (distance)
                 {
                     case 8:
                         CopyLanes<Lanes64>(ref destination, ref source, total);
@@ -248,6 +275,7 @@ namespace Nino.Core.Internal
                 ClearAbsent(ref destination, first);
                 return;
             }
+        Shared:
 #endif
             CopyMasked(ref destination, ref source, count);
             if (_absent != null)
@@ -607,6 +635,259 @@ namespace Nino.Core.Internal
 #endif
 
 #if NET8_0_OR_GREATER
+        // A tile keeps plan loads outside the four-element inner loops. At 64 elements the 40-byte
+        // RawNullable loop saves about 118 modeled N2 cycles per tile before dispatch and plan overhead.
+        // The largest tile touches 8 KiB across source and destination.
+        private const int NullableWordTile = 64;
+
+        private readonly struct NullableWord
+        {
+            public readonly ulong Keep;
+            public readonly int Offset, Flag;
+            public readonly bool StoreFlag;
+
+            public NullableWord(ulong keep, int offset, int flag, bool storeFlag)
+            {
+                Keep = keep;
+                Offset = offset;
+                Flag = flag;
+                StoreFlag = storeFlag;
+            }
+        }
+
+        private static bool TryBuildNullableWordTable(byte[] mask, int[] absent, byte[] lanes, out byte[] table)
+        {
+            table = null;
+            int size = mask.Length;
+            if (absent == null || size is < 16 or > 64 || size % sizeof(ulong) != 0)
+                return false;
+
+            Span<int> flags = stackalloc int[size];
+            flags.Fill(-1);
+            for (int i = 0; i < absent.Length; i += 3)
+            {
+                int flag = absent[i];
+                if (mask[flag] != byte.MaxValue)
+                    return false;
+                int end = absent[i + 1] + absent[i + 2];
+                for (int offset = absent[i + 1]; offset < end; offset++)
+                {
+                    if (mask[offset] == 0)
+                        continue;
+                    if (flags[offset] >= 0 && flags[offset] != flag)
+                        return false;
+                    flags[offset] = flag;
+                }
+            }
+
+            // Copying a word may overwrite the source in place. Every flag used by the plan must survive it.
+            for (int i = 0; i < absent.Length; i += 3)
+                if (flags[absent[i]] >= 0)
+                    return false;
+
+            Span<NullableWord> words = stackalloc NullableWord[size / sizeof(ulong)];
+            int length = 0;
+            for (int offset = 0; offset < size; offset += sizeof(ulong))
+            {
+                const int unknown = -2, unflagged = -1;
+                int flag = unknown;
+                for (int i = offset; i < offset + sizeof(ulong); i++)
+                {
+                    if (mask[i] == 0)
+                        continue;
+                    if (flag == unknown)
+                        flag = flags[i];
+                    else if (flag != flags[i])
+                        return false;
+                }
+
+                ulong keep = Unsafe.ReadUnaligned<ulong>(ref mask[offset]);
+                // An adjacent word that contains only this flag can use the narrow flag load and a paired store.
+                bool storeFlag = keep == ulong.MaxValue && BitConverter.IsLittleEndian && length != 0 && flag >= 0 &&
+                                 flag == offset - sizeof(ulong) && words[length - 1].Offset == flag &&
+                                 words[length - 1].Keep == byte.MaxValue;
+                if (storeFlag)
+                    length--;
+                words[length++] = new NullableWord(keep, offset, Math.Max(flag, unflagged), storeFlag);
+            }
+
+            int prefix = lanes?.Length ?? 0;
+            var plan = MemoryMarshal.AsBytes(words.Slice(0, length));
+            table = new byte[prefix + plan.Length];
+            lanes.AsSpan().CopyTo(table);
+            plan.CopyTo(table.AsSpan(prefix));
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void CopyNullableWords(ref byte destination, ref byte source, int count)
+        {
+            switch (_mask.Length)
+            {
+                case 16:
+                    CopyNullableWords<Stride16>(ref destination, ref source, count);
+                    break;
+                case 24:
+                    CopyNullableWords<Stride24>(ref destination, ref source, count);
+                    break;
+                case 32:
+                    CopyNullableWords<Stride32>(ref destination, ref source, count);
+                    break;
+                case 40:
+                    CopyNullableWords<Stride40>(ref destination, ref source, count);
+                    break;
+                case 48:
+                    CopyNullableWords<Stride48>(ref destination, ref source, count);
+                    break;
+                case 56:
+                    CopyNullableWords<Stride56>(ref destination, ref source, count);
+                    break;
+                case 64:
+                    CopyNullableWords<Stride64>(ref destination, ref source, count);
+                    break;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private void CopyNullableWords<TStride>(ref byte destination, ref byte source, int count)
+            where TStride : struct, INullableWordStride
+        {
+            var words = MemoryMarshal.Cast<byte, NullableWord>(_laneOthers.AsSpan(_laneFlags?.Length ?? 0));
+            do
+            {
+                int length = Math.Min(count, NullableWordTile);
+                foreach (var word in words)
+                {
+                    ref byte src = ref Unsafe.Add(ref source, word.Offset);
+                    if (word.StoreFlag)
+                    {
+                        CopyNullableWordRun<TStride, StoreWordFlag>(ref Unsafe.Add(ref destination, word.Flag),
+                            ref src, ref Unsafe.Add(ref source, word.Flag), length, word.Keep);
+                    }
+                    else if (word.Flag >= 0)
+                    {
+                        CopyNullableWordRun<TStride, HasWordFlag>(ref Unsafe.Add(ref destination, word.Offset),
+                            ref src, ref Unsafe.Add(ref source, word.Flag), length, word.Keep);
+                    }
+                    else
+                    {
+                        CopyNullableWordRun<TStride, NoWordFlag>(ref Unsafe.Add(ref destination, word.Offset),
+                            ref src, ref src, length, word.Keep);
+                    }
+                }
+
+                source = ref Unsafe.Add(ref source, length * TStride.Bytes);
+                destination = ref Unsafe.Add(ref destination, length * TStride.Bytes);
+                count -= length;
+            } while (count != 0);
+        }
+
+        private interface INullableWordStride
+        {
+            static abstract int Bytes { get; }
+        }
+
+        private readonly struct Stride16 : INullableWordStride
+        {
+            public static int Bytes => 16;
+        }
+
+        private readonly struct Stride24 : INullableWordStride
+        {
+            public static int Bytes => 24;
+        }
+
+        private readonly struct Stride32 : INullableWordStride
+        {
+            public static int Bytes => 32;
+        }
+
+        private readonly struct Stride40 : INullableWordStride
+        {
+            public static int Bytes => 40;
+        }
+
+        private readonly struct Stride48 : INullableWordStride
+        {
+            public static int Bytes => 48;
+        }
+
+        private readonly struct Stride56 : INullableWordStride
+        {
+            public static int Bytes => 56;
+        }
+
+        private readonly struct Stride64 : INullableWordStride
+        {
+            public static int Bytes => 64;
+        }
+
+        private interface INullableWordFlag
+        {
+            static abstract bool HasFlag { get; }
+            static abstract bool StoreFlag { get; }
+        }
+
+        private readonly struct NoWordFlag : INullableWordFlag
+        {
+            public static bool HasFlag => false;
+            public static bool StoreFlag => false;
+        }
+
+        private readonly struct HasWordFlag : INullableWordFlag
+        {
+            public static bool HasFlag => true;
+            public static bool StoreFlag => false;
+        }
+
+        private readonly struct StoreWordFlag : INullableWordFlag
+        {
+            public static bool HasFlag => true;
+            public static bool StoreFlag => true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void CopyNullableWordRun<TStride, TFlag>(ref byte destination, ref byte source, ref byte flag,
+            int count, ulong keep)
+            where TStride : struct, INullableWordStride where TFlag : struct, INullableWordFlag
+        {
+            int stride = TStride.Bytes, step = 4 * stride;
+            while (count >= 4)
+            {
+                CopyNullableWord<TFlag>(ref destination, ref source, ref flag, keep, 0);
+                CopyNullableWord<TFlag>(ref destination, ref source, ref flag, keep, stride);
+                CopyNullableWord<TFlag>(ref destination, ref source, ref flag, keep, 2 * stride);
+                CopyNullableWord<TFlag>(ref destination, ref source, ref flag, keep, 3 * stride);
+                destination = ref Unsafe.Add(ref destination, step);
+                source = ref Unsafe.Add(ref source, step);
+                flag = ref Unsafe.Add(ref flag, step);
+                count -= 4;
+            }
+
+            for (int i = 0; i < count * stride; i += stride)
+                CopyNullableWord<TFlag>(ref destination, ref source, ref flag, keep, i);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyNullableWord<TFlag>(ref byte destination, ref byte source, ref byte flag, ulong keep,
+            int offset) where TFlag : struct, INullableWordFlag
+        {
+            ulong value = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, offset));
+            if (!TFlag.StoreFlag)
+                value &= keep;
+            if (TFlag.HasFlag)
+            {
+                long present = Unsafe.Add(ref flag, offset);
+                value &= (ulong)(-present >> 63);
+                if (TFlag.StoreFlag)
+                {
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset), (ulong)present);
+                    offset += sizeof(ulong);
+                }
+            }
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset), value);
+        }
+
         /// <summary>
         /// The distance from each absent value to its flag where it equals the value's size for every value, a
         /// power of two up to 8 (a <c>Nullable</c> of a primitive: its flag, padding up to the value's alignment, the
