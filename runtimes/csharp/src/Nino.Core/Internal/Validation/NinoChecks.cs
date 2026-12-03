@@ -215,6 +215,86 @@ namespace Nino.Core.Internal
             return !ops.HasMaskedBits(ops.Or(first, last), mask) && !ops.HasMaskedBits(any, lined);
         }
 
+        // Three vector phases fit in 192 bytes. The extra 24 bytes let the first mask start at any byte phase.
+        private static ReadOnlySpan<ulong> FlagMasks24 =>
+        [
+            0xFE, 0, 0, 0xFE, 0, 0, 0xFE, 0, 0,
+            0xFE, 0, 0, 0xFE, 0, 0, 0xFE, 0, 0,
+            0xFE, 0, 0, 0xFE, 0, 0, 0xFE, 0, 0,
+        ];
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CopyFlagsLined24Best(ref byte target, ref byte source, int bytes)
+        {
+            // Fused stores could overwrite unread source bytes or change the eventual diagnostic.
+            // Leave aliased buffers to the shared check and Memmove.
+            nint distance = Unsafe.ByteOffset(ref source, ref target);
+            if (distance > -bytes && distance < bytes)
+                return false;
+            if (NinoSimd.Prefer512)
+                return CopyFlagsLined24<Vector512<byte>, NinoVectors512>(ref target, ref source, bytes);
+            if (Vector256.IsHardwareAccelerated)
+                return CopyFlagsLined24<Vector256<byte>, NinoVectors256>(ref target, ref source, bytes);
+            return CopyFlagsLined24<Vector128<byte>, NinoVectors128>(ref target, ref source, bytes);
+        }
+
+        /// <summary>
+        /// Copies disjoint runs of at least three vectors of whole 24-byte slots. Body stores start on the
+        /// destination's vector boundaries. Three vectors return to the same flag phase at every width.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        internal static bool CopyFlagsLined24<TVector, TOps>(ref byte target, ref byte source, int bytes)
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            var ops = default(TOps);
+            nuint width = (nuint)Unsafe.SizeOf<TVector>();
+            nuint end = (nuint)bytes - width;
+            nuint at = NinoUnsafe.BytesToAligned(ref target, width);
+            nuint phase = at % 24;
+            ref byte masks = ref Unsafe.As<ulong, byte>(ref MemoryMarshal.GetReference(FlagMasks24));
+
+            var first = ops.Load(ref source, 0);
+            ops.Store(first, ref target, 0);
+            TVector a = default, b = default, c = default;
+            for (; at + 2 * width < end; at += 3 * width)
+            {
+                var x = ops.Load(ref source, at);
+                var y = ops.Load(ref source, at + width);
+                var z = ops.Load(ref source, at + 2 * width);
+                ops.Store(x, ref target, at);
+                ops.Store(y, ref target, at + width);
+                ops.Store(z, ref target, at + 2 * width);
+                a = ops.Or(a, x);
+                b = ops.Or(b, y);
+                c = ops.Or(c, z);
+            }
+
+            if (at < end)
+            {
+                var x = ops.Load(ref source, at);
+                ops.Store(x, ref target, at);
+                a = ops.Or(a, x);
+                at += width;
+                if (at < end)
+                {
+                    var y = ops.Load(ref source, at);
+                    ops.Store(y, ref target, at);
+                    b = ops.Or(b, y);
+                }
+            }
+
+            var last = ops.Load(ref source, end);
+            ops.Store(last, ref target, end);
+            var body = ops.Or(ops.And(a, ops.Load(ref masks, phase)),
+                ops.Or(ops.And(b, ops.Load(ref masks, phase + width)),
+                    ops.And(c, ops.Load(ref masks, phase + 2 * width))));
+            // The end is at a whole slot, so the last vector's mask starts width bytes before phase zero.
+            var edges = ops.Or(ops.And(first, ops.Load(ref masks, 0)),
+                ops.And(last, ops.Load(ref masks, 2 * width)));
+            return !ops.HasMaskedBits(ops.Or(body, edges), Vector128.Create(ulong.MaxValue));
+        }
+
         // Tier 0 leaves calls inside the scan, so compile this validator with its helpers inlined from the start.
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         internal static bool ValidFlagBlocks<TVector, TOps>(ref byte first, int bytes, int stride)

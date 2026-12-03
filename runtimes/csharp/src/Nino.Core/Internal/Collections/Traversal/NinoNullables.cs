@@ -1749,6 +1749,12 @@ namespace Nino.Core
                     Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
                     NinoChecks.Flags(ref src, count, Stride);
                 }
+
+                // A 24-byte slot repeats its flag mask every three vectors. Only existing storage takes this copy.
+                if (Stride == 24 && reused && count >= 128 && BitConverter.IsLittleEndian &&
+                    Vector128.IsHardwareAccelerated &&
+                    NinoChecks.CopyFlagsLined24Best(ref destination, ref src, bytes))
+                    return;
 #endif
                 if (NinoChecks.ValidFlags(ref src, count, Stride))
                 {
