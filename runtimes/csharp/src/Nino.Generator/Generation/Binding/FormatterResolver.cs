@@ -14,7 +14,7 @@ namespace Nino.Generator.Generation;
 /// <see cref="Factories"/>: the creators of the types bound to <c>[NinoCreated]</c> parameters of the formatter and of
 /// its element formatters, registered with <c>NinoActivator&lt;T&gt;</c>.
 /// <see cref="OpensBodies"/>: whether the formatter may write or read a class body (<c>NinoObject.WriteBody</c>), so
-/// a body holding it nests; false only for strings, raw values and Nino.Core's formatters over such elements.
+/// a body holding it nests. Generated structs open bodies only through their members.
 /// What it may open, for the nesting bound (<see cref="TypeFacts.DepthBound"/>): <see cref="Body"/>, the
 /// <c>[NinoType]</c> whose generated formatter it is; <see cref="Elements"/>, the element types a Nino.Core formatter
 /// writes through their own formatters (default when unknown: another library's formatter, <c>object</c>, a cached
@@ -25,7 +25,16 @@ namespace Nino.Generator.Generation;
 internal readonly record struct ResolvedFormatter(FormatterRef Code, bool Registered, string Encoding,
     EquatableArray<FactoryRegistration> Factories = default, bool OpensBodies = true,
     INamedTypeSymbol? Body = null, ImmutableArray<ITypeSymbol> Elements = default,
-    FormatterTraits Traits = FormatterTraits.None, string? Slot = null);
+    FormatterTraits Traits = FormatterTraits.None, string? Slot = null,
+    StructBodyKind StructBody = StructBodyKind.None);
+
+/// <summary>Whether a generated struct body reached by a formatter keeps the reader and writer inline.</summary>
+internal enum StructBodyKind
+{
+    None,
+    Inline,
+    OutOfLine,
+}
 
 /// <summary>
 /// Chooses the formatter (as C# source) for a member type. Built in: strings, <c>object</c>, raw unmanaged values,
@@ -45,21 +54,26 @@ internal sealed class FormatterResolver
     private readonly RawRules _raw;
     private readonly Visibility _visibility;
     private readonly FormatterRules _rules;
+    private readonly TypeFacts _facts;
     private readonly ConcurrentDictionary<ITypeSymbol, ResolvedFormatter?> _plain = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<ITypeSymbol, ResolvedFormatter?> _utf8 = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ITypeSymbol, ResolvedFormatter> _plainBodies = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ITypeSymbol, ResolvedFormatter> _utf8Bodies = new(SymbolEqualityComparer.Default);
 
     /// <summary>The nesting formatters named so far (<see cref="GeneratedNestingFormatter"/>), by fully qualified name.</summary>
     private readonly ConcurrentDictionary<string, (ITypeSymbol Type, bool Utf8)> _nesting = new();
 
     [System.ThreadStatic] private static HashSet<ITypeSymbol>? t_resolving;
+    [System.ThreadStatic] private static HashSet<ITypeSymbol>? t_inspectingBodies;
 
-    public FormatterResolver(Compilation compilation, NinoSymbols symbols, RawRules raw, Visibility visibility)
+    public FormatterResolver(Compilation compilation, TypeFacts facts)
     {
         _compilation = compilation;
-        _symbols = symbols;
-        _raw = raw;
-        _visibility = visibility;
-        _rules = new FormatterRules(compilation, symbols);
+        _facts = facts;
+        _symbols = facts.Symbols;
+        _raw = facts.Raw;
+        _visibility = facts.Visibility;
+        _rules = new FormatterRules(compilation, _symbols);
     }
 
     public static FormatterRef Cached(ITypeSymbol type) =>
@@ -78,7 +92,7 @@ internal sealed class FormatterResolver
         var arguments = TypeNames.AllTypeArguments(type);
         return FormatterRef.Generic(TypeNames.Gen + TypeNames.FormatterName(type.OriginalDefinition),
             arguments.Select(FormatterRef.Of)
-                .Concat(arguments.Select(a => Resolve(a, false)?.Code ?? Cached(a))), generated: true);
+                .Concat(arguments.Select(a => ResolveBinding(a, false)?.Code ?? Cached(a))), generated: true);
     }
 
     /// <summary>
@@ -88,6 +102,65 @@ internal sealed class FormatterResolver
     /// resolved at runtime through <c>CachedFormatter&lt;T&gt;</c>.
     /// </summary>
     public ResolvedFormatter? Resolve(ITypeSymbol type, bool utf8)
+    {
+        type = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        if (ResolveBinding(type, utf8) is not { } formatter)
+            return null;
+        if (!formatter.OpensBodies || formatter.Body?.TypeKind != TypeKind.Struct && formatter.Elements.IsDefaultOrEmpty)
+            return formatter;
+        var memo = utf8 ? _utf8Bodies : _plainBodies;
+        if (memo.TryGetValue(type, out var known))
+            return known;
+
+        // Inspect members after binding. A recursive struct keeps its generated formatter even where its
+        // members reach it again, and the cycle still needs EnterStruct on both read and write paths.
+        var inspecting = t_inspectingBodies ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        if (!inspecting.Add(type))
+            return formatter;
+        try
+        {
+            return memo.GetOrAdd(type, WithBodyFacts(formatter, utf8));
+        }
+        finally
+        {
+            inspecting.Remove(type);
+        }
+    }
+
+    private ResolvedFormatter WithBodyFacts(ResolvedFormatter formatter, bool utf8)
+    {
+        if (!formatter.OpensBodies)
+            return formatter;
+        if (formatter.Body is { TypeKind: TypeKind.Struct } body)
+        {
+            // Generic formatters have no compile-time depth bound. Keep that conservative result for their
+            // callers, which may already count struct levels on the unbounded path.
+            if (_facts.Shape(body.OriginalDefinition) is { Generic: false, Nests: false } shape)
+                return formatter with
+                {
+                    OpensBodies = false,
+                    StructBody = shape.InlineStructBody ? StructBodyKind.Inline : StructBodyKind.OutOfLine,
+                };
+            return formatter;
+        }
+        if (formatter.Elements.IsDefaultOrEmpty)
+            return formatter;
+
+        var structBody = StructBodyKind.None;
+        foreach (var element in formatter.Elements)
+        {
+            if (Resolve(element, utf8) is not { OpensBodies: false } item)
+                return formatter;
+            if (item.StructBody == StructBodyKind.OutOfLine)
+                structBody = StructBodyKind.OutOfLine;
+            else if (structBody == StructBodyKind.None && item.StructBody == StructBodyKind.Inline &&
+                     formatter.Code.Name == Core + "NullableFormatter")
+                structBody = StructBodyKind.Inline;
+        }
+        return formatter with { OpensBodies = false, StructBody = structBody };
+    }
+
+    private ResolvedFormatter? ResolveBinding(ITypeSymbol type, bool utf8)
     {
         type = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
         // Where the runtime has no numeric IntPtr (netstandard, Unity), nint and nuint are symbols of their own:
@@ -190,7 +263,8 @@ internal sealed class FormatterResolver
     /// The collection formatter of a <c>[NinoType]</c> class that is also a collection (derived from
     /// <c>List&lt;T&gt;</c>, implementing <c>ICollection&lt;T&gt;</c>...), used for its elements; null if none.
     /// </summary>
-    public ResolvedFormatter? ResolveCollection(INamedTypeSymbol type) => FirstMatch(_rules.Open, type, false);
+    public ResolvedFormatter? ResolveCollection(INamedTypeSymbol type) =>
+        FirstMatch(_rules.Open, type, false) is { } collection ? WithBodyFacts(collection, false) : null;
 
     private ResolvedFormatter? ResolveCore(ITypeSymbol type, bool utf8)
     {
@@ -408,7 +482,7 @@ internal sealed class FormatterResolver
 
         public bool ResolveElement(ITypeSymbol element, out FormatterRef formatter)
         {
-            if (_resolver.Resolve(element, _utf8) is not { } resolved)
+            if (_resolver.ResolveBinding(element, _utf8) is not { } resolved)
             {
                 formatter = null!;
                 return false;
