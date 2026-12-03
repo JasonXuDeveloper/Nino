@@ -136,7 +136,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   took 372 ns against 433 ns for validation plus copy (median of five warm, alternated pairs), and public array
   reuse took 382 against 890 ns (median of three alternated processes per build, base `925663a67`). The 127-item
   control took 349 against 341 ns. Arm64 FullOpts emitted 296 B, with three loads, stores and ORs per 48-byte
-  group. The x64 cross-listings cover 128/256/512-bit vector bodies. Native x64 throughput is still owed.
+  group. The x64 cross-listings cover 128/256/512-bit vector bodies. Runners (A/B 47013570892, a `decimal?[1000]`
+  read into the same array, base/head): 1.42 (EPYC 9V45), 1.09 (9V74), 1.31 (7763), 1.31 (Xeon 6975P), 1.16
+  (Neoverse-N2); fresh reads and writes of `decimal?` and `long?` on par.
 
 ## Fresh reads
 
