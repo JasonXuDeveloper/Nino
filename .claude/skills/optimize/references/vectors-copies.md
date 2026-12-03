@@ -49,7 +49,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - Do not retry immediate-offset addressing in `NinoMask.CopyPeriods`' five-vector period on Arm64 for the plain `T?`
   gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was 5.7% faster on a
   local M4 but 1.02 on N2 (#505, run 46890469991), where RawNullables still write 2.51x MemoryPack's time while M4
-  is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first.
+  is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first. A runtime word plan built from
+  NinoMask's layout (a scalar `and` per 8-byte word, tiled 64 elements, a call per word) measured 0.92 on N2 (run
+  47081600852); only scalar element-major passes that hard-coded the benchmark's 40-byte layout won (1.13-1.47, run
+  47065748728, rejected: kernels stay general). The next form to try is that pass emitted by the generator per raw
+  struct with `T?` members, which knows the layout at compile time (#305).
 
 ## Short copies on Arm64
 
