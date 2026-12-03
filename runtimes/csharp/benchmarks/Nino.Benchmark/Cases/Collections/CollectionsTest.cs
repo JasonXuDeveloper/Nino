@@ -157,6 +157,16 @@ public partial class CollectionsTest : IReadBack
     [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
     public OptionalVec3[] ProtobufDeserializeNullableVec3s() =>
         Serializer.Deserialize<OptionalVec3List>(new ReadOnlySpan<byte>(ProtobufNullableVec3sBytes)).Items;
+
+    // A read into existing storage (the same array every call): the lined read of a 24-byte T? run (#306).
+    private decimal?[] _ninoNullableDecimalsTarget = new decimal?[N];
+
+    [Benchmark, BenchmarkCategory("NullableDecimalsDeserializeInto")]
+    public decimal?[] NinoDeserializeNullableDecimalsInto()
+    {
+        NinoDeserializer.Deserialize(NinoNullableDecimalsBytes, ref _ninoNullableDecimalsTarget);
+        return _ninoNullableDecimalsTarget;
+    }
 #else
     /// <summary>Verify.cs: MemoryPack's SafeNullable collections as the nullable collections.</summary>
     public object ReadBack(object result, Type model) => SafeNullables.ReadBack(result);
