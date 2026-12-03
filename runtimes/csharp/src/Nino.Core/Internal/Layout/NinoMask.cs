@@ -34,6 +34,7 @@ namespace Nino.Core.Internal
         // CopyCleared: whether it takes these elements (ClearedRows.Plan), and its tables, built by the first long run.
         private readonly bool _clears;
         private ClearedRows _rows;
+        private readonly bool _arm64RawNullables;
 
         // CopyLanes: the distance from each absent value to its flag, which is also the value's size and alignment
         // (1, 2, 4 or 8: a Nullable of a primitive), 0 where the values differ or CopyCleared takes them; the mask and
@@ -120,6 +121,9 @@ namespace Nino.Core.Internal
             }
 #endif
 #if NET8_0_OR_GREATER
+            if (!Sse2.IsSupported && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian &&
+                IsRawNullableLayout(mask, absent))
+                _arm64RawNullables = true;
             _clears = ClearedRows.Plan(mask, absent, out _, out _, out _);
             _laneDistance = _clears || !Vector128.IsHardwareAccelerated ? 0 : LaneDistance(absent, mask.Length);
             if (_laneDistance != 0)
@@ -214,6 +218,16 @@ namespace Nino.Core.Internal
         public void Copy(ref byte destination, ref byte source, int count)
         {
 #if NET8_0_OR_GREATER
+            if (!Sse2.IsSupported && AdvSimd.Arm64.IsSupported && _arm64RawNullables && count >= 3)
+            {
+                CopyRawNullables(ref destination, ref source, count);
+                if ((count & 1) == 0)
+                    return;
+                int offset = (count - 1) * RawNullableSize;
+                destination = ref Unsafe.Add(ref destination, offset);
+                source = ref Unsafe.Add(ref source, offset);
+                count = 1;
+            }
             if (_clears && count * _mask.Length >= 64)
             {
                 // The elements whole vectors hold; the last few of a run under two vectors take the path below.
@@ -607,6 +621,52 @@ namespace Nino.Core.Internal
 #endif
 
 #if NET8_0_OR_GREATER
+        // The 40-byte layout of an int and two 8-byte Nullable values.
+        private const int RawNullableSize = 40;
+
+        private static bool IsRawNullableLayout(byte[] mask, int[] absent)
+        {
+            if (mask.Length != RawNullableSize ||
+                !absent.AsSpan().SequenceEqual(stackalloc int[] { 8, 16, 8, 24, 32, 8 }))
+                return false;
+
+            return Unsafe.ReadUnaligned<ulong>(ref mask[0]) == uint.MaxValue &&
+                   Unsafe.ReadUnaligned<ulong>(ref mask[8]) == byte.MaxValue &&
+                   Unsafe.ReadUnaligned<ulong>(ref mask[16]) == ulong.MaxValue &&
+                   Unsafe.ReadUnaligned<ulong>(ref mask[24]) == byte.MaxValue &&
+                   Unsafe.ReadUnaligned<ulong>(ref mask[32]) == ulong.MaxValue;
+        }
+
+        // The first vector of the two-element period contains only the ID and a presence byte. The remaining four
+        // contain one value lane each. Use the period from the element boundary, regardless of source alignment.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void CopyRawNullables(ref byte destination, ref byte source, int count)
+        {
+            var head = Vector128.Create((ulong)uint.MaxValue, byte.MaxValue).AsByte();
+            var lowFlag = Vector128.Create((ulong)byte.MaxValue, 0);
+            var highFlag = Vector128.Create(0UL, byte.MaxValue);
+            var highId = Vector128.Create(0UL, uint.MaxValue).AsByte();
+            do
+            {
+                (Vector128.LoadUnsafe(ref source) & head).StoreUnsafe(ref destination);
+                CopyRawNullableVector(ref destination, ref source, 16, lowFlag, highFlag.AsByte());
+                CopyRawNullableVector(ref destination, ref source, 32, lowFlag, highId);
+                CopyRawNullableVector(ref destination, ref source, 48, highFlag, lowFlag.AsByte());
+                CopyRawNullableVector(ref destination, ref source, 64, highFlag, lowFlag.AsByte());
+                source = ref Unsafe.Add(ref source, 2 * RawNullableSize);
+                destination = ref Unsafe.Add(ref destination, 2 * RawNullableSize);
+            } while ((count -= 2) >= 2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyRawNullableVector(ref byte destination, ref byte source, nuint offset,
+            Vector128<ulong> flag, Vector128<byte> other)
+        {
+            var present = AdvSimd.Arm64.CompareTest(Vector128.LoadUnsafe(ref source, offset - 8).AsUInt64(), flag);
+            (Vector128.LoadUnsafe(ref source, offset) & (present.AsByte() | other)).StoreUnsafe(ref destination, offset);
+        }
+
+
         /// <summary>
         /// The distance from each absent value to its flag where it equals the value's size for every value, a
         /// power of two up to 8 (a <c>Nullable</c> of a primitive: its flag, padding up to the value's alignment, the

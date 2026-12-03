@@ -62,6 +62,104 @@ namespace Nino.UnitTests
     [TestClass]
     public class PaddingTests
     {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawNullable
+        {
+            public int Id;
+            public long? Total;
+            public double? Score;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawNullable20
+        {
+            public int Id;
+            public int? Total;
+            public float? Score;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawNullable10
+        {
+            public short Id;
+            public short? Total;
+            public ushort? Score;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Size = 12)]
+        private struct RawNullable12
+        {
+            public RawNullable10 Fields;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Size = 16)]
+        private struct RawNullable16
+        {
+            public RawNullable10 Fields;
+        }
+
+        [TestMethod]
+        public void RawNullableRunsMatchSingleValueCopy()
+        {
+            CheckRawNullableRuns<RawNullable>(40, 8, sizeof(int), (i, total, score) => new RawNullable
+            {
+                Id = 7919 * i + 1, Total = total ? 1000003L * i : null, Score = score ? 1.5 * i + 0.25 : null,
+            });
+            CheckRawNullableRuns<RawNullable20>(20, 4, sizeof(int), (i, total, score) => new RawNullable20
+            {
+                Id = 7919 * i + 1, Total = total ? 99991 * i : null, Score = score ? 1.5f * i + 0.25f : null,
+            });
+            CheckRawNullableRuns<RawNullable10>(10, 2, sizeof(short), MakeShortNullables);
+            CheckRawNullableRuns<RawNullable12>(12, 2, sizeof(short), (i, total, score) =>
+                new RawNullable12 { Fields = MakeShortNullables(i, total, score) });
+            CheckRawNullableRuns<RawNullable16>(16, 2, sizeof(short), (i, total, score) =>
+                new RawNullable16 { Fields = MakeShortNullables(i, total, score) });
+        }
+
+        private static RawNullable10 MakeShortNullables(int i, bool total, bool score) => new RawNullable10
+        {
+            Id = (short)(97 * i + 1), Total = total ? (short)(-13 * i) : null, Score = score ? (ushort)(3 * i + 1) : null,
+        };
+
+        private static void CheckRawNullableRuns<T>(int stride, int lane, int idSize, Func<int, bool, bool, T> make)
+            where T : unmanaged
+        {
+            Assert.IsTrue(NinoLayout<T>.IsCanonical);
+            Assert.AreEqual(stride, NinoLayout<T>.WireSize);
+            Assert.AreEqual(stride, Unsafe.SizeOf<T>());
+            var random = new Random(305);
+            foreach (int count in new[] { 0, 1, 2, 3, 4, 5, 9, 10, 11, 17, 999, 1000 })
+            for (int pattern = 0; pattern < 6; pattern++)
+            {
+                var values = new T[count];
+                var expected = new byte[sizeof(int) + count * stride];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(expected, count);
+                for (int i = 0; i < count; i++)
+                {
+                    // The four constant flag combinations, alternating flags, then a seeded random mix.
+                    int flags = pattern < 4 ? pattern : pattern == 4 ? 1 + (i & 1) : random.Next(4);
+                    bool total = (flags & 1) != 0, score = (flags & 2) != 0;
+                    values[i] = make(i, total, score);
+                    var bytes = MemoryMarshal.AsBytes(values.AsSpan(i, 1));
+                    bytes.Slice(idSize, lane - idSize).Fill(0xA5);
+                    bytes.Slice(lane + 1, lane - 1).Fill(0xA5);
+                    bytes.Slice(3 * lane + 1, lane - 1).Fill(0xA5);
+                    bytes.Slice(5 * lane).Fill(0xA5);
+                    if (!total)
+                        bytes.Slice(2 * lane, lane).Fill(0xA5);
+                    if (!score)
+                        bytes.Slice(4 * lane, lane).Fill(0xA5);
+
+                    // One element is below the vector nullable-run threshold and uses the shared mask and clear.
+                    NinoLayout<T>.CopyToWire(ref expected[sizeof(int) + i * stride], ref bytes[0], 1);
+                }
+
+                string context = $"{typeof(T).Name}, count {count}, pattern {pattern}";
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values), $"Array: {context}");
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<T>(values)), $"List: {context}");
+            }
+        }
+
         // Builds a value whose padding holds garbage, as uninitialized memory would.
         private static T Dirty<T>(T clean) where T : unmanaged
         {
