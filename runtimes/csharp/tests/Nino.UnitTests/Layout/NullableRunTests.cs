@@ -292,6 +292,49 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void Raw24ByteNullableWritesCoverEveryPresencePatternAcrossPeriods()
+        {
+            Write24BytePatterns<decimal>();
+            Write24BytePatterns<Aligned<long, long>>();
+            Write24BytePatterns<Aligned<long, byte>>();
+        }
+
+        private static void Write24BytePatterns<T>() where T : unmanaged
+        {
+            const int stride = 24;
+            Assert.AreEqual(stride, NinoNullables<T>.Stride);
+            if (!NinoNullables<T>.Raw)
+                return;
+
+            int size = Unsafe.SizeOf<T>();
+            var random = new Random(size);
+            // Four slots per AVX2 period. Vary adjacent periods independently and cover the aligned-head gate.
+            foreach (int count in new[] { 3, 4, 5, 7, 8, 9, 31, 32, 33 })
+            for (int pattern = 0; pattern < 256; pattern++)
+            {
+                var clean = new byte[count * stride];
+                var dirty = new T?[count];
+                var dirtyBytes = Memory(dirty);
+                dirtyBytes.Fill(0xCD);
+                for (int i = 0; i < count; i++)
+                {
+                    int slot = i * stride;
+                    byte flag = (byte)((pattern >> (i % 8)) & 1);
+                    dirtyBytes[slot] = clean[slot] = flag;
+                    if (flag != 0)
+                        Value<T>(random, clean.AsSpan(slot + stride - size, size),
+                            dirtyBytes.Slice(slot + stride - size, size));
+                }
+
+                string what = $"{typeof(T).Name}?[{count}], pattern {pattern:X2}";
+                byte[] expected = WithCount(count, clean);
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(dirty), what);
+                CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<T?>(dirty)), "List of " + what);
+                WritesAt(dirty, expected, FewOffsets, what);
+            }
+        }
+
+        [TestMethod]
         public void RawStructsHoldingNullablesWriteZerosForAbsentValues()
         {
             StructRuns<OneNullable>(EveryOffset);
