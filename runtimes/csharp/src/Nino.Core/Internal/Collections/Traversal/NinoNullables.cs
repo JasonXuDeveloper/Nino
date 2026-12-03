@@ -316,7 +316,9 @@ namespace Nino.Core
             nuint length = (nuint)total;
             if (AdvSimd.Arm64.IsSupported)
             {
-                if (Stride <= 16)
+                if (length >= 32 && Stride is 8 or 16)
+                    CopyWordPairs(ref destination, ref source, length);
+                else if (Stride <= 16)
                     CopySpread(ref destination, ref source, length);
                 else
                     CopyWords(ref destination, ref source, length);
@@ -530,6 +532,56 @@ namespace Nino.Core
         private static readonly bool FlagWordOnly = KeepWord0 == 0xFF;
 
         private static ulong Word(byte[] keep, int offset) => BitConverter.ToUInt64(keep, offset);
+
+        /// <summary>
+        /// Clears two slots per step in general-purpose registers, leaving the vector pipelines free.
+        /// Read both slots before storing so the same loop also works in place.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyWordPairs(ref byte destination, ref byte source, nuint total)
+        {
+            ulong keep0 = KeepWord0;
+            if (Stride == 8)
+            {
+                while (total >= 16)
+                {
+                    ulong a = Unsafe.ReadUnaligned<ulong>(ref source);
+                    ulong b = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8));
+                    Unsafe.WriteUnaligned(ref destination, a & keep0 & WordPresence(a));
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), b & keep0 & WordPresence(b));
+                    source = ref Unsafe.Add(ref source, 16);
+                    destination = ref Unsafe.Add(ref destination, 16);
+                    total -= 16;
+                }
+            }
+            else
+            {
+                ulong keep1 = KeepWord1;
+                while (total >= 32)
+                {
+                    ulong a0 = Unsafe.ReadUnaligned<ulong>(ref source);
+                    ulong a1 = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8));
+                    ulong b0 = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 16));
+                    ulong b1 = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 24));
+                    ulong maskA = WordPresence(a0);
+                    ulong maskB = WordPresence(b0);
+                    Unsafe.WriteUnaligned(ref destination, FlagWordOnly ? a0 & 0xFF : a0 & keep0 & maskA);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), a1 & keep1 & maskA);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 16), FlagWordOnly ? b0 & 0xFF : b0 & keep0 & maskB);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 24), b1 & keep1 & maskB);
+                    source = ref Unsafe.Add(ref source, 32);
+                    destination = ref Unsafe.Add(ref destination, 32);
+                    total -= 32;
+                }
+            }
+
+            if (total != 0)
+                CopyWords(ref destination, ref source, total);
+        }
+
+        // A raw Nullable<T> flag is 0 or 1. Sign-extend its low bit across the slot's words.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong WordPresence(ulong word) => (ulong)((long)(word << 63) >> 63);
 
         /// <summary>
         /// <see cref="CopyLanes"/> on Arm64 for a stride of 24 bytes (or 8 and 16), a word at a time in general-purpose
