@@ -264,8 +264,13 @@ namespace Nino.Core
 
         bool INinoFormatter<T?>.SlotsWriteInPlace => NinoNullables<T>.InPlace;
 
-        void INinoFormatter<T?>.CheckSlots(ref byte slots, int count) =>
-            NinoChecks.Flags(ref slots, count, NinoNullables<T>.Stride);
+        void INinoFormatter<T?>.CheckSlots(ref byte slots, int count)
+        {
+            if (NinoLimits.Untrusted)
+                NinoNullables<T>.CheckUntrustedSlots(ref slots, count);
+            else
+                NinoChecks.Flags(ref slots, count, NinoNullables<T>.Stride);
+        }
 
         // The single value's bytes (Writer.WriteNullableRaw, Reader.ReadNullableRaw) at a reference: the cursor form
         // of an item of a composite (NinoSlotItem).

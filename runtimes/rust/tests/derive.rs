@@ -291,6 +291,14 @@ pub struct NinoNullables {
     pub fields_array: Option<Vec<NinoNullableFields>>,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x3F6841B1; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});DecimalArray:System.Nullable<decimal>[]:seq(raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)});IntList:System.Collections.Generic.List<System.Nullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})")]
+pub struct NullableSlotRuns {
+    pub long_array: Option<Vec<NullableSlot<i64>>>,
+    pub decimal_array: Option<Vec<NullableSlot<Decimal>>>,
+    pub int_list: Option<Vec<NullableSlot<i32>>>,
+}
+
 /// A raw struct holding nullables: a `T?` field is its slot there (`Option<T>`: the presence, zeros up to `T`'s
 /// alignment, then `T`), a `NinoNullable<T>` its memory.
 #[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
@@ -687,6 +695,7 @@ fn case_type(name: &str) -> Option<Box<dyn Case>> {
         "Conformance.Outer" => of::<Option<Box<Outer>>>(),
         "Conformance.Structs" => of::<Option<Box<Structs>>>(),
         "Conformance.Nullables" => of::<Option<Box<Nullables>>>(),
+        "Conformance.NullableSlotRuns" => of::<Option<Box<NullableSlotRuns>>>(),
         "Conformance.NullableSequences" => of::<Option<Box<NullableSequences>>>(),
         "Conformance.NinoNullables" => of::<Option<Box<NinoNullables>>>(),
         "Conformance.NinoNullableRuns" => of::<Option<Box<NinoNullableRuns>>>(),

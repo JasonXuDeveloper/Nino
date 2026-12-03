@@ -836,11 +836,11 @@ impl<T: Raw> Raw for Option<T> {
     #[inline]
     fn decode_raw(bytes: &[u8]) -> Result<Self> {
         let (flag, value) = bytes.split_at_checked(T::ALIGN).ok_or_else(Error::end)?;
-        match flag.first() {
-            Some(0) => Ok(None),
-            Some(1) => T::decode_raw(value).map(Some),
-            Some(&b) => Err(Error::new(ErrorKind::InvalidPresence, i32::from(b))),
-            None => Err(Error::end()),
+        let value = value.get(..T::SIZE).ok_or_else(Error::end)?;
+        if nullable_present(flag, value)? {
+            T::decode_raw(value).map(Some)
+        } else {
+            Ok(None)
         }
     }
 
@@ -854,6 +854,20 @@ impl<T: Raw> Raw for Option<T> {
             v.encode_raw(value);
         }
     }
+}
+
+#[inline]
+fn nullable_present(presence: &[u8], value: &[u8]) -> Result<bool> {
+    let (&flag, padding) = presence.split_first().ok_or_else(Error::end)?;
+    if flag > 1 {
+        return Err(Error::new(ErrorKind::InvalidPresence, i32::from(flag)));
+    }
+    // Accumulate without early exits so the compiler can use word or vector loads.
+    let set = |bytes: &[u8]| bytes.iter().fold(0, |all, &b| all | b) != 0;
+    if set(padding) || (flag == 0 && set(value)) {
+        return Err(Error::of(ErrorKind::InvalidBits));
+    }
+    Ok(flag == 1)
 }
 
 /// .NET's `NinoNullable<T>` (`Nino.Core`), a nullable raw `T` that is written as its memory wherever it is (a member,
@@ -908,19 +922,11 @@ impl<T: Raw> Raw for NinoNullable<T> {
     fn decode_raw(bytes: &[u8]) -> Result<Self> {
         let (presence, value) = bytes.split_at_checked(T::SIZE).ok_or_else(Error::end)?;
         let value = value.get(..T::SIZE).ok_or_else(Error::end)?;
-        let (&flag, above) = presence.split_first().ok_or_else(Error::end)?;
-        if flag > 1 {
-            return Err(Error::new(ErrorKind::InvalidPresence, i32::from(flag)));
+        if nullable_present(presence, value)? {
+            T::decode_raw(value).map(|v| Self(Some(v)))
+        } else {
+            Ok(Self(None))
         }
-        // Each run ORed whole, with no early exit: the compiler tests it a word or a vector at a time.
-        let set = |bytes: &[u8]| bytes.iter().fold(0, |all, &b| all | b) != 0;
-        if set(above) || (flag == 0 && set(value)) {
-            return Err(Error::of(ErrorKind::InvalidBits));
-        }
-        if flag == 0 {
-            return Ok(Self(None));
-        }
-        T::decode_raw(value).map(|v| Self(Some(v)))
     }
 
     #[inline]

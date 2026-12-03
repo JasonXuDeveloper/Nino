@@ -426,13 +426,17 @@ func (b *builder) slot(t reflect.Type, e *codec) (*codec, error) {
 		}
 	}
 	c.read = func(r *Reader, v reflect.Value) {
-		present := r.Present()
-		r.Skip(a - 1)
-		if !present {
-			r.Skip(e.size)
+		if len(r.buf) < c.size {
+			r.eof()
+			return
+		}
+		slot := r.buf[:c.size:c.size]
+		if !r.NinoNullableAt(slot[:a], slot[a:]) {
+			r.Skip(c.size)
 			v.SetZero()
 			return
 		}
+		r.Skip(a)
 		e.read(r, target(v))
 	}
 	c.write = func(w *Writer, v reflect.Value) {

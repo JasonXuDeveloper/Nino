@@ -311,6 +311,23 @@ namespace Conformance
                     nnFieldsArray + 2 * 48 + 16);
             }
 
+            void SlotBytes<T>(string name, string control, int slot, int valueOffset)
+            {
+                AddUntrusted<T>("presence", $"slot-absent-value-{name}",
+                    $"{control} with a nonzero byte in the value of an absent {name} slot.",
+                    Patched(control, slot + valueOffset, 1));
+                AddUntrusted<T>("presence", $"slot-absent-value-{name}-padding",
+                    $"{control} with a nonzero padding byte in an absent {name} slot.",
+                    Patched(control, slot + 1, 1));
+            }
+
+            const string slotRuns = "nullable-slot-runs";
+            const int longSlots = 1 + 4, decimalSlots = longSlots + 2 * 16 + 4, intSlots = decimalSlots + 2 * 24 + 4;
+            SlotBytes<NullableSlotRuns>("long-array", slotRuns, longSlots + 16, 8);
+            SlotBytes<NullableSlotRuns>("decimal-array", slotRuns, decimalSlots + 24, 8);
+            SlotBytes<NullableSlotRuns>("int-list", slotRuns, intSlots + 8, 4);
+            SlotBytes<RawOptional>("raw-field", "struct-root-raw-optional", 8, 8);
+
             // The rest of a NinoNullable<T>'s memory, which .NET checks in untrusted mode too: zeros above the first
             // byte of its presence (a whole T), and zeros for a value that is absent.
             void NinoNullableByte(string name, string what, string control, int offset) =>

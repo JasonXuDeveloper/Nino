@@ -460,6 +460,14 @@ namespace Conformance
                 Map = new Dictionary<int, int?>(),
             }, "nullable", "seq", "map");
 
+            Add("nullable-slot-runs", "Fixed-stride slots in two arrays and a list, each with a present and absent value.",
+                new NullableSlotRuns
+                {
+                    LongArray = new long?[] { 7, null },
+                    DecimalArray = new decimal?[] { 1.5m, null },
+                    IntList = new List<int?> { 9, null },
+                }, "nullable", "seq");
+
             // ---------------------------------------------------------- NinoNullable<T>: its memory, a raw struct
 
             Add("ninonullables-null", "Every NinoNullable<T> without a value (2 x size(T) zero bytes each), every " +

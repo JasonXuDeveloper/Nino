@@ -233,6 +233,12 @@ type Collections struct {
 	StringGrid    *Grid[*string]                 `nino:"20" json:"stringGrid" yaml:"stringGrid"`
 }
 
+type NullableSlotRuns struct {
+	LongArray    []nino.NullableSlot[int64]        `nino:"0" json:"longArray"`
+	DecimalArray []nino.NullableSlot[nino.Decimal] `nino:"1" json:"decimalArray"`
+	IntList      []nino.NullableSlot[int32]        `nino:"2" json:"intList"`
+}
+
 type Nullables struct {
 	Int         *int32                      `nino:"0" json:"int" yaml:"int"`
 	Long        *int64                      `nino:"1" json:"long" yaml:"long"`

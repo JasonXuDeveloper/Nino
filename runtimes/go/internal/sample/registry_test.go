@@ -44,6 +44,7 @@ var codecs = map[string]codec{
 	"Conformance.Outer":             codecOf(ReadOuter, WriteOuter),
 	"Conformance.Collections":       codecOf(ReadCollections, WriteCollections),
 	"Conformance.Nullables":         codecOf(ReadNullables, WriteNullables),
+	"Conformance.NullableSlotRuns":  codecOf(ReadNullableSlotRuns, WriteNullableSlotRuns),
 	"Conformance.NullableSequences": codecOf(ReadNullableSequences, WriteNullableSequences),
 	"Conformance.NinoNullables":     codecOf(ReadNinoNullables, WriteNinoNullables),
 	"Conformance.NinoNullableRuns":  codecOf(ReadNinoNullableRuns, WriteNinoNullableRuns),

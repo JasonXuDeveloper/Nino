@@ -668,7 +668,7 @@ func writeNullableInt64(w *nino.Writer, v *int64) {
 
 func decodeSlotInt32(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 	_ = b[7]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[:4], b[4:8]) {
 		return nino.NullableSlot[int32]{}
 	}
 	return nino.NullableSlot[int32]{HasValue: true, Value: int32(le.Uint32(b[4:]))}
@@ -687,7 +687,7 @@ func encodeSlotInt32(b []byte, v nino.NullableSlot[int32]) {
 
 func decodeStrideInt64(r *nino.Reader, b []byte) *int64 {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[:8], b[8:16]) {
 		return nil
 	}
 	x := int64(le.Uint64(b[8:]))
@@ -704,7 +704,7 @@ func encodeStrideInt64(b []byte, v *int64) {
 
 func decodeSlotPadded(r *nino.Reader, b []byte) nino.NullableSlot[Padded] {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[:8], b[8:24]) {
 		return nino.NullableSlot[Padded]{}
 	}
 	return nino.NullableSlot[Padded]{HasValue: true, Value: decodePadded(r, b[8:24])}
@@ -731,7 +731,7 @@ func decimalAt(r *nino.Reader, b []byte) nino.Decimal {
 
 func decodeStrideDecimal(r *nino.Reader, b []byte) *nino.Decimal {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[:8], b[8:24]) {
 		return nil
 	}
 	x := decimalAt(r, b[8:])
@@ -744,6 +744,38 @@ func encodeStrideDecimal(b []byte, v *nino.Decimal) {
 		b[0] = 1
 		v.Put(b[8:])
 	}
+}
+
+var nullableSlotRunsClass = nino.Class[NullableSlotRuns]{
+	Deferrable: true,
+	Read: func(r *nino.Reader, v *NullableSlotRuns) {
+		v.LongArray = nino.ReadNullableSlots[int64](r)
+		v.DecimalArray = nino.ReadRaw(r, 24, false, nil, func(r *nino.Reader, b []byte) nino.NullableSlot[nino.Decimal] {
+			if !r.NinoNullableAt(b[:8], b[8:24]) {
+				return nino.NullableSlot[nino.Decimal]{}
+			}
+			return nino.NullableSlotOf(decimalAt(r, b[8:24]))
+		})
+		v.IntList = nino.ReadNullableSlots[int32](r)
+	},
+	Write: func(w *nino.Writer, v *NullableSlotRuns) {
+		nino.WriteNullableSlots(w, v.LongArray)
+		nino.WriteRaw(w, v.DecimalArray, 24, false, nil, nil, func(b []byte, slot nino.NullableSlot[nino.Decimal]) {
+			if slot.HasValue {
+				b[0] = 1
+				slot.Value.Put(b[8:24])
+			}
+		})
+		nino.WriteNullableSlots(w, v.IntList)
+	},
+}
+
+func ReadNullableSlotRuns(r *nino.Reader) *NullableSlotRuns {
+	return nino.ReadSealed(r, &nullableSlotRunsClass)
+}
+
+func WriteNullableSlotRuns(w *nino.Writer, v *NullableSlotRuns) {
+	nino.WriteSealed(w, v, &nullableSlotRunsClass)
 }
 
 func readNullablesBody(r *nino.Reader, v *Nullables) {

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
+using Nino.UnitTests.Subset.RawNullables;
 
 namespace Nino.UnitTests;
 
@@ -105,6 +106,12 @@ public class UntrustedModeTests
             NinoDeserializer.Deserialize<Dictionary<int, int>>(NinoSerializer.Serialize(new Dictionary<int, int> { [1] = 2 }))
                 .Comparer);
     }
+
+    [TestMethod]
+    public void NullableSlotsAreChecked() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedNullableSlots));
+
+    [TestMethod]
+    public void TrustedModeReadsNoncanonicalNullableSlots() => SettingsProbes.CheckNullableSlots(untrusted: false);
 
     [TestMethod]
     public void SeededComparers() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedComparers));
@@ -248,6 +255,54 @@ public static partial class SettingsProbes
                Fails<Nino.UnitTests.Subset.Flat.FlatBlocks>(badPresence, "one presence") ??
                Fails<Nino.UnitTests.Subset.Flat.FlatBlocks[]>(BlockRun(badPresence), "run presence") ??
                Fails<Nino.UnitTests.Subset.Flat.FlatBlocks[]>(BlockRun(badAbsent), "run absent value") ?? "ok";
+    }
+
+    public static string UntrustedNullableSlots(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        CheckNullableSlots(untrusted: true);
+        return "ok";
+    }
+
+    internal static void CheckNullableSlots(bool untrusted)
+    {
+        foreach (int count in new[] { 1, 2, 3, 8, 9, 127, 128, 129, 130 })
+        {
+            var longs = new long?[count];
+            var decimals = new decimal?[count];
+            for (int i = 1; i < count; i += 3)
+            {
+                longs[i] = -1;
+                decimals[i] = 1.25m;
+            }
+
+            Slots(longs, 4, 16, 8, count);
+            Slots(decimals, 4, 24, 8, count);
+        }
+
+        Slots(new List<int?> { 7, null }, 4, 8, 4, 2);
+        Slots(new RawHoldsNullables(), 8, 16, 8, 1);
+
+        void Slots<T>(T value, int start, int stride, int valueOffset, int count)
+        {
+            byte[] bytes = NinoSerializer.Serialize(value);
+            _ = NinoDeserializer.Deserialize<T>(bytes);
+            for (int i = 0; i < count; i++)
+            {
+                int at = start + i * stride;
+                Read(With(bytes, at + valueOffset - 1, 1)); // Padding of present and absent slots.
+                if (bytes[at] == 0)
+                    Read(With(bytes, at + stride - 1, 1)); // Last byte of an absent value.
+            }
+
+            void Read(byte[] data)
+            {
+                if (untrusted)
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(data));
+                else
+                    _ = NinoDeserializer.Deserialize<T>(data);
+            }
+        }
     }
 
     public static string UntrustedValues(byte[] _)

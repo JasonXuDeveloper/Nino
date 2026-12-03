@@ -413,6 +413,14 @@ namespace Conformance
         public Dictionary<int, int?> Map;
     }
 
+    [NinoType]
+    public sealed class NullableSlotRuns
+    {
+        public long?[] LongArray;
+        public decimal?[] DecimalArray;
+        public List<int?> IntList;
+    }
+
     // ------------------------------------------------------------------ NinoNullable<T>: its memory, a raw struct
 
     /// <summary>

@@ -285,8 +285,7 @@ func writeSlotPointers(w *Writer, v []*int32) {
 }
 
 // nullableSlotBlock checks ReadNullableSlots and WriteNullableSlots of one primitive: the bytes of values (an absent
-// one zeros whatever it holds), the values read back, and every single byte of the block changed: a presence byte
-// other than 0 or 1 fails, padding is ignored, and an absent slot reads as the zero value whatever lies under it.
+// one zeros whatever it holds), the values read back, and mutations of each byte in the block.
 func nullableSlotBlock[T Primitive](t *testing.T, size int, value func(i int) T) {
 	t.Helper()
 	var zero T
@@ -324,7 +323,13 @@ func nullableSlotBlock[T Primitive](t *testing.T, size int, value func(i int) T)
 			index, offset := (at-4)/(2*size), (at-4)%(2*size)
 			r := NewReader(bad)
 			got := ReadNullableSlots[T](r)
-			if offset == 0 && bad[at] > 1 {
+			start := 4 + index*2*size
+			presence := bad[start]
+			var absent byte
+			for _, b := range bad[start+size : start+2*size] {
+				absent |= b
+			}
+			if presence > 1 || offset > 0 && offset < size || presence == 0 && absent != 0 {
 				if got != nil || r.Err() == nil || r.Err().(*Error).Code != CodeInvalidData {
 					t.Fatalf("size %d, presence %02X at %d: %v, %v", size, bad[at], at, got, r.Err())
 				}
@@ -335,8 +340,8 @@ func nullableSlotBlock[T Primitive](t *testing.T, size int, value func(i int) T)
 			}
 			for i, e := range got {
 				switch {
-				case i != index || offset > 0 && offset < size:
-					// Another element, or padding: as written.
+				case i != index:
+					// Another element: as written.
 					if e != values[i] {
 						t.Fatalf("size %d, byte %d ^ %02X: element %d is %v, want %v", size, at, bit, i, e, values[i])
 					}
@@ -345,8 +350,6 @@ func nullableSlotBlock[T Primitive](t *testing.T, size int, value func(i int) T)
 					if e.HasValue == values[i].HasValue || !e.HasValue && e.Value != zero {
 						t.Fatalf("size %d, presence at %d flipped: element %d is %v", size, at, i, e)
 					}
-				case !values[i].HasValue && e != (NullableSlot[T]{}):
-					t.Fatalf("size %d, byte %d ^ %02X under an absent slot: element %d is %v", size, at, bit, i, e)
 				}
 			}
 		}

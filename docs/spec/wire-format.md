@@ -1154,6 +1154,11 @@ class, `T?`, `Lazy<T>` or `Tuple<...>`, and the presence bytes of the fixed-stri
 A `NinoNullable<T>` (§5.1) MUST have a presence whose first byte is `0` or `1` and whose other bytes are `0`, and a
 value of zeros where the presence is `0`; readers MUST reject anything else, under the rule for raw structs below.
 
+A fixed-stride `T?` slot (§5.1, §6.2) MUST have zero padding after the presence byte and a value of zeros when
+the presence byte is `0`. The Go, Rust and TypeScript readers MUST reject any nonzero byte in those regions.
+.NET checks these regions in `NinoSettings.Untrusted` mode (§9.10). The corpus marks the corresponding cases
+`untrusted` (`presence-slot-absent-value-*`).
+
 Note: the .NET reader copies a raw struct (§5) as one block, so a `bool` field, a `Nullable` flag or a
 `NinoNullable<T>` inside one, or a `NinoNullable<T>` itself, is not
 checked unless `NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined
@@ -1277,10 +1282,10 @@ netstandard2.1 build (Mono, Unity) reads the names their own culture tables know
 
 ### 9.11 Unused bits
 
-Readers SHOULD reject a `BitArray` whose bits past the count are not zero, padding bytes in raw values that are not
-zero, and `BigInteger` byte arrays that are not minimal.
+The padding and absent value of a raw nullable slot follow the mandatory checks in §9.3.
 
-Note: the .NET reader currently ignores all three.
+Readers SHOULD reject a `BitArray` whose bits past the count are not zero, nonzero padding elsewhere in raw
+values, and nonminimal `BigInteger` byte arrays. The .NET reader currently ignores these three forms.
 
 ### 9.12 Trailing data
 
