@@ -499,4 +499,5 @@
 # done (run 47118763016): cpu='EPYC|Xeon|Neoverse' 8d2cd867 55cc5e83 3 *NullableTest*ManagedHolders*
 # done (run 47118763016): cpu='EPYC|Xeon|Neoverse' 8d2cd867 7d5a7b15 3 *NullableTest*ManagedHolders*
 # done (run 47124270739): cpu='EPYC|Xeon|Neoverse' 8d2cd867 378ef538 3 *NullableTest*ManagedHolders*
-cpu='EPYC|Xeon|Neoverse' 9540e0bb 606058bf 3 *CollectionsTest*Nullable*
+# failed, main does not build with feat's benchmarks (run 47136759769): cpu='EPYC|Xeon|Neoverse' 9540e0bb 606058bf 3 *CollectionsTest*Nullable*
+cpu='EPYC|Xeon|Neoverse' 8d2cd867 606058bf 3 *CollectionsTest*Nullable*
