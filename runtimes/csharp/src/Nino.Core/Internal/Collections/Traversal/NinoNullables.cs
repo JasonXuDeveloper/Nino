@@ -603,6 +603,23 @@ namespace Nino.Core
             Before16_0 = Spread24(16, 0, true).GetLower(), Before16_1 = Spread24(16, 1, true).GetLower(),
             Before16_2 = Spread24(16, 2, true).GetLower();
 
+        private static readonly bool PermutesFlags24 = Avx2.IsSupported && !Avx512F.IsSupported && Stride == 24 &&
+                                                       WholeBytes;
+
+        // Within each 128-bit lane, a permuted flag is at byte 0 or byte 8. The shuffle clears padding through
+        // its high-bit indices; the keep masks cover padding inside T as well as the seven bytes after the flag.
+        private const ulong Byte8Indices = 0x0808080808080808UL;
+
+        private static readonly Vector256<byte> PermutedFlags0 = PermutesFlags24
+            ? FlagIndices24(Keep.GetLower(), 0, 0, 0, Byte8Indices) : default;
+        private static readonly Vector256<byte> PermutedFlags1 = PermutesFlags24
+            ? FlagIndices24(Keep.GetUpper(), Byte8Indices, Byte8Indices, 0, 0) : default;
+        private static readonly Vector256<byte> PermutedFlags2 = PermutesFlags24
+            ? FlagIndices24(Keep1.GetLower(), 0, Byte8Indices, 0, 0) : default;
+
+        private static Vector256<byte> FlagIndices24(Vector256<byte> keep, ulong a, ulong b, ulong c, ulong d) =>
+            Vector256.ConditionalSelect(keep, Vector256.Create(a, b, c, d).AsByte(), Vector256.Create((byte)0x80));
+
         /// <summary>
         /// The vectors <see cref="CopyPieces"/> moves an element in: 64 bytes where <see cref="NinoSimd.Prefer512"/>
         /// and the element holds one, 32 where 32-byte vectors copy (AVX2), 16 (SSE2, Arm64); 0 for a stride of 16
@@ -1249,6 +1266,20 @@ namespace Nino.Core
                 var c = Vector256.LoadUnsafe(ref source, offset + 64);
                 if (Avx2.IsSupported && WholeBytes)
                 {
+                    if (!Avx512F.IsSupported)
+                    {
+                        // The first two flags lie in a. The middle vector takes the upper lane of a and b.
+                        // The load at byte 48 contains the last two flags and stays within the 96-byte period.
+                        var first = Avx2.Permute4x64(a.AsUInt64(), 0b_11_00_00_00).AsByte();
+                        var middle = Avx2.Permute2x128(a, b, 0x31);
+                        var last = Avx2.Permute4x64(Vector256.LoadUnsafe(ref source, offset + 48).AsUInt64(),
+                            0b_11_11_11_00).AsByte();
+                        Times(a, Avx2.Shuffle(first, PermutedFlags0)).StoreUnsafe(ref destination, offset);
+                        Times(b, Avx2.Shuffle(middle, PermutedFlags1)).StoreUnsafe(ref destination, offset + 32);
+                        Times(c, Avx2.Shuffle(last, PermutedFlags2)).StoreUnsafe(ref destination, offset + 64);
+                        return;
+                    }
+
                     // Each byte its element's flag from its own 16-byte lane or, through the vector loaded 16 bytes
                     // earlier, the lane before (two pshufb, por), then the multiplication: four operations a vector
                     // within lanes, where moving the lanes took six with a cross-lane permutation in most.
