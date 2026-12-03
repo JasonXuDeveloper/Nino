@@ -393,7 +393,17 @@ namespace Nino.Core
             // results moved onto it (CopySpreadRealigned): a quarter of the stores would split a cache line.
             if (AdvSimd.Arm64.IsSupported && total >= 64)
             {
-                switch (NinoUnsafe.BytesToAligned(ref destination, 16))
+                nuint head = NinoUnsafe.BytesToAligned(ref destination, 16);
+#if NET9_0_OR_GREATER
+                // Keep the existing paired loop when the destination is already on the vector grid.
+                if ((head is 4 or 8 or 12) && ((Stride == 8 && KeepWord0 == 0xFFFFFFFF000000FFUL) ||
+                                              (Stride == 16 && FlagWordOnly && KeepWord1 == ulong.MaxValue)))
+                {
+                    CopyUnzipped(ref destination, ref source, total);
+                    return total;
+                }
+#endif
+                switch (head)
                 {
                     case 4:
                         CopySpreadRealigned(ref destination, ref source, total, 4);
@@ -472,6 +482,45 @@ namespace Nino.Core
             Spread(Vector128.LoadUnsafe(ref from, total - 32), spread).StoreUnsafe(ref start, total - 32);
             Spread(Vector128.LoadUnsafe(ref from, total - 16), spread).StoreUnsafe(ref start, total - 16);
         }
+
+#if NET9_0_OR_GREATER
+        /// <summary>
+        /// Deinterleaves flag and value lanes with LD2, then reinterleaves them with ST2. This applies when the
+        /// first lane contains only the flag and the second contains the entire unpadded value.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyUnzipped(ref byte destination, ref byte source, nuint total)
+        {
+            ref byte last = ref Unsafe.Add(ref source, total - 32);
+            while (Unsafe.IsAddressLessThan(ref source, ref last))
+            {
+                ClearUnzipped(ref destination, ref source);
+                source = ref Unsafe.Add(ref source, 32);
+                destination = ref Unsafe.Add(ref destination, 32);
+            }
+
+            // Both the 8- and 16-byte slots tile 32 bytes. Clearing a slot twice is safe even in place.
+            nint tail = Unsafe.ByteOffset(ref source, ref last);
+            ClearUnzipped(ref Unsafe.Add(ref destination, tail), ref last);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void ClearUnzipped(ref byte destination, ref byte source)
+        {
+            if (Stride == 8)
+            {
+                var (flags, values) = AdvSimd.Arm64.Load2xVector128AndUnzip((uint*)Unsafe.AsPointer(ref source));
+                flags &= Vector128.Create(0xFFu);
+                AdvSimd.Arm64.StoreVectorAndZip((uint*)Unsafe.AsPointer(ref destination), (flags, values & -flags));
+            }
+            else
+            {
+                var (flags, values) = AdvSimd.Arm64.Load2xVector128AndUnzip((ulong*)Unsafe.AsPointer(ref source));
+                flags &= Vector128.Create(0xFFUL);
+                AdvSimd.Arm64.StoreVectorAndZip((ulong*)Unsafe.AsPointer(ref destination), (flags, values & -flags));
+            }
+        }
+#endif
 
         /// <summary><see cref="CopySpread"/> out of line, for <see cref="WriteSlots(ref byte, ReadOnlySpan{T?})"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
