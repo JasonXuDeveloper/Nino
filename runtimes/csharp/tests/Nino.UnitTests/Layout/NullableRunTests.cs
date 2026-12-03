@@ -299,18 +299,30 @@ namespace Nino.UnitTests
             Write24BytePatterns<Aligned<long, byte>>();
         }
 
-        private static void Write24BytePatterns<T>() where T : unmanaged
+        private static void Write24BytePatterns<T>() where T : unmanaged =>
+            WritePresencePatterns<T>(24, new[] { 3, 4, 5, 7, 8, 9, 31, 32, 33 });
+
+        [TestMethod]
+        public void RawNullableWritesCoverVectorAndBatchBoundaries()
         {
-            const int stride = 24;
+            int[] counts = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17 };
+            WritePresencePatterns<int>(8, counts);
+            WritePresencePatterns<long>(16, counts);
+            WritePresencePatterns<Aligned<int, Aligned<int, int>>>(16, counts);
+            WritePresencePatterns<Aligned<long, long>>(24, counts);
+        }
+
+        private static void WritePresencePatterns<T>(int stride, int[] counts) where T : unmanaged
+        {
             Assert.AreEqual(stride, NinoNullables<T>.Stride);
             if (!NinoNullables<T>.Raw)
                 return;
 
             int size = Unsafe.SizeOf<T>();
             var random = new Random(size);
-            // Four slots per AVX2 period. Vary adjacent periods independently and cover the aligned-head gate.
-            foreach (int count in new[] { 3, 4, 5, 7, 8, 9, 31, 32, 33 })
-            for (int pattern = 0; pattern < 256; pattern++)
+            // Every eight-slot window includes every presence pattern, including windows crossing a batch boundary.
+            foreach (int count in counts)
+            for (int pattern = 0; pattern < (1 << Math.Min(count, 8)); pattern++)
             {
                 var clean = new byte[count * stride];
                 var dirty = new T?[count];
@@ -331,6 +343,12 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(dirty), what);
                 CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<T?>(dirty)), "List of " + what);
                 WritesAt(dirty, expected, FewOffsets, what);
+
+                if (NinoNullables<T>.InPlace)
+                {
+                    NinoNullables<T>.WriteSlots(ref MemoryMarshal.GetReference(dirtyBytes), dirty);
+                    Assert.IsTrue(dirtyBytes.SequenceEqual(clean), "in place, " + what);
+                }
             }
         }
 
