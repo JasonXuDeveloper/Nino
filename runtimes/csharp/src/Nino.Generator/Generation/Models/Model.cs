@@ -355,7 +355,9 @@ internal sealed record TypeModel(
     public bool InlineBody => !IsGeneric && !TrackReferences && !RawStruct && !Depth.Nests &&
                               Kind != FormatterKind.Polymorphic && Format == NinoFormat.Positional &&
                               Inheritance.BaseFormatter.Length == 0 && !Inheritance.SharedBase && !IsCollection &&
-                              !HasOutOfLineStructMember &&
+                              // A holder's body inlined with its struct bodies made the caller's loop too large: writes
+                              // ran at 0.56-0.88 of the out-of-line body with a local writer (#296).
+                              !Members.Any(static x => x.Raw == null && x.StructBody != StructBodyKind.None) &&
                               TypeRules.SmallInlineBody(Members.Length, Members.Count(static x => x.Raw == null));
 
     private bool HasOutOfLineStructMember =>
