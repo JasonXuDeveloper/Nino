@@ -178,8 +178,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   three vector operations instead of four per vector, with four source loads instead of six per period and the
   same three stores. The shuffle indices clear both kinds of padding, and the one shifted load stays within the
   period. Faster in the emulated x64 `decimal?[1000]` benchmark with AVX-512 and GFNI disabled. Array and list
-  wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Native EPYC 7763 timing
-  is still owed.
+  wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Runner A/B 47032325512 on
+  EPYC 7763: SerializeNullableDecimals 1.20x faster (now ahead of MemoryPack there, 1.43x LuminPack's time), the
+  reads and the `NinoNullable<decimal>` write on par.
 
 - Read a `NinoNullable<T>` collection's gap to MemoryPack's `T?` against the bytes and the L1 cache before tuning its
   copy: it is a plain copy of 2 x sizeof(T) an element, and once source and buffer pass the core's L1 the copy runs at
