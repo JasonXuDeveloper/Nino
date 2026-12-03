@@ -355,7 +355,7 @@ internal sealed record TypeModel(
     public bool InlineBody => !IsGeneric && !TrackReferences && !RawStruct && !Depth.Nests &&
                               Kind != FormatterKind.Polymorphic && Format == NinoFormat.Positional &&
                               Inheritance.BaseFormatter.Length == 0 && !Inheritance.SharedBase && !IsCollection &&
-                              !HasOutOfLineStructMember &&
+                              !Members.Any(static x => x.Raw == null && x.StructBody != StructBodyKind.None) &&
                               TypeRules.SmallInlineBody(Members.Length, Members.Count(static x => x.Raw == null));
 
     private bool HasOutOfLineStructMember =>
