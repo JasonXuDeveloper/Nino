@@ -109,10 +109,16 @@ claim still needs runner numbers (`benchmark`).
     the same to two bytes, with the same 23 stack accesses. The spills that remain in the write loop are register
     pressure (the double has no callee-saved register on System V), not an address-exposed local.
   What remains: the element is still copied once per element (`INinoFormatter<T>.Serialize` takes `T` by value, so
-  the loop loads every field of a `T?` before it tests the flag); a class holding such a struct still nests (a
-  `[NinoType]` member resolves with `OpensBodies` true), so its own body has no local reader or writer. Telling the
-  resolver needs a guard for structs that reach themselves through a collection, and `LocalReader` must then exclude
-  a member whose body is out of line (it takes the reader's address).
+  the loop loads every field of a `T?` before it tests the flag).
+- **Give a class holding a struct that opens no class body (or its `T?`) a local reader and writer, but keep its body
+  out of line (`StructBodyKind`, `TypeModel.InlineBody`).** Why: such a member resolved with `OpensBodies` true, so
+  the holder nested; the resolver now asks the struct's shape (a struct reached again through a collection keeps
+  opening bodies, so `EnterStruct` still bounds it), and `LocalReader` excludes a member whose struct body is out of
+  line (that call takes the reader's address). Evidence (runner A/B against 8d2cd867, 100 `{ ManagedStruct;
+  ManagedStruct?; int }` holders, 9V45/9V74/7763/Xeon/N2): with the holder's body also inlined into the array loop,
+  writes ran 0.56/0.63/0.88/0.64/0.75 (run 47104503810, the same with the old `LocalWriter` rule, run 47118763016);
+  out of line without the local writer 0.95-1.04; out of line with it, writes 1.17/1.23/1.63/1.27/1.56 and reads
+  1.05/1.05/1.21/1.08/1.10 (run 47124270739, #296).
 
 ## Polymorphic dispatch
 
