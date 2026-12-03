@@ -266,17 +266,20 @@ public static partial class SettingsProbes
 
     internal static void CheckNullableSlots(bool untrusted)
     {
-        foreach (int count in new[] { 1, 2, 3, 8, 9, 127, 128, 129, 130 })
+        foreach (int count in new[] { 1, 2, 3, 4, 5, 8, 9, 15, 16, 17, 127, 128, 129, 130 })
         {
             var longs = new long?[count];
+            var triples = new Aligned<int, Aligned<int, int>>?[count];
             var decimals = new decimal?[count];
             for (int i = 1; i < count; i += 3)
             {
                 longs[i] = -1;
+                triples[i] = new Aligned<int, Aligned<int, int>> { A = -1, B = new() { A = -2, B = -3 } };
                 decimals[i] = 1.25m;
             }
 
             Slots(longs, 4, 16, 8, count);
+            Slots(triples, 4, 16, 4, count);
             Slots(decimals, 4, 24, 8, count);
         }
 
@@ -292,7 +295,10 @@ public static partial class SettingsProbes
                 int at = start + i * stride;
                 Read(With(bytes, at + valueOffset - 1, 1)); // Padding of present and absent slots.
                 if (bytes[at] == 0)
-                    Read(With(bytes, at + stride - 1, 1)); // Last byte of an absent value.
+                {
+                    Read(With(bytes, at + valueOffset, 1));
+                    Read(With(bytes, at + stride - 1, 1));
+                }
             }
 
             void Read(byte[] data)

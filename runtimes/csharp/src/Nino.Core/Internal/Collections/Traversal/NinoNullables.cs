@@ -1888,13 +1888,13 @@ namespace Nino.Core
             {
                 ref byte destination = ref Unsafe.As<T?, byte>(ref item);
 #if NET8_0_OR_GREATER
-                if (Raw && Stride == 16 && Offset == 8 && BitConverter.IsLittleEndian &&
+                if (Raw && Stride == 16 && Offset is 1 or 2 or 4 or 8 && BitConverter.IsLittleEndian &&
                     (AdvSimd.Arm64.IsSupported || Sse2.IsSupported))
                 {
                     nint distance = Unsafe.ByteOffset(ref src, ref destination);
                     if (distance <= -bytes || distance >= bytes)
                     {
-                        if (NinoChecks.CopySlots16(ref src, ref destination, count))
+                        if (NinoChecks.CopySlots16(ref src, ref destination, count, Offset))
                             return;
                         Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
                         NinoChecks.InvalidSlot(ref src, count, Stride);

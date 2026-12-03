@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 #else
 using System.Numerics;
 #endif
@@ -34,6 +36,12 @@ namespace Nino.Core.Internal
 
         /// <summary>Whether <paramref name="bits"/> has a bit set where <paramref name="mask"/>, repeated every 16 bytes, has one.</summary>
         bool HasMaskedBits(TVector bits, Vector128<ulong> mask);
+
+        /// <summary>
+        /// Noncanonical bits in 16-byte slots: flag/padding bits other than bit zero, and absent values.
+        /// A narrow header shares its first word with the value, so only the flag bit determines absence.
+        /// </summary>
+        TVector InvalidSlots16(TVector slots, TVector header, TVector zero, TVector one, bool narrow);
 #endif
     }
 
@@ -80,6 +88,28 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HasMaskedBits(Vector128<byte> bits, Vector128<ulong> mask) =>
             (bits.AsUInt64() & mask) != Vector128<ulong>.Zero;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> InvalidSlots16(Vector128<byte> slots, Vector128<byte> header, Vector128<byte> zero,
+            Vector128<byte> one, bool narrow)
+        {
+            if (narrow)
+            {
+                var absent = Vector128.Equals((slots & one).AsUInt64(), zero.AsUInt64());
+                var spread = AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.DuplicateSelectedScalarToVector128(absent, 0)
+                    : Sse2.Shuffle(absent.AsUInt32(), 0x44).AsUInt64();
+                return slots & (header | spread.AsByte());
+            }
+
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                var absent = Vector128.Equals(slots.AsUInt64(), Vector128<ulong>.Zero);
+                return slots & AdvSimd.Arm64.ZipLow(header.AsUInt64(), absent).AsByte();
+            }
+
+            var flags = Vector128.Equals(slots.AsUInt64(), zero.AsUInt64());
+            return slots & (header | Sse2.ShiftLeftLogical128BitLane(flags.AsByte(), 8));
+        }
     }
 
     internal readonly struct NinoVectors256 : INinoVectors<Vector256<byte>>
@@ -102,6 +132,20 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HasMaskedBits(Vector256<byte> bits, Vector128<ulong> mask) =>
             (bits.AsUInt64() & Vector256.Create(mask, mask)) != Vector256<ulong>.Zero;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> InvalidSlots16(Vector256<byte> slots, Vector256<byte> header, Vector256<byte> zero,
+            Vector256<byte> one, bool narrow)
+        {
+            if (narrow)
+            {
+                var spread = Avx2.Shuffle((slots & one).AsUInt32(), 0x44).AsUInt64();
+                return slots & (header | Vector256.Equals(spread, zero.AsUInt64()).AsByte());
+            }
+
+            var absent = Vector256.Equals(slots.AsUInt64(), zero.AsUInt64());
+            return slots & (header | Avx2.ShiftLeftLogical128BitLane(absent.AsByte(), 8));
+        }
     }
 
     /// <summary>64-byte vectors: callers check <c>Vector512.IsHardwareAccelerated</c> or <see cref="NinoSimd.Prefer512"/>.</summary>
@@ -125,6 +169,22 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HasMaskedBits(Vector512<byte> bits, Vector128<ulong> mask) =>
             (bits.AsUInt64() & NinoSimd.Broadcast128To512(mask)) != Vector512<ulong>.Zero;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> InvalidSlots16(Vector512<byte> slots, Vector512<byte> header, Vector512<byte> zero,
+            Vector512<byte> one, bool narrow)
+        {
+            if (narrow)
+            {
+                var spread = Avx512F.Shuffle((slots & one).AsUInt32(), 0x44).AsUInt64();
+                var missing = Vector512.Equals(spread, zero.AsUInt64()).AsByte();
+                return Avx512F.TernaryLogic(slots, header, missing, 0xE0);
+            }
+
+            var absent = Vector512.Equals(slots.AsUInt64(), zero.AsUInt64());
+            var values = Avx512BW.ShiftLeftLogical128BitLane(absent.AsByte(), 8);
+            return Avx512F.TernaryLogic(slots, header, values, 0xE0); // slots & (header | values)
+        }
     }
 #endif
 }
