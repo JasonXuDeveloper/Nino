@@ -129,6 +129,17 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   and 88 to 132 emulated x64 FullOpts bytes. Test the final flag at an unaligned offset and assert that the reuse
   destination is still untouched when validation rejects it.
 
+- Read 24-byte raw nullable slots into existing storage in aligned groups of three vectors (#306). The three
+  accumulators keep their flag phases across iterations and are masked once after the copy. The first and last
+  vectors have their own masks, and each load stays inside the length-checked run. Fresh arrays and overlapping
+  buffers use the shared check-then-copy. Local Apple M4, .NET 10, 1,000 mixed `decimal?` slots: the pinned kernel
+  took 372 ns against 433 ns for validation plus copy (median of five warm, alternated pairs), and public array
+  reuse took 382 against 890 ns (median of three alternated processes per build, base `925663a67`). The 127-item
+  control took 349 against 341 ns. Arm64 FullOpts emitted 296 B, with three loads, stores and ORs per 48-byte
+  group. The x64 cross-listings cover 128/256/512-bit vector bodies. Runners (A/B 47013570892, a `decimal?[1000]`
+  read into the same array, base/head): 1.42 (EPYC 9V45), 1.09 (9V74), 1.31 (7763), 1.31 (Xeon 6975P), 1.16
+  (Neoverse-N2); fresh reads and writes of `decimal?` and `long?` on par.
+
 ## Fresh reads
 
 - Check a raw `T?` run, then move it with `CopyToNew`; do not fuse the check into a vector copy. Memmove's rep movsb
@@ -436,7 +447,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   164, 275 to 350, 280 and 605; on 32-byte vectors a second load 4 bytes back for the flags of an 8-byte stride
   took 213 against 180 with GFNI and 212 to 240 against 204 to 209 without (`DOTNET_EnableAVX512=0`). Arm64 needs
   none: the lead changed nothing on Neoverse-N2. What took back most of it for strides 2 to 16 is the realignment
-  of the results (`vpermt2d`, the bullet above).
+  of the results (`vpermt2d`, the bullet above). A per-thread pinned scratch buffer with the offset for top-level
+  1-D arrays and `List<T>` only (#507, so other values keep the plain writer) did no better: runner A/B 46946020532
+  moved no raw `T?` array (SerializeRawNullables 1.00 everywhere) and still slowed single values on every CPU
+  (SerializeNullableObject 0.76-0.94, SerializeSimpleStruct 0.78-0.95). Read this bullet before trying a third form.
 - Keep 24-byte slots on `CopyLanes` (three whole vectors a step), not on the permutation of whole elements
   (`NinoMask.CopyCleared`'s overlapping form, 48 bytes a step, so no store is ever aligned): 1,000 `decimal?` 482 to 532 ns against 584 to 715
   at every position, 393 against 583 on a line's start (local); ee3456d4, which moved them, measured 0.999 to 1.027

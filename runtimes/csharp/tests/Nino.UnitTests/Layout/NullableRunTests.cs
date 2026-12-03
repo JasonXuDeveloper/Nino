@@ -4,6 +4,9 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+using System.Runtime.Intrinsics;
+#endif
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -345,6 +348,129 @@ namespace Nino.UnitTests
             ReusedRuns(i => (short)i);
             ReusedRuns(i => i * 0.5);
         }
+
+        [TestMethod]
+        public void Raw24ByteNullableRunsReadIntoExistingStorage()
+        {
+            Reused24ByteRuns(i => (i - 150) * 1.25m);
+            Reused24ByteRuns(i => new Aligned<long, long> { A = i, B = -10L * i });
+        }
+
+        private static void Reused24ByteRuns<T>(Func<int, T> make) where T : unmanaged
+        {
+            Assert.AreEqual(24, NinoNullables<T>.Stride);
+            foreach (int length in new[] { 127, 128, 129, 257 })
+            {
+                // A three-vector group has up to eight flags. Repeat every eight-bit presence pattern.
+                var values = new T?[length];
+                var target = new T?[length];
+                var list = new List<T?>(target);
+                for (int pattern = 0; pattern < 256; pattern++)
+                {
+                    for (int i = 0; i < length; i++)
+                        values[i] = (pattern & (1 << (i % 8))) == 0 ? null : make(i);
+
+                    byte[] bytes = NinoSerializer.Serialize(values);
+                    var sameArray = target;
+                    var sameList = list;
+                    NinoDeserializer.Deserialize(bytes, ref target);
+                    NinoDeserializer.Deserialize(bytes, ref list);
+                    Assert.AreSame(sameArray, target);
+                    Assert.AreSame(sameList, list);
+                    CollectionAssert.AreEqual(values, target);
+                    CollectionAssert.AreEqual(values, list);
+                }
+            }
+        }
+
+        [TestMethod]
+        [DataRow(127)]
+        [DataRow(128)]
+        [DataRow(129)]
+        [DataRow(257)]
+        public void Invalid24ByteNullableRunsPreserveDiagnostics(int length)
+        {
+            var values = Enumerable.Range(0, length).Select(i => (decimal?)i).ToArray();
+            byte[] data = NinoSerializer.Serialize(values);
+            foreach (int bad in new[] { 0, length / 2, length - 1 })
+            {
+                int offset = 4 + bad * 24;
+                data[offset] = 0x80;
+                var expected = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<decimal?[]>(data));
+                var target = (decimal?[])values.Clone();
+                var list = values.ToList();
+                Assert.AreEqual(expected.Message,
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref target)).Message);
+                Assert.AreEqual(expected.Message,
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref list)).Message);
+                if (NinoNullables<decimal>.Raw)
+                    Assert.IsTrue(target.All(value => value == null));
+                else
+                    CollectionAssert.AreEqual(values, target);
+                if (NinoNullables<decimal>.Raw && ListAccess.Direct)
+                    Assert.IsTrue(list.All(value => value == null));
+                else
+                    CollectionAssert.AreEqual(values, list);
+                data[offset] = 1;
+            }
+
+            foreach (int cut in new[] { 4, 4 + (length / 2) * 24, data.Length - 1 })
+            {
+                var target = (decimal?[])values.Clone();
+                var list = values.ToList();
+                byte[] truncated = data.AsSpan(0, cut).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref target));
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref list));
+                CollectionAssert.AreEqual(values, target);
+                CollectionAssert.AreEqual(values, list);
+            }
+        }
+
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        [TestMethod]
+        [DoNotParallelize]
+        public void Lined24ByteKernelCoversEveryPhaseWithinThePayload()
+        {
+            CheckLined24<Vector128<byte>, NinoVectors128>();
+            CheckLined24<Vector256<byte>, NinoVectors256>();
+            CheckLined24<Vector512<byte>, NinoVectors512>();
+        }
+
+        private static void CheckLined24<TVector, TOps>()
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            const int stride = 24;
+            const int length = 17;
+            Span<byte> payload = stackalloc byte[length * stride];
+            Span<byte> buffer = stackalloc byte[payload.Length + 65];
+            payload.Fill(0xFE); // Bits outside presence bytes must pass through untouched.
+            for (int i = 0; i < length; i++)
+                payload[i * stride] = (byte)(i % 2);
+            var guarded = GuardedMemory.AtEnd(payload);
+            Span<byte> source = guarded.IsEmpty ? payload : guarded;
+            ref byte first = ref MemoryMarshal.GetReference(source);
+
+            for (int offset = 1; offset <= Unsafe.SizeOf<TVector>(); offset++)
+            {
+                var target = buffer.Slice(offset, payload.Length);
+                ref byte destination = ref MemoryMarshal.GetReference(target);
+                buffer.Fill(0xCD);
+                Assert.IsTrue(NinoChecks.CopyFlagsLined24<TVector, TOps>(ref destination, ref first, source.Length));
+                Assert.IsTrue(source.SequenceEqual(target));
+                Assert.AreEqual((byte)0xCD, buffer[offset - 1]);
+                Assert.AreEqual((byte)0xCD, buffer[offset + target.Length]);
+
+                for (int i = 0; i < length; i++)
+                {
+                    source[i * stride] = 0x80;
+                    Assert.IsFalse(NinoChecks.CopyFlagsLined24<TVector, TOps>(ref destination, ref first, source.Length),
+                        $"width {Unsafe.SizeOf<TVector>()}, offset {offset}, flag {i}");
+                    source[i * stride] = (byte)(i % 2);
+                }
+            }
+        }
+#endif
 
         /// <summary>
         /// A run of raw T? with an invalid presence byte throws wherever the byte lies, and the run is cleared first,
