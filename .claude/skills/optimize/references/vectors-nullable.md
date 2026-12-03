@@ -129,6 +129,15 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   and 88 to 132 emulated x64 FullOpts bytes. Test the final flag at an unaligned offset and assert that the reuse
   destination is still untouched when validation rejects it.
 
+- Read 24-byte raw nullable slots into existing storage in aligned groups of three vectors (#306). The three
+  accumulators keep their flag phases across iterations and are masked once after the copy. The first and last
+  vectors have their own masks, and each load stays inside the length-checked run. Fresh arrays and overlapping
+  buffers use the shared check-then-copy. Local Apple M4, .NET 10, 1,000 mixed `decimal?` slots: the pinned kernel
+  took 372 ns against 433 ns for validation plus copy (median of five warm, alternated pairs), and public array
+  reuse took 382 against 890 ns (median of three alternated processes per build, base `925663a67`). The 127-item
+  control took 349 against 341 ns. Arm64 FullOpts emitted 296 B, with three loads, stores and ORs per 48-byte
+  group. The x64 cross-listings cover 128/256/512-bit vector bodies. Native x64 throughput is still owed.
+
 ## Fresh reads
 
 - Check a raw `T?` run, then move it with `CopyToNew`; do not fuse the check into a vector copy. Memmove's rep movsb
