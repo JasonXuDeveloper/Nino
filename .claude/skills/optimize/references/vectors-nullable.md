@@ -228,15 +228,16 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   bytes earlier with `vpternlogq` 323-345, destination-aligned stores with the flags permuted from two source loads
   (`vpermt2b`, the next step's load reused) 314-320, general registers a word at a time 658-692. `int?` 86 against
   71 for a copy. Do not retry these on x64: the split loads and stores cost more than the shuffle saves.
-- On Arm64, put the results of a raw `T?` run on the destination's 16-byte grid when it is 4, 8 or 12 bytes off
-  (`CopySpreadRealigned`: each vector cleared where its elements start, two results joined by `ext` with the phase
-  as a constant, `stp` aligned; the first and last two vectors as they lie). Why (a hypothesis, #270): Neoverse-N2
-  wrote `long?[1000]` 2.8 times as slowly as MemoryPack's copy with structure loads (`ld2`/`st2`, before rc.10), with
-  `tbl`, `cmtst` and an AND (7f945a91) and with `tbl` and `mul` alike, so the arithmetic is not the bound, while
-  every form stored 16 bytes 4 or 12 bytes off the grid (a run after its count), a quarter of them across a line.
-  Evidence so far: the FullOpts listing under qemu (`ldp`, `tbl`/`mul` twice, `ext` twice, `stp` a step) and the
-  bytes over dirty memory; the runner A/B against the base and the `ld2`/`st2` halves (6048d09f, rewritten as
-  b614ce78) decides, and this bullet is corrected with its numbers.
+- On Arm64, write raw `T?` runs of 8- and 16-byte strides 64 bytes a step, four vectors cleared and stored where
+  they lie, not moved onto the destination's 16-byte grid (`CopySpread`). Why: Neoverse-N2's two vector pipes are
+  the bound, and the realignment (`CopySpreadRealigned`: two `ext` and a carried vector a pair) added to them more
+  than the split stores cost; LLVM's N2 model put the realigned loop at 4.5 cycles per 32 bytes against 3.0. Runner
+  A/B 47045769267 on N2, three candidates against c52cbb65: this one wrote `int?[]` and `long?[]` 1.73x and
+  NullableStructs 1.78x faster (MemoryPack's lead there from about 2.5x to 1.16x), reads on par;
+  general-register `ldp`/`stp` clears instead (no vector pipe) 0.81x for `int?`, 1.20x for `long?`; `ld2`/`st2`
+  splitting flags from values at the off-grid phase 1.12x. Strides 2 and 4 (`byte?`, `short?`) still realign:
+  unmeasured. The realignment was a hypothesis from listings (#270, 7f945a91); RawNullables (a struct's members,
+  NinoMask's path) did not move with it.
 - Clear raw `T?` runs by multiplying each byte by its flag spread over its element, two operations a vector, at
   every width: GFNI's `vgf2p8mulb`, else SSSE3/AVX2's `psignb` (a byte keeps its value where the spread byte is 1 and
   becomes 0 where it is 0; the spread is `pshufb` with zero in the padding), where a lane test took three (AVX-512:
