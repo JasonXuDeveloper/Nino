@@ -160,6 +160,11 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool WideSlots16<TMode, THeader>(ref byte target, ref byte source, int bytes, nuint maskOffset)
         {
+#if NET10_0_OR_GREATER
+            if (AdvSimd.Arm64.IsSupported && typeof(TMode) == typeof(MoveSlots16) &&
+                typeof(THeader) == typeof(Header8) && bytes >= 64)
+                return CopyArm64Slots16(ref target, ref source, bytes);
+#endif
             if (bytes >= 64 && NinoSimd.Prefer512 && Avx512BW.IsSupported)
                 return WideSlots16<Vector512<byte>, NinoVectors512, TMode, THeader>(ref target, ref source, bytes, maskOffset);
             if (bytes >= 32 && Avx2.IsSupported)
@@ -225,6 +230,38 @@ namespace Nino.Core.Internal
 
             return !ops.HasMaskedBits(bad, Vector128.Create(ulong.MaxValue));
         }
+
+#if NET10_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static unsafe bool CopyArm64Slots16(ref byte target, ref byte source, int bytes)
+        {
+            int whole = bytes & -64;
+            var flags = Vector128<ulong>.Zero;
+            var absent = Vector128<ulong>.Zero;
+            fixed (byte* src = &source, dst = &target)
+            {
+                byte* block = src, output = dst;
+                for (int remaining = whole; remaining != 0; remaining -= 64)
+                {
+                    var first = AdvSimd.Arm64.Load2xVector128AndUnzip((ulong*)(block));
+                    var second = AdvSimd.Arm64.Load2xVector128AndUnzip((ulong*)(block + 32));
+                    AdvSimd.Arm64.StoreVectorAndZip((ulong*)(output), first);
+                    AdvSimd.Arm64.StoreVectorAndZip((ulong*)(output + 32), second);
+                    flags |= first.Item1 | second.Item1;
+                    absent |= (first.Item2 & Vector128.Equals(first.Item1, Vector128<ulong>.Zero)) |
+                              (second.Item2 & Vector128.Equals(second.Item1, Vector128<ulong>.Zero));
+                    block += 64;
+                    output += 64;
+                }
+            }
+
+            int tail = bytes - whole;
+            return ((flags & Vector128.Create(~1UL)) | absent) == Vector128<ulong>.Zero && (tail == 0 ||
+                WideSlots16<Vector128<byte>, NinoVectors128, MoveSlots16, Header8>(
+                    ref Unsafe.Add(ref target, whole), ref Unsafe.Add(ref source, whole), tail, 192));
+        }
+
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool ValidSlots24(ref byte first, int count)
