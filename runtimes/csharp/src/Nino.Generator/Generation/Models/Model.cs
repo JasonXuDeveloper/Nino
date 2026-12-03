@@ -424,7 +424,7 @@ internal sealed record TypeModel(
     /// and stores the local saves.
     /// </summary>
     public bool LocalWriter => LocalReader && !IsCollection &&
-                               Members.All(static x => x.Raw != null || x.StructBody == StructBodyKind.Inline ||
+                               Members.All(static x => x.Raw != null ||
                                                        (x.Traits & FormatterTraits.Flat) != 0);
 
     /// <summary>
