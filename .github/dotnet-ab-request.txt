@@ -491,3 +491,6 @@
 # done (run 47045769267): cpu='Neoverse' c52cbb65 30a1ce77 3 *CollectionsTest*NullableInts* *CollectionsTest*NullableLongs* *NullableTest*RawNullables* *NullableTest*NullableStructs*
 # done (run 47045769267): cpu='Neoverse' c52cbb65 5cdbe798 3 *CollectionsTest*NullableInts* *CollectionsTest*NullableLongs* *NullableTest*RawNullables* *NullableTest*NullableStructs*
 # done (run 47045769267): cpu='Neoverse' c52cbb65 aa7e66d0 3 *CollectionsTest*NullableInts* *CollectionsTest*NullableLongs* *NullableTest*RawNullables* *NullableTest*NullableStructs*
+cpu='Neoverse' 8d2cd867 c371777e 3 *NullableTest*RawNullable* *RawArraysTest*Padded* *RawArraysTest*Pairs1000*
+cpu='Neoverse' 8d2cd867 6d101e65 3 *NullableTest*RawNullable* *RawArraysTest*Padded* *RawArraysTest*Pairs1000*
+cpu='Neoverse' 8d2cd867 df23e910 3 *NullableTest*RawNullable* *RawArraysTest*Padded* *RawArraysTest*Pairs1000*
