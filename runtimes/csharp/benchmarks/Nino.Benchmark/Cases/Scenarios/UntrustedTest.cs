@@ -32,6 +32,8 @@ public class UntrustedTest
     private static readonly List<CheckedSample> Samples;
     private static readonly byte[] NinoSamplesBytes;
     private static readonly byte[] MemoryPackSamplesBytes;
+    private static readonly byte[] NinoLongsBytes;
+    private static readonly byte[] NinoDecimalsBytes;
 
     static UntrustedTest()
     {
@@ -50,6 +52,8 @@ public class UntrustedTest
             At = BenchmarkRandom.Now.AddSeconds(i * 37), Value = i * 0.25, Id = i * 7, Valid = i % 3 != 0,
         }).ToList();
         NinoSamplesBytes = NinoSerializer.Serialize(Samples);
+        NinoLongsBytes = NinoSerializer.Serialize(Enumerable.Range(0, N).Select(i => i % 5 == 0 ? null : (long?)(i * 7919L)).ToArray());
+        NinoDecimalsBytes = NinoSerializer.Serialize(Enumerable.Range(0, N).Select(i => i % 5 == 0 ? null : (decimal?)(i * 1.25m)).ToArray());
         MemoryPackSamplesBytes = MemoryPackSerializer.Serialize(Samples);
     }
 
@@ -60,5 +64,12 @@ public class UntrustedTest
     [Benchmark, BenchmarkCategory("UntrustedListDeserialize")]
     public List<CheckedSample> MemoryPackDeserializeUntrustedList() =>
         MemoryPackSerializer.Deserialize<List<CheckedSample>>(MemoryPackSamplesBytes);
+
+    // A/B only (#300): T? slots read in Untrusted mode.
+    [Benchmark, BenchmarkCategory("UntrustedNullableLongsDeserialize")]
+    public long?[] NinoDeserializeUntrustedNullableLongs() => NinoDeserializer.Deserialize<long?[]>(NinoLongsBytes);
+
+    [Benchmark, BenchmarkCategory("UntrustedNullableDecimalsDeserialize")]
+    public decimal?[] NinoDeserializeUntrustedNullableDecimals() => NinoDeserializer.Deserialize<decimal?[]>(NinoDecimalsBytes);
 }
 #endif
