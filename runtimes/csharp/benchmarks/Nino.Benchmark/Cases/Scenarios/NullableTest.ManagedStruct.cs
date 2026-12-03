@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 #if !NINO_BENCH_V3
 using BenchmarkDotNet.Attributes;
 using ProtoBuf;
@@ -40,5 +41,26 @@ public partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableManagedStructsDeserialize")]
     public OptionalManagedStruct[] ProtobufDeserializeNullableManagedStructs() =>
         Serializer.Deserialize<OptionalManagedStructList>(new ReadOnlySpan<byte>(ProtobufNullableManagedStructsBytes)).Items;
+
+    // A/B only (#296): a class holding a managed struct and its T?, 100 of them; Nino only.
+    [Nino.Core.NinoType]
+    public sealed class ManagedHolder
+    {
+        public ManagedStruct Value;
+        public ManagedStruct? Optional;
+        public int Id;
+    }
+
+    private static readonly ManagedHolder[] Holders = System.Linq.Enumerable.Range(0, 100).Select(i =>
+        new ManagedHolder { Value = ManagedStruct.Create(i), Optional = i % 5 == 0 ? null : ManagedStruct.Create(i + 1), Id = i })
+        .ToArray();
+    private static readonly byte[] NinoHoldersBytes = Nino.Core.NinoSerializer.Serialize(Holders);
+
+    [Benchmark, BenchmarkCategory("ManagedHoldersSerialize")]
+    public byte[] NinoSerializeManagedHolders() => Nino.Core.NinoSerializer.Serialize(Holders);
+
+    [Benchmark, BenchmarkCategory("ManagedHoldersDeserialize")]
+    public ManagedHolder[] NinoDeserializeManagedHolders() =>
+        Nino.Core.NinoDeserializer.Deserialize<ManagedHolder[]>(NinoHoldersBytes);
 #endif
 }
