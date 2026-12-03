@@ -495,4 +495,6 @@
 # done (run 47065748728): cpu='Neoverse' 8d2cd867 6d101e65 3 *NullableTest*RawNullable* *RawArraysTest*Padded* *RawArraysTest*Pairs1000*
 # done (run 47065748728): cpu='Neoverse' 8d2cd867 df23e910 3 *NullableTest*RawNullable* *RawArraysTest*Padded* *RawArraysTest*Pairs1000*
 # done (run 47081600852): cpu='Neoverse' 8d2cd867 1f505191 3 *NullableTest*RawNullable* *NullableTest*NullableStructs* *RawArraysTest*Padded* *RawArraysTest*Pairs*
-cpu='EPYC|Xeon|Neoverse' 8d2cd867 7959eb2c 3 *NullableTest*Managed*
+# done (run 47104503810): cpu='EPYC|Xeon|Neoverse' 8d2cd867 7959eb2c 3 *NullableTest*Managed*
+cpu='EPYC|Xeon|Neoverse' 8d2cd867 55cc5e83 3 *NullableTest*ManagedHolders*
+cpu='EPYC|Xeon|Neoverse' 8d2cd867 7d5a7b15 3 *NullableTest*ManagedHolders*
