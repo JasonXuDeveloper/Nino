@@ -94,6 +94,10 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      Check `git merge-base --is-ancestor <sha> HEAD` for both refs after the history merges. The #353 benchmark
      baseline and candidate were built on independent branches, so merging only the candidate left the baseline
      missing from every runner checkout (44333395182).
+   - **Find the run by the pushed commit, never by "the latest run on bench/ab"**: `gh api
+     "repos/JasonXuDeveloper/Nino/actions/runs?head_sha=<sha>"`. A push can take minutes to start its run, so a
+     script that took the newest run a minute after pushing waited on the previous, finished one and reported its
+     numbers as the new A/B (#506's recheck); a second push to "retrigger" then started two runs for one request.
    - **Compare a series of steps with the previous main, not only each step with its base.** Every #355 step was
      judged against the step before it, mostly on large collections, and each added a little fixed cost per collection;
      the A/B of the whole branch against main then found SimpleClass serialize 1.44-1.60, AppData Players 1.75-2.5 and

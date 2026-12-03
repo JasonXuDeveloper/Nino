@@ -436,7 +436,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   164, 275 to 350, 280 and 605; on 32-byte vectors a second load 4 bytes back for the flags of an 8-byte stride
   took 213 against 180 with GFNI and 212 to 240 against 204 to 209 without (`DOTNET_EnableAVX512=0`). Arm64 needs
   none: the lead changed nothing on Neoverse-N2. What took back most of it for strides 2 to 16 is the realignment
-  of the results (`vpermt2d`, the bullet above).
+  of the results (`vpermt2d`, the bullet above). A per-thread pinned scratch buffer with the offset for top-level
+  1-D arrays and `List<T>` only (#507, so other values keep the plain writer) did no better: runner A/B 46946020532
+  moved no raw `T?` array (SerializeRawNullables 1.00 everywhere) and still slowed single values on every CPU
+  (SerializeNullableObject 0.76-0.94, SerializeSimpleStruct 0.78-0.95). Read this bullet before trying a third form.
 - Keep 24-byte slots on `CopyLanes` (three whole vectors a step), not on the permutation of whole elements
   (`NinoMask.CopyCleared`'s overlapping form, 48 bytes a step, so no store is ever aligned): 1,000 `decimal?` 482 to 532 ns against 584 to 715
   at every position, 393 against 583 on a line's start (local); ee3456d4, which moved them, measured 0.999 to 1.027
