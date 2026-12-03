@@ -27,6 +27,7 @@ internal static partial class ModelBuilder
         bool registered = false;
         bool readsLoop = false;
         bool opensBodies = true;
+        var structBody = StructBodyKind.None;
         FormatterTraits traits;
         var custom = known.CustomFormatterOf(symbol);
         var customType = custom is { ConstructorArguments: { Length: > 0 } args } ? args[0].Value as INamedTypeSymbol : null;
@@ -64,6 +65,7 @@ internal static partial class ModelBuilder
             {
                 encoding = r.Encoding;
                 opensBodies = r.OpensBodies;
+                structBody = r.StructBody;
                 if (r.Factories.Length != 0)
                     set.AddFactories(r.Factories);
                 shallowFormatter = facts.ShallowFormatter(r.Code, r, utf8);
@@ -121,7 +123,7 @@ internal static partial class ModelBuilder
 
         // Members join unmanaged blocks when their layout is the same on every runtime; others (rare struct
         // shapes such as { int; long }) go through their formatter, which converts them where needed.
-        var raw = custom == null && facts.Raw.IsRawUnmanaged(memberType) && RawLayout.IsPortable(memberType)
+        var raw = custom == null && facts.IsRawMember(memberType)
             ? RawLayout.SizeOf(memberType) with { Layout = RawLayout.Describe(memberType) }
             : null;
 
@@ -150,6 +152,7 @@ internal static partial class ModelBuilder
             Formatter: formatter,
             Traits: traits,
             OpensBodies: opensBodies,
+            StructBody: structBody,
             Encoding: raw?.Layout ?? encoding,
             Raw: raw,
             IsProperty: symbol is IPropertySymbol,

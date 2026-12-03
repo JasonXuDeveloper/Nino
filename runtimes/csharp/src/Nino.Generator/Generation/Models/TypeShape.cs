@@ -31,10 +31,34 @@ internal sealed class TypeShape
             return;
         if (Kind != FormatterKind.Struct)
             Collection = facts.Resolver.ResolveCollection(type);
-        MembersOpenBodies = facts.Members.Of(type, attr).Any(member =>
-            facts.Symbols.HasCustomFormatter(member) ||
-            MemberCollector.MemberType(member) is { } memberType &&
-            facts.Resolver.Resolve(memberType, facts.Symbols.WritesUtf8(member)) is { OpensBodies: true });
+        int members = 0, formatted = 0;
+        bool inlineStruct = Kind == FormatterKind.Struct && !Generic && !RawStruct && Format == NinoFormat.Positional;
+        foreach (var member in facts.Members.Of(type, attr))
+        {
+            if (facts.Symbols.HasCustomFormatter(member))
+            {
+                MembersOpenBodies = true;
+                break;
+            }
+            if (MemberCollector.MemberType(member) is not { } memberType ||
+                facts.Resolver.Resolve(memberType, facts.Symbols.WritesUtf8(member)) is not { } formatter)
+                continue;
+            if (formatter.OpensBodies)
+            {
+                MembersOpenBodies = true;
+                break;
+            }
+            if (!inlineStruct)
+                continue;
+            members++;
+            if (!facts.IsRawMember(memberType))
+            {
+                formatted++;
+                inlineStruct = formatter.StructBody != StructBodyKind.OutOfLine;
+            }
+        }
+        // A positional body of raw members is already emitted as an inline instance method.
+        InlineStructBody = inlineStruct && !Nests && (formatted == 0 || TypeRules.SmallInlineBody(members, formatted));
     }
 
     public FormatterKind Kind { get; }
@@ -83,6 +107,9 @@ internal sealed class TypeShape
     /// </summary>
     public bool MembersOpenBodies { get; }
 
+    /// <summary>Whether this struct's generated body can inline into a formatter that calls it.</summary>
+    public bool InlineStructBody { get; }
+
     /// <summary>
     /// Whether its body may hold class bodies (<c>NinoBodyTraits.Nests</c>, <see cref="DepthModel.Nests"/>): any type
     /// but a class or struct whose members and elements open none.
@@ -98,6 +125,9 @@ internal sealed class TypeShape
 /// </summary>
 internal static class TypeRules
 {
+    /// <summary>The member budget shared by a type's inline body and the callers that use it.</summary>
+    public static bool SmallInlineBody(int members, int formatted) => members <= 8 && formatted is 1 or 2;
+
     /// <summary>The kind of the type's formatter.</summary>
     public static FormatterKind Kind(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface || type.IsAbstract

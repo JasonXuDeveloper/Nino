@@ -105,6 +105,7 @@ internal sealed record MemberModel(
     FormatterTraits Traits,
     // Whether the bound formatter can open a class body, conservatively true for custom formatters.
     bool OpensBodies,
+    StructBodyKind StructBody,
     // How the member is written, for its published layout (ResolvedFormatter.Encoding, WireEncoding).
     string Encoding,
     // Set when the member is written raw as part of an unmanaged block, otherwise null.
@@ -354,7 +355,13 @@ internal sealed record TypeModel(
     public bool InlineBody => !IsGeneric && !TrackReferences && !RawStruct && !Depth.Nests &&
                               Kind != FormatterKind.Polymorphic && Format == NinoFormat.Positional &&
                               Inheritance.BaseFormatter.Length == 0 && !Inheritance.SharedBase && !IsCollection &&
-                              Members.Length <= 8 && Members.Count(static x => x.Raw == null) is 1 or 2;
+                              // A holder's body inlined with its struct bodies made the caller's loop too large: writes
+                              // ran at 0.56-0.88 of the out-of-line body with a local writer (#296).
+                              !Members.Any(static x => x.Raw == null && x.StructBody != StructBodyKind.None) &&
+                              TypeRules.SmallInlineBody(Members.Length, Members.Count(static x => x.Raw == null));
+
+    private bool HasOutOfLineStructMember =>
+        Members.Any(static x => x.Raw == null && x.StructBody == StructBodyKind.OutOfLine);
 
     /// <summary>
     /// Whether the formatter has a <c>__Top</c> twin: sealed classes whose body opens no class body. With no body
@@ -408,18 +415,19 @@ internal sealed record TypeModel(
     /// a local the JIT keeps in registers. Only for bodies that open no class body (<see cref="DepthModel.Nests"/> false): a
     /// nested body takes the reader's address, which would keep the local in memory too.
     /// </summary>
-    public bool LocalReader => OutOfLineBody && !Depth.Nests && !Keyed && !TrackReferences;
+    public bool LocalReader => OutOfLineBody && !Depth.Nests && !Keyed && !TrackReferences && !HasOutOfLineStructMember;
 
     /// <summary>
     /// Whether the out-of-line write body works on a local copy of the writer, written back at its end, for the
     /// reasons of <see cref="LocalReader"/> (the position, the buffer and its length are otherwise loaded, and the
-    /// position stored, for every member). Every member is raw or written by a <see cref="FormatterTraits.Flat"/>
-    /// formatter, which keeps the writer's address from calls that are not inlined, so the local stays in registers;
+    /// position stored, for every member). Every member is raw, has an inline struct body, or is written by a
+    /// <see cref="FormatterTraits.Flat"/> formatter, which keeps the writer's address from out-of-line calls;
     /// any other member would take its address or need a copy of it around the call, which costs more than the loads
     /// and stores the local saves.
     /// </summary>
     public bool LocalWriter => LocalReader && !IsCollection &&
-                               Members.All(static x => x.Raw != null || (x.Traits & FormatterTraits.Flat) != 0);
+                               Members.All(static x => x.Raw != null || x.StructBody == StructBodyKind.Inline ||
+                                                       (x.Traits & FormatterTraits.Flat) != 0);
 
     /// <summary>
     /// Whether the <c>__Top</c> twin reads a new value with a reader of its own (see

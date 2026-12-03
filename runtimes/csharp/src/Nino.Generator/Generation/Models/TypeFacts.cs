@@ -83,7 +83,7 @@ internal sealed class TypeFacts
         Members = new MemberCache(Symbols);
         WrittenParameters = new WrittenParameters(Members, Symbols, GenericSubtypesOf);
         Raw = new RawRules(Symbols, Members, WrittenParameters);
-        Resolver = new FormatterResolver(compilation, Symbols, Raw, Visibility);
+        Resolver = new FormatterResolver(compilation, this);
     }
 
     public INamedTypeSymbol ObjectType => _compilation.GetSpecialType(SpecialType.System_Object);
@@ -242,6 +242,8 @@ internal sealed class TypeFacts
     /// not one.
     /// </summary>
     public TypeShape? Shape(INamedTypeSymbol type) => _shapes.GetOrAdd(type, _computeShape);
+
+    public bool IsRawMember(ITypeSymbol type) => Raw.IsRawUnmanaged(type) && RawLayout.IsPortable(type);
 
     /// <summary><c>[UnsafeAccessor]</c> is available.</summary>
     public bool Net8 { get; }

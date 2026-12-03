@@ -33,6 +33,10 @@ namespace Top
     [NinoType] public sealed class Big { public string A, B, C; }
     [NinoType] public struct Wide { public string A, B, C; }
     [NinoType] public struct Holder { public int Id; public Text T; }
+    [NinoType] public struct Managed { public int Id; public string Name; public double Score; }
+    [NinoType] public sealed class ManagedHolder { public Managed Value; public Managed? Optional; public string Label; }
+    [NinoType] public sealed class WideHolder { public Wide? Optional; }
+    [NinoType] public struct Recursive { public Recursive[] Children; }
     [NinoType] public sealed class Nullables { public int? A; public long? B; public Guid? C; public decimal? D; public string E; }
     [NinoType(format: NinoFormat.VersionTolerant)]
     public sealed class Tolerant { public int Id; [NinoUtf8] public string Text { get; set; } }
@@ -114,6 +118,59 @@ namespace Top
             catch (NinoDataException) { return ""ok""; }
         }
 
+        static string CheckManagedHolder()
+        {
+            var a = new Managed { Id = 7, Name = ""é"", Score = -0.5 };
+            var b = new Managed { Id = -1, Name = ""second"", Score = 1.25 };
+            var first = new ManagedHolder { Value = a, Optional = b, Label = ""label"" };
+            var second = new ManagedHolder { Value = b };
+            byte[] expected = new byte[] { 1 }
+                .Concat(NinoSerializer.Serialize(a))
+                .Append((byte)1)
+                .Concat(NinoSerializer.Serialize(b))
+                .Concat(NinoSerializer.Serialize(first.Label))
+                .ToArray();
+            byte[] bytes = NinoSerializer.Serialize(first);
+            var array = NinoDeserializer.Deserialize<ManagedHolder[]>(NinoSerializer.Serialize(new[] { first, second, null }));
+            var list = NinoDeserializer.Deserialize<List<ManagedHolder>>(
+                NinoSerializer.Serialize(new List<ManagedHolder> { second, first }));
+            var single = NinoDeserializer.Deserialize<ManagedHolder>(bytes);
+            var reused = first;
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(second), ref reused);
+            return Hex(bytes) == Hex(expected) && Matches(single, a, b, ""label"") &&
+                Matches(array[0], a, b, ""label"") && Matches(array[1], b, null, null) && array[2] == null &&
+                Matches(list[0], b, null, null) && Matches(list[1], a, b, ""label"") &&
+                ReferenceEquals(reused, first) && Matches(reused, b, null, null) &&
+                Enumerable.Range(0, bytes.Length).All(length =>
+                    Throws(() => NinoDeserializer.Deserialize<ManagedHolder>(bytes.AsSpan(0, length))) == ""ok"")
+                ? ""ok"" : ""managed holder"";
+
+            static bool Matches(ManagedHolder holder, Managed value, Managed? optional, string label) =>
+                holder != null && holder.Value.Equals(value) && Nullable.Equals(holder.Optional, optional) && holder.Label == label;
+        }
+
+        static string CheckRecursive()
+        {
+            var value = new Recursive { Children = new[] { new Recursive { Children = Array.Empty<Recursive>() } } };
+            var read = NinoDeserializer.Deserialize<Recursive>(NinoSerializer.Serialize(value));
+            if (read.Children.Length != 1 || read.Children[0].Children.Length != 0)
+                return ""recursive round trip"";
+
+            // A chain of single-element arrays ending in an empty array exceeds the struct depth limit.
+            int levels = NinoSettings.MaxDepth + 1;
+            var deep = new byte[levels * sizeof(int)];
+            for (int i = 0; i < levels - 1; i++)
+                deep[i * sizeof(int)] = 1;
+            if (Throws(() => NinoDeserializer.Deserialize<Recursive>(deep)) != ""ok"")
+                return ""recursive read depth"";
+
+            for (int i = 0; i < levels; i++)
+                value = new Recursive { Children = new[] { value } };
+            try { NinoSerializer.Serialize(value); }
+            catch (InvalidOperationException e) when (e.GetType() == typeof(InvalidOperationException)) { return ""ok""; }
+            return ""recursive write depth"";
+        }
+
         // A struct that is not raw, as a value and as T?: alone, in an array with nulls, and read into an existing
         // array (values kept where the data has them, dropped where it has null).
         static string CheckStruct<T, TFormatter>(T a, T b) where T : struct where TFormatter : struct, INinoFormatter<T>
@@ -182,6 +239,8 @@ namespace Top
                 CheckStruct<Pair, NinoGen.Top_PairFormatter>(new Pair { Id = 7, Name = ""é"" }, new Pair { Id = -1 }),
                 CheckStruct<Wide, NinoGen.Top_WideFormatter>(new Wide { A = ""a"", C = new string('ç', 300) }, default),
                 CheckStruct<Holder, NinoGen.Top_HolderFormatter>(new Holder { Id = 3, T = new Text { A = ""a"" } }, new Holder { Id = 4 }),
+                CheckManagedHolder(),
+                CheckRecursive(),
                 // Top-level collections: the interceptors use the __Top twins of their elements' formatters.
                 Check<Text[], ArrayFormatter<Text, NinoGen.Top_TextFormatter.__Top>, ArrayFormatter<Text, NinoGen.Top_TextFormatter>>(
                     new[] { new Text { A = ""a"", B = ""é"" }, null, new Text() }),
@@ -225,6 +284,16 @@ namespace Top
         string holder = sources["NinoGen.Top_HolderFormatter.g.cs"];
         StringAssert.Contains(holder, "public int BodyTraits => 1;");
         Assert.IsFalse(holder.Contains("CopyTo") || holder.Contains("Inline("), holder);
+        string managedHolder = sources["NinoGen.Top_ManagedHolderFormatter.g.cs"];
+        StringAssert.Contains(managedHolder, "struct __Top");
+        StringAssert.Contains(managedHolder, "writer.CopyCursorTo(ref __w);");
+        StringAssert.Contains(managedHolder, "reader.CopyCursorTo(ref __r);");
+        string wideHolder = sources["NinoGen.Top_WideHolderFormatter.g.cs"];
+        StringAssert.Contains(wideHolder, "struct __Top");
+        Assert.IsFalse(wideHolder.Contains("CopyCursorTo") || wideHolder.Contains("BodyInline"), wideHolder);
+        string recursive = sources["NinoGen.Top_RecursiveFormatter.g.cs"];
+        StringAssert.Contains(recursive, "writer.EnterStruct(");
+        StringAssert.Contains(recursive, "reader.EnterStruct(");
         // Nullable raw members write through the writer inline (Flat): the body runs on a local copy of the writer.
         // A null value is handled in the twin's inlined Write and Read, the rest out of line.
         string nullables = sources["NinoGen.Top_NullablesFormatter.g.cs"];
