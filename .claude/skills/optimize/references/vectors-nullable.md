@@ -173,6 +173,14 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 
 ## Writes
 
+- Permute the flags into each 128-bit lane before shuffling 24-byte raw nullable slots on AVX2-only hosts (#306).
+  A 96-byte period uses two `vpermq` and one `vperm2i128`, then one `vpshufb` and `vpsignb` per vector. That is
+  three vector operations instead of four per vector, with four source loads instead of six per period and the
+  same three stores. The shuffle indices clear both kinds of padding, and the one shifted load stays within the
+  period. Faster in the emulated x64 `decimal?[1000]` benchmark with AVX-512 and GFNI disabled. Array and list
+  wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Native EPYC 7763 timing
+  is still owed.
+
 - Read a `NinoNullable<T>` collection's gap to MemoryPack's `T?` against the bytes and the L1 cache before tuning its
   copy: it is a plain copy of 2 x sizeof(T) an element, and once source and buffer pass the core's L1 the copy runs at
   L2 speed. 1,000 `NinoNullable<decimal>` (32 KB) wrote in 822 ns against MemoryPack's 262 on the Xeon 8573C (48 KB
