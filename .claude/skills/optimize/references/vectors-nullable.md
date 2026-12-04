@@ -41,7 +41,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   as wide as the masked copy, each byte multiplied by its flag spread over its element (GFNI `vgf2p8mulb`, else
   SSSE3/AVX2 `psignb`; Arm64 `tbl` and `mul`), never a second pass over the elements. Runner A/B 43264755384
   showed the first form of this fix 2x slower than the masked copy (Writes; local only for the multiplication at
-  every width, owed a runner A/B).
+  every width, owed a runner A/B). Keep GFNI's multiply on Intel: with every `Gfni.*.IsSupported` gated off, the
+  Xeon 6975P wrote `long?[]` 1.47x, `Vec3?[]` 1.38x and `int?` collections 1.16-1.24x slower, while Zen 4/5 were on
+  par but `Vec3?[]`, 0.84 (9V45) and 0.91 (9V74) of the `vpsubb` + `vpandq` form; reads and raw structs unchanged
+  (run 47243747397, net10.0 build; the old "GFNI moved no T? case", run 43600970932, timed the net8.0 build, #301).
 
 ## Layout and presence flags
 
