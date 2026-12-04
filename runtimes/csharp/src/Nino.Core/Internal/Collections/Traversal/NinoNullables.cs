@@ -174,7 +174,7 @@ namespace Nino.Core
         /// </summary>
         // Strides of 2 to 8 bytes too, with AVX-512 (VL) as well: their lane test (the flags ANDed, vptestm, a masked
         // AND) is three operations to this two, 1,000 int? 99-115 ns against 117-125 (local AVX-512 Xeon, in process).
-        private static readonly bool Multiplies = Gfni.IsSupported && WholeBytes &&
+        private static readonly bool Multiplies = false && WholeBytes &&
                                                   (Stride is 2 or 4 or 8 or 16);
 
         /// <summary>
@@ -520,7 +520,7 @@ namespace Nino.Core
         private static Vector128<byte> Times(Vector128<byte> value, Vector128<byte> by)
         {
 #if NET10_0_OR_GREATER
-            if (Gfni.IsSupported)
+            if (false)
                 return Gfni.GaloisFieldMultiply(value, by);
 #endif
             return Ssse3.Sign(value.AsSByte(), by.AsSByte()).AsByte();
@@ -531,7 +531,7 @@ namespace Nino.Core
         private static Vector256<byte> Times(Vector256<byte> value, Vector256<byte> by)
         {
 #if NET10_0_OR_GREATER
-            if (Gfni.V256.IsSupported)
+            if (false)
                 return Gfni.V256.GaloisFieldMultiply(value, by);
 #endif
             return Avx2.Sign(value.AsSByte(), by.AsSByte()).AsByte();
@@ -949,7 +949,7 @@ namespace Nino.Core
         private static Vector512<byte> Kept512(Vector512<byte> value, Vector512<byte> by)
         {
 #if NET10_0_OR_GREATER
-            if (Gfni.V512.IsSupported)
+            if (false)
                 return Gfni.V512.GaloisFieldMultiply(value, by);
 #endif
             return value & (Vector512<byte>.Zero - by);
@@ -1062,7 +1062,7 @@ namespace Nino.Core
             private static Vector512<byte> Cleaned(Vector512<byte> a)
             {
 #if NET10_0_OR_GREATER
-                if (Multiplies && Gfni.V512.IsSupported)
+                if (Multiplies && false)
                     return Kept(a);
 #endif
                 return Present(a, Tile(a), Keep);
@@ -1188,7 +1188,7 @@ namespace Nino.Core
                 var b = Vector512.LoadUnsafe(ref source, offset + 64);
                 var c = Vector512.LoadUnsafe(ref source, offset + 128);
 #if NET10_0_OR_GREATER
-                if (Avx512Vbmi.IsSupported && Gfni.V512.IsSupported && WholeBytes)
+                if (Avx512Vbmi.IsSupported && false && WholeBytes)
                 {
                     // Every byte multiplied by its element's flag (vpermb, vpermt2b), the padding by 0 (the flags
                     // ANDed with the bytes kept): the permutation alone on port 5 where the test took it twice.
@@ -1367,7 +1367,7 @@ namespace Nino.Core
             private static Vector256<byte> Cleaned(Vector256<byte> a)
             {
 #if NET10_0_OR_GREATER
-                if (Multiplies && Gfni.V256.IsSupported)
+                if (Multiplies && false)
                     return Kept(a);
 #endif
                 if (Avx2.IsSupported)
