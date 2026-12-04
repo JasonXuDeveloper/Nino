@@ -382,7 +382,7 @@ namespace Nino.Core.Internal
         private static Vector512<byte> Multiply(Vector512<byte> value, Vector512<byte> by)
         {
 #if NET10_0_OR_GREATER
-            if (false)
+            if ((Gfni.V512.IsSupported && Nino.Core.Internal.GfniProbe.On))
                 return Gfni.V512.GaloisFieldMultiply(value, by);
 #endif
             return value & (Vector512<byte>.Zero - by);
