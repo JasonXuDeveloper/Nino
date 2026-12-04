@@ -1,1 +1,1 @@
-Performance: `NinoNullable<T>` is read and written as its memory wherever it is (a member, any collection, a raw struct), with no stall per value; on par with MemoryPack's SafeNullable copy (run 47325553376).
+Performance: `NinoNullable<T>` is read and written as its memory wherever it is (a member, any collection, a raw struct), with no stall per value. Against MemoryPack's SafeNullable arrays on EPYC 9V45 (run 47325553376): `int` writes 37 against 51 ns, `Vec3` 118 against 156, reads 1.0-1.2x faster; `decimal` writes still trail it (429 against 327 ns).
