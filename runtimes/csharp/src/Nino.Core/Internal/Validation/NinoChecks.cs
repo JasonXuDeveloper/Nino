@@ -160,6 +160,9 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool WideSlots16<TMode, THeader>(ref byte target, ref byte source, int bytes, nuint maskOffset)
         {
+            if (AdvSimd.Arm64.IsSupported && typeof(TMode) == typeof(MoveSlots16) &&
+                typeof(THeader) == typeof(Header8) && bytes >= 64)
+                return CopyArm64Slots16(ref target, ref source, bytes);
             if (bytes >= 64 && NinoSimd.Prefer512 && Avx512BW.IsSupported)
                 return WideSlots16<Vector512<byte>, NinoVectors512, TMode, THeader>(ref target, ref source, bytes, maskOffset);
             if (bytes >= 32 && Avx2.IsSupported)
@@ -224,6 +227,42 @@ namespace Nino.Core.Internal
             }
 
             return !ops.HasMaskedBits(bad, Vector128.Create(ulong.MaxValue));
+        }
+
+        // The caller has checked that the runs are disjoint. Keep headers and absent payload bits
+        // in separate accumulators so the header mask is applied just once.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool CopyArm64Slots16(ref byte target, ref byte source, int bytes)
+        {
+            int whole = bytes & -64;
+            var flags = Vector128<ulong>.Zero;
+            var absent = Vector128<ulong>.Zero;
+            for (int remaining = whole; remaining != 0; remaining -= 64)
+            {
+                var a = Vector128.LoadUnsafe(ref source, 0).AsUInt64();
+                var b = Vector128.LoadUnsafe(ref source, 16).AsUInt64();
+                var c = Vector128.LoadUnsafe(ref source, 32).AsUInt64();
+                var d = Vector128.LoadUnsafe(ref source, 48).AsUInt64();
+                a.AsByte().StoreUnsafe(ref target, 0);
+                b.AsByte().StoreUnsafe(ref target, 16);
+                c.AsByte().StoreUnsafe(ref target, 32);
+                d.AsByte().StoreUnsafe(ref target, 48);
+
+                var firstFlags = AdvSimd.Arm64.UnzipEven(a, b);
+                var secondFlags = AdvSimd.Arm64.UnzipEven(c, d);
+                var firstValues = AdvSimd.Arm64.UnzipOdd(a, b);
+                var secondValues = AdvSimd.Arm64.UnzipOdd(c, d);
+                flags |= firstFlags | secondFlags;
+                absent |= (firstValues & Vector128.Equals(firstFlags, Vector128<ulong>.Zero)) |
+                          (secondValues & Vector128.Equals(secondFlags, Vector128<ulong>.Zero));
+                source = ref Unsafe.Add(ref source, 64);
+                target = ref Unsafe.Add(ref target, 64);
+            }
+
+            int tail = bytes - whole;
+            return ((flags & Vector128.Create(~1UL)) | absent) == Vector128<ulong>.Zero && (tail == 0 ||
+                WideSlots16<Vector128<byte>, NinoVectors128, MoveSlots16, Header8>(
+                    ref target, ref source, tail, 192));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
