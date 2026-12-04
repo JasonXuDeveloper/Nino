@@ -583,3 +583,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   47221208132), and the unzip N2 from 0.75 to 0.85 (`ld2`/`st2`: 0.76; run 47231036787). The rest is the absent
   values the flag-only pass never read (N2 model: 8 cycles per 64 bytes against 5). `decimal?[]` reads 2-2.9x
   faster with the 24-byte check (#300).
+
+- Do not add a single reservation per record (LuminPack's snapshot of each reference member, then one
+  `ReserveRecord`) on top of the flat body's one `Ensure` (`NinoFlat.WriteInline`). Why: SimpleClass, SimpleClasses
+  and NullableObjects writes are within 1.05 of LuminPack 2.0.0-rc.2 on 9V74, 7763, Xeon 6975P and N2 without it
+  (run 47276801859, #302); LuminPack still leads on class reads (EventStream, LockstepFrames, RpcCall: #305).
