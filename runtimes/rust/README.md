@@ -96,6 +96,7 @@ every mode, some only with `NinoSettings.Untrusted` set, and the rest not at all
 - A `decimal` must have zero flag bits and a scale of 28 or less (.NET: with `Untrusted`).
 - A `BitArray` must have zeros in its unused bits (.NET: no).
 - A `BigInteger` must be in its minimal form. A count of 0 reads as zero (.NET: no).
+- Nullable slots reject nonzero padding and nonzero bytes in an absent value (.NET: Untrusted mode).
 - The padding of raw structs must be zero (.NET: no).
 - A `NinoNullable<T>` must have a presence of 0 or 1 with zeros above its first byte, and a value of zeros where it is
   absent (.NET: with `Untrusted`).

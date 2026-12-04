@@ -603,7 +603,12 @@ namespace Nino.Core.Internal
         /// </summary>
         internal static readonly NinoValueChecks Checks = NinoLimits.Untrusted && typeof(T) != typeof(bool) &&
                                                 !RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-            ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>())
+            ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null)
+            : null;
+
+        // Conversion can discard the wire padding, so check nullable fields before moving their bytes.
+        private static readonly NinoValueChecks WireSlotChecks = NinoLimits.Untrusted && !Info.Canonical && Info.Absent != null
+            ? NinoLayout.WithSlots(new List<int>(), Info.Absent)
             : null;
 
         /// <summary>
@@ -795,7 +800,11 @@ namespace Nino.Core.Internal
             if (Info.Canonical)
                 value = NinoUnsafe.Read<T>(ref source);
             else
+            {
+                if (WireSlotChecks != null)
+                    NinoLayout.Check(WireSlotChecks, ref source, 1, 0, typeof(T));
                 NinoLayout.Convert(Info, ref Unsafe.As<T, byte>(ref value), ref source, false);
+            }
             if (Checks != null)
                 NinoLayout.Check(Checks, ref Unsafe.As<T, byte>(ref value), 1, 0, typeof(T));
             return value;

@@ -761,11 +761,18 @@ export class NinoReader {
    * that is not zeros where it has none, is invalid data (as .NET's untrusted mode has it).
    */
   ninoNullableAt(at: number, size: number): boolean {
+    return this.nullablePresentAt(at, size, 2 * size, "NinoNullable");
+  }
+  /** The presence of a raw nullable slot with a fixed value offset and total size. */
+  nullableSlotAt(at: number, valueOffset: number, size: number): boolean {
+    return this.nullablePresentAt(at, valueOffset, size, "nullable slot");
+  }
+  private nullablePresentAt(at: number, valueOffset: number, size: number, name: string): boolean {
     const data = this.data;
     const present = this.presentAt(at);
     let set = 0;
-    for (let i = at + 1, end = at + (present ? size : 2 * size); i < end; i++) set |= data[i];
-    if (set !== 0) throw new NinoError("invalid NinoNullable: a byte set above its presence or in a value it does not have.");
+    for (let i = at + 1, end = at + (present ? valueOffset : size); i < end; i++) set |= data[i];
+    if (set !== 0) throw new NinoError(`invalid ${name} padding or absent value.`);
     return present;
   }
   u8(): number { return this.view.getUint8(this.take(1)); }

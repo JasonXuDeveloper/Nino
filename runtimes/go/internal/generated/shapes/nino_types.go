@@ -6224,7 +6224,7 @@ func writeV42(w *nino.Writer, v []nino.Entry[string, Pair[int32, int32]]) {
 
 func decodeV43(r *nino.Reader, b []byte) nino.NullableSlot[TupleCell] {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:16]) {
 		return nino.NullableSlot[TupleCell]{}
 	}
 	return nino.NullableSlot[TupleCell]{HasValue: true, Value: decodeTupleCell(r, b[4:16])}
@@ -6297,7 +6297,7 @@ func encodeV26(b []byte, v nino.NinoNullable[TupleCell]) {
 
 func decodeV45(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
 	_ = b[31]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:16], b[16:32]) {
 		return nino.NullableSlot[nino.Int128]{}
 	}
 	return nino.NullableSlot[nino.Int128]{HasValue: true, Value: nino.Int128{Lo: le.Uint64(b[16:]), Hi: le.Uint64(b[24:])}}
@@ -6387,7 +6387,7 @@ func writeV47(w *nino.Writer, v nino.NinoNullable[nino.Guid]) {
 
 func decodeV48(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 	_ = b[7]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:8]) {
 		return nino.NullableSlot[int32]{}
 	}
 	return nino.NullableSlot[int32]{HasValue: true, Value: int32(le.Uint32(b[4:]))}
@@ -6395,7 +6395,7 @@ func decodeV48(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 
 func decodeV49(r *nino.Reader, b []byte) nino.NullableSlot[int64] {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nino.NullableSlot[int64]{}
 	}
 	return nino.NullableSlot[int64]{HasValue: true, Value: int64(le.Uint64(b[8:]))}

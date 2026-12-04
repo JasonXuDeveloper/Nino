@@ -4,6 +4,8 @@ using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 #endif
 
 namespace Nino.Core.Internal
@@ -83,7 +85,215 @@ namespace Nino.Core.Internal
             return (any & 0xFE) == 0;
         }
 
+        /// <summary>Checks presence, padding and absent values of complete fixed-stride nullable slots.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Slots(ref byte first, int count, int stride, int offset)
+        {
+            if (!ValidSlots(ref first, count, stride, offset, stride - offset))
+                InvalidSlot(ref first, count, stride);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void InvalidSlot(ref byte first, int count, int stride)
+        {
+            Flags(ref first, count, stride);
+            NinoThrow.InvalidSlot();
+        }
+
+        // The offset and size are independent for T?, and equal for NinoNullable<T>.
+        internal static bool ValidSlots(ref byte first, int count, int stride, int offset, int size)
+        {
 #if NET8_0_OR_GREATER
+            if ((AdvSimd.Arm64.IsSupported || Sse2.IsSupported) && BitConverter.IsLittleEndian && count >= 8 &&
+                stride == offset + size)
+            {
+                if (stride == 16 && offset is 1 or 2 or 4 or 8)
+                    return WideSlots16<CheckSlots16>(ref first, ref first, count * 16, offset);
+                if (stride == 24 && offset == 8)
+                    return ValidSlots24(ref first, count);
+            }
+#endif
+            uint bad = 0;
+            for (int n = count; n > 0; n--, first = ref Unsafe.Add(ref first, stride))
+            {
+                uint absent = (uint)first - 1;
+                bad |= (uint)first & 0xFE;
+                for (int b = 1; b < offset; b++)
+                    bad |= Unsafe.Add(ref first, b);
+                for (int b = offset; b < offset + size; b++)
+                    bad |= Unsafe.Add(ref first, b) & absent;
+            }
+
+            return bad == 0;
+        }
+
+#if NET8_0_OR_GREATER
+        private readonly struct CheckSlots16;
+        private readonly struct MoveSlots16;
+
+        private readonly struct Header8;
+        private readonly struct NarrowHeader;
+
+        // One 64-byte row for each header width (1, 2, 4, 8), then comparison constants.
+        private static ReadOnlySpan<ulong> SlotMasks16 =>
+        [
+            0xFE, 0, 0xFE, 0, 0xFE, 0, 0xFE, 0,
+            0xFFFE, 0, 0xFFFE, 0, 0xFFFE, 0, 0xFFFE, 0,
+            0xFFFFFFFE, 0, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0,
+            ~1UL, 0, ~1UL, 0, ~1UL, 0, ~1UL, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            1, 1, 1, 1, 1, 1, 1, 1,
+        ];
+
+        // The source and destination are disjoint. The caller clears destination if validation fails.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool CopySlots16(ref byte first, ref byte destination, int count, int offset) =>
+            WideSlots16<MoveSlots16>(ref destination, ref first, count * 16, offset);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool WideSlots16<TMode>(ref byte target, ref byte source, int bytes, int offset) =>
+            offset == 8
+                ? WideSlots16<TMode, Header8>(ref target, ref source, bytes, 192)
+                : WideSlots16<TMode, NarrowHeader>(ref target, ref source, bytes,
+                    (nuint)System.Numerics.BitOperations.TrailingZeroCount((uint)offset) * 64);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool WideSlots16<TMode, THeader>(ref byte target, ref byte source, int bytes, nuint maskOffset)
+        {
+            if (AdvSimd.Arm64.IsSupported && typeof(TMode) == typeof(MoveSlots16) &&
+                typeof(THeader) == typeof(Header8) && bytes >= 64)
+                return CopyArm64Slots16(ref target, ref source, bytes);
+            if (bytes >= 64 && NinoSimd.Prefer512 && Avx512BW.IsSupported)
+                return WideSlots16<Vector512<byte>, NinoVectors512, TMode, THeader>(ref target, ref source, bytes, maskOffset);
+            if (bytes >= 32 && Avx2.IsSupported)
+                return WideSlots16<Vector256<byte>, NinoVectors256, TMode, THeader>(ref target, ref source, bytes, maskOffset);
+            return WideSlots16<Vector128<byte>, NinoVectors128, TMode, THeader>(ref target, ref source, bytes, maskOffset);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool WideSlots16<TVector, TOps, TMode, THeader>(ref byte target, ref byte source, int bytes,
+            nuint maskOffset)
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            var ops = default(TOps);
+            int width = Unsafe.SizeOf<TVector>();
+            int group = 4 * width;
+            ref byte masks = ref Unsafe.As<ulong, byte>(ref MemoryMarshal.GetReference(SlotMasks16));
+            var header = ops.Load(ref masks, maskOffset);
+            var zero = ops.Load(ref masks, 256);
+            bool narrow = typeof(THeader) == typeof(NarrowHeader);
+            var one = narrow ? ops.Load(ref masks, 320) : default;
+            TVector bad = default;
+            for (; bytes >= group; bytes -= group)
+            {
+                var a = ops.Load(ref source, 0);
+                var b = ops.Load(ref source, (nuint)width);
+                var c = ops.Load(ref source, (nuint)(2 * width));
+                var d = ops.Load(ref source, (nuint)(3 * width));
+                if (typeof(TMode) == typeof(MoveSlots16))
+                {
+                    ops.Store(a, ref target, 0);
+                    ops.Store(b, ref target, (nuint)width);
+                    ops.Store(c, ref target, (nuint)(2 * width));
+                    ops.Store(d, ref target, (nuint)(3 * width));
+                    target = ref Unsafe.Add(ref target, group);
+                }
+                bad = ops.Or(bad, ops.Or(
+                    ops.Or(ops.InvalidSlots16(a, header, zero, one, narrow), ops.InvalidSlots16(b, header, zero, one, narrow)),
+                    ops.Or(ops.InvalidSlots16(c, header, zero, one, narrow), ops.InvalidSlots16(d, header, zero, one, narrow))));
+                source = ref Unsafe.Add(ref source, group);
+            }
+
+            for (; bytes >= width; bytes -= width)
+            {
+                var slots = ops.Load(ref source, 0);
+                if (typeof(TMode) == typeof(MoveSlots16))
+                {
+                    ops.Store(slots, ref target, 0);
+                    target = ref Unsafe.Add(ref target, width);
+                }
+                bad = ops.Or(bad, ops.InvalidSlots16(slots, header, zero, one, narrow));
+                source = ref Unsafe.Add(ref source, width);
+            }
+
+            // The overlapping final vector still starts at a complete slot and ends inside the run.
+            if (bytes != 0)
+            {
+                var tail = ops.Load(ref Unsafe.Add(ref source, bytes - width), 0);
+                if (typeof(TMode) == typeof(MoveSlots16))
+                    ops.Store(tail, ref Unsafe.Add(ref target, bytes - width), 0);
+                bad = ops.Or(bad, ops.InvalidSlots16(tail, header, zero, one, narrow));
+            }
+
+            return !ops.HasMaskedBits(bad, Vector128.Create(ulong.MaxValue));
+        }
+
+        // The caller has checked that the runs are disjoint. Keep headers and absent payload bits
+        // in separate accumulators so the header mask is applied just once.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool CopyArm64Slots16(ref byte target, ref byte source, int bytes)
+        {
+            int whole = bytes & -64;
+            var flags = Vector128<ulong>.Zero;
+            var absent = Vector128<ulong>.Zero;
+            for (int remaining = whole; remaining != 0; remaining -= 64)
+            {
+                var a = Vector128.LoadUnsafe(ref source, 0).AsUInt64();
+                var b = Vector128.LoadUnsafe(ref source, 16).AsUInt64();
+                var c = Vector128.LoadUnsafe(ref source, 32).AsUInt64();
+                var d = Vector128.LoadUnsafe(ref source, 48).AsUInt64();
+                a.AsByte().StoreUnsafe(ref target, 0);
+                b.AsByte().StoreUnsafe(ref target, 16);
+                c.AsByte().StoreUnsafe(ref target, 32);
+                d.AsByte().StoreUnsafe(ref target, 48);
+
+                var firstFlags = AdvSimd.Arm64.UnzipEven(a, b);
+                var secondFlags = AdvSimd.Arm64.UnzipEven(c, d);
+                var firstValues = AdvSimd.Arm64.UnzipOdd(a, b);
+                var secondValues = AdvSimd.Arm64.UnzipOdd(c, d);
+                flags |= firstFlags | secondFlags;
+                absent |= (firstValues & Vector128.Equals(firstFlags, Vector128<ulong>.Zero)) |
+                          (secondValues & Vector128.Equals(secondFlags, Vector128<ulong>.Zero));
+                source = ref Unsafe.Add(ref source, 64);
+                target = ref Unsafe.Add(ref target, 64);
+            }
+
+            int tail = bytes - whole;
+            return ((flags & Vector128.Create(~1UL)) | absent) == Vector128<ulong>.Zero && (tail == 0 ||
+                WideSlots16<Vector128<byte>, NinoVectors128, MoveSlots16, Header8>(
+                    ref target, ref source, tail, 192));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool ValidSlots24(ref byte first, int count)
+        {
+            var flag = Vector128.Create(1UL);
+            var bad = Vector128<ulong>.Zero;
+            int pairs = count / 2;
+            for (int i = 0; i < pairs; i++, first = ref Unsafe.Add(ref first, 48))
+            {
+                // Two 24-byte slots span three vectors: [flag, value], [value, flag], [value, value].
+                var low = Unsafe.ReadUnaligned<Vector128<ulong>>(ref first);
+                var middle = Unsafe.ReadUnaligned<Vector128<ulong>>(ref Unsafe.Add(ref first, 16));
+                var high = Unsafe.ReadUnaligned<Vector128<ulong>>(ref Unsafe.Add(ref first, 32));
+                var absent = (Vector128.Shuffle(low, Vector128<ulong>.Zero) & flag) - flag;
+                bad |= low & (Vector128.Create(~1UL, 0UL) | (absent & Vector128.Create(0UL, ulong.MaxValue)));
+                bad |= middle & (Vector128.Create(0UL, ~1UL) | (absent & Vector128.Create(ulong.MaxValue, 0UL)));
+                bad |= high & ((Vector128.Shuffle(middle, flag) & flag) - flag);
+            }
+
+            if ((count & 1) != 0)
+            {
+                ulong presence = Unsafe.ReadUnaligned<ulong>(ref first);
+                bad |= Vector128.CreateScalar(presence & ~1UL);
+                if ((presence & 1) == 0)
+                    bad |= Unsafe.ReadUnaligned<Vector128<ulong>>(ref Unsafe.Add(ref first, 8));
+            }
+
+            return bad == Vector128<ulong>.Zero;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool TryValidateStrided(ref byte first, int bytes, int stride)
         {

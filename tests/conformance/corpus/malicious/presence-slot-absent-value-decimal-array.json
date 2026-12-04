@@ -1,0 +1,19 @@
+{
+  "case": "presence-slot-absent-value-decimal-array",
+  "type": "Conformance.NullableSlotRuns",
+  "category": "presence",
+  "expected": "error",
+  "exercises": "nullable-slot-runs with a nonzero byte in the value of an absent decimal-array slot.",
+  "untrusted": true,
+  "size": 109,
+  "layouts": {
+    "Conformance.NullableSlotRuns": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x3F6841B1; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});DecimalArray:System.Nullable<decimal>[]:seq(raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)});IntList:System.Collections.Generic.List<System.Nullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})"
+  },
+  "dotnet": {
+    "outcome": "returned"
+  },
+  "dotnetUntrusted": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

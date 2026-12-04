@@ -26594,7 +26594,7 @@ func WriteCaseTolerantClasses(w *nino.Writer, v []*TolerantClass) {
 
 func decodeV0(r *nino.Reader, b []byte) *int64 {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nil
 	}
 	x := int64(le.Uint64(b[8:]))
@@ -26603,7 +26603,7 @@ func decodeV0(r *nino.Reader, b []byte) *int64 {
 
 func decodeV1(r *nino.Reader, b []byte) *float64 {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nil
 	}
 	x := math.Float64frombits(le.Uint64(b[8:]))
@@ -29337,7 +29337,7 @@ func readintoV65(r *nino.Reader, p *[]*Event) {
 
 func decodeV100(r *nino.Reader, b []byte) nino.NullableSlot[nino.Decimal] {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:24]) {
 		return nino.NullableSlot[nino.Decimal]{}
 	}
 	return nino.NullableSlot[nino.Decimal]{HasValue: true, Value: decimalAt(r, b[8:])}
@@ -29354,7 +29354,7 @@ func encodeV100(b []byte, v nino.NullableSlot[nino.Decimal]) {
 
 func decodeV101(r *nino.Reader, b []byte) nino.NullableSlot[Vec3] {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:16]) {
 		return nino.NullableSlot[Vec3]{}
 	}
 	return nino.NullableSlot[Vec3]{HasValue: true, Value: decodeVec3(r, b[4:16])}
@@ -29652,7 +29652,7 @@ func readintoV81(r *nino.Reader, p *[]*NullableFields) {
 
 func decodeV103(r *nino.Reader, b []byte) nino.NullableSlot[SimpleStruct] {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:16]) {
 		return nino.NullableSlot[SimpleStruct]{}
 	}
 	return nino.NullableSlot[SimpleStruct]{HasValue: true, Value: decodeSimpleStruct(r, b[4:16])}

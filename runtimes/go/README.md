@@ -119,6 +119,7 @@ does it.
   bodies that is not well-formed or sits on an inner region. It also rejects what .NET rejects only with
   `NinoSettings.Untrusted` set (spec §9 SHOULDs):
   - `bool`s other than 0 and 1 inside raw structs;
+  - nonzero padding or absent value bytes in raw nullable slots;
   - `DateTime` with ticks past `DateTime.MaxValue`;
   - `decimal` with a scale above 28 or reserved bits set;
   - `DateOnly` and `TimeOnly` out of range;

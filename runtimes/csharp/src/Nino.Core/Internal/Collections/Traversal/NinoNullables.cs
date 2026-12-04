@@ -1766,6 +1766,11 @@ namespace Nino.Core
             ref byte src = ref reader.UnsafeAdvance(bytes);
             if (count == 0)
                 return;
+            if (NinoLimits.Untrusted)
+            {
+                ReadUntrusted(ref item, ref src, count, bytes);
+                return;
+            }
             if (typeof(T) == typeof(bool) && count == 1)
             {
                 ReadSingleBool(ref src, ref Unsafe.As<T?, bool?>(ref item));
@@ -1861,6 +1866,53 @@ namespace Nino.Core
                 }
             }
 
+            for (int i = 0; i < count; i++)
+            {
+                ref byte slot = ref Unsafe.Add(ref src, i * Stride);
+                Unsafe.Add(ref item, i) = slot != NinoWire.Null
+                    ? NinoLayout<T>.Read(ref Unsafe.Add(ref slot, Offset))
+                    : default(T?);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void CheckUntrustedSlots(ref byte slots, int count) =>
+            NinoChecks.Slots(ref slots, count, Stride, Offset);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadUntrusted(ref T? item, ref byte src, int count, int bytes)
+        {
+            if (typeof(T) != typeof(bool) && NinoLayout<T>.IsCanonical &&
+                NullableLayout<T>.HasValueOffset == 0 && NullableLayout<T>.ValueOffset == Offset &&
+                Unsafe.SizeOf<T?>() == Stride)
+            {
+                ref byte destination = ref Unsafe.As<T?, byte>(ref item);
+#if NET8_0_OR_GREATER
+                if (Raw && Stride == 16 && Offset is 1 or 2 or 4 or 8 && BitConverter.IsLittleEndian &&
+                    (AdvSimd.Arm64.IsSupported || Sse2.IsSupported))
+                {
+                    nint distance = Unsafe.ByteOffset(ref src, ref destination);
+                    if (distance <= -bytes || distance >= bytes)
+                    {
+                        if (NinoChecks.CopySlots16(ref src, ref destination, count, Offset))
+                            return;
+                        Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+                        NinoChecks.InvalidSlot(ref src, count, Stride);
+                    }
+                }
+#endif
+                if (!NinoChecks.ValidSlots(ref src, count, Stride, Offset, Stride - Offset))
+                {
+                    Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+                    NinoChecks.InvalidSlot(ref src, count, Stride);
+                }
+                if (NinoLayout<T>.Checks is { } checks)
+                    NinoLayout.Check(checks, ref Unsafe.Add(ref src, Offset), count, Stride, typeof(T));
+                NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);
+                return;
+            }
+
+            NinoChecks.Slots(ref src, count, Stride, Offset);
             for (int i = 0; i < count; i++)
             {
                 ref byte slot = ref Unsafe.Add(ref src, i * Stride);

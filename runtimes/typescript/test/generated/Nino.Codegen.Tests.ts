@@ -2674,7 +2674,7 @@ function read$9(r: NinoReader): NullableSlot<Int128>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<Int128>>(r.capacity(length));
-  for (let i = 0, at = r.take(length * 32); i < length; i++, at += 32) values[i] = (r.presentAt(at) ? readInt128(r, at + 16) : null);
+  for (let i = 0, at = r.take(length * 32); i < length; i++, at += 32) values[i] = (r.nullableSlotAt(at, 16, 32) ? readInt128(r, at + 16) : null);
   return values;
 }
 
@@ -2682,7 +2682,7 @@ function readInto$9(r: NinoReader, cur: NullableSlot<Int128>[]): NullableSlot<In
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0, at = r.take(length * 32); i < length; i++, at += 32) values[i] = (r.presentAt(at) ? readInt128(r, at + 16) : null);
+  for (let i = 0, at = r.take(length * 32); i < length; i++, at += 32) values[i] = (r.nullableSlotAt(at, 16, 32) ? readInt128(r, at + 16) : null);
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -2968,7 +2968,7 @@ function read$20(r: NinoReader, cur?: NinoGrid$<NullableSlot<number>[]> | null):
   const { lengths, count } = shape;
   const reuse = cur != null && lengths.length === cur.lengths.length && lengths.every((n, i) => n === cur.lengths[i]);
   const values = reuse ? cur.data : new Array<NullableSlot<number>>(r.capacity(count));
-  for (let i = 0, at = r.take(count * 8); i < count; i++, at += 8) values[i] = (r.presentAt(at) ? r.view.getInt32(at + 4, true) : null);
+  for (let i = 0, at = r.take(count * 8); i < count; i++, at += 8) values[i] = (r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null);
   if (values.length !== count) values.length = count;
   if (reuse) return cur;
   return { lengths, data: values };
@@ -2980,7 +2980,7 @@ function read$21(r: NinoReader, cur?: NinoGrid$<NullableSlot<bigint>[]> | null):
   const { lengths, count } = shape;
   const reuse = cur != null && lengths.length === cur.lengths.length && lengths.every((n, i) => n === cur.lengths[i]);
   const values = reuse ? cur.data : new Array<NullableSlot<bigint>>(r.capacity(count));
-  for (let i = 0, at = r.take(count * 16); i < count; i++, at += 16) values[i] = (r.presentAt(at) ? r.view.getBigInt64(at + 8, true) : null);
+  for (let i = 0, at = r.take(count * 16); i < count; i++, at += 16) values[i] = (r.nullableSlotAt(at, 8, 16) ? r.view.getBigInt64(at + 8, true) : null);
   if (values.length !== count) values.length = count;
   if (reuse) return cur;
   return { lengths, data: values };
@@ -2992,7 +2992,7 @@ function read$22(r: NinoReader, cur?: NinoGrid$<NullableSlot<TupleCell>[]> | nul
   const { lengths, count } = shape;
   const reuse = cur != null && lengths.length === cur.lengths.length && lengths.every((n, i) => n === cur.lengths[i]);
   const values = reuse ? cur.data : new Array<NullableSlot<TupleCell>>(r.capacity(count));
-  for (let i = 0, at = r.take(count * 16); i < count; i++, at += 16) values[i] = (r.presentAt(at) ? readTupleCell(r, at + 4) : null);
+  for (let i = 0, at = r.take(count * 16); i < count; i++, at += 16) values[i] = (r.nullableSlotAt(at, 4, 16) ? readTupleCell(r, at + 4) : null);
   if (values.length !== count) values.length = count;
   if (reuse) return cur;
   return { lengths, data: values };
@@ -3038,7 +3038,7 @@ function read$23(r: NinoReader): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<number>>(r.capacity(length));
-  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values[i] = (r.presentAt(at) ? r.view.getInt32(at + 4, true) : null);
+  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values[i] = (r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null);
   return values;
 }
 
@@ -3046,7 +3046,7 @@ function readInto$23(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<n
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values[i] = (r.presentAt(at) ? r.view.getInt32(at + 4, true) : null);
+  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values[i] = (r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null);
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -3055,7 +3055,7 @@ function read$24(r: NinoReader): NullableSlot<bigint>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<bigint>>(r.capacity(length));
-  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.presentAt(at) ? r.view.getBigInt64(at + 8, true) : null);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.nullableSlotAt(at, 8, 16) ? r.view.getBigInt64(at + 8, true) : null);
   return values;
 }
 
@@ -3063,7 +3063,7 @@ function readInto$24(r: NinoReader, cur: NullableSlot<bigint>[]): NullableSlot<b
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.presentAt(at) ? r.view.getBigInt64(at + 8, true) : null);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.nullableSlotAt(at, 8, 16) ? r.view.getBigInt64(at + 8, true) : null);
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -3072,7 +3072,7 @@ function read$25(r: NinoReader): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<number>>(r.capacity(length));
-  for (let i = 0, at = r.take(length * 2); i < length; i++, at += 2) values[i] = (r.presentAt(at) ? r.view.getUint8(at + 1) : null);
+  for (let i = 0, at = r.take(length * 2); i < length; i++, at += 2) values[i] = (r.nullableSlotAt(at, 1, 2) ? r.view.getUint8(at + 1) : null);
   return values;
 }
 
@@ -3080,7 +3080,7 @@ function readInto$25(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<n
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0, at = r.take(length * 2); i < length; i++, at += 2) values[i] = (r.presentAt(at) ? r.view.getUint8(at + 1) : null);
+  for (let i = 0, at = r.take(length * 2); i < length; i++, at += 2) values[i] = (r.nullableSlotAt(at, 1, 2) ? r.view.getUint8(at + 1) : null);
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -3090,7 +3090,7 @@ function read$26(r: NinoReader): Set<NullableSlot<number>> | null {
   if (length < 0) return null;
   const values = new Set<NullableSlot<number>>();
   const guard = r.keyGuard(length);
-  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values.add(guard === null ? (r.presentAt(at) ? r.view.getInt32(at + 4, true) : null) : guard.key((r.presentAt(at) ? r.view.getInt32(at + 4, true) : null)));
+  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values.add(guard === null ? (r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null) : guard.key((r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null)));
   if (values.size !== length) throw r.duplicateKey();
   return values;
 }
@@ -3101,7 +3101,7 @@ function readInto$26(r: NinoReader, cur: Set<NullableSlot<number>>): Set<Nullabl
   const values = cur;
   values.clear();
   const guard = r.keyGuard(length);
-  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values.add(guard === null ? (r.presentAt(at) ? r.view.getInt32(at + 4, true) : null) : guard.key((r.presentAt(at) ? r.view.getInt32(at + 4, true) : null)));
+  for (let i = 0, at = r.take(length * 8); i < length; i++, at += 8) values.add(guard === null ? (r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null) : guard.key((r.nullableSlotAt(at, 4, 8) ? r.view.getInt32(at + 4, true) : null)));
   if (values.size !== length) throw r.duplicateKey();
   return values;
 }
@@ -3110,7 +3110,7 @@ function read$27(r: NinoReader): NullableSlot<TupleCell>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<TupleCell>>(r.capacity(length));
-  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.presentAt(at) ? readTupleCell(r, at + 4) : null);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.nullableSlotAt(at, 4, 16) ? readTupleCell(r, at + 4) : null);
   return values;
 }
 
@@ -3118,7 +3118,7 @@ function readInto$27(r: NinoReader, cur: NullableSlot<TupleCell>[]): NullableSlo
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.presentAt(at) ? readTupleCell(r, at + 4) : null);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values[i] = (r.nullableSlotAt(at, 4, 16) ? readTupleCell(r, at + 4) : null);
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -3619,7 +3619,7 @@ function read$44(r: NinoReader): Set<NullableSlot<bigint>> | null {
   if (length < 0) return null;
   const values = new Set<NullableSlot<bigint>>();
   const guard = r.keyGuard(length);
-  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values.add(guard === null ? (r.presentAt(at) ? r.view.getBigInt64(at + 8, true) : null) : guard.key((r.presentAt(at) ? r.view.getBigInt64(at + 8, true) : null)));
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values.add(guard === null ? (r.nullableSlotAt(at, 8, 16) ? r.view.getBigInt64(at + 8, true) : null) : guard.key((r.nullableSlotAt(at, 8, 16) ? r.view.getBigInt64(at + 8, true) : null)));
   if (values.size !== length) throw r.duplicateKey();
   return values;
 }

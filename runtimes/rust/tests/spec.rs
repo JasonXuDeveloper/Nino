@@ -155,9 +155,12 @@ fn a6_raw_nullables() {
         deserialize::<Vec<NullableSlot<i32>>>(&hex("01000000 02000000 01000000")).unwrap_err().kind(),
         ErrorKind::InvalidPresence
     );
-    // The value bytes of a null element are not looked at (.NET writes zeros there).
-    let null = deserialize_exact::<Vec<NullableSlot<i32>>>(&hex("01000000 00000000 01000000")).unwrap();
-    assert_eq!(null, vec![NullableSlot(None)]);
+    for malformed in ["01000000 00000000 01000000", "01000000 00010000 00000000", "01000000 01010000 01000000"] {
+        assert_eq!(
+            deserialize_exact::<Vec<NullableSlot<i32>>>(&hex(malformed)).unwrap_err().kind(),
+            ErrorKind::InvalidBits
+        );
+    }
     // An Option of the list is its null (a length of -1), and a list read into keeps its allocation.
     assert_eq!(serialize(&None::<Vec<NullableSlot<i32>>>).unwrap(), hex("ffffffff"));
     let mut reused = Vec::with_capacity(8);
@@ -203,8 +206,8 @@ fn a6_raw_nullable_elements() {
     assert!(read("02000000 01 01000000 01 02000000").is_err());
     let flag = hex("01000000 01000000 ff000000 07000000");
     assert_eq!(deserialize_exact::<Grid<NullableSlot<i32>, 2>>(&flag).unwrap_err().kind(), ErrorKind::InvalidPresence);
-    // The value bytes of a null element are not looked at, so two nulls that differ there are one element.
-    assert_eq!(read("02000000 00000000 00000000 00000000 01000000").unwrap_err().kind(), ErrorKind::DuplicateKey);
+    // A null element whose value bytes are not zero is not canonical (spec §9.3).
+    assert_eq!(read("02000000 00000000 00000000 00000000 01000000").unwrap_err().kind(), ErrorKind::InvalidBits);
 }
 
 /// .NET's `NinoNullable<T>`: its memory wherever it is, a presence and a value of a `T` each. Not the bytes of a

@@ -75,9 +75,9 @@ func asNullableSlots[T any](v []NinoNullable[T]) []NullableSlot[T] {
 // ReadNullableSlots reads a sequence of T? of a primitive T (an array, a list, a set, a queue): length, then the
 // slots as one block (nil for null). A primitive is as large as its alignment, so a slot is 2 * size(T) bytes.
 // Where the memory of a NullableSlot[T] is its bytes (little-endian hosts that align T to its size) the block is
-// copied as memory, then each presence checked and each slot's padding and absent value cleared in one pass.
+// checked, then copied as memory.
 func ReadNullableSlots[T Primitive](r *Reader) []NullableSlot[T] {
-	return asNullableSlots(readNullables[T](r, false))
+	return asNullableSlots(readNullables[T](r))
 }
 
 // WriteNullableSlots writes a sequence of T? of a primitive T: length, then the slots as one block (nil is null),
@@ -91,13 +91,12 @@ func WriteNullableSlots[T Primitive](w *Writer, v []NullableSlot[T]) {
 // block (nil for null), checked as [Reader.NinoNullableAt] checks each. Where the memory of a NinoNullable[T] is
 // its bytes (little-endian hosts that align T to its size) the block is copied as memory.
 func ReadNinoNullables[T Primitive](r *Reader) []NinoNullable[T] {
-	return readNullables[T](r, true)
+	return readNullables[T](r)
 }
 
 // readNullables reads a block of presence and value pairs of a primitive T, size(T) bytes each: NinoNullable<T>s
-// (whole: every byte of the presence and of an absent value is checked) or the slots of T? (the presence byte is
-// checked, an absent value read as zero).
-func readNullables[T Primitive](r *Reader, whole bool) []NinoNullable[T] {
+// or the slots of T?. Both use the same canonical presence and absent-value checks.
+func readNullables[T Primitive](r *Reader) []NinoNullable[T] {
 	var zero NinoNullable[T]
 	size := int(unsafe.Sizeof(zero.Value))
 	wire := 2 * size
@@ -109,7 +108,7 @@ func readNullables[T Primitive](r *Reader, whole bool) []NinoNullable[T] {
 	if len(b) != n*wire {
 		return nil
 	}
-	if whole && !ninoNullablesValid(b, size) {
+	if !ninoNullablesValid(b, size) {
 		failNinoNullables(r, b, size)
 		return nil
 	}
@@ -122,24 +121,14 @@ func readNullables[T Primitive](r *Reader, whole bool) []NinoNullable[T] {
 		// The presence's first byte (0 or 1, checked) is HasValue, the bytes above it padding.
 		m := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(v))), n*wire)
 		copy(m, b)
-		if !whole && !clearAbsentSlots(m, size) {
-			failNullableSlots(r, b, wire)
-			return nil
-		}
 		return v
 	}
-	var presence byte
 	for i := range v {
 		e := b[i*wire : (i+1)*wire : (i+1)*wire]
-		presence |= e[0]
 		if e[0] == 1 {
 			v[i].HasValue = true
 			decodePrimitives(unsafe.Slice(&v[i].Value, 1), e[size:])
 		}
-	}
-	if presence > 1 { // slots only: a NinoNullable's is checked above
-		failNullableSlots(r, b, wire)
-		return nil
 	}
 	return v
 }
@@ -238,54 +227,5 @@ func ninoNullablesValid(b []byte, size int) bool {
 func failNinoNullables(r *Reader, b []byte, size int) {
 	for ; len(b) >= 2*size && r.err == nil; b = b[2*size:] {
 		r.NinoNullableAt(b[:size], b[size:2*size])
-	}
-}
-
-// clearAbsentSlots clears the padding of each slot of m and the value of each absent one, m the memory of
-// NullableSlots of a primitive of size bytes on a host where it is their bytes, and reports whether every presence
-// byte is 0 or 1. One pass with no branch an element: -p is all ones for a presence of 1 and zero for 0.
-//
-//go:noinline
-func clearAbsentSlots(m []byte, size int) bool {
-	var presence uint64
-	switch size {
-	case 1:
-		for ; len(m) >= 2; m = m[2:] {
-			p := m[0]
-			presence |= uint64(p)
-			m[1] &= -p
-		}
-	case 2:
-		for ; len(m) >= 4; m = m[4:] {
-			e := binary.LittleEndian.Uint32(m)
-			p := e & 0xFF
-			presence |= uint64(p)
-			binary.LittleEndian.PutUint32(m, e&(-p<<16|0xFF))
-		}
-	case 4:
-		for ; len(m) >= 8; m = m[8:] {
-			e := binary.LittleEndian.Uint64(m)
-			p := e & 0xFF
-			presence |= p
-			binary.LittleEndian.PutUint64(m, e&(-p<<32|0xFF))
-		}
-	case 8:
-		for ; len(m) >= 16; m = m[16:] {
-			e := m[:16:16]
-			p := uint64(e[0])
-			presence |= p
-			binary.LittleEndian.PutUint64(e, p)
-			binary.LittleEndian.PutUint64(e[8:], binary.LittleEndian.Uint64(e[8:])&-p)
-		}
-	}
-	return presence <= 1
-}
-
-// failNullableSlots fails r with the error of the first presence byte of b (slots of wire bytes) that is not 0 or 1.
-//
-//go:noinline
-func failNullableSlots(r *Reader, b []byte, wire int) {
-	for ; len(b) >= wire && r.err == nil; b = b[wire:] {
-		r.BoolAt(b[0])
 	}
 }

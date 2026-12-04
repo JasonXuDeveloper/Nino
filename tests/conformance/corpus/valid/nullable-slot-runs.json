@@ -1,0 +1,29 @@
+{
+  "case": "nullable-slot-runs",
+  "description": "Fixed-stride slots in two arrays and a list, each with a present and absent value.",
+  "type": "Conformance.NullableSlotRuns",
+  "features": [
+    "nullable",
+    "seq"
+  ],
+  "size": 109,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.NullableSlotRuns": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x3F6841B1; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});DecimalArray:System.Nullable<decimal>[]:seq(raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)});IntList:System.Collections.Generic.List<System.Nullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})"
+  },
+  "value": {
+    "$type": "Conformance.NullableSlotRuns",
+    "LongArray": [
+      7,
+      null
+    ],
+    "DecimalArray": [
+      "1.5",
+      null
+    ],
+    "IntList": [
+      9,
+      null
+    ]
+  }
+}

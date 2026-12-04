@@ -1548,6 +1548,57 @@ impl J for NullableSequences {
     }
 }
 
+/// `Conformance.NullableSlotRuns`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct NullableSlotRuns {
+    pub long_array: Option<Vec<nino::NullableSlot<i64>>>,
+    pub decimal_array: Option<Vec<nino::NullableSlot<nino::Decimal>>>,
+    pub int_list: Option<Vec<nino::NullableSlot<i32>>>,
+}
+
+impl NinoReadBody for NullableSlotRuns {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.long_array)?;
+        r.read_into(&mut self.decimal_array)?;
+        r.read_into(&mut self.int_list)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for NullableSlotRuns {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.long_array)?;
+        w.write(&self.decimal_array)?;
+        w.write(&self.int_list)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for NullableSlotRuns {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for NullableSlotRuns {
+    nino::sealed_write!();
+}
+
+impl NullableSlotRuns {
+    pub const NINO_TYPE_ID: i32 = 0x3F6841B1u32 as i32;
+}
+
+impl J for NullableSlotRuns {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.NullableSlotRuns"));
+        m.insert("LongArray".into(), self.long_array.j());
+        m.insert("DecimalArray".into(), self.decimal_array.j());
+        m.insert("IntList".into(), self.int_list.j());
+        Value::Object(m)
+    }
+}
+
 /// `Conformance.Nullables`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -4923,6 +4974,7 @@ pub enum AnyObject {
     NinoNullableRuns(Box<NinoNullableRuns>),
     NinoNullables(Box<NinoNullables>),
     NullableSequences(Box<NullableSequences>),
+    NullableSlotRuns(Box<NullableSlotRuns>),
     Nullables(Box<Nullables>),
     Outer(Box<Outer>),
     Plain(Box<Plain>),
@@ -5005,6 +5057,7 @@ impl AnyObject {
             Self::NinoNullableRuns(v) => &mut **v,
             Self::NinoNullables(v) => &mut **v,
             Self::NullableSequences(v) => &mut **v,
+            Self::NullableSlotRuns(v) => &mut **v,
             Self::Nullables(v) => &mut **v,
             Self::Outer(v) => &mut **v,
             Self::Plain(v) => &mut **v,
@@ -5174,6 +5227,10 @@ impl NinoRead for AnyObject {
                 true
             }
             Some(Self::NullableSequences(v)) if id == NullableSequences::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::NullableSlotRuns(v)) if id == NullableSlotRuns::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
@@ -5420,6 +5477,7 @@ impl NinoRead for AnyObject {
                 NinoNullableRuns::NINO_TYPE_ID => Self::NinoNullableRuns(Box::new(r.read_class()?)),
                 NinoNullables::NINO_TYPE_ID => Self::NinoNullables(Box::new(r.read_class()?)),
                 NullableSequences::NINO_TYPE_ID => Self::NullableSequences(Box::new(r.read_class()?)),
+                NullableSlotRuns::NINO_TYPE_ID => Self::NullableSlotRuns(Box::new(r.read_class()?)),
                 Nullables::NINO_TYPE_ID => Self::Nullables(Box::new(r.read_class()?)),
                 Outer::NINO_TYPE_ID => Self::Outer(Box::new(r.read_class()?)),
                 Plain::NINO_TYPE_ID => Self::Plain(Box::new(r.read_class()?)),
@@ -5575,6 +5633,10 @@ impl NinoWrite for AnyObject {
             }
             Self::NullableSequences(v) => {
                 w.i32(NullableSequences::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::NullableSlotRuns(v) => {
+                w.i32(NullableSlotRuns::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::Nullables(v) => {
@@ -5833,6 +5895,7 @@ impl J for AnyObject {
             Self::NinoNullableRuns(v) => v.j(),
             Self::NinoNullables(v) => v.j(),
             Self::NullableSequences(v) => v.j(),
+            Self::NullableSlotRuns(v) => v.j(),
             Self::Nullables(v) => v.j(),
             Self::Outer(v) => v.j(),
             Self::Plain(v) => v.j(),
@@ -6476,6 +6539,7 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
         "Conformance.NinoNullableRuns" => f.visit::<Option<Box<NinoNullableRuns>>>(),
         "Conformance.NinoNullables" => f.visit::<Option<Box<NinoNullables>>>(),
         "Conformance.NullableSequences" => f.visit::<Option<Box<NullableSequences>>>(),
+        "Conformance.NullableSlotRuns" => f.visit::<Option<Box<NullableSlotRuns>>>(),
         "Conformance.Nullables" => f.visit::<Option<Box<Nullables>>>(),
         "Conformance.Outer" => f.visit::<Option<Box<Outer>>>(),
         "Conformance.Padded" => f.visit::<Padded>(),

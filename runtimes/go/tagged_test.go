@@ -1184,9 +1184,9 @@ func TestTagSlotSets(t *testing.T) {
 		if got, err := Marshal(laidOut); err != nil || !bytes.Equal(got, mustHex(t, ints)) {
 			t.Fatalf("with a layout: got %X, %v", got, err)
 		}
-		// Null twice (whatever lies under the second), a value twice, two NaNs.
+		// Null twice, a value twice, two NaNs.
 		for name, bad := range map[string]string{
-			"null twice":    "02000000 0000000000000000 0000000007000000" + "00000000 00000000",
+			"null twice":    "02000000 0000000000000000 0000000000000000" + "00000000 00000000",
 			"a value twice": "02000000 0100000007000000 0100000007000000" + "00000000 00000000",
 			"a NaN twice":   "00000000 00000000 02000000 0100000000000000 000000000000F87F 0100000000000000 010000000000F07F",
 		} {
@@ -1194,6 +1194,10 @@ func TestTagSlotSets(t *testing.T) {
 			if err := Unmarshal(mustHex(t, bad), &back); !errors.As(err, &e) || e.Code != CodeDuplicateKey {
 				t.Fatalf("%s: %v", name, err)
 			}
+		}
+		// A null whose value bytes are not zero is not canonical (spec §9.3), before any duplicate is looked for.
+		if err := Unmarshal(mustHex(t, "02000000 0000000000000000 0000000007000000"+"00000000 00000000"), &back); err == nil {
+			t.Fatal("null with a value: no error")
 		}
 		var one tagSlotSetLaidOut
 		if err := Unmarshal(mustHex(t, "02000000 0000000000000000 0000000000000000"), &one); err == nil {

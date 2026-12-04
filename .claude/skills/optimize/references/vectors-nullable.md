@@ -572,3 +572,11 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   the next), a single destination phase per process left the profile one-sided (1 KB copied in 110 ns, 14-15 with
   ten phases mixed), and back-to-back rounds carried a busy sibling hyperthread into every round of one case. With
   both fixes three processes a build agreed within 2 % at 1,000 elements.
+
+- Check a `T?` slot's padding and absent value under Untrusted in the same pass as the copy, at the widest vector the
+  CPU's `TVector`/`TOps` selection gives (`NinoChecks.WideSlots16`), and on Arm64 with `ldp`/`stp` and `uzp1`/`uzp2`
+  splitting flags from values. Why: a fixed Vector128 loop of its own read `long?[1000]` at 0.73-0.83 of the
+  flag-only base on 9V74, 7763 and N2 (run 47200862361); the shared selection brought x64 to 0.92-0.98 (run
+  47221208132), and the unzip N2 from 0.75 to 0.85 (`ld2`/`st2`: 0.76; run 47231036787). The rest is the absent
+  values the flag-only pass never read (N2 model: 8 cycles per 64 bytes against 5). `decimal?[]` reads 2-2.9x
+  faster with the 24-byte check (#300).

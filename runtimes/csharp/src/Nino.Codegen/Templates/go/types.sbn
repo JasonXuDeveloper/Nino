@@ -301,9 +301,9 @@ func helper_body(h)
   if h.mode == "decode"
     $o = "func " + $n + "(r *nino.Reader, b []byte) " + $t + " {\n\t_ = b[" + ($s.size - 1) + "]\n"
     if $s.kind == "rawnullable"
-      # A NinoNullable<T>: its whole presence and an absent value are checked. A T?: its flag. Held as the runtime's
+      # Both encodings check padding and absent values. Held as the runtime's
       # value type (a NinoNullable<T>, the element of a sequence of T?) or as a pointer (a single T?).
-      $present = $s.clean ? "r.NinoNullableAt(b[" + $s.flag_offset + ":" + $s.value_offset + "], b[" + $s.value_offset + ":" + $s.size + "])" : "r.BoolAt(b[" + $s.flag_offset + "])"
+      $present = "r.NinoNullableAt(b[" + $s.flag_offset + ":" + $s.value_offset + "], b[" + $s.value_offset + ":" + $s.size + "])"
       if $s.holder
         ret $o + "\tif !" + $present + " {\n\t\treturn " + $t + "{}\n\t}\n\treturn " + $t + "{HasValue: true, Value: " + decode($s.inner, $s.value_offset) + "}\n}\n"
       end

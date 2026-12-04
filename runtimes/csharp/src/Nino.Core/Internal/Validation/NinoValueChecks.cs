@@ -26,7 +26,7 @@ namespace Nino.Core.Internal
         // NinoNullable<T> (Presence, with T's size in the bits above KindBits): a presence of 0 or 1 in its first byte
         // and zeros in its others, and a value of zeros where the presence is 0 (GetValueOrDefault returns it).
         public const int Bool = 1, DateTime = 2, Decimal = 3, DateOnly = 4, TimeOnly = 5, DateTimeOffset = 6,
-            Presence = 7;
+            Presence = 7, Slot = 8;
 
         /// <summary>The bits of a kind; a <see cref="Presence"/> keeps T's size above them.</summary>
         public const int KindBits = 8;
@@ -41,7 +41,13 @@ namespace Nino.Core.Internal
         /// <summary>(offset in memory, kind) pairs.</summary>
         private readonly int[] _pairs;
 
-        public NinoValueChecks(int[] pairs) => _pairs = pairs;
+        private readonly int[] _slots;
+
+        public NinoValueChecks(int[] pairs, int[] slots = null)
+        {
+            _pairs = pairs;
+            _slots = slots;
+        }
 
         /// <summary>
         /// Checks <paramref name="count"/> values of <paramref name="type"/> in memory (or in the data, where it lays
@@ -78,7 +84,7 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>Whether the field of <paramref name="kind"/> at <paramref name="field"/> is valid in each of <paramref name="count"/> values.</summary>
-        private static bool Valid(ref byte field, int count, int stride, int kind)
+        private bool Valid(ref byte field, int count, int stride, int kind)
         {
             // Each test branch-free, or-ed in (bad is non-zero once one fails), one branch per loop.
             ulong bad = 0;
@@ -91,18 +97,11 @@ namespace Nino.Core.Internal
                     return (bad & 0xFE) == 0;
                 case Presence:
                     int size = kind >> KindBits;
-                    for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
-                    {
-                        // All ones where the value is absent: its bytes then count as the presence's upper ones do.
-                        uint absent = (uint)at - 1;
-                        bad |= at & 0xFEu;
-                        for (int b = 1; b < size; b++)
-                            bad |= Unsafe.Add(ref at, b);
-                        for (int b = 0; b < size; b++)
-                            bad |= Unsafe.Add(ref at, size + b) & absent;
-                    }
-
-                    return bad == 0;
+                    return NinoChecks.ValidSlots(ref field, count, stride, size, size);
+                case Slot:
+                    int slot = kind >> KindBits;
+                    return NinoChecks.ValidSlots(ref field, count, stride, _slots[slot + 1] - _slots[slot],
+                        _slots[slot + 2]);
                 case DateTime:
                     // Both sides below 2^62: the difference wraps past 2^63 exactly when the ticks are past the maximum.
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
@@ -207,6 +206,7 @@ namespace Nino.Core.Internal
                         case Bool:
                             break;
                         case Presence:
+                        case Slot:
                             passes.Add(null); // the value's bytes depend on its presence: the scalar loop
                             break;
                         case DateTime:

@@ -20,19 +20,19 @@ namespace Nino.Core.Internal
         /// none, or when the fields cannot be read (then nothing is checked, as nothing is converted: see
         /// <see cref="Create"/>).
         /// </summary>
-        internal static NinoValueChecks ValueChecks(Type type, int size)
+        internal static NinoValueChecks ValueChecks(Type type, int size, int[] absent = null)
         {
             try
             {
                 var checks = new List<int>();
                 if (KeepsDeclarationOrder && !HoldsTabled(type) && AddChecks(type, 0, checks))
-                    return checks.Count != 0 ? new NinoValueChecks(checks.ToArray()) : null;
+                    return WithSlots(checks, absent);
                 // Offsets read from an instance, as Compute reads them where the model does not describe the type
                 // (.NET Framework, auto-layout structs inside).
                 checks.Clear();
                 var values = MeasureMemory(type, size);
                 if (values == null)
-                    return null;
+                    return WithSlots(checks, absent);
                 for (int i = 0; i < values.Count; i++)
                 {
                     var value = values[i];
@@ -57,12 +57,37 @@ namespace Nino.Core.Internal
                     checks.Add(kind);
                 }
 
-                return checks.Count != 0 ? new NinoValueChecks(checks.ToArray()) : null;
+                return WithSlots(checks, absent);
             }
             catch
             {
-                return null;
+                return WithSlots(new List<int>(), absent);
             }
+        }
+
+        internal static NinoValueChecks WithSlots(List<int> checks, int[] absent)
+        {
+            if (absent != null)
+            {
+                for (int i = 0; i < absent.Length; i += 3)
+                {
+                    int flag = absent[i];
+                    // A slot check includes its bool. Reuse the field's position in the check list where possible.
+                    int at = 0;
+                    while (at < checks.Count && (checks[at] != flag || checks[at + 1] != NinoValueChecks.Bool))
+                        at += 2;
+                    int kind = NinoValueChecks.Slot | i << NinoValueChecks.KindBits;
+                    if (at < checks.Count)
+                        checks[at + 1] = kind;
+                    else
+                    {
+                        checks.Add(flag);
+                        checks.Add(kind);
+                    }
+                }
+            }
+
+            return checks.Count != 0 ? new NinoValueChecks(checks.ToArray(), absent) : null;
         }
 
         [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = FieldsJustification)]

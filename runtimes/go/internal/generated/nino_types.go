@@ -903,6 +903,7 @@ var (
 	ninoNullableRunsTypeClass nino.Class[NinoNullableRunsType]
 	ninoNullablesTypeClass    nino.Class[NinoNullablesType]
 	nullableSequencesClass    nino.Class[NullableSequences]
+	nullableSlotRunsClass     nino.Class[NullableSlotRuns]
 	nullableTwinsClass        nino.Class[NullableTwins]
 	nullablesClass            nino.Class[Nullables]
 	objectSlotClass           nino.Class[ObjectSlot]
@@ -1022,6 +1023,7 @@ func init() {
 	ninoNullableRunsTypeClass = nino.Class[NinoNullableRunsType]{Read: readNinoNullableRunsTypeBody, Write: writeNinoNullableRunsTypeBody, Deferrable: true}
 	ninoNullablesTypeClass = nino.Class[NinoNullablesType]{Read: readNinoNullablesTypeBody, Write: writeNinoNullablesTypeBody, Deferrable: true}
 	nullableSequencesClass = nino.Class[NullableSequences]{Read: readNullableSequencesBody, Write: writeNullableSequencesBody, Deferrable: true}
+	nullableSlotRunsClass = nino.Class[NullableSlotRuns]{Read: readNullableSlotRunsBody, Write: writeNullableSlotRunsBody, Deferrable: true}
 	nullableTwinsClass = nino.Class[NullableTwins]{Read: readNullableTwinsBody, Write: writeNullableTwinsBody, Deferrable: true}
 	nullablesClass = nino.Class[Nullables]{Read: readNullablesBody, Write: writeNullablesBody, Deferrable: true}
 	objectSlotClass = nino.Class[ObjectSlot]{Read: readObjectSlotBody, Write: writeObjectSlotBody, Deferrable: true}
@@ -1145,6 +1147,7 @@ func init() {
 		nino.ClassType(-1745896621, &ninoNullableRunsTypeClass),
 		nino.ClassType(1726570842, &ninoNullablesTypeClass),
 		nino.ClassType(-619270237, &nullableSequencesClass),
+		nino.ClassType(1063797169, &nullableSlotRunsClass),
 		nino.ClassType(1660874880, &nullableTwinsClass),
 		nino.ClassType(958404412, &nullablesClass),
 		nino.ClassType(2048313563, &objectSlotClass),
@@ -7183,6 +7186,104 @@ func writeNullableSequencesBody(w *nino.Writer, v *NullableSequences) {
 	writeV61(w, v.Pairs)
 }
 
+// NullableSlotRuns is `Conformance.NullableSlotRuns`.
+type NullableSlotRuns struct {
+	LongArray    []nino.NullableSlot[int64]        `nino:"0" json:"longArray" yaml:"longArray"`
+	DecimalArray []nino.NullableSlot[nino.Decimal] `nino:"1" json:"decimalArray" yaml:"decimalArray"`
+	IntList      []nino.NullableSlot[int32]        `nino:"2" json:"intList" yaml:"intList"`
+}
+
+func (NullableSlotRuns) NinoLayout() string {
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x3F6841B1; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});DecimalArray:System.Nullable<decimal>[]:seq(raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)});IntList:System.Collections.Generic.List<System.Nullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})"
+}
+
+func (NullableSlotRuns) NinoTypeName() string {
+	return "Conformance.NullableSlotRuns"
+}
+
+func (*NullableSlotRuns) NinoTypeID() int32 {
+	return 1063797169
+}
+
+func ReadNullableSlotRuns(r *nino.Reader) *NullableSlotRuns {
+	if !r.Present() {
+		return nil
+	}
+	v := new(NullableSlotRuns)
+	if d, ok := r.EnterBody(); ok {
+		readNullableSlotRunsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &nullableSlotRunsClass)
+	}
+	return v
+}
+
+func WriteNullableSlotRuns(w *nino.Writer, v *NullableSlotRuns) {
+	if v == nil {
+		w.U8(0)
+		return
+	}
+	w.U8(1)
+	if d, ok := w.EnterBody(); ok {
+		writeNullableSlotRunsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &nullableSlotRunsClass)
+	}
+}
+
+// ReadNullableSlotRunsInto reads a value into *v, the object it points to read in place (DeserializeInto).
+func ReadNullableSlotRunsInto(r *nino.Reader, v **NullableSlotRuns) {
+	if !r.Present() {
+		*v = nil
+		return
+	}
+	if *v == nil {
+		*v = new(NullableSlotRuns)
+	}
+	if d, ok := r.EnterBody(); ok {
+		readNullableSlotRunsBody(r, *v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, *v, &nullableSlotRunsClass)
+	}
+}
+
+// readNullableSlotRunsClass reads the body of a NullableSlotRuns (after its type id) into a new instance.
+func readNullableSlotRunsClass(r *nino.Reader) *NullableSlotRuns {
+	v := new(NullableSlotRuns)
+	if d, ok := r.EnterBody(); ok {
+		readNullableSlotRunsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &nullableSlotRunsClass)
+	}
+	return v
+}
+
+// writeNullableSlotRunsClass writes the body of v (not nil, after its type id).
+func writeNullableSlotRunsClass(w *nino.Writer, v *NullableSlotRuns) {
+	if d, ok := w.EnterBody(); ok {
+		writeNullableSlotRunsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &nullableSlotRunsClass)
+	}
+}
+
+func readNullableSlotRunsBody(r *nino.Reader, v *NullableSlotRuns) {
+	v.LongArray = nino.ReadNullableSlots[int64](r)
+	v.DecimalArray = readV62(r)
+	v.IntList = nino.ReadNullableSlots[int32](r)
+}
+
+func writeNullableSlotRunsBody(w *nino.Writer, v *NullableSlotRuns) {
+	nino.WriteNullableSlots[int64](w, v.LongArray)
+	writeV62(w, v.DecimalArray)
+	nino.WriteNullableSlots[int32](w, v.IntList)
+}
+
 // NullableTwins is `Conformance.NullableTwins`.
 type NullableTwins struct {
 	LongArray []nino.NullableSlot[int64] `nino:"0" json:"longArray" yaml:"longArray"`
@@ -7383,33 +7484,33 @@ func writeNullablesClass(w *nino.Writer, v *Nullables) {
 func readNullablesBody(r *nino.Reader, v *Nullables) {
 	v.Int = readV47(r)
 	v.Long = readV31(r)
-	v.Double = readV62(r)
-	v.Bool = readV63(r)
-	v.Guid = readV64(r)
-	v.Enum = readV65(r)
-	v.Vec = readV66(r)
-	v.Padded = readV67(r)
-	v.Label = readV68(r)
+	v.Double = readV63(r)
+	v.Bool = readV64(r)
+	v.Guid = readV65(r)
+	v.Enum = readV66(r)
+	v.Vec = readV67(r)
+	v.Padded = readV68(r)
+	v.Label = readV69(r)
 	v.IntArray = nino.ReadNullableSlots[int32](r)
 	v.LongList = nino.ReadNullableSlots[int64](r)
-	v.PaddedArray = readV69(r)
-	v.Map = readV70(r)
+	v.PaddedArray = readV70(r)
+	v.Map = readV71(r)
 }
 
 func writeNullablesBody(w *nino.Writer, v *Nullables) {
 	writeV47(w, v.Int)
 	writeV31(w, v.Long)
-	writeV62(w, v.Double)
-	writeV63(w, v.Bool)
-	writeV64(w, v.Guid)
-	writeV65(w, v.Enum)
-	writeV66(w, v.Vec)
-	writeV67(w, v.Padded)
-	writeV68(w, v.Label)
+	writeV63(w, v.Double)
+	writeV64(w, v.Bool)
+	writeV65(w, v.Guid)
+	writeV66(w, v.Enum)
+	writeV67(w, v.Vec)
+	writeV68(w, v.Padded)
+	writeV69(w, v.Label)
 	nino.WriteNullableSlots[int32](w, v.IntArray)
 	nino.WriteNullableSlots[int64](w, v.LongList)
-	writeV69(w, v.PaddedArray)
-	writeV70(w, v.Map)
+	writeV70(w, v.PaddedArray)
+	writeV71(w, v.Map)
 }
 
 // ObjectSlot is `Conformance.Targets.ObjectSlot`.
@@ -7737,11 +7838,11 @@ func writePaddedArrayClass(w *nino.Writer, v *PaddedArray) {
 }
 
 func readPaddedArrayBody(r *nino.Reader, v *PaddedArray) {
-	v.Values = readV71(r)
+	v.Values = readV72(r)
 }
 
 func writePaddedArrayBody(w *nino.Writer, v *PaddedArray) {
-	writeV71(w, v.Values)
+	writeV72(w, v.Values)
 }
 
 // Plain is `Conformance.Plain`.
@@ -8339,16 +8440,16 @@ func writeRawOptionalsClass(w *nino.Writer, v *RawOptionals) {
 
 func readRawOptionalsBody(r *nino.Reader, v *RawOptionals) {
 	v.One = readRawOptional(r)
-	v.Array = readV72(r)
-	v.List = readV72(r)
-	v.Maybe = readV73(r)
+	v.Array = readV73(r)
+	v.List = readV73(r)
+	v.Maybe = readV74(r)
 }
 
 func writeRawOptionalsBody(w *nino.Writer, v *RawOptionals) {
 	writeRawOptional(w, v.One)
-	writeV72(w, v.Array)
-	writeV72(w, v.List)
-	writeV73(w, v.Maybe)
+	writeV73(w, v.Array)
+	writeV73(w, v.List)
+	writeV74(w, v.Maybe)
 }
 
 // RecordChain is `Conformance.RecordChain`.
@@ -9555,13 +9656,13 @@ func readStructsBody(r *nino.Reader, v *Structs) {
 	v.Sized = readSized(r)
 	v.Nested = readNested(r)
 	ReadLabelInto(r, &v.Label)
-	v.VecArray = readV74(r)
-	v.PaddedList = readV71(r)
-	v.MixedArray = readV75(r)
-	readintoV76(r, &v.Labels)
-	v.RawTuple = readV77(r)
-	v.Tuple = readV78(r)
-	v.Pair = readV79(r)
+	v.VecArray = readV75(r)
+	v.PaddedList = readV72(r)
+	v.MixedArray = readV76(r)
+	readintoV77(r, &v.Labels)
+	v.RawTuple = readV78(r)
+	v.Tuple = readV79(r)
+	v.Pair = readV80(r)
 }
 
 func writeStructsBody(w *nino.Writer, v *Structs) {
@@ -9572,13 +9673,13 @@ func writeStructsBody(w *nino.Writer, v *Structs) {
 	writeSized(w, v.Sized)
 	writeNested(w, v.Nested)
 	WriteLabel(w, v.Label)
-	writeV74(w, v.VecArray)
-	writeV71(w, v.PaddedList)
-	writeV75(w, v.MixedArray)
-	writeV76(w, v.Labels)
-	writeV77(w, v.RawTuple)
-	writeV78(w, v.Tuple)
-	writeV79(w, v.Pair)
+	writeV75(w, v.VecArray)
+	writeV72(w, v.PaddedList)
+	writeV76(w, v.MixedArray)
+	writeV77(w, v.Labels)
+	writeV78(w, v.RawTuple)
+	writeV79(w, v.Tuple)
+	writeV80(w, v.Pair)
 }
 
 // TextValue is `Conformance.Targets.TextValue`.
@@ -10811,14 +10912,14 @@ func writeTrackedHolderClass(w *nino.Writer, v *TrackedHolder) {
 func readTrackedHolderBody(r *nino.Reader, v *TrackedHolder) {
 	v.A = ReadTrackedType(r)
 	v.B = ReadTrackedType(r)
-	readintoV80(r, &v.All)
+	readintoV81(r, &v.All)
 	v.Any = readObject(r)
 }
 
 func writeTrackedHolderBody(w *nino.Writer, v *TrackedHolder) {
 	WriteTrackedType(w, v.A)
 	WriteTrackedType(w, v.B)
-	writeV80(w, v.All)
+	writeV81(w, v.All)
 	writeObject(w, v.Any)
 }
 
@@ -10965,8 +11066,8 @@ func readTrackedMixBody(r *nino.Reader, v *TrackedMix) {
 	v.Any = readObject(r)
 	v.Node = ReadTrackedNode(r)
 	v.Base = ReadTrackedType(r)
-	readintoV81(r, &v.Nodes)
-	v.ById = readV82(r)
+	readintoV82(r, &v.Nodes)
+	v.ById = readV83(r)
 	v.Tolerant = ReadTrackedTolerant(r)
 }
 
@@ -10974,8 +11075,8 @@ func writeTrackedMixBody(w *nino.Writer, v *TrackedMix) {
 	writeObject(w, v.Any)
 	WriteTrackedNode(w, v.Node)
 	WriteTrackedType(w, v.Base)
-	writeV81(w, v.Nodes)
-	writeV82(w, v.ById)
+	writeV82(w, v.Nodes)
+	writeV83(w, v.ById)
 	WriteTrackedTolerant(w, v.Tolerant)
 }
 
@@ -11251,12 +11352,12 @@ func writeTreeNodeClass(w *nino.Writer, v *TreeNode) {
 
 func readTreeNodeBody(r *nino.Reader, v *TreeNode) {
 	v.Value = r.I32()
-	readintoV83(r, &v.Children)
+	readintoV84(r, &v.Children)
 }
 
 func writeTreeNodeBody(w *nino.Writer, v *TreeNode) {
 	w.I32(v.Value)
-	writeV83(w, v.Children)
+	writeV84(w, v.Children)
 }
 
 // UnionTree is the C# union `Conformance.UnionTree`: *UnionTreeUnionTreeArray, *UnionTreeInt64, or nil for the empty union.
@@ -11324,7 +11425,7 @@ func readUnionTreeSlab(r *nino.Reader, slabs *ninoUnionTreeSlabs) UnionTree {
 	var v UnionTree
 	switch id {
 	case 1950069485:
-		if value := readV84(r); value != nil {
+		if value := readV85(r); value != nil {
 			var p *UnionTreeUnionTreeArray
 			if slabs == nil {
 				p = new(UnionTreeUnionTreeArray)
@@ -11370,7 +11471,7 @@ func WriteUnionTree(w *nino.Writer, v UnionTree) {
 		if !w.EnterStruct() {
 			return
 		}
-		writeV84(w, v.Value)
+		writeV85(w, v.Value)
 		w.ExitStruct()
 		return
 	case *UnionTreeInt64:
@@ -11488,7 +11589,7 @@ func readUnionsBody(r *nino.Reader, v *Unions) {
 	ReadChoiceInto(r, &v.Numbers)
 	ReadChoiceInto(r, &v.Maybe)
 	ReadChoiceInto(r, &v.Empty)
-	readintoV85(r, &v.Many)
+	readintoV86(r, &v.Many)
 	ReadUnionTreeInto(r, &v.Tree)
 }
 
@@ -11500,7 +11601,7 @@ func writeUnionsBody(w *nino.Writer, v *Unions) {
 	WriteChoice(w, v.Numbers)
 	WriteChoice(w, v.Maybe)
 	WriteChoice(w, v.Empty)
-	writeV85(w, v.Many)
+	writeV86(w, v.Many)
 	WriteUnionTree(w, v.Tree)
 }
 
@@ -11996,25 +12097,25 @@ func writeZooClass(w *nino.Writer, v *Zoo) {
 func readZooBody(r *nino.Reader, v *Zoo) {
 	ReadAnimalInto(r, &v.Star)
 	ReadDogTypeInto(r, &v.Dog)
-	readintoV86(r, &v.Animals)
-	readintoV86(r, &v.Cages)
+	readintoV87(r, &v.Animals)
+	readintoV87(r, &v.Cages)
 	ReadIShapeInto(r, &v.Shape)
-	readintoV87(r, &v.Shapes)
+	readintoV88(r, &v.Shapes)
 	ReadPlainInto(r, &v.Plain)
 	v.Anything = readObject(r)
-	v.ByName = readV88(r)
+	v.ByName = readV89(r)
 }
 
 func writeZooBody(w *nino.Writer, v *Zoo) {
 	WriteAnimal(w, v.Star)
 	WriteDogType(w, v.Dog)
-	writeV86(w, v.Animals)
-	writeV86(w, v.Cages)
+	writeV87(w, v.Animals)
+	writeV87(w, v.Cages)
 	WriteIShape(w, v.Shape)
-	writeV87(w, v.Shapes)
+	writeV88(w, v.Shapes)
 	WritePlain(w, v.Plain)
 	writeObject(w, v.Anything)
-	writeV88(w, v.ByName)
+	writeV89(w, v.ByName)
 }
 
 // ninoUnionSlab gives pointer cases fresh storage in small blocks.
@@ -12322,7 +12423,7 @@ func decodeV3(r *nino.Reader, b []byte) NinoTuple2[int32, NinoTuple2[uint8, int6
 	_ = b[23]
 	var v NinoTuple2[int32, NinoTuple2[uint8, int64]]
 	v.Item1 = int32(le.Uint32(b))
-	v.Item2 = decodeV89(r, b[8:24])
+	v.Item2 = decodeV90(r, b[8:24])
 	return v
 }
 
@@ -12337,7 +12438,7 @@ func decodeV4(r *nino.Reader, b []byte) NinoTuple2[NinoTuple2[uint8, int16], int
 func encodeV3(b []byte, v NinoTuple2[int32, NinoTuple2[uint8, int64]]) {
 	_ = b[23]
 	le.PutUint32(b, uint32(v.Item1))
-	encodeV89(b[8:24], v.Item2)
+	encodeV90(b[8:24], v.Item2)
 }
 
 func encodeV4(b []byte, v NinoTuple2[NinoTuple2[uint8, int16], int64]) {
@@ -12348,7 +12449,7 @@ func encodeV4(b []byte, v NinoTuple2[NinoTuple2[uint8, int16], int64]) {
 
 func decodeV5(r *nino.Reader, b []byte) *int32 {
 	_ = b[7]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:8]) {
 		return nil
 	}
 	x := int32(le.Uint32(b[4:]))
@@ -12357,7 +12458,7 @@ func decodeV5(r *nino.Reader, b []byte) *int32 {
 
 func decodeV6(r *nino.Reader, b []byte) *NinoTuple2[int32, int64] {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:24]) {
 		return nil
 	}
 	x := decodeV9(r, b[8:24])
@@ -12490,7 +12591,7 @@ func encodeV13(b []byte, v nino.NinoNullable[nino.Decimal]) {
 
 func decodeV14(r *nino.Reader, b []byte) *int64 {
 	_ = b[15]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nil
 	}
 	x := int64(le.Uint64(b[8:]))
@@ -12499,7 +12600,7 @@ func decodeV14(r *nino.Reader, b []byte) *int64 {
 
 func decodeV15(r *nino.Reader, b []byte) *nino.Decimal {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:24]) {
 		return nil
 	}
 	x := decimalAt(r, b[8:])
@@ -12586,7 +12687,7 @@ func readV19(r *nino.Reader) []nino.NullableSlot[Vec2] {
 	var e nino.NullableSlot[Vec2]
 	v := make([]nino.NullableSlot[Vec2], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 12 {
-		e = decodeV90(r, b[0:12])
+		e = decodeV91(r, b[0:12])
 		if r.Failed() {
 			return nil
 		}
@@ -12608,7 +12709,7 @@ func writeV19(w *nino.Writer, v []nino.NullableSlot[Vec2]) {
 	}
 	for _, e := range v {
 		_ = b[11]
-		encodeV90(b[0:12], e)
+		encodeV91(b[0:12], e)
 		b = b[12:]
 	}
 }
@@ -12622,7 +12723,7 @@ func readV20(r *nino.Reader) []nino.Entry[int32, *float64] {
 	v := make([]nino.Entry[int32, *float64], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for range n {
 		k := r.I32()
-		e = nino.Entry[int32, *float64]{Key: k, Value: readV62(r)}
+		e = nino.Entry[int32, *float64]{Key: k, Value: readV63(r)}
 		if r.Failed() {
 			return nil
 		}
@@ -12639,7 +12740,7 @@ func writeV20(w *nino.Writer, v []nino.Entry[int32, *float64]) {
 	w.Length(len(v))
 	for _, e := range v {
 		w.I32(e.Key)
-		writeV62(w, e.Value)
+		writeV63(w, e.Value)
 	}
 }
 
@@ -12655,7 +12756,7 @@ func writeV21(w *nino.Writer, v []nino.Entry[int32, *string]) {
 	}
 	w.Length(len(v))
 	for _, e := range v {
-		writeV91(w, e)
+		writeV92(w, e)
 	}
 }
 
@@ -12671,7 +12772,7 @@ func writeV22(w *nino.Writer, v []nino.Entry[*string, *int32]) {
 	}
 	w.Length(len(v))
 	for _, e := range v {
-		writeV92(w, e)
+		writeV93(w, e)
 	}
 }
 
@@ -12844,7 +12945,7 @@ func readV28(r *nino.Reader) []nino.NullableSlot[nino.Int128] {
 	var e nino.NullableSlot[nino.Int128]
 	v := make([]nino.NullableSlot[nino.Int128], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 32 {
-		e = decodeV93(r, b[0:32])
+		e = decodeV94(r, b[0:32])
 		if r.Failed() {
 			return nil
 		}
@@ -12886,7 +12987,7 @@ func writeV28(w *nino.Writer, v []nino.NullableSlot[nino.Int128]) {
 	}
 	for _, e := range v {
 		_ = b[31]
-		encodeV93(b[0:32], e)
+		encodeV94(b[0:32], e)
 		b = b[32:]
 	}
 }
@@ -13467,7 +13568,7 @@ func readV48(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {
 	}
 	for i := range g.Items {
 		_ = b[7]
-		g.Items[i] = decodeV94(r, b[0:8])
+		g.Items[i] = decodeV95(r, b[0:8])
 		if r.Failed() {
 			return nil
 		}
@@ -13486,7 +13587,7 @@ func writeV48(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int32]]) {
 	}
 	for _, e := range v.Items {
 		_ = b[7]
-		encodeV94(b[0:8], e)
+		encodeV95(b[0:8], e)
 		b = b[8:]
 	}
 }
@@ -13759,7 +13860,7 @@ func readV58(r *nino.Reader) *NinoGrid[nino.NullableSlot[Padded]] {
 	}
 	for i := range g.Items {
 		_ = b[23]
-		g.Items[i] = decodeV95(r, b[0:24])
+		g.Items[i] = decodeV96(r, b[0:24])
 		if r.Failed() {
 			return nil
 		}
@@ -13824,7 +13925,7 @@ func readintoV61(r *nino.Reader, p *[]nino.Entry[int32, *int32]) {
 	}
 	var e nino.Entry[int32, *int32]
 	for range n {
-		e = readV96(r)
+		e = readV97(r)
 		if r.Failed() {
 			*p = nil
 			return
@@ -13844,7 +13945,7 @@ func writeV58(w *nino.Writer, v *NinoGrid[nino.NullableSlot[Padded]]) {
 	}
 	for _, e := range v.Items {
 		_ = b[23]
-		encodeV95(b[0:24], e)
+		encodeV96(b[0:24], e)
 		b = b[24:]
 	}
 }
@@ -13879,11 +13980,50 @@ func writeV61(w *nino.Writer, v []nino.Entry[int32, *int32]) {
 	}
 	w.Length(len(v))
 	for _, e := range v {
-		writeV96(w, e)
+		writeV97(w, e)
 	}
 }
 
-func readV62(r *nino.Reader) *float64 {
+func readV62(r *nino.Reader) []nino.NullableSlot[nino.Decimal] {
+	n := r.Length(24)
+	if n < 0 {
+		return nil
+	}
+	b := r.Take(n * 24)
+	if r.Failed() {
+		return nil
+	}
+	var e nino.NullableSlot[nino.Decimal]
+	v := make([]nino.NullableSlot[nino.Decimal], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
+	for len(b) >= 24 {
+		e = decodeV98(r, b[0:24])
+		if r.Failed() {
+			return nil
+		}
+		v = append(v, e)
+		b = b[24:]
+	}
+	return v
+}
+
+func writeV62(w *nino.Writer, v []nino.NullableSlot[nino.Decimal]) {
+	if v == nil {
+		w.NullLength()
+		return
+	}
+	w.Length(len(v))
+	b := w.ExtendFixed(len(v), 24, true)
+	if b == nil {
+		return
+	}
+	for _, e := range v {
+		_ = b[23]
+		encodeV98(b[0:24], e)
+		b = b[24:]
+	}
+}
+
+func readV63(r *nino.Reader) *float64 {
 	if !r.Present() {
 		return nil
 	}
@@ -13891,7 +14031,7 @@ func readV62(r *nino.Reader) *float64 {
 	return &x
 }
 
-func readV63(r *nino.Reader) *bool {
+func readV64(r *nino.Reader) *bool {
 	if !r.Present() {
 		return nil
 	}
@@ -13899,7 +14039,7 @@ func readV63(r *nino.Reader) *bool {
 	return &x
 }
 
-func readV64(r *nino.Reader) *nino.Guid {
+func readV65(r *nino.Reader) *nino.Guid {
 	if !r.Present() {
 		return nil
 	}
@@ -13907,15 +14047,15 @@ func readV64(r *nino.Reader) *nino.Guid {
 	return &x
 }
 
-func readV65(r *nino.Reader) *E16 {
+func readV66(r *nino.Reader) *E16 {
 	if !r.Present() {
 		return nil
 	}
-	x := readV97(r)
+	x := readV99(r)
 	return &x
 }
 
-func readV66(r *nino.Reader) *Vec2 {
+func readV67(r *nino.Reader) *Vec2 {
 	if !r.Present() {
 		return nil
 	}
@@ -13923,7 +14063,7 @@ func readV66(r *nino.Reader) *Vec2 {
 	return &x
 }
 
-func readV67(r *nino.Reader) *Padded {
+func readV68(r *nino.Reader) *Padded {
 	if !r.Present() {
 		return nil
 	}
@@ -13931,7 +14071,7 @@ func readV67(r *nino.Reader) *Padded {
 	return &x
 }
 
-func readV68(r *nino.Reader) *Label {
+func readV69(r *nino.Reader) *Label {
 	if !r.Present() {
 		return nil
 	}
@@ -13939,7 +14079,7 @@ func readV68(r *nino.Reader) *Label {
 	return &x
 }
 
-func readV69(r *nino.Reader) []nino.NullableSlot[Padded] {
+func readV70(r *nino.Reader) []nino.NullableSlot[Padded] {
 	n := r.Length(24)
 	if n < 0 {
 		return nil
@@ -13951,7 +14091,7 @@ func readV69(r *nino.Reader) []nino.NullableSlot[Padded] {
 	var e nino.NullableSlot[Padded]
 	v := make([]nino.NullableSlot[Padded], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 24 {
-		e = decodeV95(r, b[0:24])
+		e = decodeV96(r, b[0:24])
 		if r.Failed() {
 			return nil
 		}
@@ -13961,7 +14101,7 @@ func readV69(r *nino.Reader) []nino.NullableSlot[Padded] {
 	return v
 }
 
-func readV70(r *nino.Reader) []nino.Entry[int32, *int32] {
+func readV71(r *nino.Reader) []nino.Entry[int32, *int32] {
 	n := r.Length(5)
 	if n < 0 {
 		return nil
@@ -13979,56 +14119,56 @@ func readV70(r *nino.Reader) []nino.Entry[int32, *int32] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck2)
 }
 
-func writeV62(w *nino.Writer, v *float64) {
+func writeV63(w *nino.Writer, v *float64) {
 	w.Present(v != nil)
 	if v != nil {
 		w.F64(*v)
 	}
 }
 
-func writeV63(w *nino.Writer, v *bool) {
+func writeV64(w *nino.Writer, v *bool) {
 	w.Present(v != nil)
 	if v != nil {
 		w.Bool(*v)
 	}
 }
 
-func writeV64(w *nino.Writer, v *nino.Guid) {
+func writeV65(w *nino.Writer, v *nino.Guid) {
 	w.Present(v != nil)
 	if v != nil {
 		w.Guid(*v)
 	}
 }
 
-func writeV65(w *nino.Writer, v *E16) {
+func writeV66(w *nino.Writer, v *E16) {
 	w.Present(v != nil)
 	if v != nil {
-		writeV97(w, *v)
+		writeV99(w, *v)
 	}
 }
 
-func writeV66(w *nino.Writer, v *Vec2) {
+func writeV67(w *nino.Writer, v *Vec2) {
 	w.Present(v != nil)
 	if v != nil {
 		writeVec2(w, *v)
 	}
 }
 
-func writeV67(w *nino.Writer, v *Padded) {
+func writeV68(w *nino.Writer, v *Padded) {
 	w.Present(v != nil)
 	if v != nil {
 		writePadded(w, *v)
 	}
 }
 
-func writeV68(w *nino.Writer, v *Label) {
+func writeV69(w *nino.Writer, v *Label) {
 	w.Present(v != nil)
 	if v != nil {
 		WriteLabel(w, *v)
 	}
 }
 
-func writeV69(w *nino.Writer, v []nino.NullableSlot[Padded]) {
+func writeV70(w *nino.Writer, v []nino.NullableSlot[Padded]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14040,12 +14180,12 @@ func writeV69(w *nino.Writer, v []nino.NullableSlot[Padded]) {
 	}
 	for _, e := range v {
 		_ = b[23]
-		encodeV95(b[0:24], e)
+		encodeV96(b[0:24], e)
 		b = b[24:]
 	}
 }
 
-func writeV70(w *nino.Writer, v []nino.Entry[int32, *int32]) {
+func writeV71(w *nino.Writer, v []nino.Entry[int32, *int32]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14057,7 +14197,7 @@ func writeV70(w *nino.Writer, v []nino.Entry[int32, *int32]) {
 	}
 }
 
-func readV71(r *nino.Reader) []Padded {
+func readV72(r *nino.Reader) []Padded {
 	if v, ok := nino.TryReadRaw[Padded](r, 16, asIsPadded, nil); ok {
 		return v
 	}
@@ -14082,7 +14222,7 @@ func readV71(r *nino.Reader) []Padded {
 	return v
 }
 
-func writeV71(w *nino.Writer, v []Padded) {
+func writeV72(w *nino.Writer, v []Padded) {
 	if nino.TryWriteRaw(w, v, 16, asIsPadded, nil, []int{1, 2, 3, 4, 5, 6, 7}) {
 		return
 	}
@@ -14102,7 +14242,7 @@ func writeV71(w *nino.Writer, v []Padded) {
 	}
 }
 
-func readV72(r *nino.Reader) []RawOptional {
+func readV73(r *nino.Reader) []RawOptional {
 	n := r.Length(56)
 	if n < 0 {
 		return nil
@@ -14124,7 +14264,7 @@ func readV72(r *nino.Reader) []RawOptional {
 	return v
 }
 
-func readV73(r *nino.Reader) *RawOptional {
+func readV74(r *nino.Reader) *RawOptional {
 	if !r.Present() {
 		return nil
 	}
@@ -14132,7 +14272,7 @@ func readV73(r *nino.Reader) *RawOptional {
 	return &x
 }
 
-func writeV72(w *nino.Writer, v []RawOptional) {
+func writeV73(w *nino.Writer, v []RawOptional) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14149,14 +14289,14 @@ func writeV72(w *nino.Writer, v []RawOptional) {
 	}
 }
 
-func writeV73(w *nino.Writer, v *RawOptional) {
+func writeV74(w *nino.Writer, v *RawOptional) {
 	w.Present(v != nil)
 	if v != nil {
 		writeRawOptional(w, *v)
 	}
 }
 
-func readV74(r *nino.Reader) []Vec2 {
+func readV75(r *nino.Reader) []Vec2 {
 	if v, ok := nino.TryReadRaw[Vec2](r, 8, asIsVec2, nil); ok {
 		return v
 	}
@@ -14181,7 +14321,7 @@ func readV74(r *nino.Reader) []Vec2 {
 	return v
 }
 
-func readV75(r *nino.Reader) []Mixed {
+func readV76(r *nino.Reader) []Mixed {
 	if v, ok := nino.TryReadRaw[Mixed](r, 12, asIsMixed, nil); ok {
 		return v
 	}
@@ -14206,7 +14346,7 @@ func readV75(r *nino.Reader) []Mixed {
 	return v
 }
 
-func readintoV76(r *nino.Reader, p *[]Label) {
+func readintoV77(r *nino.Reader, p *[]Label) {
 	n := r.Length(5)
 	if n < 0 {
 		*p = nil
@@ -14233,28 +14373,28 @@ func readintoV76(r *nino.Reader, p *[]Label) {
 	*p = v
 }
 
-func readV77(r *nino.Reader) NinoTuple2[uint8, int64] {
+func readV78(r *nino.Reader) NinoTuple2[uint8, int64] {
 	var v NinoTuple2[uint8, int64]
 	v.Item1 = r.U8()
 	v.Item2 = r.I64()
 	return v
 }
 
-func readV78(r *nino.Reader) NinoTuple2[int32, *string] {
+func readV79(r *nino.Reader) NinoTuple2[int32, *string] {
 	var v NinoTuple2[int32, *string]
 	v.Item1 = r.I32()
 	v.Item2 = r.StringPtr()
 	return v
 }
 
-func readV79(r *nino.Reader) nino.Entry[*string, Vec2] {
+func readV80(r *nino.Reader) nino.Entry[*string, Vec2] {
 	var v nino.Entry[*string, Vec2]
 	v.Key = r.StringPtr()
 	v.Value = readVec2(r)
 	return v
 }
 
-func writeV74(w *nino.Writer, v []Vec2) {
+func writeV75(w *nino.Writer, v []Vec2) {
 	if nino.TryWriteRaw(w, v, 8, asIsVec2, nil, nil) {
 		return
 	}
@@ -14274,7 +14414,7 @@ func writeV74(w *nino.Writer, v []Vec2) {
 	}
 }
 
-func writeV75(w *nino.Writer, v []Mixed) {
+func writeV76(w *nino.Writer, v []Mixed) {
 	if nino.TryWriteRaw(w, v, 12, asIsMixed, nil, []int{1, 9, 10, 11}) {
 		return
 	}
@@ -14294,7 +14434,7 @@ func writeV75(w *nino.Writer, v []Mixed) {
 	}
 }
 
-func writeV76(w *nino.Writer, v []Label) {
+func writeV77(w *nino.Writer, v []Label) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14305,17 +14445,17 @@ func writeV76(w *nino.Writer, v []Label) {
 	}
 }
 
-func writeV77(w *nino.Writer, v NinoTuple2[uint8, int64]) {
+func writeV78(w *nino.Writer, v NinoTuple2[uint8, int64]) {
 	w.U8(v.Item1)
 	w.I64(v.Item2)
 }
 
-func writeV78(w *nino.Writer, v NinoTuple2[int32, *string]) {
+func writeV79(w *nino.Writer, v NinoTuple2[int32, *string]) {
 	w.I32(v.Item1)
 	w.StringPtr(v.Item2)
 }
 
-func writeV79(w *nino.Writer, v nino.Entry[*string, Vec2]) {
+func writeV80(w *nino.Writer, v nino.Entry[*string, Vec2]) {
 	w.StringPtr(v.Key)
 	writeVec2(w, v.Value)
 }
@@ -14325,7 +14465,7 @@ func readV33(r *nino.Reader) (v []*string) {
 	return v
 }
 
-func readintoV80(r *nino.Reader, p *[]TrackedType) {
+func readintoV81(r *nino.Reader, p *[]TrackedType) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14349,7 +14489,7 @@ func readintoV80(r *nino.Reader, p *[]TrackedType) {
 	*p = v
 }
 
-func writeV80(w *nino.Writer, v []TrackedType) {
+func writeV81(w *nino.Writer, v []TrackedType) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14360,7 +14500,7 @@ func writeV80(w *nino.Writer, v []TrackedType) {
 	}
 }
 
-func readintoV81(r *nino.Reader, p *[]*TrackedNode) {
+func readintoV82(r *nino.Reader, p *[]*TrackedNode) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14384,7 +14524,7 @@ func readintoV81(r *nino.Reader, p *[]*TrackedNode) {
 	*p = v
 }
 
-func readV82(r *nino.Reader) []nino.Entry[int32, *TrackedNode] {
+func readV83(r *nino.Reader) []nino.Entry[int32, *TrackedNode] {
 	n := r.Length(8)
 	if n < 0 {
 		return nil
@@ -14402,7 +14542,7 @@ func readV82(r *nino.Reader) []nino.Entry[int32, *TrackedNode] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck2)
 }
 
-func writeV81(w *nino.Writer, v []*TrackedNode) {
+func writeV82(w *nino.Writer, v []*TrackedNode) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14413,7 +14553,7 @@ func writeV81(w *nino.Writer, v []*TrackedNode) {
 	}
 }
 
-func writeV82(w *nino.Writer, v []nino.Entry[int32, *TrackedNode]) {
+func writeV83(w *nino.Writer, v []nino.Entry[int32, *TrackedNode]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14449,7 +14589,7 @@ func readintoV17(r *nino.Reader, p *[]Tree) {
 	*p = v
 }
 
-func readintoV83(r *nino.Reader, p *[]*TreeNode) {
+func readintoV84(r *nino.Reader, p *[]*TreeNode) {
 	n := r.Length(1)
 	if n < 0 {
 		*p = nil
@@ -14476,7 +14616,7 @@ func readintoV83(r *nino.Reader, p *[]*TreeNode) {
 	*p = v
 }
 
-func writeV83(w *nino.Writer, v []*TreeNode) {
+func writeV84(w *nino.Writer, v []*TreeNode) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14487,12 +14627,12 @@ func writeV83(w *nino.Writer, v []*TreeNode) {
 	}
 }
 
-func readV84(r *nino.Reader) (v []UnionTree) {
-	readintoV84(r, &v)
+func readV85(r *nino.Reader) (v []UnionTree) {
+	readintoV85(r, &v)
 	return v
 }
 
-func writeV84(w *nino.Writer, v []UnionTree) {
+func writeV85(w *nino.Writer, v []UnionTree) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14503,7 +14643,7 @@ func writeV84(w *nino.Writer, v []UnionTree) {
 	}
 }
 
-func readintoV85(r *nino.Reader, p *[]Choice) {
+func readintoV86(r *nino.Reader, p *[]Choice) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14528,7 +14668,7 @@ func readintoV85(r *nino.Reader, p *[]Choice) {
 	*p = v
 }
 
-func writeV85(w *nino.Writer, v []Choice) {
+func writeV86(w *nino.Writer, v []Choice) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14539,7 +14679,7 @@ func writeV85(w *nino.Writer, v []Choice) {
 	}
 }
 
-func readintoV86(r *nino.Reader, p *[]Animal) {
+func readintoV87(r *nino.Reader, p *[]Animal) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14566,7 +14706,7 @@ func readintoV86(r *nino.Reader, p *[]Animal) {
 	*p = v
 }
 
-func readintoV87(r *nino.Reader, p *[]IShape) {
+func readintoV88(r *nino.Reader, p *[]IShape) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14593,7 +14733,7 @@ func readintoV87(r *nino.Reader, p *[]IShape) {
 	*p = v
 }
 
-func readV88(r *nino.Reader) []nino.Entry[string, Animal] {
+func readV89(r *nino.Reader) []nino.Entry[string, Animal] {
 	n := r.Length(5)
 	if n < 0 {
 		return nil
@@ -14611,7 +14751,7 @@ func readV88(r *nino.Reader) []nino.Entry[string, Animal] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck0)
 }
 
-func writeV86(w *nino.Writer, v []Animal) {
+func writeV87(w *nino.Writer, v []Animal) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14622,7 +14762,7 @@ func writeV86(w *nino.Writer, v []Animal) {
 	}
 }
 
-func writeV87(w *nino.Writer, v []IShape) {
+func writeV88(w *nino.Writer, v []IShape) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14633,7 +14773,7 @@ func writeV87(w *nino.Writer, v []IShape) {
 	}
 }
 
-func writeV88(w *nino.Writer, v []nino.Entry[string, Animal]) {
+func writeV89(w *nino.Writer, v []nino.Entry[string, Animal]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -14645,7 +14785,7 @@ func writeV88(w *nino.Writer, v []nino.Entry[string, Animal]) {
 	}
 }
 
-func decodeV89(r *nino.Reader, b []byte) NinoTuple2[uint8, int64] {
+func decodeV90(r *nino.Reader, b []byte) NinoTuple2[uint8, int64] {
 	_ = b[15]
 	var v NinoTuple2[uint8, int64]
 	v.Item1 = b[8]
@@ -14653,21 +14793,21 @@ func decodeV89(r *nino.Reader, b []byte) NinoTuple2[uint8, int64] {
 	return v
 }
 
-func encodeV89(b []byte, v NinoTuple2[uint8, int64]) {
+func encodeV90(b []byte, v NinoTuple2[uint8, int64]) {
 	_ = b[15]
 	b[8] = byte(v.Item1)
 	le.PutUint64(b, uint64(v.Item2))
 }
 
-func decodeV90(r *nino.Reader, b []byte) nino.NullableSlot[Vec2] {
+func decodeV91(r *nino.Reader, b []byte) nino.NullableSlot[Vec2] {
 	_ = b[11]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:12]) {
 		return nino.NullableSlot[Vec2]{}
 	}
 	return nino.NullableSlot[Vec2]{HasValue: true, Value: decodeVec2(r, b[4:12])}
 }
 
-func encodeV90(b []byte, v nino.NullableSlot[Vec2]) {
+func encodeV91(b []byte, v nino.NullableSlot[Vec2]) {
 	_ = b[11]
 	if v.HasValue {
 		b[0] = 1
@@ -14690,7 +14830,7 @@ func readintoV21(r *nino.Reader, p *[]nino.Entry[int32, *string]) {
 	}
 	var e nino.Entry[int32, *string]
 	for range n {
-		e = readV91(r)
+		e = readV92(r)
 		if r.Failed() {
 			*p = nil
 			return
@@ -14700,7 +14840,7 @@ func readintoV21(r *nino.Reader, p *[]nino.Entry[int32, *string]) {
 	*p = v
 }
 
-func writeV91(w *nino.Writer, v nino.Entry[int32, *string]) {
+func writeV92(w *nino.Writer, v nino.Entry[int32, *string]) {
 	w.I32(v.Key)
 	w.StringPtr(v.Value)
 }
@@ -14719,7 +14859,7 @@ func readintoV22(r *nino.Reader, p *[]nino.Entry[*string, *int32]) {
 	}
 	var e nino.Entry[*string, *int32]
 	for range n {
-		e = readV92(r)
+		e = readV93(r)
 		if r.Failed() {
 			*p = nil
 			return
@@ -14729,20 +14869,20 @@ func readintoV22(r *nino.Reader, p *[]nino.Entry[*string, *int32]) {
 	*p = v
 }
 
-func writeV92(w *nino.Writer, v nino.Entry[*string, *int32]) {
+func writeV93(w *nino.Writer, v nino.Entry[*string, *int32]) {
 	w.StringPtr(v.Key)
 	writeV47(w, v.Value)
 }
 
-func decodeV93(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
+func decodeV94(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
 	_ = b[31]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:16], b[16:32]) {
 		return nino.NullableSlot[nino.Int128]{}
 	}
 	return nino.NullableSlot[nino.Int128]{HasValue: true, Value: nino.Int128{Lo: le.Uint64(b[16:]), Hi: le.Uint64(b[24:])}}
 }
 
-func encodeV93(b []byte, v nino.NullableSlot[nino.Int128]) {
+func encodeV94(b []byte, v nino.NullableSlot[nino.Int128]) {
 	_ = b[31]
 	if v.HasValue {
 		b[0] = 1
@@ -14752,15 +14892,15 @@ func encodeV93(b []byte, v nino.NullableSlot[nino.Int128]) {
 	}
 }
 
-func decodeV94(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
+func decodeV95(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 	_ = b[7]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:4], b[4:8]) {
 		return nino.NullableSlot[int32]{}
 	}
 	return nino.NullableSlot[int32]{HasValue: true, Value: int32(le.Uint32(b[4:]))}
 }
 
-func encodeV94(b []byte, v nino.NullableSlot[int32]) {
+func encodeV95(b []byte, v nino.NullableSlot[int32]) {
 	_ = b[7]
 	if v.HasValue {
 		b[0] = 1
@@ -14820,22 +14960,22 @@ func encodeV51(b []byte, v nino.NinoNullable[Padded]) {
 	}
 }
 
-func decodeV95(r *nino.Reader, b []byte) nino.NullableSlot[Padded] {
+func decodeV96(r *nino.Reader, b []byte) nino.NullableSlot[Padded] {
 	_ = b[23]
-	if !r.BoolAt(b[0]) {
+	if !r.NinoNullableAt(b[0:8], b[8:24]) {
 		return nino.NullableSlot[Padded]{}
 	}
 	return nino.NullableSlot[Padded]{HasValue: true, Value: decodePadded(r, b[8:24])}
 }
 
-func readV96(r *nino.Reader) nino.Entry[int32, *int32] {
+func readV97(r *nino.Reader) nino.Entry[int32, *int32] {
 	var v nino.Entry[int32, *int32]
 	v.Key = r.I32()
 	v.Value = readV47(r)
 	return v
 }
 
-func encodeV95(b []byte, v nino.NullableSlot[Padded]) {
+func encodeV96(b []byte, v nino.NullableSlot[Padded]) {
 	_ = b[23]
 	if v.HasValue {
 		b[0] = 1
@@ -14844,20 +14984,37 @@ func encodeV95(b []byte, v nino.NullableSlot[Padded]) {
 	}
 }
 
-func writeV96(w *nino.Writer, v nino.Entry[int32, *int32]) {
+func writeV97(w *nino.Writer, v nino.Entry[int32, *int32]) {
 	w.I32(v.Key)
 	writeV47(w, v.Value)
 }
 
-func readV97(r *nino.Reader) E16 {
+func decodeV98(r *nino.Reader, b []byte) nino.NullableSlot[nino.Decimal] {
+	_ = b[23]
+	if !r.NinoNullableAt(b[0:8], b[8:24]) {
+		return nino.NullableSlot[nino.Decimal]{}
+	}
+	return nino.NullableSlot[nino.Decimal]{HasValue: true, Value: decimalAt(r, b[8:])}
+}
+
+func encodeV98(b []byte, v nino.NullableSlot[nino.Decimal]) {
+	_ = b[23]
+	if v.HasValue {
+		b[0] = 1
+		x := v.Value
+		x.Put(b[8:])
+	}
+}
+
+func readV99(r *nino.Reader) E16 {
 	return E16(r.I16())
 }
 
-func writeV97(w *nino.Writer, v E16) {
+func writeV99(w *nino.Writer, v E16) {
 	w.I16(int16(v))
 }
 
-func readintoV84(r *nino.Reader, p *[]UnionTree) {
+func readintoV85(r *nino.Reader, p *[]UnionTree) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -14882,14 +15039,14 @@ func readintoV84(r *nino.Reader, p *[]UnionTree) {
 	*p = v
 }
 
-func readV91(r *nino.Reader) nino.Entry[int32, *string] {
+func readV92(r *nino.Reader) nino.Entry[int32, *string] {
 	var v nino.Entry[int32, *string]
 	v.Key = r.I32()
 	v.Value = r.StringPtr()
 	return v
 }
 
-func readV92(r *nino.Reader) nino.Entry[*string, *int32] {
+func readV93(r *nino.Reader) nino.Entry[*string, *int32] {
 	var v nino.Entry[*string, *int32]
 	v.Key = r.StringPtr()
 	v.Value = readV47(r)
@@ -15162,6 +15319,8 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		return codecOf(ReadNinoNullablesType, ReadNinoNullablesTypeInto, WriteNinoNullablesType), true
 	case "Conformance.NullableSequences":
 		return codecOf(ReadNullableSequences, ReadNullableSequencesInto, WriteNullableSequences), true
+	case "Conformance.NullableSlotRuns":
+		return codecOf(ReadNullableSlotRuns, ReadNullableSlotRunsInto, WriteNullableSlotRuns), true
 	case "Conformance.NullableTwins":
 		return codecOf(ReadNullableTwins, ReadNullableTwinsInto, WriteNullableTwins), true
 	case "Conformance.Nullables":
