@@ -37,6 +37,7 @@ Packages/
       NinoBurst.Text.cs      Narrow, Widen (Latin-1 strings), NarrowAscii, WidenAscii ([NinoUtf8]'s leading ASCII)
       NinoBurst.Interleave.cs  Interleave32 (two int columns written as pairs)
       NinoBurst.BoolSlots.cs NormalizeBoolSlots (nullable bool slots, with a checked prefix return)
+      NinoBurst.Nullables.cs NullableSlots (fixed-stride nullable normalization and checked reads)
       NinoBurst.Vectors.cs   the 16-byte vector operations the kernels share, one instruction each per ISA; its header
                              holds the form every kernel keeps (one instruction set per test, a call and a return)
     WebGL/                   Nino.WebGL (WebGL players only): nino_wasm.c (the kernels in WebAssembly SIMD, a source

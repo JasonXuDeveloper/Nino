@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -33,14 +34,16 @@ public unsafe class KernelHookTests
     /// The scalar references as native-callable functions, counting their calls: the kernels Nino calls through the
     /// hook's function pointers.
     /// </summary>
-    private static class ScalarKernels
+    internal static class ScalarKernels
     {
         public static int Permutes, Interleaves, Narrows, Widens, NarrowAsciis, WidenAsciis, BoolSlots, BoolPrefix, MinBlocks, MinChars;
+
+        public static int NullableWrites, NullableReads;
 
         public static NinoKernels Create(int minBlocks = 16, int minChars = 32)
         {
             Permutes = Interleaves = Narrows = Widens = NarrowAsciis = WidenAsciis = 0;
-            BoolSlots = BoolPrefix = 0;
+            BoolSlots = BoolPrefix = NullableWrites = NullableReads = 0;
             MinBlocks = minBlocks;
             MinChars = minChars;
             return new NinoKernels
@@ -54,6 +57,7 @@ public unsafe class KernelHookTests
                 NarrowAscii = &NarrowAscii,
                 WidenAscii = &WidenAscii,
                 NormalizeBoolSlots = &NormalizeBoolSlots,
+                NullableSlots = &NullableSlots,
             };
         }
 
@@ -140,6 +144,18 @@ public unsafe class KernelHookTests
 
         // An exception may not leave a native-callable function: a failed check is counted and asserted after.
         public static int Failures;
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static int NullableSlots(byte* source, byte* destination, byte* keep, int stride, int offset, int count)
+        {
+            Check(count >= Math.Max(32, MinBlocks));
+            Check(source + stride * count <= destination || destination + stride * count <= source);
+            if (keep == null)
+                NullableReads++;
+            else
+                NullableWrites++;
+            return NinoKernels.NullableSlotsScalar(source, destination, keep, stride, offset, count);
+        }
 
         private static void Check(bool condition)
         {
@@ -279,6 +295,87 @@ public unsafe class KernelHookTests
         NinoKernels.Register(ScalarKernels.Create(minBlocks: 48));
         NinoSerializer.Serialize(values);
         Assert.AreEqual(0, ScalarKernels.BoolSlots);
+    }
+
+    [TestMethod]
+    public void RawNullableRunsUseTheHookAndClearRejectedCopies()
+    {
+        Assert.IsTrue(NinoNullables<long>.Raw);
+        var values = Enumerable.Range(0, 65).Select(i => i % 2 == 0 ? null : (long?)i).ToArray();
+        const int stride = 16;
+        ref byte first = ref Unsafe.As<long?, byte>(ref values[0]);
+        Unsafe.Add(ref first, 1) = 0xEE;
+        Unsafe.Add(ref first, 8) = 0xAA;
+        Unsafe.Add(ref first, stride + 7) = 0xBB;
+
+        NinoKernels.Register(null);
+        byte[] expected = NinoSerializer.Serialize(values);
+        NinoKernels.Register(ScalarKernels.Create(minBlocks: 1));
+        NinoSerializer.Serialize(values.AsSpan(0, 31).ToArray());
+        Assert.AreEqual(0, ScalarKernels.NullableWrites);
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));
+        Assert.AreEqual(1, ScalarKernels.NullableWrites);
+        CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<long?[]>(expected));
+        Assert.AreEqual(1, ScalarKernels.NullableReads);
+
+        expected[4 + (values.Length - 1) * stride] = 0x80;
+        var target = Enumerable.Repeat<long?>(42, values.Length).ToArray();
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(expected, ref target));
+        Assert.AreEqual(2, ScalarKernels.NullableReads);
+        CollectionAssert.AreEqual(new long?[values.Length], target);
+    }
+
+    private enum ConvertedNullableValue { Seven = 7 }
+
+    [TestMethod]
+    public void ConvertedNinoNullableRunsUseThePermuteHook()
+    {
+        // Model a runtime that places the two fields in reverse order. The type belongs to this test alone.
+        NinoLayoutOffsets.Register<NinoNullable<ConvertedNullableValue>>(4, 0);
+        var values = new NinoNullable<ConvertedNullableValue>[65];
+        Span<byte> memory = MemoryMarshal.AsBytes(values.AsSpan());
+        memory[0] = (byte)ConvertedNullableValue.Seven;
+        memory[4] = 1;
+        NinoKernels.Register(null);
+        byte[] expected = NinoSerializer.Serialize(values);
+        Assert.AreEqual((byte)1, expected[4]);
+        Assert.AreEqual((byte)7, expected[8]);
+
+        NinoKernels.Register(ScalarKernels.Create());
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));
+        Assert.AreEqual(1, ScalarKernels.Permutes);
+        var roundTrip = NinoDeserializer.Deserialize<NinoNullable<ConvertedNullableValue>[]>(expected);
+        Assert.AreEqual(2, ScalarKernels.Permutes);
+        Assert.IsTrue(memory.SequenceEqual(MemoryMarshal.AsBytes(roundTrip.AsSpan())));
+    }
+
+    [TestMethod]
+    public void UntrustedRawNullableRunsUseTheHook() =>
+        SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedNativeNullableSlots));
+
+    [TestMethod]
+    public void NullableScalarReferenceChecksStrictSlots()
+    {
+        byte[] source = { 0, 0xEE, 0xDD, 0xCC, 1, 0xBB, 0xAA, 0x99 };
+        byte[] mask = { 0xFF, 0, 0xF0, 0xFF };
+        byte[] target = new byte[source.Length];
+        fixed (byte* from = source, to = target, keep = mask)
+        {
+            Assert.AreEqual(1, NinoKernels.NullableSlotsScalar(from, to, null, 4, 0, 2));
+            CollectionAssert.AreEqual(source, target);
+            Assert.AreEqual(0, NinoKernels.NullableSlotsScalar(from, to, null, 4, 2, 2));
+            Assert.AreEqual(1, NinoKernels.NullableSlotsScalar(from, to, keep, 4, 0, 2));
+            CollectionAssert.AreEqual(new byte[] { 0, 0, 0, 0, 1, 0, 0xA0, 0x99 }, target);
+            Assert.AreEqual(1, NinoKernels.NullableSlotsScalar(to, from, null, 4, 2, 2));
+            target[2] = 1;
+            Assert.AreEqual(0, NinoKernels.NullableSlotsScalar(to, from, null, 4, 2, 2));
+            target[2] = 0;
+            target[5] = 1;
+            Assert.AreEqual(0, NinoKernels.NullableSlotsScalar(to, from, null, 4, 2, 2));
+            target[5] = 0;
+            target[4] = 2;
+            Assert.AreEqual(0, NinoKernels.NullableSlotsScalar(to, from, null, 4, 0, 2));
+        }
     }
 
     [TestMethod]
@@ -610,6 +707,40 @@ public unsafe class KernelHookTests
         CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<(int, long)[]>(NinoSerializer.Serialize(values)));
         Assert.AreEqual(1, ScalarKernels.Narrows);
         Assert.AreEqual(0, ScalarKernels.Permutes + ScalarKernels.Widens + ScalarKernels.NarrowAsciis + ScalarKernels.WidenAsciis);
+    }
+}
+public static partial class SettingsProbes
+{
+    public static string UntrustedNativeNullableSlots(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        var values = Enumerable.Repeat<long?>(42, 65).ToArray();
+        values[^1] = null;
+        byte[] bytes = NinoSerializer.Serialize(values);
+        NinoKernels.Register(KernelHookTests.ScalarKernels.Create());
+        if (!NinoDeserializer.Deserialize<long?[]>(bytes).SequenceEqual(values))
+            return "valid slots did not round-trip";
+
+        foreach (int b in new[] { 0, 1, 8 })
+        {
+            const int last = 4 + 64 * 16;
+            bytes[last + b] = b == 0 ? (byte)2 : (byte)1;
+            var target = (long?[])values.Clone();
+            try
+            {
+                NinoDeserializer.Deserialize(bytes, ref target);
+                return $"invalid slot byte {b} was accepted";
+            }
+            catch (NinoDataException)
+            {
+                if (target.Any(v => v.HasValue))
+                    return $"rejected slot byte {b} left a value in the destination";
+            }
+
+            bytes[last + b] = 0;
+        }
+
+        return KernelHookTests.ScalarKernels.NullableReads == 4 ? "ok" : "read bypassed the strict native hook";
     }
 }
 #endif

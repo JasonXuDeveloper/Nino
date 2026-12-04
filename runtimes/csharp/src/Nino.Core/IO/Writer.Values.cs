@@ -119,6 +119,13 @@ namespace Nino.Core
         {
             if (!NinoLayout<T>.IsCanonical)
             {
+#if !NET8_0_OR_GREATER
+                if (values.Length >= NinoKernelHook.MinBlocks && NinoLayout<T>.CanPermuteNullable)
+                {
+                    WriteConvertedNullableRun(values);
+                    return;
+                }
+#endif
                 // Not foreach or values[i]: Mono 6.8's ReadOnlySpan indexer lacks the modreq netstandard2.1 compiles
                 // its calls with (MissingMethodException; the platforms skill, Mono).
                 ref T item = ref MemoryMarshal.GetReference(values);
@@ -132,6 +139,22 @@ namespace Nino.Core
             NinoLayout<T>.CopyToWire(ref ReserveElements(values.Length, Unsafe.SizeOf<T>()),
                 ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), values.Length);
         }
+
+#if !NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteConvertedNullableRun<T>(ReadOnlySpan<T> values) where T : unmanaged
+        {
+            int stride = NinoLayout<T>.WireSize;
+            ref byte destination = ref ReserveElements(values.Length, stride);
+            ref T first = ref MemoryMarshal.GetReference(values);
+            if (NinoLayout<T>.TryPermuteNullable(ref Unsafe.As<T, byte>(ref first), ref destination,
+                    values.Length, toWire: true))
+                return;
+
+            for (int i = 0; i < values.Length; i++)
+                NinoLayout<T>.Write(ref Unsafe.Add(ref destination, i * stride), in Unsafe.Add(ref first, i));
+        }
+#endif
 
         /// <summary>Writes a length-prefixed block of unmanaged values.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

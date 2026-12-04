@@ -24,7 +24,7 @@ NinoDataException.cs         the exception every check of the data throws (an In
 NinoNullable.cs              NinoNullable<T>: a nullable value whose memory is always clean (its presence a whole T), a
                              raw struct written as that memory everywhere (two T a value; the bytes of a T? run where T
                              is as large as its alignment)
-NinoKernels.cs               NinoKernels: native Permute / Interleave32 / NormalizeBoolSlots / Narrow / Widen /
+NinoKernels.cs               NinoKernels: native Permute / Interleave32 / NormalizeBoolSlots / NullableSlots / Narrow / Widen /
                              NarrowAscii / WidenAscii function pointers the netstandard2.1 build calls when registered (Unity's Burst and WebGL
                              kernels), with their scalar forms
 Properties.cs                [module: SkipLocalsInit]

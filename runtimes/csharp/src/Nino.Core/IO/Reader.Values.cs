@@ -367,6 +367,23 @@ namespace Nino.Core
                 return reader;
             }
 
+#if !NET8_0_OR_GREATER
+            if (destination.Length >= NinoKernelHook.MinBlocks && !NinoLimits.Untrusted &&
+                NinoLayout<T>.CanPermuteNullable && (long)destination.Length * NinoLayout<T>.WireSize <= reader.Remaining)
+            {
+                int stride = NinoLayout<T>.WireSize;
+                ref byte source = ref reader.ReadElements(destination.Length, stride);
+                ref T first = ref MemoryMarshal.GetReference(destination);
+                if (!NinoLayout<T>.TryPermuteNullable(ref source, ref Unsafe.As<T, byte>(ref first),
+                        destination.Length, toWire: false))
+                {
+                    for (int i = 0; i < destination.Length; i++)
+                        Unsafe.Add(ref first, i) = NinoLayout<T>.Read(ref Unsafe.Add(ref source, i * stride));
+                }
+
+                return reader;
+            }
+#endif
             for (int i = 0; i < destination.Length; i++)
                 destination[i] = reader.ReadValue<T>();
             return reader;

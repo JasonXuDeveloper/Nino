@@ -121,11 +121,13 @@ namespace Nino.Burst
                     var permute = BurstCompiler.CompileFunctionPointer<PermuteFunction>(Permute).Value;
                     var interleave = BurstCompiler.CompileFunctionPointer<Interleave32Function>(Interleave32).Value;
                     var boolSlots = BurstCompiler.CompileFunctionPointer<NormalizeBoolSlotsFunction>(NormalizeBoolSlots).Value;
+                    var nullableSlots = BurstCompiler.CompileFunctionPointer<NullableSlotsFunction>(NullableSlots).Value;
                     var narrow = BurstCompiler.CompileFunctionPointer<NarrowFunction>(Narrow).Value;
                     var widen = BurstCompiler.CompileFunctionPointer<WidenFunction>(Widen).Value;
                     var narrowAscii = BurstCompiler.CompileFunctionPointer<NarrowFunction>(NarrowAscii).Value;
                     var widenAscii = BurstCompiler.CompileFunctionPointer<WidenAsciiFunction>(WidenAscii).Value;
-                    NinoKernels Make(IntPtr permuteKernel, IntPtr interleaveKernel, IntPtr boolSlotsKernel) => new NinoKernels
+                    NinoKernels Make(IntPtr permuteKernel, IntPtr interleaveKernel, IntPtr boolSlotsKernel,
+                        IntPtr nullableSlotsKernel) => new NinoKernels
                     {
                         // The thresholds from a sweep in unity.yml run 40735278928 (IL2CPP players, Linux x64, 2022.3
                         // and 6000.3): blocks of tuples were faster through the kernels from 2 values (1.09-1.30x;
@@ -136,16 +138,18 @@ namespace Nino.Burst
                         Permute = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, byte*, int, void>)permuteKernel,
                         Interleave32 = (delegate* unmanaged[Cdecl]<int*, int*, byte*, int, void>)interleaveKernel,
                         NormalizeBoolSlots = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)boolSlotsKernel,
+                        NullableSlots = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int>)nullableSlotsKernel,
                         Narrow = (delegate* unmanaged[Cdecl]<ushort*, byte*, int, int>)narrow,
                         Widen = (delegate* unmanaged[Cdecl]<byte*, ushort*, int, void>)widen,
                         NarrowAscii = (delegate* unmanaged[Cdecl]<ushort*, byte*, int, int>)narrowAscii,
                         WidenAscii = (delegate* unmanaged[Cdecl]<byte*, ushort*, int, int>)widenAscii,
                     };
-                    var kernels = Make(permute, interleave, boolSlots);
+                    var kernels = Make(permute, interleave, boolSlots, nullableSlots);
                     var kernels16 = _best == Avx2
                         ? Make(BurstCompiler.CompileFunctionPointer<PermuteFunction>(Permute16).Value,
                             BurstCompiler.CompileFunctionPointer<Interleave32Function>(Interleave32Narrow).Value,
-                            BurstCompiler.CompileFunctionPointer<NormalizeBoolSlotsFunction>(NormalizeBoolSlots128).Value)
+                            BurstCompiler.CompileFunctionPointer<NormalizeBoolSlotsFunction>(NormalizeBoolSlots128).Value,
+                            BurstCompiler.CompileFunctionPointer<NullableSlotsFunction>(NullableSlots128).Value)
                         : kernels;
                     // Every kernel through its pointer against Nino.Core's scalar code (NinoBurst.SelfTest.cs): one
                     // that throws or differs is left out, the others kept.
