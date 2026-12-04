@@ -508,4 +508,5 @@
 # failed, CS0162 (run 47241922240): cpu='EPYC|Xeon' b67571b0 966befb2 3 *NullableTest*RawNullable* *CollectionsTest*Nullable*
 # done (run 47243747397): cpu='EPYC|Xeon' 1f018d07 966befb2 3 *NullableTest*RawNullable* *CollectionsTest*Nullable*
 # done (run 47276801859): cpu='EPYC|Xeon|Neoverse' 606058bf 9a82bbc6 3 *SimpleTest* *NullableTest*Object* *WorkloadTest*
-cpu='EPYC|Xeon|Neoverse' adc13fe5 9540e0bb 3 *NullableTest.Nino* *CollectionsTest.Nino*Nullable*
+# failed, rc.10 lacks NinoNullable<T> (run 47324636964): cpu='EPYC|Xeon|Neoverse' adc13fe5 9540e0bb 3 *NullableTest.Nino* *CollectionsTest.Nino*Nullable*
+cpu='EPYC|Xeon|Neoverse' 9540e0bb 9540e0bb 3 *NullableTest* *CollectionsTest*Nullable*
