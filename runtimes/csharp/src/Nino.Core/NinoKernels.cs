@@ -22,7 +22,7 @@ namespace Nino.Core
     /// <para>
     /// Each kernel must produce exactly the bytes of its scalar reference (<see cref="PermuteScalar"/>,
     /// <see cref="Interleave32Scalar"/>, <see cref="NarrowScalar"/>, <see cref="WidenScalar"/>, <see cref="NarrowAsciiScalar"/>,
-    /// <see cref="WidenAsciiScalar"/>, <see cref="NormalizeBoolSlotsScalar"/>): the wire format does not depend on which
+    /// <see cref="WidenAsciiScalar"/>, <see cref="NormalizeBoolSlotsScalar"/>, <see cref="NullableSlotsScalar"/>): the wire format does not depend on which
     /// path ran. Nino calls a kernel only for runs of at least <see cref="MinBlocks"/> values or
     /// <see cref="MinChars"/> chars, where the call costs less than it saves. Register kernels before serializing,
     /// from one thread.
@@ -43,6 +43,7 @@ namespace Nino.Core
             // call site also loads its pointer once and tests it for null).
             NinoKernelHook.MinBlocks = int.MaxValue;
             NinoKernelHook.MinInterleave = int.MaxValue;
+            NinoKernelHook.MinNullableSlots = int.MaxValue;
             NinoKernelHook.MinBoolSlots = int.MaxValue;
             NinoKernelHook.MinWriteBoolSlots = int.MaxValue;
             NinoKernelHook.MinCopies = int.MaxValue;
@@ -53,6 +54,7 @@ namespace Nino.Core
             Thread.MemoryBarrier();
             NinoKernelHook.Permute = kernels == null ? null : kernels.Permute;
             NinoKernelHook.Interleave32 = kernels == null ? null : kernels.Interleave32;
+            NinoKernelHook.NullableSlots = kernels == null ? null : kernels.NullableSlots;
             NinoKernelHook.NormalizeBoolSlots = kernels == null ? null : kernels.NormalizeBoolSlots;
             NinoKernelHook.Narrow = kernels == null ? null : kernels.Narrow;
             NinoKernelHook.Widen = kernels == null ? null : kernels.Widen;
@@ -71,6 +73,8 @@ namespace Nino.Core
 
             if (kernels.Interleave32 != null)
                 NinoKernelHook.MinInterleave = Math.Max(16, minBlocks);
+            if (kernels.NullableSlots != null)
+                NinoKernelHook.MinNullableSlots = Math.Max(32, minBlocks);
             if (kernels.NormalizeBoolSlots != null)
             {
                 NinoKernelHook.MinBoolSlots = Math.Max(16, minBlocks);
@@ -89,7 +93,8 @@ namespace Nino.Core
         /// <summary>
         /// The fewest values of a collection <see cref="Permute"/> is called for (default 16; at least 16 to copy raw
         /// structs with padding, whose own path already copies whole words; <see cref="Interleave32"/> uses at least
-        /// 16 pairs, <see cref="NormalizeBoolSlots"/> at least 16 slots when reading and 32 when writing).
+        /// 16 pairs, <see cref="NormalizeBoolSlots"/> at least 16 slots when reading and 32 when writing, and
+        /// <see cref="NullableSlots"/> at least 32 slots).
         /// </summary>
         public int MinBlocks { get; set; } = 16;
 
@@ -122,6 +127,48 @@ namespace Nino.Core
         /// Bytes after the completed prefix remain untouched. Reference: <see cref="NormalizeBoolSlotsScalar"/>.
         /// </summary>
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int> NormalizeBoolSlots { get; set; }
+
+        /// <summary>
+        /// Copies <c>count</c> fixed-stride nullable slots between disjoint byte ranges. Byte zero is the presence flag.
+        /// With a non-null <c>keep</c> mask of one stride, applies the mask to each present slot and clears absent slots.
+        /// The mask keeps all bits of the presence byte. With a null mask, checks that flags are 0 or 1 and copies the
+        /// bytes verbatim. For a positive <c>valueOffset</c>, also checks that bytes between flag and value are zero
+        /// and that the value through the end of an absent slot is zero. Returns 1 on success or 0 on rejected input,
+        /// in which case the destination may have been partially written. Reference: <see cref="NullableSlotsScalar"/>.
+        /// </summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int> NullableSlots { get; set; }
+
+        /// <summary>What <see cref="NullableSlots"/> does, one slot at a time.</summary>
+        public static int NullableSlotsScalar(byte* source, byte* destination, byte* keep, int stride,
+            int valueOffset, int count)
+        {
+            for (; count > 0; count--, source += stride, destination += stride)
+            {
+                byte flag = source[0];
+                if (keep != null)
+                {
+                    int active = flag == 0 ? 0 : 0xFF;
+                    for (int b = 0; b < stride; b++)
+                        destination[b] = (byte)(source[b] & keep[b] & active);
+                    continue;
+                }
+
+                if (flag > 1)
+                    return 0;
+                if (valueOffset != 0)
+                {
+                    int end = flag == 0 ? stride : valueOffset;
+                    for (int b = 1; b < end; b++)
+                        if (source[b] != 0)
+                            return 0;
+                }
+
+                for (int b = 0; b < stride; b++)
+                    destination[b] = source[b];
+            }
+
+            return 1;
+        }
 
         /// <summary>The bytes <see cref="Interleave32"/> must write, one pair at a time.</summary>
         public static void Interleave32Scalar(int* first, int* second, byte* target, int count)

@@ -66,6 +66,26 @@ namespace Nino.Core
         /// </summary>
         private static readonly NinoMask Mask = BuildMask(true);
 
+#if !NET8_0_OR_GREATER
+        private static readonly bool NativeSlots = Stride is 2 or 4 or 8 or 16 or 24;
+
+        // Lazily built only for a write that can use the native kernel.
+        private static class NativeKeep
+        {
+            internal static readonly byte[] Mask = Create();
+
+            private static byte[] Create()
+            {
+                var keep = new byte[Stride];
+                keep[0] = 0xFF;
+                var value = NinoLayout<T>.Info.Mask;
+                for (int b = Offset; b < Stride; b++)
+                    keep[b] = value == null ? (byte)0xFF : value[b - Offset];
+                return keep;
+            }
+        }
+#endif
+
         private static NinoMask BuildMask(bool withAbsent)
         {
             var mask = new byte[Stride];
@@ -1530,6 +1550,10 @@ namespace Nino.Core
                     src = ref Unsafe.Add(ref src, done);
                     dst = ref Unsafe.Add(ref dst, done);
                 }
+#else
+                if (count >= NinoKernelHook.MinNullableSlots && NativeSlots && !HoldsNullables &&
+                    NinoKernelHook.TryNullableSlots(ref src, ref dst, NativeKeep.Mask, Stride, 0, count) == 1)
+                    return;
 #endif
                 // With a vector that clears across elements, every stride the kernels above left (64 bytes or
                 // more of them); else the masked copy, and then the absent values element by element.
@@ -1604,6 +1628,23 @@ namespace Nino.Core
         }
 
 #if !NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryReadNativeSlots(ref byte source, ref byte destination, int count, int bytes, bool strict)
+        {
+            int result = NinoKernelHook.TryNullableSlots(ref source, ref destination, null, Stride,
+                strict ? Offset : 0, count);
+            if (result == 0)
+            {
+                Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+                if (strict)
+                    NinoChecks.InvalidSlot(ref source, count, Stride);
+                else
+                    NinoChecks.Flags(ref source, count, Stride);
+            }
+
+            return result == 1;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryWriteNativeBoolSlots(ref T? item, ref byte destination, int count)
         {
@@ -1809,6 +1850,10 @@ namespace Nino.Core
                     Vector128.IsHardwareAccelerated &&
                     NinoChecks.CopyFlagsLined24Best(ref destination, ref src, bytes))
                     return;
+#else
+                if (count >= NinoKernelHook.MinNullableSlots && NativeSlots &&
+                    TryReadNativeSlots(ref src, ref destination, count, bytes, strict: false))
+                    return;
 #endif
                 if (NinoChecks.ValidFlags(ref src, count, Stride))
                 {
@@ -1900,6 +1945,10 @@ namespace Nino.Core
                         NinoChecks.InvalidSlot(ref src, count, Stride);
                     }
                 }
+#else
+                if (count >= NinoKernelHook.MinNullableSlots && NativeSlots && Raw &&
+                    TryReadNativeSlots(ref src, ref destination, count, bytes, strict: true))
+                    return;
 #endif
                 if (!NinoChecks.ValidSlots(ref src, count, Stride, Offset, Stride - Offset))
                 {

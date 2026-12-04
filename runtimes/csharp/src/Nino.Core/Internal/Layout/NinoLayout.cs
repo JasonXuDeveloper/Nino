@@ -759,6 +759,44 @@ namespace Nino.Core.Internal
             }
         }
 
+#if !NET8_0_OR_GREATER
+        // A noncanonical NinoNullable<T> is still a raw struct. Its layout map can feed the existing byte
+        // permutation kernel in both directions when every field keeps its width and there are no nested slots
+        // to clean. Readers with value checks keep the checked conversion path.
+        internal static bool CanPermuteNullable =>
+            NullablePermutation.Applies && NinoKernelHook.HasPermute;
+
+        private static class NullablePermutation
+        {
+            internal static readonly bool Applies = !IsCanonical && !HoldsHostSizedVector && !HoldsIl2CppSplit &&
+                typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(NinoNullable<>) &&
+                Info.Map != null && Info.Absent == null && Info.Resized == null &&
+                WireSize is > 0 and <= 64 && Unsafe.SizeOf<T>() <= 64;
+
+            internal static class Tables
+            {
+                internal static readonly IntPtr ToWire =
+                    NinoKernelHook.Table(Info.Map, WireSize, Unsafe.SizeOf<T>(), toWire: true);
+                internal static readonly IntPtr ToMemory =
+                    NinoKernelHook.Table(Info.Map, WireSize, Unsafe.SizeOf<T>(), toWire: false);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryPermuteNullable(ref byte source, ref byte destination, int count, bool toWire)
+        {
+            int memorySize = Unsafe.SizeOf<T>();
+            int sourceStride = toWire ? memorySize : WireSize;
+            int destinationStride = toWire ? WireSize : memorySize;
+            nint distance = Unsafe.ByteOffset(ref source, ref destination);
+            if ((long)distance > -(long)count * destinationStride && (long)distance < (long)count * sourceStride)
+                return false;
+
+            return NinoKernelHook.TryPermute(ref source, sourceStride, ref destination, destinationStride,
+                toWire ? NullablePermutation.Tables.ToWire : NullablePermutation.Tables.ToMemory, count);
+        }
+#endif
+
         // Its own method: taking the parameter's address in Write, even on a branch the JIT folds away, makes every
         // inlined caller pass the value through a stack temporary.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

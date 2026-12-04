@@ -16,6 +16,7 @@ namespace Nino.Core
         internal static delegate* unmanaged[Cdecl]<byte*, int, byte*, int, byte*, int, void> Permute;
         internal static delegate* unmanaged[Cdecl]<int*, int*, byte*, int, void> Interleave32;
         internal static delegate* unmanaged[Cdecl]<byte*, byte*, int, int> NormalizeBoolSlots;
+        internal static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int> NullableSlots;
         internal static delegate* unmanaged[Cdecl]<ushort*, byte*, int, int> Narrow;
         internal static delegate* unmanaged[Cdecl]<byte*, ushort*, int, void> Widen;
         internal static delegate* unmanaged[Cdecl]<ushort*, byte*, int, int> NarrowAscii;
@@ -36,6 +37,7 @@ namespace Nino.Core
 
         internal static int MinInterleave = int.MaxValue;
         internal static int MinBoolSlots = int.MaxValue;
+        internal static int MinNullableSlots = int.MaxValue;
         internal static int MinWriteBoolSlots = int.MaxValue;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -46,6 +48,23 @@ namespace Nino.Core
                 return 0;
             fixed (byte* from = &source, to = &destination)
                 return normalize(from, to, count);
+        }
+
+        /// <summary>1 copied, 0 rejected, or -1 when the kernel cannot be used for this run.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int TryNullableSlots(ref byte source, ref byte destination, byte[] keep, int stride,
+            int valueOffset, int count)
+        {
+            var kernel = NullableSlots;
+            if (kernel == null)
+                return -1;
+            int bytes = count * stride;
+            nint distance = Unsafe.ByteOffset(ref source, ref destination);
+            if (distance > -bytes && distance < bytes)
+                return -1;
+
+            fixed (byte* from = &source, to = &destination, mask = keep)
+                return kernel(from, to, mask, stride, valueOffset, count);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -39,6 +39,8 @@ namespace Nino.Burst
                 kernels.Interleave32 = null;
             if (kernels.NormalizeBoolSlots != null && !Passes(kernels, NormalizeBoolSlotsWorks, "NormalizeBoolSlots", table))
                 kernels.NormalizeBoolSlots = null;
+            if (kernels.NullableSlots != null && !Passes(kernels, NullableSlotsWork, "NullableSlots", table))
+                kernels.NullableSlots = null;
             if (kernels.Narrow != null && !Passes(kernels, NarrowWorks, "Narrow", table))
                 kernels.Narrow = null;
             if (kernels.Widen != null && !Passes(kernels, WidenWorks, "Widen", table))
@@ -48,7 +50,7 @@ namespace Nino.Burst
             if (kernels.WidenAscii != null && !Passes(kernels, WidenAsciiWorks, "WidenAscii", table))
                 kernels.WidenAscii = null;
             return kernels.Permute != null || kernels.Interleave32 != null || kernels.NormalizeBoolSlots != null ||
-                   kernels.Narrow != null || kernels.Widen != null || kernels.NarrowAscii != null ||
+                   kernels.NullableSlots != null || kernels.Narrow != null || kernels.Widen != null || kernels.NarrowAscii != null ||
                    kernels.WidenAscii != null;
         }
 
@@ -218,6 +220,90 @@ namespace Nino.Burst
                     return false;
             }
 
+            return true;
+        }
+
+        private static bool NullableSlotsWork(NinoKernels kernels)
+        {
+            foreach (int stride in new[] { 2, 4, 8, 16, 24, 25 })
+            foreach (int count in TestLengths)
+                if (!NullableSlotsMatch(kernels, stride, count))
+                    return false;
+            return true;
+        }
+
+        internal static bool NullableSlotsMatch(NinoKernels kernels, int stride, int count)
+        {
+            int offset = stride == 24 ? 8 : stride / 2;
+            int end = 1 + stride * count;
+            var source = new byte[end];
+            Fill(source, 73);
+            var mask = new byte[stride];
+            mask[0] = 0xFF;
+            for (int b = offset; b < stride; b++)
+                mask[b] = b == stride - 1 ? (byte)0xA5 : (byte)0xFF;
+            for (int i = 0; i < count; i++)
+                source[1 + i * stride] = (byte)(i & 1);
+
+            var actual = new byte[end + 32];
+            var expected = new byte[actual.Length];
+            var clean = new byte[actual.Length];
+            for (int i = 0; i < actual.Length; i++)
+                actual[i] = expected[i] = clean[i] = 0xCC;
+            fixed (byte* s = source, a = actual, e = expected, c = clean, k = mask)
+            {
+                // Trusted reads preserve dirty bytes. Writes also clear partial-bit masks inside present values.
+                foreach (bool write in new[] { false, true })
+                {
+                    byte* keep = write ? k : null;
+                    if (kernels.NullableSlots(s + 1, a + 1, keep, stride, 0, count) !=
+                        NinoKernels.NullableSlotsScalar(s + 1, e + 1, keep, stride, 0, count) ||
+                        !Same(expected, actual))
+                        return false;
+                }
+
+                NinoKernels.NullableSlotsScalar(s + 1, c + 1, k, stride, 0, count);
+                if (kernels.NullableSlots(c + 1, a + 1, null, stride, offset, count) != 1 || !Same(clean, actual))
+                    return false;
+
+                if (count > 0)
+                {
+                    foreach (int slot in new[] { 0, count / 2, count - 1 })
+                    {
+                        int at = 1 + slot * stride;
+                        byte flag = clean[at];
+                        clean[at] = 0x80;
+                        if (!Rejected(c + 1, null, 0) || !Rejected(c + 1, null, offset))
+                            return false;
+                        clean[at] = flag;
+                    }
+
+                    int lastAbsent = 1 + ((count - 1) & ~1) * stride;
+                    clean[lastAbsent + offset] = 1;
+                    if (!Rejected(c + 1, null, offset))
+                        return false;
+                    clean[lastAbsent + offset] = 0;
+                    if (offset > 1)
+                    {
+                        clean[2] = 1;
+                        if (!Rejected(c + 1, null, offset))
+                            return false;
+                    }
+
+                    bool Rejected(byte* from, byte* keep, int valueAt)
+                    {
+                        fixed (byte* into = actual, scalar = expected)
+                            return kernels.NullableSlots(from, into + 1, keep, stride, valueAt, count) == 0 &&
+                                   NinoKernels.NullableSlotsScalar(from, scalar + 1, keep, stride, valueAt, count) == 0;
+                    }
+                }
+            }
+
+            if (actual[0] != 0xCC)
+                return false;
+            for (int i = end; i < actual.Length; i++)
+                if (actual[i] != 0xCC)
+                    return false;
             return true;
         }
 

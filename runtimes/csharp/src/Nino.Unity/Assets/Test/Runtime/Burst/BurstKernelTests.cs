@@ -53,7 +53,8 @@ namespace Test.Runtime.Burst
             // Nino.Core calls each kernel through its function pointer.
             Assert.IsTrue(NinoBurst.Registered);
             Assert.IsTrue(NinoKernels.Current.Permute != null && NinoKernels.Current.Interleave32 != null &&
-                          NinoKernels.Current.NormalizeBoolSlots != null && NinoKernels.Current.Narrow != null &&
+                          NinoKernels.Current.NormalizeBoolSlots != null && NinoKernels.Current.NullableSlots != null &&
+                          NinoKernels.Current.Narrow != null &&
                           NinoKernels.Current.Widen != null && NinoKernels.Current.NarrowAscii != null &&
                           NinoKernels.Current.WidenAscii != null, "a kernel is missing");
             Debug.Log($"Nino Burst kernels: instruction set {NinoBurst.IsaName}");
@@ -147,6 +148,19 @@ namespace Test.Runtime.Burst
                     Assert.AreEqual(expectedDone, done);
                 }
                 CollectionAssert.AreEqual(expected, actual);
+            }
+        }
+
+        [Test]
+        public void NullableSlotsMatchTheScalarReference()
+        {
+            foreach (int tier in Tiers)
+            {
+                var kernels = Use(tier);
+                foreach (int stride in new[] { 2, 4, 8, 16, 24, 25 })
+                for (int count = 0; count <= 65; count++)
+                    Assert.IsTrue(NinoBurst.NullableSlotsMatch(kernels, stride, count),
+                        $"{NinoBurst.IsaName}: {count} nullable slots of {stride} bytes");
             }
         }
 
@@ -441,13 +455,14 @@ namespace Test.Runtime.Burst
             var copy = new NinoKernels
             {
                 Permute = registered.Permute, Interleave32 = registered.Interleave32,
-                NormalizeBoolSlots = registered.NormalizeBoolSlots, Narrow = registered.Narrow,
+                NormalizeBoolSlots = registered.NormalizeBoolSlots, NullableSlots = registered.NullableSlots,
+                Narrow = registered.Narrow,
                 Widen = registered.Widen, NarrowAscii = registered.NarrowAscii, WidenAscii = registered.WidenAscii,
             };
             // Register ran the same test and left out what failed; the setup asserts nothing was left out.
             Assert.IsTrue(NinoBurst.SelfTest(copy, ""));
             Assert.IsTrue(copy.Permute != null && copy.Interleave32 != null && copy.NormalizeBoolSlots != null &&
-                          copy.Narrow != null && copy.Widen != null && copy.NarrowAscii != null &&
+                          copy.NullableSlots != null && copy.Narrow != null && copy.Widen != null && copy.NarrowAscii != null &&
                           copy.WidenAscii != null, "a kernel failed its self-test");
         }
 
