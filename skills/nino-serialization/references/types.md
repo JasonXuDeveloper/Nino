@@ -35,8 +35,10 @@ A generic `[NinoType]` closed over such a type (`Box<Action>`) compiles, but wri
 - `Nullable<T>`, tuples, `KeyValuePair`, `nint` and `DateTimeOffset` are never raw *on their own* (written item by
   item). A `[NinoType]` struct holding a tuple, a `KeyValuePair`, a `nint` or a `DateTimeOffset` is written member by
   member; one whose other fields are raw stays one block with `T?` (of a raw `T`) and `NinoNullable<T>` fields, each
-  `T?` a fixed slot of its memory (flag, padding, value; zeros when null), not the presence byte and optional value
-  a `T?` member of a class takes. A plain unmanaged struct (no `[NinoType]`) that holds any of them is one block
+  `T?` a canonical slot (flag, zero padding, value zeroed when absent). Sequences such as arrays, lists, queues,
+  sets and multidimensional arrays use the same fixed stride for elements of raw `T?`. A single `T?`, such as a
+  class member or a dictionary value, uses a presence byte and the value only when present. Sequences of
+  `T?` whose `T` has its own non-raw encoding use this single-value form per element. A plain unmanaged struct (no `[NinoType]`) that holds any of them is one block
   too, in the canonical layout below.
 - A `[NinoType]` struct with a `[NinoIgnore]`d field, or with `format: NinoFormat.VersionTolerant` (so fields can be
   added later), is not raw: it is written member by member, and its `bool` members are checked in every mode.
@@ -44,10 +46,10 @@ A generic `[NinoType]` closed over such a type (`Box<Action>`) compiles, but wri
 
 ### `NinoNullable<T>`: nullable values in hot collections
 
-`NinoNullable<T>` (Nino.Core, `T : unmanaged`) is a nullable value in a format of its own, not `T?`'s: Nino writes its
-memory, a presence and a value of a `T` each (twice `T`'s size), wherever it stands. Its memory has no padding and no
-stale bytes, so a member, an array, any collection and a field of a raw struct are one copy, where a run of `T?`
-clears padding and absent values on the way. It converts implicitly from `T` and `T?` and to `T?`, and has
+`NinoNullable<T>` (Nino.Core, `T : unmanaged`) is a nullable value in a format of its own, not `T?`'s: Nino writes it
+as a raw value wherever it stands. The presence and value each occupy `size(T)` bytes. The first presence byte is
+0 or 1, the remaining presence bytes are zero, and an absent value is all zero. Nino can copy directly when memory
+matches the wire layout. Runs of `T?` also need to clear padding and absent values. It converts implicitly from `T` and `T?` and to `T?`, and has
 `HasValue`, `Value`, `GetValueOrDefault`, `ToNullable()`.
 
 - It is larger where `T` is wider than its alignment (`decimal` 32 bytes against 24 as a `T?` element, `Guid` 32
@@ -61,12 +63,11 @@ clears padding and absent values on the way. It converts implicitly from `T` and
 
 ### One canonical layout on every runtime
 
-Runtimes lay structs out differently (Mono keeps tuple items in declaration order, IL2CPP and .NET Framework align
+Runtimes lay structs out differently (Mono keeps tuple items in declaration order, IL2CPP aligns
 `decimal` to 4, 32-bit hosts have 4-byte `nint`, .NET 8 and .NET 10 hold `DateTimeOffset` differently). Nino writes
 every raw struct in **one canonical layout**, 64-bit CoreCLR's: `DateTimeOffset` as .NET 10 holds it, `nint`,
 `nuint`, pointers and function pointers as 8 bytes (`nint` sign-extended, the others zero-extended), the SIMD vectors
-aligned as on x64, padding zero. 64-bit .NET copies memory; Mono, IL2CPP, .NET Framework and 32-bit hosts convert
-field by field (measured once at startup). So raw data written on a .NET 10 server reads on an IL2CPP Arm phone, a
+aligned as on x64, padding zero. Nino measures the layout once and converts fields where it differs from the wire. So raw data written on a .NET 10 server reads on an IL2CPP Arm phone, a
 32-bit player, and in Go, Rust and TypeScript. You do not need to do anything for this; do not hand-pack structs
 "for portability".
 
@@ -82,8 +83,10 @@ Reading a raw struct copies its block. The default mode does not check a `bool` 
 it, and a byte other than 0 or 1 there is undefined behavior to the .NET JIT, not only a wrong value: a `long?` with
 a flag of 2 read as null in one compiled method and as a value in another, so the struct compared unequal to itself
 and was lost in a `Dictionary`. `NinoSettings.Untrusted = true` rejects such bytes (and checks `DateTime`, `decimal`,
-`DateOnly`, `TimeOnly` copied as bytes). Data anyone could craft (network peers, shared files) must be read with it.
-The Go, Rust and TypeScript readers always check.
+`DateOnly`, `TimeOnly` copied as bytes). It also rejects nonzero padding and absent values in `T?` slots, including
+raw struct fields, and validates `NinoNullable<T>`'s presence and absent value. .NET checks sequence slot flags in
+both modes. Go, Rust and TypeScript always make the slot checks.
+[Wire format §9.3](https://github.com/JasonXuDeveloper/Nino/blob/main/docs/spec/wire-format.md#93-presence-bytes-and-bool)
 
 ## `Vector<T>` is never serializable (NINO029)
 

@@ -31,7 +31,7 @@
 
 - **最快。** 12 个真实业务场景下，序列化比 MemoryPack 快 **<!--bench:ser.range-->1.5–5.4<!--/bench--> 倍**，比 MessagePack 快 **<!--bench:msgpack.ser.range-->3.4–18<!--/bench--> 倍**，比 protobuf-net 快 **<!--bench:protobuf.ser.range-->6.4–73<!--/bench--> 倍**，比 Google.Protobuf 快 **<!--bench:gprotobuf.ser.range-->3.9–34<!--/bench--> 倍**，比 System.Text.Json 快 **<!--bench:json.ser.range-->4.3–136<!--/bench--> 倍**。[性能](#性能)
 - **全平台 SIMD，Unity 里用 Burst。** 针对 AVX-512、AVX2、SSSE3、Arm64 和 WebAssembly 手写向量路径，搬运元组、带填充的结构体和字符串；Unity 里用 Burst 内核，Go、Rust 和 TypeScript 也有各自的向量内核，其他平台走可移植代码，写出的字节相同。[SIMD](https://nino.xgamedev.net/zh/docs/v4/simd)
-- **可放心读取不可信数据。** 伪造的字节不会让进程崩溃，不会越界读取，不会分配与输入不成比例的内存，也无法指定要创建的类型；任何无效输入都只抛出 `NinoDataException`。[不可信数据](https://nino.xgamedev.net/zh/docs/v4/security)
+- **可放心读取不可信数据。** 伪造的字节不会让进程崩溃，不会越界读取，不会分配与输入不成比例的内存，也无法指定要创建的类型；任何无效输入都只抛出 `NinoDataException`。开启 `NinoSettings.Untrusted` 后还会校验按原始字节读取的值和可空槽位。[不可信数据](https://nino.xgamedev.net/zh/docs/v4/security)
 - **热路径零分配。** 序列化到复用的 `IBufferWriter<byte>`，反序列化到已有对象或池化对象；线程安全，热路径上没有锁。[零分配](https://nino.xgamedev.net/zh/docs/v4/advanced/zero-allocation)
 - **一切在编译期完成。** 生成的格式化器直接读写成员，不对成员做反射，没有 IL emit，也无需注册；IL2CPP、Native AOT 和 HybridCLR 热更都能直接用。[平台](https://nino.xgamedev.net/zh/docs/v4/platforms)
 - **处处字节一致。** 不论哪种运行时、哪种 CPU，写出的字节都相同；Go、Rust 和 TypeScript 通过 `nino-gen` 生成的代码读写同样的数据，写出的字节也完全一致。[其他语言](https://nino.xgamedev.net/zh/docs/v4/advanced/codegen)
@@ -42,11 +42,13 @@
 
 | | 命令 | |
 |---|---|---|
-| .NET、Godot 4 | `dotnet add package Nino --prerelease` | .NET 8 及以上（[针对 .NET 8 和 .NET 10 单独优化](https://nino.xgamedev.net/zh/docs/v4/platforms#which-build)）、.NET Standard 2.1、Native AOT；扩展包 `Nino.Immutable`、`Nino.AspNetCore`、`Nino.Codegen` |
-| Unity 2022.3+ | `openupm add com.jasonxudeveloper.nino` | Mono、IL2CPP、HybridCLR · [指南](https://nino.xgamedev.net/zh/docs/v4/advanced/unity) |
+| .NET、Godot 4 | `dotnet add package Nino --prerelease` | .NET 8 及以上（[针对 .NET 8 和 .NET 10 单独优化](https://nino.xgamedev.net/zh/docs/v4/platforms#which-build)）、.NET Standard 2.1（Mono）、Native AOT；扩展包 `Nino.Immutable`、`Nino.AspNetCore`、`Nino.Codegen` |
+| Unity 2022.3+ | `openupm add com.jasonxudeveloper.nino` | 两种 API Compatibility Level（`.NET Standard` 和 `.NET Framework`）都能用，支持 Mono、IL2CPP 和 HybridCLR · [指南](https://nino.xgamedev.net/zh/docs/v4/advanced/unity) |
 | Go 1.22+ | `go get github.com/JasonXuDeveloper/Nino/runtimes/go/v4` | 生成的代码或 struct tag · [指南](https://nino.xgamedev.net/zh/docs/v4/advanced/go) |
 | Rust 1.88+ | `cargo add nino-serialization` | 生成的代码或 `--features derive` · [指南](https://nino.xgamedev.net/zh/docs/v4/advanced/rust) |
 | TypeScript | `npm install nino-serialization` | Node.js 和浏览器 · [指南](https://nino.xgamedev.net/zh/docs/v4/advanced/typescript) |
+
+Nino.Core 提供 `netstandard2.1`、`net8.0` 和 `net10.0` 三个版本。以 .NET Standard 2.0 或微软 .NET Framework 4.x 为目标的项目无法使用。
 
 v4 还是预发行版，不加 `--prerelease` 时 NuGet 会装上 3.9.x，读不了 v4 的数据。`Nino.Codegen` 会在每次构建后把你的类型生成为
 Go、Rust 或 TypeScript 代码（[指南](https://nino.xgamedev.net/zh/docs/v4/advanced/codegen)）。

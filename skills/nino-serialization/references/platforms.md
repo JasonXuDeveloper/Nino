@@ -7,19 +7,26 @@ https://nino.xgamedev.net/en/docs/v4/advanced/aspnetcore.md
 
 ## Unity
 
-- Install: `openupm add com.jasonxudeveloper.nino` (Unity 2022.3+: runtime, generator, code fixes and
-  `Nino.UnityTypes.dll`). Assembly definitions need `Nino.Core.dll` (Auto Referenced, or listed under Override
-  References; also `Nino.UnityTypes.dll` for `AnimationCurve`, `Gradient`, `RectOffset`).
-- Unity compiles against .NET Standard: no `[UnsafeAccessor]`, so private members and `[NinoPooled]` need the type
-  and every containing type `partial` (NINO002); no interceptors (same bytes).
+- Install `openupm add com.jasonxudeveloper.nino` on Unity 2022.3+. Both API Compatibility Levels work
+  (`.NET Standard` and `.NET Framework`). Unity uses the `netstandard2.1` build of `Nino.Core.dll` with either
+  setting. Projects targeting Microsoft's .NET Framework 4.x are unsupported.
+- The package includes `Nino.Core.dll`, `Nino.Generator.dll`, `Nino.Generator.CodeFixes.dll`, `Nino.UnityTypes.dll`
+  and `System.Runtime.CompilerServices.Unsafe.dll`. Unity supplies the buffer and memory APIs, so the package
+  omits `System.Buffers.dll` and `System.Memory.dll`. Assembly definitions reference `Nino.Core.dll` via Auto
+  Referenced or Override References. Add `Nino.UnityTypes.dll` for `AnimationCurve`, `Gradient` and `RectOffset`.
+- Private members and `[NinoPooled]` need the type and every containing type to be `partial` (NINO002).
+  Unity's generator runs without `[UnsafeAccessor]` and interceptors.
 - Unity math structs (`Vector3`, `Quaternion`, `float3`...) are unmanaged structs: written raw, no attribute needed.
   `MonoBehaviour`, `ScriptableObject` and other engine objects are not serialized: copy their data into a
   `[NinoType]`.
 - Burst: install `com.unity.burst` 1.8+ and Nino's Burst SIMD kernels register on their own (`Nino.Burst.NinoBurst`)
-  for tuples, padded structs, Latin-1 strings and the ASCII text of `[NinoUtf8]` strings; include SSE4 and AVX2 in
+  for tuples, padded structs, fixed-stride `T?` slots, Latin-1 strings and the ASCII text of `[NinoUtf8]` strings.
+  `NinoKernels.NullableSlots` normalizes padding and absent values on write and checks them on untrusted reads.
+  Include SSE4 and AVX2 in
   Burst AOT Settings for x64 players. Each kernel tests itself against Nino's scalar code at startup; one that throws
   or writes other bytes on the installed Burst is not used, with a warning naming it. Without Burst, IL2CPP and Mono
-  take Nino's scalar paths (the same bytes); WebGL players built with WebAssembly SIMD get the same kernels from `Nino.WebGL` with no setup.
+  take Nino's scalar paths (the same bytes); WebGL players built with WebAssembly SIMD get permutation and text kernels
+  from `Nino.WebGL` and use scalar nullable-slot paths.
 - Server on .NET and client in Unity read each other's bytes: raw structs use one canonical layout on every runtime
   (references/types.md). `Vector<T>` is the exception (NINO029).
 

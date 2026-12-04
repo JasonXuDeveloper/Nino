@@ -186,9 +186,9 @@ one list of widths the other documents point to:
 
 | Host | `Vector<T>` |
 | --- | --- |
-| CoreCLR x64 and x86 with AVX2 or AVX-512, default settings; .NET Framework x64 with AVX2 | 32 bytes |
+| CoreCLR x64 and x86 with AVX2 or AVX-512, default settings | 32 bytes |
 | CoreCLR x64 with AVX-512 and `DOTNET_MaxVectorTBitWidth=512` | 64 bytes |
-| Arm64, Arm32, x64 without AVX2, .NET Framework x86, Mono, IL2CPP (Unity, on x64 too) | 16 bytes |
+| Arm64, Arm32, x64 without AVX2, Mono, IL2CPP (Unity, on x64 too) | 16 bytes |
 
 No width on the wire lets every host read what every other host writes (a 16-byte host
 cannot hold 32 bytes of lanes), so no type that is or holds one is serializable: alone, as an element or type argument
@@ -401,7 +401,7 @@ runtime that writes or reads it. Implementations MUST compute it as follows (`Ni
   `{ double; double; }`; `Range` `{ Index; Index; }`; `Half`, `DateOnly`, `TimeOnly`, `Index` and `Rune` are leaves of
   their size. `DateTimeOffset` is auto-layout `{ DateTime dateTime; int offsetMinutes; }`, which the rule below places
   as 16 bytes aligned to 8: the offset in minutes as an `i32` at 0, four zero bytes, then the UTC ticks as a `u64`
-  (kind bits zero) at 8. (.NET 8, .NET Framework and Mono keep the minutes in a `short`, and Mono puts the date
+  (kind bits zero) at 8. (.NET 8 and Mono keep the minutes in a `short`, and Mono puts the date
   first; .NET 10 lays it out as here.)
 - **Structs**: fields in declaration order. The effective alignment of a field is `min(field alignment, Pack)`,
   where `Pack` comes from `[StructLayout(Pack = n)]` (0 means no limit).
@@ -451,7 +451,7 @@ runtime that writes or reads it. Implementations MUST compute it as follows (`Ni
 The bytes of a raw value are copied as they are. Readers MUST NOT normalize them: a `bool` field holding `2` is
 written as `02`.
 
-Runtimes whose memory layout differs (32-bit hosts, Mono, IL2CPP, .NET Framework, .NET 8 for `DateTimeOffset`, .NET 7
+Runtimes whose memory layout differs (32-bit hosts, Mono, IL2CPP, .NET 8 for `DateTimeOffset`, .NET 7
 for `Int128`, Arm64 for the wide vectors) convert each value field by field into the canonical layout;
 [docs/layouts.md](../layouts.md) lists the measured layout of each BCL struct on each runtime. The bytes on the wire
 are the same on every runtime: a writer in any runtime or language MUST write the canonical bytes, and a reader MUST
@@ -542,10 +542,10 @@ multi-dimensional array (§6.7) and of a lookup's groups (§6.4): `Queue<int?> {
 `HashSet<int?> {1, null}` are the bytes of `int?[] {1, null}` above. The layout metadata says so: `seq(raw(S){...})`,
 `grid(r,raw(S){...})`, `group(K,raw(S){...})`.
 
-It does not apply to a `T?` that is not the element of a sequence: a member, a dictionary's key or value, the item
-of a pair or a tuple and the element or priority of a `PriorityQueue` are single values (§6.5), also inside a
-sequence (`Dictionary<int, int?>`, `List<(int, int?)>`, `KeyValuePair<string, int?>[]`). Nor to a `T?` whose `T` is
-not raw (`DateTimeOffset?`, a value tuple, a struct holding a reference): `seq(nullable(...))`. But see §10, items 1
+A raw struct field uses the same slot (§5.1). A member written individually, a dictionary's key or value, the
+item of a pair or a tuple and the element or priority of a `PriorityQueue` are single values (§6.5), also inside a
+sequence (`Dictionary<int, int?>`, `List<(int, int?)>`, `KeyValuePair<string, int?>[]`). A `T?` element whose `T` is
+not raw also uses the single-value encoding (`DateTimeOffset?`, a value tuple, a struct holding a reference): `seq(nullable(...))`. But see §10, items 1
 and 2.
 
 Nino up to 4.0.0-rc.10 wrote the slot only for `T?[]`, `List<T?>` and types derived from it, and a single `T?` per
@@ -1159,9 +1159,9 @@ the presence byte is `0`. The Go, Rust and TypeScript readers MUST reject any no
 .NET checks these regions in `NinoSettings.Untrusted` mode (§9.10). The corpus marks the corresponding cases
 `untrusted` (`presence-slot-absent-value-*`).
 
-Note: the .NET reader copies a raw struct (§5) as one block, so a `bool` field, a `Nullable` flag or a
-`NinoNullable<T>` inside one, or a `NinoNullable<T>` itself, is not
-checked unless `NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined
+Note: the .NET reader validates sequence slot flags in both modes. For raw struct fields (§5), it checks a
+`bool` or a `T?` flag only in untrusted mode. The same applies to the presence of `NinoNullable<T>`, whether it
+stands on its own or is a raw struct field. These checks run when `NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined
 behavior to the .NET JIT, not only a wrong value: the struct can compare unequal to itself once its code is
 recompiled (a `long?` with a flag of 2 was boxed as null by one compiled body and as a value by another), and be lost
 as a key or value in a `Dictionary`. Data from an untrusted source MUST be read with `NinoSettings.Untrusted`. The
@@ -1222,7 +1222,7 @@ not compared, and such a map keeps both entries.
 `NinoDataException`, in `Dictionary<TKey, TValue>`, `HashSet<T>`, lookups, `ConcurrentDictionary<TKey, TValue>`,
 `ImmutableDictionary` and `ImmutableHashSet` (more than that many keys with one hash code). Nino walks the bucket as
 it adds a key to a new table, and walks it after the table adds a key itself; string keys of tables that switch to a
-randomized comparer on their own (.NET's, and .NET Framework's `Dictionary` and `ConcurrentDictionary`) are left to
+randomized comparer on their own are left to
 them. **Go** and **Rust** fill tables hashed with a per-process seed (Go's maps and the duplicate checks' own tables;
 Rust's `RandomState`). **TypeScript:** V8 hashes number and `bigint` keys without a seed, so for a `Map` or `Set` of
 more than 128 such keys the reader counts the buckets of the table V8 ends with (`NinoKeyGuard`) and fails a key that

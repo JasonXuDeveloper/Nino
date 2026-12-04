@@ -21,26 +21,30 @@ versions. Nino defines the bytes instead:
 - A `T?` element of a sequence (an array, a list, a set, a queue, a collection interface, ...) with a raw
   `T` uses the canonical (64-bit corefx) `Nullable<T>` layout: a
   presence byte, zero padding up to `T`'s alignment, then `T` (zero when null). On runtimes whose
-  `Nullable<T>` matches, the block is copied as is (padding cleared). Elsewhere it is converted element
+  `Nullable<T>` layout matches, Nino can copy the block, clearing padding and absent values. Elsewhere it is converted element
   by element: `NullableLayout<T>` probes the runtime's field offsets once (it builds `default(T)` as a
   `T?` and finds the flag byte) instead of assuming an order.
 - The two encodings are not interchangeable. The elements of every sequence (`int?[]`, `List<int?>`,
   `Queue<int?>`, `HashSet<int?>`, `IList<int?>`, `Memory<int?>`, `int?[,]`...) use the fixed stride (here 8 bytes
   per element: flag, 3 bytes of padding, value), so one sequence type can replace another without changing the
-  bytes. A `T?` that is not the element of a sequence is written on its own: 1 byte for null, 1 + 4 bytes
-  otherwise (a member, a dictionary's key or value, the item of a pair or a tuple, also inside a collection:
-  `Dictionary<int, int?>`, `List<(int, int?)>`), and so is a `T?` whose `T` is not raw (`DateTimeOffset?`, a
-  struct holding a reference). Up to 4.0.0-rc.10 only arrays and lists used the fixed stride: data of other
+  bytes. A `T?` field of a raw struct uses the same slot at its field offset. A single `int?` takes 1 byte
+  when null and 5 when present (a member written individually, a dictionary's key or value, the item of a
+  pair or a tuple, also inside a collection:
+  `Dictionary<int, int?>`, `List<(int, int?)>`). The single-value encoding also applies to each element of a sequence
+  whose `T` is not raw (`DateTimeOffset?`, a struct holding a reference). Up to 4.0.0-rc.10 only arrays, `List<T?>` and its derived types used the fixed stride: data of other
   sequences written then is not read now.
-- `NinoNullable<T>` (Nino.Core) is a third encoding, not interchangeable with either: its own memory wherever it
-  stands, a presence of `size(T)` bytes and the value (`2 * size(T)`), which no runtime lays out differently, so it
-  is copied with nothing to clear. It is the bytes of a slot only for a `T` as large as its alignment (spec §5.1).
+- `NinoNullable<T>` uses `2 * size(T)` bytes wherever it stands, with a presence of `size(T)` bytes followed by
+  the value. Its bytes match a fixed-stride `T?` slot when `T` is as large as its alignment. Nino can copy runs
+  directly when their layout matches the wire.
+- A slot's padding and absent value must be zero. .NET enforces this for both encodings with
+  `NinoSettings.Untrusted` enabled. Go, Rust and TypeScript always enforce it.
+  [Wire format §9.3](spec/wire-format.md#93-presence-bytes-and-bool)
 
 ### `ValueTuple`, `DateTimeOffset`, `decimal` and other BCL structs differ by runtime
 
 `ValueTuple` is `[StructLayout(LayoutKind.Auto)]` and every runtime places its items its own way; `DateTimeOffset`
-has another field order or width on .NET 8, .NET Framework and Mono; `decimal` is aligned to 8 by CoreCLR and Mono
-6.14 but to 4 by .NET Framework and IL2CPP; `nint` is 4 bytes on 32-bit hosts; the wide SIMD vectors are aligned
+has another field order or width on .NET 8 and Mono; `decimal` is aligned to 8 by CoreCLR and Mono
+6.14 but to 4 by IL2CPP; `nint` is 4 bytes on 32-bit hosts; the wide SIMD vectors are aligned
 differently on Arm. [layouts.md](layouts.md) has the measured layout of each on every runtime CI runs. Reference
 assemblies hide some of it (they declare tuples sequential), which once made the generator publish tuples inside raw
 structs in declaration order while .NET x64 wrote them reordered. So Nino defines the bytes instead of copying the
@@ -56,7 +60,7 @@ host's memory:
   `DateTimeOffset` is written member by member (raw would make it larger, stop checking its bools in the default mode
   and stop its callbacks).
 - A function pointer (`delegate*`) is a pointer: 8 bytes, zero-extended, on every runtime. Reflection reports its
-  field differently (.NET 8+ a function pointer type; .NET Framework, Mono and IL2CPP an `IntPtr`, which would be
+  field differently (.NET 8+ a function pointer type; Mono and IL2CPP an `IntPtr`, which would be
   sign-extended), so the generator, which sees the field's type, lists the `delegate*` fields of every struct the
   compilation can see in the assembly's registry (`NinoFunctionPointerFields`), whether or not anything names it:
   those declared in the project (also through a `using unsafe F = delegate*<...>;` alias, and the field a primary
@@ -209,13 +213,9 @@ lays it out; spec §5.2). `NinoLayout` measures the runtime once with probe stru
 from its fields:
 
 - Where it equals the canonical layout (every 64-bit runtime except for structs with a misaligned
-  `decimal` on IL2CPP and .NET Framework, and most 32-bit ones), values are copied as raw memory. The check is a
+  `decimal` on IL2CPP, and most 32-bit ones), values are copied as raw memory. The check is a
   `static readonly` flag the JIT folds away.
 - Elsewhere, values are converted field by field and the bulk raw paths are skipped.
-- .NET Framework lays out a sequential struct that holds a `DateTime` as auto-layout (`{ byte; DateTime; int }`
-  puts the `int` first, 16 bytes on x64), which no alignment model describes: there (and wherever the model misses
-  a type's size) the offsets are read from an instance, each field's value copied out by reflection from bytes set
-  to their own offsets.
 - `nint`/`nuint` are always written as 8 bytes, inside raw structs too: where this host's field is 4 bytes, the
   conversion sign- or zero-extends it, and rejects what does not fit.
 - The 64-bit path pays nothing for the others: whether a type is copied or converted is a `static readonly` bool

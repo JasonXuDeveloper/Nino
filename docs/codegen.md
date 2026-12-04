@@ -121,10 +121,10 @@ whose slices hold no pointer: `[]nino.NullableSlot[int32]`, `*NinoGrid[nino.Null
 is one block, `nino.ReadNullableSlots`), and TypeScript's `NullableSlot<T>` beside `T | null`, an alias of it that
 only names the encoding (`NullableSlot<number>[]`, `Set<NullableSlot<number>>`). A `T?` field of a raw struct is the
 same slot at the field's offset and stays the single value's type (`*T`, `Option<T>`, `T | null`).
-Every reader rejects a slot whose presence byte is not 0 or 1
-(`ModelTests.RawNullablesAreSlotsInEverySequenceAndSingleValuesElsewhere`,
-`TargetTests.RawNullableSlotsAreGeneratedInEveryLanguage`; the corpus's `nullable-sequences`, `presence-nullable-set-*`
-and `presence-nullable-grid-*` cases).
+Generated readers always reject a slot with an invalid presence byte, nonzero padding or a nonzero value
+when absent. .NET checks sequence slot flags in both modes and checks raw field flags, padding and absent values
+with `NinoSettings.Untrusted`.
+[Wire format §9.3](spec/wire-format.md#93-presence-bytes-and-bool)
 
 `NinoNullable<T>` is to nino-gen what it is to .NET: a raw struct wherever it is declared, a presence and a value of
 a `T` each (`2 * size(T)` bytes, the presence's first byte 0 or 1). The generator publishes it as a `T?` in raw memory
@@ -132,9 +132,7 @@ is, a flag at 0 and the value, here at `T`'s size (`raw(16){hasValue:bool@0:raw(
 an element of any collection and as a field of a raw struct; inside a type argument, which no layout describes, the
 IR gives it that encoding too (`CodegenModel.RawArgument`). The IR reads it as a nullable value with the flag and the
 value at those offsets (`ValueKind.RawNullable`), marked `Clean`: the generated readers reject a presence other than 0
-or 1, a byte set above it and a value that is not zeros where it is absent, as .NET does with `NinoSettings.Untrusted`
-(a `T?` in raw memory is checked for its flag only: .NET copies its padding and an absent value from memory as they
-are). Each language names it apart from a `T?`: Go's `nino.NinoNullable[T]`, a value (`HasValue`, `Value`) whose slices
+or 1, a byte set above it and a value that is not zeros where it is absent, as .NET does with `NinoSettings.Untrusted`. Each language names it apart from a `T?`: Go's `nino.NinoNullable[T]`, a value (`HasValue`, `Value`) whose slices
 hold no pointer and are one block for a number (`nino.ReadNinoNullables`); Rust's `nino::NinoNullable<T>`, a wrapper
 of `Option<T>` with those bytes; and TypeScript's `NinoNullable<T>`, an alias of `T | null` that only names the
 encoding (`ModelTests.NinoNullableIsItsMemoryWhereverItIs`, `TargetTests.NinoNullableIsGeneratedInEveryLanguage`; the
@@ -299,7 +297,7 @@ are read with an environment of its type arguments (`Parameter` values resolve t
 `CodegenModel.Substitute`); a type id resolves among the concrete types with layouts and `CodegenModel.ClosedTypes`,
 assignable to the declared type (`CodegenModel.AssignableTo`). It makes every check a reader in untrusted mode makes
 (spec §9: bounds, lengths against the bytes left, minimal string headers, strict UTF-8, presence and `bool` bytes, raw
-flags, value ranges, type ids, back references, regions and sections, repeated set elements and map keys, depth 128
+flags, nullable slot padding and absent values, value ranges, type ids, back references, regions and sections, repeated set elements and map keys, depth 128
 and 512 with the struct bodies `CodegenModel.HoldsItself` counts) and runs on a thread with a 256 MB stack, so deep
 data nests the tree as deep as the limits allow. The tree is bounded too: at most 16 values per input byte (a value of
 no bytes, the body of a struct without members, repeated by counts could otherwise grow it with the square of the

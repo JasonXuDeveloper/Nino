@@ -29,9 +29,10 @@ Read a reference when the task reaches it:
   write v4 data. Optional, also `--prerelease`: `Nino.Immutable`, `Nino.AspNetCore`, `Nino.Codegen`, the `nino-gen`
   tool (`Nino.Codegen.Tool`).
 - Unity 2022.3+: `openupm add com.jasonxudeveloper.nino`.
-- Requirements: .NET 8+, Unity or Mono (Nino.Core targets netstandard2.1, net8.0 and net10.0; no .NET Framework),
-  Roslyn 4.3+ and `LangVersion` 9+ in the declaring project. Every target framework, runtime and CPU writes
-  identical bytes.
+- Requirements: Nino.Core targets `netstandard2.1`, `net8.0` and `net10.0`. Mono and Unity use the
+  `netstandard2.1` build. Unity supports either API Compatibility Level (`.NET Standard` or `.NET Framework`).
+  Projects targeting .NET Standard 2.0 or Microsoft's .NET Framework 4.x are unsupported. The declaring project
+  needs Roslyn 4.3+ and `LangVersion` 9+. Every supported target, runtime and CPU writes identical bytes.
 - Nothing to register or initialize: generated registries load on first use.
 
 ## Decide in this order
@@ -229,7 +230,8 @@ NinoSettings.MaxHashCollisions = 100;       // default 100, at least 1
   and `NinoNullable<T>`), so a `bool` field, a `Nullable` flag or a `NinoNullable<T>`'s presence *inside* it is not
   checked. A byte other than 0 or 1 there is undefined behavior to the .NET JIT, not only a wrong
   value (the struct can compare unequal to itself and be lost in a `Dictionary`). Untrusted mode rejects it, and also
-  bytes after the value and out-of-range `decimal`, `DateTime`, `DateOnly`, `TimeOnly` copied as bytes. It is one
+  nonzero padding and absent values in `T?` slots and `NinoNullable<T>`, bytes after the value, and invalid raw
+  `decimal`, `DateTime`, `DateOnly` or `TimeOnly` values. It is one
   process-wide setting: set it once at startup, not per call.
 - Still your job: validate values (a negative health, an unnamed enum value, an array of the wrong length), cap frame
   or request sizes before buffering, and version payloads yourself: the bytes carry no schema, so data for another
