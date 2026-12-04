@@ -1,0 +1,1 @@
+Performance: `NinoNullable<T>` is read and written as its memory wherever it is (a member, any collection, a raw struct), with no stall per value; on par with MemoryPack's SafeNullable copy (run 47325553376).
