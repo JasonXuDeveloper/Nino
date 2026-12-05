@@ -9,18 +9,23 @@ hosts are not supported: `Writer`/`Reader` throw `PlatformNotSupportedException`
 
 | Value | Encoding |
 | --- | --- |
-| Unmanaged value (`int`, `Guid`, unmanaged structs, enums; an unmanaged positional `[NinoType]` struct whose fields are raw, `T?` of raw or `NinoNullable<T>`) | raw bytes in the canonical layout, padding and absent values zero; a `T?` field is the canonical `Nullable<T>` slot |
+| Unmanaged value (`int`, `Guid`, unmanaged structs, enums; an unmanaged positional `[NinoType]` struct whose fields are raw, including slots for `T?` fields of raw `T`; `NinoNullable<T>`) | raw bytes in the canonical layout, padding and absent values zero; a `T?` field is the canonical `Nullable<T>` slot |
 | `bool` | 1 byte (0/1) |
 | A single `T?` (nullable value type) | a presence byte, then the value if present |
 | Collection / array length | `int32`; `-1` means `null` |
 | `string` (default) | header (1, 3 or 5 bytes, minimal: the value itself up to 127, else `0x80` and a `u16`, else `0x81` and a `u32`): `0` = null; `2n + 1` (odd, `1` = empty) then `n` Latin-1 bytes when every char is at most U+00FF; else `2n` then `n` UTF-16 code units (see below) |
 | `string` with `[NinoUtf8]` | char count plus one as a header (`0` = null, `1` = empty; nothing follows either), then the byte count as a header and the UTF-8 bytes (see below) |
 | Array / list of unmanaged `T` | length, then one block copy of the elements |
-| Every collection of `T?` of raw `T` (arrays, lists, queues, sets, memory, interfaces, ...) | length, then each element in the canonical `Nullable<T>` layout (fixed stride: flag, padding, value). A single `T?` (a member, a dictionary's value, a pair's or tuple's item) is a presence byte and the value when present |
-| `NinoNullable<T>`, anywhere | its memory, a raw struct: a presence of `T`'s size (first byte 0 or 1, the rest zero), then the value (zero when absent); one copy as a member, an element or a field. The bytes of a `T?` sequence's element only where `T` is as large as its alignment |
+| Every collection of `T?` of raw `T` (arrays, lists, queues, sets, memory, interfaces, ...) | length, then each element in the canonical `Nullable<T>` layout (fixed stride: flag, zero padding, value zeroed when absent) |
+| `NinoNullable<T>`, anywhere | its memory, a raw struct: a presence of `T`'s size (first byte 0 or 1, the rest zero), then the value (zero when absent). The bytes of a `T?` sequence's element only where `T` is as large as its alignment |
 | Other collections | length, then each element |
 | Dictionary | length, then key/value pairs |
 | Multi-dimensional array `T[,..]` | `int32` rank-lengths (`-1` for null in the first slot), then elements in row-major order |
+
+A `T?` field of a raw struct uses the same slot as a collection element with raw `T`. A member written individually,
+a dictionary key or value, or a pair or tuple item uses the single-value encoding. .NET checks sequence slot
+flags in both modes. With `NinoSettings.Untrusted` it also checks raw field flags and rejects nonzero slot padding
+or absent values, including in `NinoNullable<T>`. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
 
 A default string is written in one byte a char when it can be: English, digits, identifiers, JSON keys and Western
 European text are all Latin-1, and take half the bytes of UTF-16, while any other text keeps UTF-16 (never UTF-8,

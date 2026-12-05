@@ -161,7 +161,8 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   `NinoBlocks.Offset`, of an auto-property's backing field (which generated code cannot name) `NinoBlocks.Find`, which
   stores a marked value through the property. An item with padding, references, a layout other than the canonical
   one or a block whose map says nothing (`DateTimeOffset`'s) fails the map, and the values are then moved one at a
-  time. Nullable members are not blocks: a null value is one byte, so they are not of fixed size. The bytes are those
+  time. A `T?` member written individually is variable-length: its null value is one byte. A `T?` field in a
+  raw struct uses a fixed-stride slot, and `NinoNullable<T>` has a fixed-size raw encoding wherever it appears. The bytes are those
   of the values written one at a time.
 * **Composites compose their kind (#348).** A value tuple of any arity (`TupleFormatters.g.cs`, from
   `runtimes/csharp/tools/CodeGen`), a `KeyValuePair` (`KeyValuePairFormatter`) and a generic `[NinoType]` struct share
@@ -199,8 +200,8 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
 * **Kernels for the netstandard2.1 build.** The netstandard2.1 build has no hardware intrinsics, so on Unity (Mono,
   IL2CPP, HybridCLR) and Mono the block paths above, the masked copy of raw structs with padding
   (`NinoMask.Copy`) and the narrowing and widening of Latin-1 text (`NinoStrings.NarrowWords`/`WidenWords`) are scalar,
-  except where `System.Numerics.Vector<T>` is fast for the operation. The text uses `Vector.Narrow`/`Widen` on .NET
-  Framework and .NET Core where the JIT accelerates them (`NinoUnsafe.NumericVectors`), never on Mono: classic Mono's
+  except where `System.Numerics.Vector<T>` is fast for the operation. The text uses `Vector.Narrow`/`Widen` on CoreCLR
+  where the JIT accelerates them (`NinoUnsafe.NumericVectors`), never on Mono: classic Mono's
   JIT (mono/mono 6.x, Unity's fork) accelerates only `Vector<T>`'s own operators, constructors, `Equals` and `CopyTo`,
   and runs `Narrow` and `Widen` in software, over ten times slower than the scalar loops. The masked copy uses loads,
   stores and `&` of `Vector<byte>` there and also on classic Mono with the System.Numerics.Vectors package
@@ -210,19 +211,22 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   `delegate* unmanaged[Cdecl]` function pointers with two thresholds: `Permute` (a byte table per value, 0xFF for a
   zero byte; strides 1 to 64), `Interleave32` (a raw `SortedList`'s four-byte keys and values as wire pairs, from 16
   pairs), `NormalizeBoolSlots` (`bool?` slots checked and normalized, from 16 slots when reading and 32 when
-  writing), `Narrow`, `Widen`, and for `[NinoUtf8]` strings `NarrowAscii` and `WidenAscii`, which
+  writing), `NullableSlots` (runs of at least 32 fixed-stride `T?` slots, with strides of 2, 4, 8, 16 or 24 bytes),
+  `Narrow`, `Widen`, and for `[NinoUtf8]` strings `NarrowAscii` and `WidenAscii`, which
   move the leading ASCII text and return how much there was (the encoder and the strict decoder do the rest from the
   first other char or byte, which starts a char, so what is accepted and rejected does not change). `Register` copies
   each pointer into a static field of `NinoKernelHook` and sets its threshold (`MinBlocks` values or `MinChars`
   chars; int.MaxValue for a null pointer, which is never called): a call site tests one static int, then loads the
   pointer, tests it for null and calls it (`calli`), with no object and no virtual call. Nino calls them from the paths
-  that are already out of line and checks bools before a kernel reads blocks. The tables are built once per type, in
+  that are already out of line. `NullableSlots` clears padding and absent values on write. On read it checks
+  presence bytes and, with `NinoSettings.Untrusted`, also rejects nonzero padding and absent values. Noncanonical
+  `NinoNullable<T>` runs reuse `Permute` for layout conversion on writes and default-mode reads. The tables are built once per type, in
   unmanaged memory. A kernel must write the bytes of its scalar reference (`PermuteScalar`, `Interleave32Scalar`,
-  `NormalizeBoolSlotsScalar`, `NarrowScalar`, `WidenScalar`, `NarrowAsciiScalar`, `WidenAsciiScalar`); `KernelHookTests` registers those references through the
+  `NormalizeBoolSlotsScalar`, `NullableSlotsScalar`, `NarrowScalar`, `WidenScalar`, `NarrowAsciiScalar`, `WidenAsciiScalar`); `KernelHookTests` registers those references through the
   hook ([UnmanagedCallersOnly]). The Unity package registers Burst-compiled kernels (`Nino.Burst`, compiled only with
   `com.unity.burst` installed): SSSE3 on x86 and x64, Neon on AArch64, Burst's function pointers handed over as they
-  are; WebGL players built with SIMD register the same kernels in C (`Nino.WebGL`, `nino_wasm.c`, whose
-  `nino_wasm_kernels` hands out their pointers once). Armv7 and IL2CPP or Mono players without Burst register none
+  are. WebGL players built with SIMD register C kernels for permutations and text
+  (`Nino.WebGL`, `nino_wasm.c`); nullable slots use the scalar paths there. Armv7 and IL2CPP or Mono players without Burst register none
   and keep the scalar paths. A player's kernels are compiled ahead of time for the CPU targets in Burst's AOT settings
   (on x64 by default SSE2 and SSE4, chosen at startup), so each intrinsic sits under its own `IsXxxSupported` test
   (Burst error BC1200 otherwise); a CPU without SSSE3 registers none.

@@ -36,7 +36,8 @@ For .NET, Unity (Mono and IL2CPP), Godot, Native AOT and HybridCLR, with Go, Rus
   padded structs and strings; Burst kernels in Unity, vector kernels in Go, Rust and TypeScript, and a portable
   fallback that writes the same bytes. [SIMD](https://nino.xgamedev.net/en/docs/v4/simd)
 - **Safe on untrusted input.** Crafted bytes cannot crash the process, read past the input, allocate out of proportion
-  or name a type to create; every invalid input throws one `NinoDataException`. [Untrusted data](https://nino.xgamedev.net/en/docs/v4/security)
+  or name a type to create; every invalid input throws one `NinoDataException`. `NinoSettings.Untrusted` also checks
+  raw values and nullable slots. [Untrusted data](https://nino.xgamedev.net/en/docs/v4/security)
 - **Zero allocation on hot paths.** Serialize into a reused `IBufferWriter<byte>`, deserialize into existing or pooled
   objects; thread-safe, no locks on the hot path. [Zero allocation](https://nino.xgamedev.net/en/docs/v4/advanced/zero-allocation)
 - **Everything at compile time.** Generated formatters read and write your members directly: no reflection over them,
@@ -53,11 +54,13 @@ For .NET, Unity (Mono and IL2CPP), Godot, Native AOT and HybridCLR, with Go, Rus
 
 | | Command | |
 |---|---|---|
-| .NET, Godot 4 | `dotnet add package Nino --prerelease` | .NET 8 and later ([builds tuned for .NET 8 and .NET 10](https://nino.xgamedev.net/en/docs/v4/platforms#which-build)), .NET Standard 2.1, Native AOT; add-ons `Nino.Immutable`, `Nino.AspNetCore`, `Nino.Codegen` |
-| Unity 2022.3+ | `openupm add com.jasonxudeveloper.nino` | Mono, IL2CPP, HybridCLR · [guide](https://nino.xgamedev.net/en/docs/v4/advanced/unity) |
+| .NET, Godot 4 | `dotnet add package Nino --prerelease` | .NET 8 and later ([builds tuned for .NET 8 and .NET 10](https://nino.xgamedev.net/en/docs/v4/platforms#which-build)), .NET Standard 2.1 (Mono), Native AOT; add-ons `Nino.Immutable`, `Nino.AspNetCore`, `Nino.Codegen` |
+| Unity 2022.3+ | `openupm add com.jasonxudeveloper.nino` | Both API Compatibility Levels (`.NET Standard` and `.NET Framework`), with Mono, IL2CPP or HybridCLR · [guide](https://nino.xgamedev.net/en/docs/v4/advanced/unity) |
 | Go 1.22+ | `go get github.com/JasonXuDeveloper/Nino/runtimes/go/v4` | generated code or struct tags · [guide](https://nino.xgamedev.net/en/docs/v4/advanced/go) |
 | Rust 1.88+ | `cargo add nino-serialization` | generated code or `--features derive` · [guide](https://nino.xgamedev.net/en/docs/v4/advanced/rust) |
 | TypeScript | `npm install nino-serialization` | Node.js and browsers · [guide](https://nino.xgamedev.net/en/docs/v4/advanced/typescript) |
+
+Nino.Core targets `netstandard2.1`, `net8.0` and `net10.0`. Projects targeting .NET Standard 2.0 or Microsoft's .NET Framework 4.x are unsupported.
 
 v4 is a prerelease: without `--prerelease` NuGet installs 3.9.x, which cannot read v4 data. `Nino.Codegen` writes your
 types as Go, Rust or TypeScript after each build ([guide](https://nino.xgamedev.net/en/docs/v4/advanced/codegen)).

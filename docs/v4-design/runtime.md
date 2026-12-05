@@ -694,10 +694,9 @@ bucket afterwards, out of line (`HashTables.Plan` decides per key and value type
 String keys of .NET's tables, which switch to a randomized comparer after 100 collisions, are left to them;
 `ImmutableDictionary` and `ImmutableHashSet` count equal hash codes in the sorted hashes their trees are built from.
 `ConcurrentDictionary` keeps its buckets in a private table: `ConcurrentTables` finds it, and the nodes of a bucket's
-chain, through mirror classes per runtime (.NET 8+, Mono and Unity, .NET Framework) checked at startup. A new one is
+chain, through mirror classes per runtime (.NET 8+, Mono and Unity) checked at startup. A new one is
 built there, as `SortedSetNodes` builds a `SortedSet<T>`: created empty by its constructor from a collection that only
-reports the count (sized and configured as before; where that constructor starts at 31 buckets, Mono and .NET
-Framework, made with a bucket per pair), then each pair's node, made as `ObjectTypes` makes objects, put at the head
+reports the count (on Mono, where the constructor starts at 31 buckets, Nino uses a bucket per pair), then each pair's node, made as `ObjectTypes` makes objects, put at the head
 of its bucket without locks, as the constructor puts it, after the chain is searched for the key and counted. Its
 constructor from the pairs leaves no point between two pairs to count at, and `TryAdd` takes a lock per pair; built
 this way the read is faster than through the constructor on every runtime (no enumerator, lock or resize check per
@@ -712,7 +711,10 @@ folds, so trusted reads keep their code:
 * **Values copied as their bytes** are checked as their constructors would: `NinoLayout<T>.Checks` lists the offsets
   of each `bool`, `DateTime`, `decimal`, `DateOnly` and `TimeOnly` in `T`'s memory, and the raw paths
   (`NinoLayout<T>.CopiesAsIs` is false for such types) check them in the data (`NinoChecks`), out of line.
-  Generated members of those types read through `ReadChecked`. Enums are not checked (flags combine; a newer
+  The same mode rejects nonzero padding and absent values in fixed-stride `T?` slots, including raw struct
+  fields, and validates the presence and absent value of `NinoNullable<T>`. Sequence slot flags are checked in
+  both modes. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
+  Generated members of the checked types read through `ReadChecked`. Enums are not checked (flags combine; a newer
   version may add members), and `TimeSpan`, `Guid`, `char` and the numbers have no invalid values.
 * **Trailing bytes**: the span APIs (`NinoDeserializer.Deserialize`, `NinoDirect`, the interceptors) read through
   `NinoUntrusted`, which reads with a `Reader` and throws when bytes are left after the value and its deferred
