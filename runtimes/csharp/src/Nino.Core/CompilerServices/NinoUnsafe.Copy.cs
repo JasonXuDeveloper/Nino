@@ -49,6 +49,34 @@ namespace Nino.Core.CompilerServices
             CopyOver64(ref destination, ref source, size);
         }
 
+        // Large canonical writes to an existing buffer on AMD. Use the narrower loop when a forward copy
+        // avoids page aliasing, so only every second unaligned source load can cross a cache-line boundary.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyCanonical(ref byte destination, ref byte source, uint size)
+        {
+#if NET8_0_OR_GREATER
+            const uint minimum = 16 * 1024;
+            if (NinoSimd.Amd && Vector512.IsHardwareAccelerated &&
+                size - minimum <= MaxVectorCopy - minimum)
+            {
+                CopyLargeCanonicalAmd(ref destination, ref source, size);
+                return;
+            }
+#endif
+            Copy(ref destination, ref source, size);
+        }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CopyLargeCanonicalAmd(ref byte destination, ref byte source, uint size)
+        {
+            if (Aliases(ref destination, ref source))
+                CopyVectorsDown(ref destination, ref source, size);
+            else
+                CopyVectors<Vector256<byte>>(ref destination, ref source, size);
+        }
+#endif
+
         /// <summary>33 to 64 bytes: two 32-byte vectors where they are accelerated, else four 16-byte moves.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Copy33To64(ref byte destination, ref byte source, uint size)

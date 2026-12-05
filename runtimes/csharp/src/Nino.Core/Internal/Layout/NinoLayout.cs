@@ -700,7 +700,7 @@ namespace Nino.Core.Internal
             if (HasPadding)
                 Mask.Copy(ref destination, ref source, count);
             else
-                NinoUnsafe.Copy(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>());
+                NinoUnsafe.CopyCanonical(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>());
         }
 
         /// <summary>Writes <paramref name="count"/> as an <c>int32</c>, then <see cref="CopyToWire"/>s the values.</summary>
