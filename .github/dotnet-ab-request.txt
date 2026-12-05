@@ -510,4 +510,6 @@
 # done (run 47276801859): cpu='EPYC|Xeon|Neoverse' 606058bf 9a82bbc6 3 *SimpleTest* *NullableTest*Object* *WorkloadTest*
 # failed, rc.10 lacks NinoNullable<T> (run 47324636964): cpu='EPYC|Xeon|Neoverse' adc13fe5 9540e0bb 3 *NullableTest.Nino* *CollectionsTest.Nino*Nullable*
 # done (run 47325553376): cpu='EPYC|Xeon|Neoverse' 9540e0bb 9540e0bb 3 *NullableTest* *CollectionsTest*Nullable*
-cpu='EPYC|Xeon|Neoverse' 5eeb4560 eac1d788 3 *Test.Nino*
+# done (run 47472412804): cpu='EPYC|Xeon|Neoverse' 5eeb4560 eac1d788 3 *Test.Nino*
+cpu='EPYC|Xeon|Neoverse' 5eeb4560 39a21484 3 *SimpleTest*Class* *Tolerant* *RpcCall* *LogBatch* *EventStream* *Pooled* *Players* *MediaContent* *NullableObjects* *SelfTree* *Zoos* *GenericIntBase* *ProfileCache* *SimpleTest*New*
+cpu='EPYC|Xeon|Neoverse' 5eeb4560 62332b47 3 *SimpleTest*Class* *Tolerant* *RpcCall* *LogBatch* *EventStream* *Pooled* *Players* *MediaContent* *NullableObjects* *SelfTree* *Zoos* *GenericIntBase* *ProfileCache* *SimpleTest*New*
