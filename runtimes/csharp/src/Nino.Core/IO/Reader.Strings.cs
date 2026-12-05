@@ -24,9 +24,9 @@ namespace Nino.Core
         // formatter reading several strings stays small.
         public string ReadString()
         {
-            string value = NinoStrings.Read(ref Cur, Avail, null, out int size);
-            Skip(size);
-            return value;
+            SizedString read = NinoStrings.Read(ref Cur, Avail, null);
+            Skip(read.Size);
+            return read.Value;
         }
 
         /// <summary>
@@ -35,9 +35,9 @@ namespace Nino.Core
         /// </summary>
         internal string ReadStringUnshared()
         {
-            string value = NinoStrings.Read(ref Cur, Avail, null, out int size, share: false);
-            Skip(size);
-            return value;
+            SizedString read = NinoStrings.Read(ref Cur, Avail, null, share: false);
+            Skip(read.Size);
+            return read.Value;
         }
 
         /// <summary>
@@ -63,11 +63,8 @@ namespace Nino.Core
 
         // Returned in registers: an out size kept a stack slot in the caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static SizedString ReadStringAt(ref byte source, int available)
-        {
-            string value = NinoStrings.Read(ref source, available, null, out int size, share: false);
-            return new SizedString(value, size);
-        }
+        private static SizedString ReadStringAt(ref byte source, int available) =>
+            NinoStrings.Read(ref source, available, null, share: false);
 
         /// <summary>Reads a UTF-8 string written by <see cref="Writer.WriteUtf8(string)"/>.</summary>
         // Inlined for a string of 1 to 126 chars and up to 127 bytes (both counts one byte), with the transcoding
@@ -181,8 +178,7 @@ namespace Nino.Core
             // 41413072278). Here, out of line, it costs the callers' inlining budgets nothing.
             if (NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same))
                 return new SizedString(current, same);
-            string value = NinoStrings.Read(ref source, available, current, out int size);
-            return new SizedString(value, size);
+            return NinoStrings.Read(ref source, available, current);
         }
 
         /// <summary>

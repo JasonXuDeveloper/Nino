@@ -20,6 +20,10 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
+- Route ordinary class runs to the same by-value `NinoRuns.ReadEach` as ordinary values. Put only flat and
+  polymorphic run dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
+  `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
+  `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
   shared with non-empty dictionaries. Evidence: the Arm64 probe saved about 7–9 ns on empty dictionaries at both output
   offsets, with the non-empty controls on par. Arm64 only; x64 unmeasured.
@@ -182,6 +186,10 @@ Rules in short:
 
 ## New dictionaries of objects
 
+- Pass the input byref and remaining byte count from the formatter when a new dictionary can use a string-pair
+  cursor. Return the consumed byte count to the caller. The #355 x64 listings moved string dictionaries out to
+  `DictionaryFormatter.ReadStrings`, where the full reader was passed and returned even on fresh cursor reads.
+  Keep the existing object and factory paths through the formatter so they can merge or use a custom comparer.
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add
   (`NinoEntries.AddBlock`, then `NinoBlockCollections.ReadAll` and `HashTables.Link`), never the reader. Why: with the fill behind a reader
@@ -207,6 +215,10 @@ Rules in short:
 
 ## Dictionary refill (reading into an existing dictionary)
 
+- Skip the discard walk for empty dictionaries and skip value-only recycler lookups on reset until a value handler
+  is registered, except for formatters that can recycle their component items. The #355 pooled-node x64 listing
+  picked up a generic static-base lookup and `DiscardAll` on the raw dictionary path. The registration flag is
+  sticky so a handler registered after the first read is still used.
 - Skip the seen-key set when the stale dictionary pass removes every entry, preserving removal and recycling order, and
   keep the empty test in the stale pass rather than the refill loop. Why: the refill-loop placement regressed same-key
   reuse in the local A/B, while the stale-pass version saved 64 bytes per empty refill.

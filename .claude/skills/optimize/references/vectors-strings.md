@@ -143,6 +143,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Widening (reads)
 
+- Return the decoded string and its consumed byte count together as `SizedString`. The #355 x64 string-pair
+  listings showed out-of-line item-chain calls and stack traffic around the two decoders. A sized return lets the
+  shared decoder return its result without an address-taken size local. Check the pair kernel's inlining and stack
+  slots on x64 and Arm64 before drawing throughput conclusions.
 - Run the 128-bit Latin-1 widening loop over full vectors, then write the final vector once. This removes the
   per-vector tail choice while preserving the overlapping tail and the AVX2 path. The Arm64 builder probe improved at
   256 and 16,384 characters in most rounds. The 31 character recheck was flat within the A/A variation. A separate

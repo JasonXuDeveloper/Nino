@@ -1241,8 +1241,9 @@ namespace Nino.Core.CompilerServices
             string current = fresh ? null : At(ref item);
             if (current == null)
             {
-                At(ref item) = NinoStrings.Read(ref source, available, null, out int size);
-                return size;
+                SizedString freshRead = NinoStrings.Read(ref source, available, null);
+                At(ref item) = freshRead.Value;
+                return freshRead.Size;
             }
 
             SizedString read = Reader.ReadStringOver(ref source, available, current);

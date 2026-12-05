@@ -221,14 +221,17 @@ namespace Nino.Core
         private static bool PairsMayRecycle
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoRecycler.MayRecycle<TKey, TKeyFormatter>() || NinoRecycler.MayRecycle<TValue, TValueFormatter>();
+            get => (!typeof(TKey).IsValueType || !typeof(TValue).IsValueType ||
+                    NinoKind<TKeyFormatter>.RecyclesItems || NinoKind<TValueFormatter>.RecyclesItems ||
+                    NinoRecycler.ValueHandlersInUse) &&
+                   (NinoRecycler.MayRecycle<TKey, TKeyFormatter>() || NinoRecycler.MayRecycle<TValue, TValueFormatter>());
         }
 
         /// <summary>Recycles and clears an existing dictionary before it is refilled with <paramref name="length"/>
         /// pairs.</summary>
         public static void Reset(Dictionary<TKey, TValue> dictionary, int length, int remaining)
         {
-            if (PairsMayRecycle)
+            if (dictionary.Count != 0 && PairsMayRecycle)
                 NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(dictionary);
             dictionary.Clear();
 #if NETSTANDARD2_1 || NET8_0_OR_GREATER
@@ -506,7 +509,7 @@ namespace Nino.Core
         /// than a generic call in Read: from code shared over a class that took a runtime handle lookup (asm.py).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
+        internal static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
             NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
                 new MapTable<TKey, TValue>(dictionary), length, ref data, end, default);
 
@@ -572,7 +575,7 @@ namespace Nino.Core
         /// Whether the pairs are moved by the string run kernels (<see cref="NinoItems.Pair{TA,TB,TFormatterA,
         /// TFormatterB}"/>): strings in either encoding with strings, raw values or blocks. A JIT-time constant.
         /// </summary>
-        private static bool CursorPairs
+        internal static bool CursorPairs
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>();

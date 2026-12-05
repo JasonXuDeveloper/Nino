@@ -58,16 +58,39 @@ namespace Nino.Core
                     NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.MinPairSize, out int length))
                 return;
 
-            // Pairs holding a string: the whole read out of line, the reader by value and returned (see ListFormatter,
-            // and why the formatters are tested here).
+            // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
             if (typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter) ||
                 typeof(TValueFormatter) == typeof(StringFormatter) || typeof(TValueFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) &&
+                    NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
+                    reader.UnsafeAdvance(ReadNewStrings(ref value, length, ref reader.Peek(), reader.Remaining));
+                else
+                    reader = ReadStrings(ref value, length, reader);
                 return;
             }
 
             Fill(ref value, length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadNewStrings(ref TDictionary value, int length, ref byte data, int available)
+        {
+            var created = Create(length, available);
+            value = Unsafe.As<TDictionary>(created);
+            return length == 0
+                ? 0
+                : NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadStrings(created, length, ref data,
+                    available);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Dictionary<TKey, TValue> Create(int length, int available)
+        {
+            int capacity = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, available);
+            return NinoLimits.Untrusted
+                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
+                : new Dictionary<TKey, TValue>(capacity);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -84,11 +107,7 @@ namespace Nino.Core
             if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>))
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
-                int capacity = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, reader.Remaining);
-                // NinoSettings.Untrusted (a constant): seeded comparers, out of line.
-                var created = NinoLimits.Untrusted
-                    ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
-                    : new Dictionary<TKey, TValue>(capacity);
+                var created = Create(length, reader.Remaining);
                 value = Unsafe.As<TDictionary>(created);
                 NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader);
                 return;

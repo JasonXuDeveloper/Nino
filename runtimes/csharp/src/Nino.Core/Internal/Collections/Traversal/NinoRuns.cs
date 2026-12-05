@@ -442,13 +442,13 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Classes apart (a constant): the flat kernels' branch in the loop of values with no class (a union's) kept
-            // the JIT from inlining their body there (PolymorphicTest's TaggedUnionArray read in 1.06 times the base's
-            // time, UnionArray 1.11).
-            if (typeof(T).IsValueType)
-                reader = ReadEach<T, TFormatter>(ref first, count, reader);
+            // Keep the run dispatch out of the per-element driver so its loop can inline with a constant stride.
+            if (!typeof(T).IsValueType &&
+                (NinoKind<TFormatter>.ReadRuns ||
+                 NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards)))
+                reader = ReadClassRun<T, TFormatter>(ref first, count, reader);
             else
-                reader = ReadClasses<T, TFormatter>(ref first, count, reader);
+                reader = ReadEach<T, TFormatter>(ref first, count, reader);
         }
 
         /// <summary>
@@ -559,35 +559,20 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// <see cref="ReadEach{T,TFormatter}"/> for classes: a class whose generated body is flat (#355) through the flat
-        /// kernels, at every length. Here, out of line, not in Read: the reader's
-        /// address passed there kept it in memory in every collection's read of such a class, short runs included
-        /// (asm.py: 8 to 21 stack accesses, ChatMessage, ScatteredItem).
+        /// Reads a class with a generated flat or polymorphic run. Keep the reader local to this call so dispatch
+        /// can take its address without forcing the caller's reader into memory.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadClasses<T, TFormatter>(scoped ref T item, int count, Reader reader)
+        private static Reader ReadClassRun<T, TFormatter>(scoped ref T item, int count, Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // A single value reached through CachedFormatter is read as one: the run's construction and calls on top of
-            // the forward read one flat class in 1.06 to 1.15 times the time of its virtual call (local, alternated, #440).
+            var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
+                Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse));
+            // A single forwarding formatter uses its individual read unless it also has a polymorphic run.
             if (NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards))
-            {
-                default(TFormatter).ReadFlat(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
-                    Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
-                return reader;
-            }
-
-            // A polymorphic root: its generated loop with the switch inline (#305), and for a generic base over a class
-            // the loop of its closed instance's dispatch, where nothing is shared code (#441): one call for the run
-            // instead of the id read, the dispatch and, in shared code, a lookup per value here.
-            if (NinoKind<TFormatter>.ReadRuns)
-            {
-                default(TFormatter).ReadRun(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
-                    Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
-                return reader;
-            }
-
-            ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
+                default(TFormatter).ReadFlat(run, ref reader);
+            else
+                default(TFormatter).ReadRun(run, ref reader);
             return reader;
         }
 
