@@ -38,6 +38,19 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref IntPtr value) => value = new IntPtr(reader.UnsafeRead<long>());
+
+        int INinoFormatter<IntPtr>.FixedSize => sizeof(long);
+
+        NinoBlockMap INinoFormatter<IntPtr>.BlockMap() =>
+            IntPtr.Size == sizeof(long) ? new NinoBlockMap().Bytes(0, 0, sizeof(long)) : new NinoBlockMap();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<IntPtr>.WriteFixed(in IntPtr value, ref byte destination) =>
+            NinoUnsafe.Write(ref destination, value.ToInt64());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<IntPtr>.ReadBlock(ref IntPtr value, ref byte source) =>
+            value = new IntPtr(NinoUnsafe.Read<long>(ref source));
     }
 
     /// <summary><c>UIntPtr</c>/<c>nuint</c>: always 8 bytes, so 32-bit and 64-bit processes share data.</summary>
@@ -48,6 +61,19 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref UIntPtr value) => value = new UIntPtr(reader.UnsafeRead<ulong>());
+
+        int INinoFormatter<UIntPtr>.FixedSize => sizeof(ulong);
+
+        NinoBlockMap INinoFormatter<UIntPtr>.BlockMap() =>
+            UIntPtr.Size == sizeof(ulong) ? new NinoBlockMap().Bytes(0, 0, sizeof(ulong)) : new NinoBlockMap();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<UIntPtr>.WriteFixed(in UIntPtr value, ref byte destination) =>
+            NinoUnsafe.Write(ref destination, value.ToUInt64());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<UIntPtr>.ReadBlock(ref UIntPtr value, ref byte source) =>
+            value = new UIntPtr(NinoUnsafe.Read<ulong>(ref source));
     }
 
     /// <summary>

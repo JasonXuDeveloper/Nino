@@ -276,14 +276,17 @@ namespace Nino.Core.Internal
             public int Add(SetTable<string> table, int length, ref byte data, int end, bool insert, bool walk)
             {
                 var set = table.Set;
-                // A set that guards its own buckets adds each string through the set's Add.
-                if (!insert && !walk)
-                    return _utf8
-                        ? NinoStringRuns.Add<NinoUtf8Item>(set, length, ref data, end)
-                        : NinoStringRuns.Add<NinoUtf16Item>(set, length, ref data, end);
-
                 string value = null;
                 var run = new NinoRun(ref Unsafe.As<string, byte>(ref value), length, 0, NinoRun.NoKey, NinoRun.AllInUse);
+                // A set that guards its own buckets adds each string through the set's Add.
+                if (!insert && !walk)
+                {
+                    var guarded = new GuardedSetAdds(set);
+                    return _utf8
+                        ? Read(run, default(NinoUtf8Item), ref data, end, guarded)
+                        : Read(run, default(NinoUtf16Item), ref data, end, guarded);
+                }
+
                 var adds = new SetAdds(set, insert, walk);
                 return _utf8
                     ? Read(run, default(NinoUtf8Item), ref data, end, adds)
@@ -291,31 +294,25 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>
-        /// Adds into a set that guards its own buckets: <paramref name="length"/> strings, each
-        /// <typeparamref name="TItem"/>, from the data at <paramref name="data"/> (<paramref name="end"/> bytes), each
-        /// added through the set (a repeated one is invalid data); returns the bytes read. A loop of its own beside
-        /// <see cref="Read{TItem,TStore}"/>'s: the set's Add inline after each read, where that loop's store
-        /// (<see cref="SetAdds"/>, an out-of-line call that adds) read 1,000 strings 1.1 times as long (local quick
-        /// runs).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int Add<TItem>(HashSet<string> set, int length, ref byte data, int end)
-            where TItem : struct, INinoItem
+        /// <summary>Adds each string through a set that guards its own buckets.</summary>
+        private readonly struct GuardedSetAdds : INinoRunStore
         {
-            ref byte source = ref data;
-            int available = end;
-            for (int left = length; left > 0; left--)
+            private readonly HashSet<string> _set;
+
+            public GuardedSetAdds(HashSet<string> set) => _set = set;
+
+            public bool OneSlot
             {
-                string value = null;
-                int read = default(TItem).ReadAt(ref source, available, ref Unsafe.As<string, byte>(ref value), true);
-                source = ref Unsafe.Add(ref source, (nint)(uint)read);
-                available -= read;
-                if (!set.Add(value))
-                    NinoThrow.DuplicateKey(set.GetType());
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => true;
             }
 
-            return end - available;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Stored(ref byte element)
+            {
+                if (!_set.Add(Unsafe.As<byte, string>(ref element)))
+                    NinoThrow.DuplicateKey(_set.GetType());
+            }
         }
 
         /// <summary>The elements read in place (an array's, a list's, a new set's or dictionary's entries, filled then

@@ -307,12 +307,22 @@ namespace PackProbe
         [TestMethod]
         public void PointerSizedValuesUseEightBytes()
         {
-            var bytes = NinoSerializer.Serialize(new System.IntPtr(-5));
-            Assert.AreEqual(8, bytes.Length);
-            Assert.AreEqual(new System.IntPtr(-5), NinoDeserializer.Deserialize<System.IntPtr>(bytes));
-            var array = new[] { new System.UIntPtr(7), new System.UIntPtr(9) };
-            Assert.AreEqual(4 + 16, NinoSerializer.Serialize(array).Length);
-            CollectionAssert.AreEqual(array, NinoDeserializer.Deserialize<System.UIntPtr[]>(NinoSerializer.Serialize(array)));
+            var signed = new[] { new System.IntPtr(-5), new System.IntPtr(0x1020304) };
+            var unsigned = new[] { new System.UIntPtr(0x80000000u), new System.UIntPtr(0x1020304u) };
+            var signedBytes = System.BitConverter.GetBytes(2)
+                .Concat(System.BitConverter.GetBytes(-5L))
+                .Concat(System.BitConverter.GetBytes(0x1020304L)).ToArray();
+            var unsignedBytes = System.BitConverter.GetBytes(2)
+                .Concat(System.BitConverter.GetBytes(0x80000000UL))
+                .Concat(System.BitConverter.GetBytes(0x1020304UL)).ToArray();
+
+            CollectionAssert.AreEqual(signedBytes.Skip(4).Take(8).ToArray(), NinoSerializer.Serialize(signed[0]));
+            Assert.AreEqual(signed[0], NinoDeserializer.Deserialize<System.IntPtr>(
+                new System.ReadOnlySpan<byte>(signedBytes, 4, 8)));
+            CollectionAssert.AreEqual(signedBytes, NinoSerializer.Serialize(signed));
+            CollectionAssert.AreEqual(unsignedBytes, NinoSerializer.Serialize(unsigned));
+            CollectionAssert.AreEqual(signed, NinoDeserializer.Deserialize<System.IntPtr[]>(signedBytes));
+            CollectionAssert.AreEqual(unsigned, NinoDeserializer.Deserialize<System.UIntPtr[]>(unsignedBytes));
         }
 
         private unsafe struct HoldsFunctionPointer

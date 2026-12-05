@@ -302,11 +302,38 @@ namespace Nino.Core.Internal
             where TReader : struct, IElementReader<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
+            var step = new ReadAndAdd<T, TReader, TTarget>(target);
+            ReadEach(ref step, length, ref reader);
+            target = step.Target;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadEach<TStep>(scoped ref TStep step, int length, ref Reader reader)
+            where TStep : struct, IReadStep
+        {
             for (int i = 0; i < length; i++)
+                step.Read(ref reader);
+        }
+
+        internal interface IReadStep
+        {
+            void Read(ref Reader reader);
+        }
+
+        private struct ReadAndAdd<T, TReader, TTarget> : IReadStep
+            where TReader : struct, IElementReader<T>
+            where TTarget : struct, INinoGatherTarget<T>
+        {
+            public TTarget Target;
+
+            public ReadAndAdd(TTarget target) => Target = target;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref Reader reader)
             {
                 T item = default;
                 default(TReader).Read(ref reader, ref item);
-                target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+                Target.Add(MemoryMarshal.CreateSpan(ref item, 1));
             }
         }
 

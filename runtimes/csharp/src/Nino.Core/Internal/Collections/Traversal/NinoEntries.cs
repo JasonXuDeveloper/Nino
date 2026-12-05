@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
@@ -152,14 +153,20 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // The one loop of the adds that does not read from the reader: the caller took the block.
+            // The caller checked the block. Hand its entries to the same add loop as individual values.
             var adds = new NinoTableAdds<TEntry, TTable>(table, false, table.Walks);
-            int size = NinoKind.Stride<TEntry, TFormatter>();
-            for (int i = 0; i < length; i++, source = ref Unsafe.Add(ref source, size))
+            var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref source,
+                length * NinoKind.Stride<TEntry, TFormatter>()));
+            NinoGather.ReadEach<TEntry, BlockEntryReader, NinoTableAdds<TEntry, TTable>>(ref adds, length, ref reader);
+        }
+
+        private readonly struct BlockEntryReader : NinoGather.IElementReader<TEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref Reader reader, ref TEntry entry)
             {
-                TEntry entry = default;
+                ref byte source = ref reader.UnsafeAdvance(NinoKind.Stride<TEntry, TFormatter>());
                 default(TFormatter).ReadBlock(ref entry, ref source);
-                adds.Add(ref entry);
             }
         }
 

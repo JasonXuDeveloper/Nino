@@ -125,17 +125,15 @@ namespace Nino.Core.Internal
                 return false;
             var writer = new Writer(buffer);
             writer.WriteLength(values.Length);
-            ref T item = ref MemoryMarshal.GetReference(values);
-            int ahead = values.Length;
-            for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
+            for (int offset = 0; offset < values.Length;)
             {
-                if (left == ahead)
-                {
-                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
-                    ahead = left - Run;
-                }
-
-                default(TFormatter).Serialize(item, ref writer);
+                int left = values.Length - offset;
+                int count = Math.Min(left, Run);
+                ref T item = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), offset);
+                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
+                NinoRuns.WriteLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse, ref writer);
+                offset += count;
             }
 
             writer.Flush();
@@ -197,17 +195,15 @@ namespace Nino.Core.Internal
         private static Reader Read<T, TFormatter>(Span<T> values, Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            ref T item = ref MemoryMarshal.GetReference(values);
-            int ahead = values.Length;
-            for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
+            for (int offset = 0; offset < values.Length;)
             {
-                if (left == ahead)
-                {
-                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
-                    ahead = left - Run;
-                }
-
-                default(TFormatter).Deserialize(ref reader, ref item);
+                int left = values.Length - offset;
+                int count = Math.Min(left, Run);
+                ref T item = ref Unsafe.Add(ref MemoryMarshal.GetReference(values), offset);
+                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
+                NinoRuns.ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
+                    ref reader);
+                offset += count;
             }
 
             return reader;
