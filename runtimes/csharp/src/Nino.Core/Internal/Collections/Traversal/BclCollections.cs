@@ -209,7 +209,7 @@ namespace Nino.Core
         private struct AddLast : INinoAdder<LinkedList<T>, T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(LinkedList<T> target, T item) => target.AddLast(item);
+            public void Add(ref LinkedList<T> target, T item) => target.AddLast(item);
         }
 
         /// <summary>

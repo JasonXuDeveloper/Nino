@@ -317,7 +317,7 @@ namespace Nino.Core
         private struct TryAdd : INinoAdder<ConcurrentDictionary<TKey, TValue>, KeyValuePair<TKey, TValue>>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(ConcurrentDictionary<TKey, TValue> target, KeyValuePair<TKey, TValue> pair)
+            public void Add(ref ConcurrentDictionary<TKey, TValue> target, KeyValuePair<TKey, TValue> pair)
             {
                 if (NinoUnsafe.IsNull(pair.Key))
                     NinoThrow.NullKey(target);
@@ -469,7 +469,7 @@ namespace Nino.Core
         private struct AddUnique : INinoAdder<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(SortedList<TKey, TValue> target, KeyValuePair<TKey, TValue> item) =>
+            public void Add(ref SortedList<TKey, TValue> target, KeyValuePair<TKey, TValue> item) =>
                 NinoCollections.AddUnique(target, item.Key, item.Value, target.Count);
         }
 

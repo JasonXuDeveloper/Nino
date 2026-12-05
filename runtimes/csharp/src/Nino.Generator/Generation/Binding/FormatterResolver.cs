@@ -46,7 +46,7 @@ internal enum StructBodyKind
 /// (<c>string</c>, <c>List&lt;int&gt;</c>...) recur across all types. Names ignore nullable annotations, and so does
 /// the memo.
 /// </summary>
-internal sealed class FormatterResolver
+internal sealed partial class FormatterResolver
 {
     private const string Core = TypeNames.Core;
     private readonly Compilation _compilation;
@@ -191,7 +191,7 @@ internal sealed class FormatterResolver
     /// <summary>
     /// The formatter of <paramref name="type"/> where its own formatter reaches it again (<c>class Tree :
     /// List&lt;Tree&gt;</c>, <c>class Map : Dictionary&lt;string, Map&gt;</c>, no <c>[NinoType]</c> body in between): a
-    /// struct generated for it (<see cref="NestingFormattersNamedIn"/>) that counts the level (<c>EnterStruct</c>, as Nino.Core's
+    /// struct generated for it (<see cref="FormatterHelpersNamedIn"/>) that counts the level (<c>EnterStruct</c>, as Nino.Core's
     /// <c>NestingFormatter</c> does for the runtime's formatters) and calls that formatter, which names the struct
     /// again for the next level. A type argument cannot name the formatter it is part of, and a named struct can:
     /// every level is a direct call on every runtime, where <c>CachedFormatter&lt;T&gt;</c> made one through the
@@ -214,30 +214,34 @@ internal sealed class FormatterResolver
         };
     }
 
-    public bool HasNestingFormatters => !_nesting.IsEmpty;
+    public bool HasFormatterHelpers => !_nesting.IsEmpty || !_collectionAccess.IsEmpty;
 
     /// <summary>
     /// The nesting formatters (<see cref="GeneratedNestingFormatter"/>) that <paramref name="code"/> (generated code naming
     /// formatters) names, with the ones their formatters name in turn, sorted by name: what the assembly declares
     /// for it.
     /// </summary>
-    public EquatableArray<NestingModel> NestingFormattersNamedIn(IEnumerable<string> code)
+    public EquatableArray<FormatterHelper> FormatterHelpersNamedIn(IEnumerable<string> code)
     {
-        if (!HasNestingFormatters)
-            return EquatableArray<NestingModel>.Empty;
+        if (!HasFormatterHelpers)
+            return EquatableArray<FormatterHelper>.Empty;
         Stack<string>? pending = null;
         foreach (string text in code)
         {
-            if (NamesNestingFormatter(text))
+            if (NamesFormatterHelper(text))
                 (pending ??= new Stack<string>()).Push(text);
         }
         if (pending == null)
-            return EquatableArray<NestingModel>.Empty;
+            return EquatableArray<FormatterHelper>.Empty;
 
-        SortedDictionary<string, NestingModel>? found = null;
+        SortedDictionary<string, FormatterHelper>? found = null;
         while (pending.Count != 0)
         {
             string text = pending.Pop();
+            foreach (var entry in _collectionAccess)
+                if (text.IndexOf(entry.Key, StringComparison.Ordinal) >= 0)
+                    (found ??= new SortedDictionary<string, FormatterHelper>(StringComparer.Ordinal))[entry.Key] = entry.Value;
+
             foreach (var entry in _nesting)
             {
                 if (found?.ContainsKey(entry.Key) == true ||
@@ -246,25 +250,28 @@ internal sealed class FormatterResolver
                 // Null when no rule binds the type after all (its elements did): written as its formatter would be.
                 string body = (Resolve(entry.Value.Type, entry.Value.Utf8)?.Code ?? Cached(entry.Value.Type)).ToString();
                 string name = entry.Key.Substring(TypeNames.Gen.Length);
-                (found ??= new SortedDictionary<string, NestingModel>(System.StringComparer.Ordinal))
+                (found ??= new SortedDictionary<string, FormatterHelper>(System.StringComparer.Ordinal))
                     .Add(entry.Key, new NestingModel(name, TypeNames.Global(entry.Value.Type), body));
-                if (NamesNestingFormatter(body))
+                if (NamesFormatterHelper(body))
                     pending.Push(body);
             }
         }
 
-        return found == null ? EquatableArray<NestingModel>.Empty : new EquatableArray<NestingModel>(found.Values);
+        return found == null ? EquatableArray<FormatterHelper>.Empty : new EquatableArray<FormatterHelper>(found.Values);
     }
 
-    private static bool NamesNestingFormatter(string text) =>
-        text.IndexOf(TypeNames.NestingFormatterSuffix, System.StringComparison.Ordinal) >= 0;
+    private static bool NamesFormatterHelper(string text) =>
+        text.IndexOf(TypeNames.NestingFormatterSuffix, StringComparison.Ordinal) >= 0 ||
+        text.IndexOf(CollectionAccessSuffix, StringComparison.Ordinal) >= 0;
 
     /// <summary>
     /// The collection formatter of a <c>[NinoType]</c> class that is also a collection (derived from
     /// <c>List&lt;T&gt;</c>, implementing <c>ICollection&lt;T&gt;</c>...), used for its elements; null if none.
     /// </summary>
     public ResolvedFormatter? ResolveCollection(INamedTypeSymbol type) =>
-        FirstMatch(_rules.Open, type, false) is { } collection ? WithBodyFacts(collection, false) : null;
+        ResolveOpenCollection(type, false, allowBuilder: false) is { } collection
+            ? WithBodyFacts(collection, false)
+            : null;
 
     private ResolvedFormatter? ResolveCore(ITypeSymbol type, bool utf8)
     {
@@ -327,7 +334,7 @@ internal sealed class FormatterResolver
                     Traits: FormatterTraits.Generated)
                 : CachedFormatter(type);
 
-        return FirstMatch(_rules.Open, type, utf8);
+        return ResolveOpenCollection(type, utf8, allowBuilder: true);
     }
 
     /// <summary>The formatter of the first rule that binds.</summary>

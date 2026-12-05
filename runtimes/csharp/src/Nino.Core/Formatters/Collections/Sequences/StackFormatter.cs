@@ -113,7 +113,7 @@ namespace Nino.Core
         private struct Adder : INinoAdder<TStack, T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(TStack target, T item) => target.Push(item);
+            public void Add(ref TStack target, T item) => target.Push(item);
         }
     }
 }

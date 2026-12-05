@@ -46,7 +46,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         // register closed formatters so AOT platforms have them and generator-only formatters are found.
         var usages = calls.Where(static c => c.Usage != null).Select(static (c, _) => c.Usage!).Collect()
             .WithTrackingName("Usages");
-        RegisterNesting(context, models, usages, enabled, fileScoped);
+        RegisterFormatterHelpers(context, models, usages, enabled, fileScoped);
         RegisterUsages(context, models, usages, project, enabled, fileScoped);
 #if ROSLYN4_8
         RegisterInterceptors(context, models, calls, enabled);
@@ -265,24 +265,28 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// NinoGen.Nesting.g.cs: the nesting formatters of the types that hold themselves
-    /// (FormatterResolver.NestingFormattersNamedIn), declared once: one per name, whose body models built in different
-    /// compilations may have resolved differently (both correct).
+    /// The auxiliary structs named by closed formatters, declared once per name.
     /// </summary>
-    private static void RegisterNesting(IncrementalGeneratorInitializationContext context,
+    private static void RegisterFormatterHelpers(IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<TypeModel>[] models, IncrementalValueProvider<ImmutableArray<UsageRegistration>> usages,
         IncrementalValueProvider<bool> enabled, IncrementalValueProvider<bool> fileScoped)
     {
-        var nesting = Merge(usages, CollectAll(models, static m => m.Registrations.Nesting), static u => u.Nesting,
+        var helpers = Merge(usages, CollectAll(models, static m => m.Registrations.Helpers), static u => u.Helpers,
                 static all => all.GroupBy(static n => n.Name)
-                    .Select(static g => g.OrderBy(static n => n.Body, StringComparer.Ordinal).First())
+                    .Select(static g => g.OrderBy(static n => (n as NestingModel)?.Body, StringComparer.Ordinal).First())
                     .OrderBy(static n => n.Name, StringComparer.Ordinal))
-            .WithTrackingName("Nesting");
-        context.RegisterImplementationSourceOutput(nesting.Combine(enabled).Combine(fileScoped), static (spc, x) =>
+            .WithTrackingName("FormatterHelpers");
+        context.RegisterImplementationSourceOutput(helpers.Combine(enabled).Combine(fileScoped), static (spc, x) =>
         {
             var ((formatters, on), scoped) = x;
-            if (on && formatters.Length != 0)
-                spc.AddSource("NinoGen.Nesting.g.cs", NestingEmitter.Emit(formatters, scoped));
+            if (!on)
+                return;
+            var nestingFormatters = formatters.OfType<NestingModel>().ToArray();
+            var collectionAccess = formatters.OfType<CollectionAccessModel>().ToArray();
+            if (nestingFormatters.Length != 0)
+                spc.AddSource("NinoGen.Nesting.g.cs", NestingEmitter.Emit(nestingFormatters, scoped));
+            if (collectionAccess.Length != 0)
+                spc.AddSource("NinoGen.CollectionAccess.g.cs", CollectionAccessEmitter.Emit(collectionAccess, scoped));
         });
     }
 

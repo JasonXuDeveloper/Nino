@@ -74,9 +74,15 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static Writer Write<T, TFormatter, TSource>(TSource source, int count, Writer writer)
             where TFormatter : struct, INinoFormatter<T>
+            where TSource : struct, INinoGatherSource<T> =>
+            Write<T, TFormatter, TSource>(ref source, count, writer, bounded: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Writer Write<T, TFormatter, TSource>(scoped ref TSource source, int count, Writer writer, bool bounded)
+            where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
-            if (count >= 0 && InPlace<T, TFormatter>())
+            if (!bounded && count >= 0 && InPlace<T, TFormatter>())
             {
                 // The writer's free space is the chunk: no copy but the walk's.
                 ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
@@ -225,7 +231,14 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteCopied<T, TFormatter>(ICollection<T> collection, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            WriteCopied<T, TFormatter, ICollection<T>>(ref collection, count, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteCopied<T, TFormatter, TCollection>(ref TCollection collection, int count,
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
+            where TCollection : ICollection<T>
         {
             var chunk = NinoGather<T>.Take();
             collection.CopyTo(chunk.Array, chunk.Start);
@@ -324,15 +337,15 @@ namespace Nino.Core.Internal
         /// <summary>A collection that takes each element through <typeparamref name="TAdder"/>'s <c>Add</c>.</summary>
         internal struct Adds<TCollection, T, TAdder> : INinoGatherTarget<T> where TAdder : struct, INinoAdder<TCollection, T>
         {
-            private readonly TCollection _collection;
+            public TCollection Collection;
 
-            public Adds(TCollection collection) => _collection = collection;
+            public Adds(TCollection collection) => Collection = collection;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(Span<T> chunk)
             {
                 foreach (var item in chunk)
-                    default(TAdder).Add(_collection, item);
+                    default(TAdder).Add(ref Collection, item);
             }
         }
     }

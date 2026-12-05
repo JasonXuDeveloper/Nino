@@ -105,7 +105,7 @@ namespace Nino.Core
         private struct Adder : INinoAdder<TQueue, T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(TQueue target, T item) => target.Enqueue(item);
+            public void Add(ref TQueue target, T item) => target.Enqueue(item);
         }
     }
 }

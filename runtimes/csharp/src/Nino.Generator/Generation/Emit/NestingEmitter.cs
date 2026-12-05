@@ -5,8 +5,7 @@ namespace Nino.Generator.Generation.Emit;
 
 /// <summary>
 /// Emits the nesting formatters of the types that hold themselves through collections
-/// (<see cref="FormatterResolver.NestingFormattersNamedIn"/>): each counts one level, as Nino.Core's <c>NestingFormatter</c> does, and
-/// calls the type's formatter, whose elements name the struct again.
+/// (<see cref="FormatterResolver.FormatterHelpersNamedIn"/>). Each counts one level and calls the type's formatter.
 /// </summary>
 internal static class NestingEmitter
 {

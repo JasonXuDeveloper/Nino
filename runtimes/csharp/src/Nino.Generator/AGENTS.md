@@ -116,6 +116,7 @@ Pattern.cs                   Pattern and PatternKind: what a generic formatter w
 FormatterRef.cs              a formatter name kept in parts (twins, type parameters), rendered when written
 FormatterResolver.cs         the formatter (as C#) for a member type: built-ins, then [NinoFormatter] registrations;
                              the nesting formatters of types that hold themselves (class Tree : List<Tree>)
+FormatterResolver.Collections.cs  closed user collection shapes and their generated access models
 FormatterRules.cs            the [assembly: NinoFormatter] registrations visible to a compilation, indexed
 FormatterTraits.cs           reads Nino.Core's formatter trait declarations and applies their type argument conditions
 SymbolTypeSystem.cs          ITypeSymbol for NinoFormatterBinding (the binding shared with the runtime)
@@ -145,7 +146,7 @@ Interceptors.cs              interceptors of top-level NinoSerializer / NinoDese
 ModelCache.cs                reuses TypeModels across compilations while nothing they depend on changed
 NinoGenerator.cs             the IIncrementalGenerator: one formatter file per [NinoType], NinoGen.Registry.g.cs,
                              NinoGen.Usages.g.cs, NinoGen.Dispatch.g.cs, NinoGen.Interceptors.g.cs,
-                             NinoGen.Nesting.g.cs
+                             NinoGen.Nesting.g.cs, NinoGen.CollectionAccess.g.cs
 NinoGenerator.Syntax.cs      the syntax-only predicates (run on every keystroke): calls that may reach Nino, types
                              that may carry [NinoType]
 ```
@@ -178,6 +179,7 @@ UnionEmitter.cs              C# union case dispatch and calls to the selected ca
 RegistryEmitter.cs           the assembly registry and the registrations of built-in formatters it uses
 LayoutEmitter.cs             the [assembly: NinoTypeLayout] of a type
 NestingEmitter.cs            the nesting formatters: a struct per type that holds itself, counting each level
+CollectionAccessEmitter.cs   concrete operations the shared collection kernels call
 FormatterNames.cs            what a formatter file aliases: the inlining attributes, its generic member formatters
 GeneratedCode.cs             the frame every generated file shares (header, NinoGen namespace file-scoped from C# 10),
                              and the short names of its body (aliases)

@@ -630,7 +630,7 @@ public class UserCollectionCornerCaseTests
     [TestMethod]
     public void UncreatableTypesHaveNoFormatter()
     {
-        // Runtime: like the generator (NINO007 below), the resolver finds no formatter.
+        // The runtime fallback still needs a class; struct collection access is generated for closed types.
         Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeOnly(new InternalCtorList()));
         Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeOnly<AbstractList>(new ConcreteList()));
         Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeOnly(new TwoWayCollection()));
@@ -716,17 +716,17 @@ public class Holder
     public LegacyList {|#2:Legacy|};
     public TwoWay {|#3:Ambiguous|};
     public WrappedInts {|#4:ReadOnly|};
-    public StructCollection {|#5:Struct|};
-    public RequiredArgumentList {|#6:NoConstructor|};
+    public StructCollection Struct;
+    public RequiredArgumentList {|#5:NoConstructor|};
 }
 ";
         var test = new CSharpAnalyzerTest<Generator.Analysis.NinoAnalyzer, DefaultVerifier> { TestState = { Sources = { code } } };
         TestReferences.Apply(test.TestState);
-        string[] names = { "Internal", "Abstract", "Legacy", "Ambiguous", "ReadOnly", "Struct", "NoConstructor" };
+        string[] names = { "Internal", "Abstract", "Legacy", "Ambiguous", "ReadOnly", "NoConstructor" };
         string[] types =
         {
             "InternalCtorList", "AbstractList", "LegacyList", "TwoWay",
-            "WrappedInts", "StructCollection", "RequiredArgumentList",
+            "WrappedInts", "RequiredArgumentList",
         };
         for (int i = 0; i < names.Length; i++)
             test.TestState.ExpectedDiagnostics.Add(Verify.Diagnostic("NINO007").WithLocation(i)

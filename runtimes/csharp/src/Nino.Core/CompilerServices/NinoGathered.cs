@@ -28,6 +28,15 @@ namespace Nino.Core.CompilerServices
         void Finish();
     }
 
+    /// <summary>The concrete operations of a pattern-based enumerator.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoEnumerator<T, TEnumerator>
+    {
+        bool MoveNext(ref TEnumerator enumerator);
+        T Current(ref TEnumerator enumerator);
+        void Dispose(ref TEnumerator enumerator);
+    }
+
     /// <summary>
     /// For Nino's own packages (Nino.Immutable): the one write of a collection that is not one contiguous run, as
     /// Nino.Core's own (a <c>SortedSet</c>, a <c>LinkedList</c>) are written: its elements walked by a
@@ -65,10 +74,47 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         public struct Enumerated<T, TEnumerator> : INinoGatherSource<T> where TEnumerator : IEnumerator<T>
         {
-            private TEnumerator _items;
+            private Enumerated<T, TEnumerator, InterfaceEnumerator<T, TEnumerator>> _source;
 
             /// <summary>The elements <paramref name="items"/> has yet to give.</summary>
-            public Enumerated(TEnumerator items) => _items = items;
+            public Enumerated(TEnumerator items) => _source = new(items);
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Fill(Span<T> chunk) => _source.Fill(chunk);
+
+            /// <inheritdoc/>
+            public void Finish()
+            {
+                try { _source.Finish(); }
+                finally { _source.Dispose(); }
+            }
+        }
+
+        internal struct InterfaceEnumerator<T, TEnumerator> : INinoEnumerator<T, TEnumerator>
+            where TEnumerator : IEnumerator<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool MoveNext(ref TEnumerator enumerator) => enumerator.MoveNext();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public T Current(ref TEnumerator enumerator) => enumerator.Current;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Dispose(ref TEnumerator enumerator) => enumerator.Dispose();
+        }
+
+        internal struct Enumerated<T, TEnumerator, TAccess> : INinoGatherSource<T>
+            where TAccess : struct, INinoEnumerator<T, TEnumerator>
+        {
+            private TEnumerator _items;
+            private bool _ended;
+
+            internal Enumerated(TEnumerator items)
+            {
+                _items = items;
+                _ended = false;
+            }
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -80,24 +126,25 @@ namespace Nino.Core.CompilerServices
                 ref T at = ref MemoryMarshal.GetReference(chunk);
                 var items = _items;
                 int filled = 0;
-                while (filled < chunk.Length && items.MoveNext())
+                while (filled < chunk.Length && default(TAccess).MoveNext(ref items))
                 {
-                    Unsafe.Add(ref at, filled) = items.Current;
+                    Unsafe.Add(ref at, filled) = default(TAccess).Current(ref items);
                     filled++;
                 }
 
                 _items = items;
+                _ended = filled < chunk.Length;
                 return filled;
             }
 
             /// <inheritdoc/>
             public void Finish()
             {
-                bool more = _items.MoveNext();
-                _items.Dispose();
-                if (more)
+                if (!_ended && default(TAccess).MoveNext(ref _items))
                     NinoThrow.ModifiedDuringWrite();
             }
+
+            internal void Dispose() => default(TAccess).Dispose(ref _items);
         }
     }
 

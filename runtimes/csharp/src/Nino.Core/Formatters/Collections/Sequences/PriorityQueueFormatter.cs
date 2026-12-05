@@ -113,7 +113,7 @@ namespace Nino.Core
         private struct Enqueue : INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
+            public void Add(ref PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
                 target.Enqueue(item.Item1, item.Item2);
         }
     }

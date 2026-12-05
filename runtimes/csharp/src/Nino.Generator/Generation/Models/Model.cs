@@ -212,8 +212,8 @@ internal sealed record RegistrationModel(
     EquatableArray<TypeRegistration> GenericTypes,
     // Unmanaged structs whose layout the runtime measures (LayoutTypes), for the registry's [DynamicDependency].
     EquatableArray<string> LayoutTypes,
-    // The nesting formatters its formatters name (FormatterResolver.NestingFormattersNamedIn), declared once per assembly.
-    EquatableArray<NestingModel> Nesting,
+    // The helper structs its formatters name, declared once per assembly.
+    EquatableArray<FormatterHelper> Helpers,
     // Statements registering the compiled offsets of the generic structs IL2CPP lays out in two ways (SplitLayouts).
     EquatableArray<string> SplitLayouts);
 
@@ -631,11 +631,20 @@ internal sealed record TypeRegistration(string TypeName, string Formatter, int I
 // (null when the type is a [NinoType]), and the closed generic [NinoType]s its type names.
 internal sealed record UsageRegistration(FormatterRegistration? Formatter, EquatableArray<FactoryRegistration> Factories,
     EquatableArray<TypeRegistration> GenericTypes, EquatableArray<string> LayoutTypes,
-    EquatableArray<NestingModel> Nesting, EquatableArray<string> SplitLayouts);
+    EquatableArray<FormatterHelper> Helpers, EquatableArray<string> SplitLayouts);
 
 // The formatter of a type that holds itself through collections (FormatterResolver.GeneratedNestingFormatter): the struct
 // Name (in NinoGen) counts a level of TypeName and calls Body, which names Name again for the elements.
-internal sealed record NestingModel(string Name, string TypeName, string Body);
+internal abstract record FormatterHelper(string Name);
+
+internal sealed record NestingModel(string Name, string TypeName, string Body) : FormatterHelper(Name);
+
+internal sealed record CollectionAccessModel(string Name, string TypeName, string ElementName, bool IsValueType,
+    string Write, string? Create, string? Clear, string? Add, string? Build,
+    string? GetSpan, string? Advance, string? Complete, bool Reuse, bool Counted, CollectionEnumeratorModel? Enumerator)
+    : FormatterHelper(Name);
+
+internal sealed record CollectionEnumeratorModel(string TypeName, bool Disposable);
 
 // A generated formatter, as the registry lists it. Arity: its number of type parameters (0 if not generic).
 // Registration: how the registry registers it (non-generic types only, else null).

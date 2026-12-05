@@ -13,12 +13,6 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    /// <summary>How a collection takes one element read for it (<see cref="NinoCollections.AddAll"/>).</summary>
-    internal interface INinoAdder<TTarget, T>
-    {
-        void Add(TTarget target, T item);
-    }
-
     /// <summary>Shared helpers for collection formatters.</summary>
     internal static class NinoCollections
     {
@@ -61,6 +55,10 @@ namespace Nino.Core.Internal
         /// </summary>
         internal const int CopiedFrom = 16;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool ShouldCopy<T, TFormatter>(int count) where TFormatter : struct, INinoFormatter<T> =>
+            (uint)count <= (uint)NinoGather<T>.Length && (NinoKind.Stride<T, TFormatter>() > 0 || count >= CopiedFrom);
+
         /// <summary>Writes the count of <paramref name="values"/> (patched afterwards if unknown), then the
         /// elements.</summary>
         public static void WriteEnumerable<T, TFormatter>(IEnumerable<T> values, ref Writer writer)
@@ -87,8 +85,7 @@ namespace Nino.Core.Internal
             // Collection<T>, ...), for elements of a fixed size (NinoKind.Stride, a constant: one block) and from
             // CopiedFrom elements on, where the copy costs more than it saves below; else, or larger, through its
             // enumerator a chunk at a time.
-            if (values is ICollection<T> collection && count <= NinoGather<T>.Length &&
-                (NinoKind.Stride<T, TFormatter>() > 0 || count >= CopiedFrom))
+            if (values is ICollection<T> collection && ShouldCopy<T, TFormatter>(count))
                 NinoGather.WriteCopied<T, TFormatter>(collection, count, ref writer);
             else
                 writer = WriteEnumerated<T, TFormatter>(values, count, writer);
@@ -174,7 +171,7 @@ namespace Nino.Core.Internal
         /// never inlined; one with a finally may be, which made every caller larger).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static T[] ReadRented<T, TFormatter>(int length, ref Reader reader)
+        public static T[] ReadRented<T, TFormatter>(int length, ref Reader reader, bool chunked = false)
             where TFormatter : struct, INinoFormatter<T>
         {
             // On CoreLib, rent directly for heavy elements if the pool's buffer fits the allocation budget.
@@ -199,7 +196,19 @@ namespace Nino.Core.Internal
             bool read = false;
             try
             {
-                NinoRuns.Read<T, TFormatter>(span, ref reader, fresh: true);
+                if (chunked)
+                {
+                    while (!span.IsEmpty)
+                    {
+                        int count = Math.Min(span.Length, NinoGather<T>.Length);
+                        NinoRuns.Read<T, TFormatter>(span.Slice(0, count), ref reader, fresh: true);
+                        span = span.Slice(count);
+                    }
+                }
+                else
+                {
+                    NinoRuns.Read<T, TFormatter>(span, ref reader, fresh: true);
+                }
                 read = true;
             }
             finally

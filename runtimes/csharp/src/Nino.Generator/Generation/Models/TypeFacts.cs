@@ -109,17 +109,17 @@ internal sealed class TypeFacts
         // run time would be shared generic code, which takes the other layout (SplitLayouts).
         bool registered = formatter is { Registered: true } && (!Raw.IsRawUnmanaged(type) || splits.Count != 0) &&
                           Visibility.CanName(type);
-        // The nesting formatters named by the registration, closed generics or interceptor.
-        var nesting = formatter is { } named
-            ? Resolver.NestingFormattersNamedIn(generics.Select(static g => g.Formatter).Append(named.Code.ToString()))
-            : EquatableArray<NestingModel>.Empty;
-        if (!registered && generics.Count == 0 && layouts.Count == 0 && nesting.Length == 0 && splits.Count == 0)
+        // The helper structs named by the registration, closed generics or interceptor.
+        var helpers = formatter is { } named
+            ? Resolver.FormatterHelpersNamedIn(generics.Select(static g => g.Formatter).Append(named.Code.ToString()))
+            : EquatableArray<FormatterHelper>.Empty;
+        if (!registered && generics.Count == 0 && layouts.Count == 0 && helpers.Length == 0 && splits.Count == 0)
             return null;
         return new UsageRegistration(
             registered ? new FormatterRegistration(TypeNames.Global(type), formatter!.Value.Code, TypeId(type)) : null,
             registered ? formatter!.Value.Factories : EquatableArray<FactoryRegistration>.Empty,
             new EquatableArray<TypeRegistration>(generics.Distinct()),
-            LayoutTypes.ToArray(layouts), nesting, LayoutTypes.ToArray(splits));
+            LayoutTypes.ToArray(layouts), helpers, LayoutTypes.ToArray(splits));
     }
 
     /// <summary>

@@ -123,6 +123,8 @@ NinoGathered.cs              the gather's seam for Nino's own packages (Nino.Imm
                              null or the tree's empty node, recursive, its path saved only when a chunk is full),
                              INinoTreeNodes<T> (what a node holds) and NinoTreeItems<T> (a tree's elements at an offset of
                              each node)
+NinoUserCollection.cs        generated collection access, direct storage reads, span construction and constrained
+                             enumeration and addition through the shared sequence loops
 NinoUnsafe.cs                unaligned little-endian memory access, ReadBool, array allocation, type queries; used by
                              Reader, Writer and generated code
 NinoUnsafe.Copy.cs           NinoUnsafe.Copy and its parts: block copies by size (overlapping moves, vector loops, Arm64

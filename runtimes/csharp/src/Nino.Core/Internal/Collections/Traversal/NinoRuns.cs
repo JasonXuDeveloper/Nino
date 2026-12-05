@@ -350,7 +350,7 @@ namespace Nino.Core.Internal
         /// (<see cref="NinoChecks.CopyValues{T}"/>).
         /// </param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter>(Span<T> values, ref Reader reader, bool prechecked = false,
+        public static void Read<T, TFormatter>(scoped Span<T> values, ref Reader reader, bool prechecked = false,
             bool fresh = false)
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader, prechecked, fresh);
@@ -360,7 +360,7 @@ namespace Nino.Core.Internal
         /// multi-dimensional array's), as <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> reads a span.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
+        public static void Read<T, TFormatter>(scoped ref T first, int count, ref Reader reader, bool prechecked = false,
             bool fresh = false)
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),

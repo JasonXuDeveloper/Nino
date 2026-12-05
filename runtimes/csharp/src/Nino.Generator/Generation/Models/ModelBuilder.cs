@@ -415,13 +415,13 @@ internal static partial class ModelBuilder
                     .OrderBy(static g => g.TypeName, System.StringComparer.Ordinal))
                 : EquatableArray<TypeRegistration>.Empty,
             LayoutTypes: layoutTypes == null ? EquatableArray<string>.Empty : LayoutTypes.ToArray(layoutTypes),
-            Nesting: genericTypes != null && facts.Resolver.HasNestingFormatters
-                ? facts.Resolver.NestingFormattersNamedIn(NestingSources(members.Models, genericTypes, collection, cases))
-                : EquatableArray<NestingModel>.Empty,
+            Helpers: genericTypes != null && facts.Resolver.HasFormatterHelpers
+                ? facts.Resolver.FormatterHelpersNamedIn(FormatterHelperSources(members.Models, genericTypes, collection, cases))
+                : EquatableArray<FormatterHelper>.Empty,
             SplitLayouts: splitLayouts == null ? EquatableArray<string>.Empty : LayoutTypes.ToArray(splitLayouts));
     }
 
-    private static IEnumerable<string> NestingSources(List<MemberModel> members, List<TypeRegistration> genericTypes,
+    private static IEnumerable<string> FormatterHelperSources(List<MemberModel> members, List<TypeRegistration> genericTypes,
         FormatterRef? collection, EquatableArray<UnionCase> cases)
     {
         foreach (var member in members)
