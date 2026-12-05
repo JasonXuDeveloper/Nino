@@ -1083,7 +1083,8 @@ namespace Nino.Core.Internal
             }
             if (_vectorMask != null && total >= Vector128<byte>.Count)
             {
-                CopyVectors<Vector128<byte>, NinoVectors128>(ref destination, ref source, total, _vectorMask, _vectorPeriod);
+                CopyVectors<Vector128<byte>, NinoVectors128>(ref destination, ref source, total, _vectorMask, _vectorPeriod,
+                    paddingOnly: _absent == null);
                 return;
             }
 #else
@@ -1170,7 +1171,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
         private static unsafe void CopyVectors<TVector, TOps>(ref byte destination, ref byte source, int total,
-            byte[] masks, int repeat)
+            byte[] masks, int repeat, bool paddingOnly = false)
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
         {
@@ -1228,7 +1229,7 @@ namespace Nino.Core.Internal
                     m -= period;
 #if NET8_0_OR_GREATER
                 if (fiveVectorPeriods)
-                    i = CopyFiveVectorPeriods(ref destination, ref source, i, end, ref mask, m);
+                    i = CopyFiveVectorPeriods(ref destination, ref source, i, end, ref mask, m, paddingOnly);
 #endif
                 for (; i <= end; i += width)
                 {
@@ -1268,7 +1269,7 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static nuint CopyFiveVectorPeriods(ref byte destination, ref byte source, nuint i, nuint end,
-            ref byte mask, nuint phase)
+            ref byte mask, nuint phase, bool paddingOnly)
         {
             var m0 = Vector128.LoadUnsafe(ref mask, phase);
             var m1 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 16, Arm64MaskPeriod));
@@ -1277,6 +1278,16 @@ namespace Nino.Core.Internal
             var m4 = Vector128.LoadUnsafe(ref mask, Wrap(phase + 64, Arm64MaskPeriod));
             ref byte from = ref Unsafe.Add(ref source, i);
             ref byte to = ref Unsafe.Add(ref destination, i);
+            if (paddingOnly)
+            {
+                nuint periods = (end + 16 - i) / (2 * Arm64MaskPeriod);
+                CopyPairedMaskPeriods(ref to, ref from, periods, m0, m1, m2, m3, m4);
+                nuint copied = periods * (2 * Arm64MaskPeriod);
+                i += copied;
+                from = ref Unsafe.Add(ref from, copied);
+                to = ref Unsafe.Add(ref to, copied);
+            }
+
             for (; i + 64 <= end; i += Arm64MaskPeriod)
             {
                 var a = Vector128.LoadUnsafe(ref from);
@@ -1294,6 +1305,35 @@ namespace Nino.Core.Internal
             }
 
             return i;
+        }
+
+        // Two mask periods pair the last vector of one period with the first of the next.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe void CopyPairedMaskPeriods(ref byte destination, ref byte source, nuint periods,
+            Vector128<byte> m0, Vector128<byte> m1, Vector128<byte> m2, Vector128<byte> m3, Vector128<byte> m4)
+        {
+            fixed (byte* destinationBase = &destination, sourceBase = &source)
+            {
+                byte* to = destinationBase;
+                byte* from = sourceBase;
+                for (; periods != 0; periods--)
+                {
+                    MaskPair(to, from, m0, m1);
+                    MaskPair(to + 32, from + 32, m2, m3);
+                    MaskPair(to + 64, from + 64, m4, m0);
+                    MaskPair(to + 96, from + 96, m1, m2);
+                    MaskPair(to + 128, from + 128, m3, m4);
+                    from += 2 * Arm64MaskPeriod;
+                    to += 2 * Arm64MaskPeriod;
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void MaskPair(byte* destination, byte* source, Vector128<byte> low, Vector128<byte> high)
+        {
+            var (a, b) = AdvSimd.Arm64.LoadPairVector128(source);
+            AdvSimd.Arm64.StorePair(destination, a & low, b & high);
         }
 
         /// <summary>
