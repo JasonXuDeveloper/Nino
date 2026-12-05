@@ -49,6 +49,12 @@ Rules in short:
   and `ListFormatter.Serialize`; the runner A/B of the rc.10 review head against main measured SelfTree serialize at
   0.84 to 0.86x on EPYC 9V74 (both jobs) and about 0.9x on other x64 CPUs; with the loop back in `Write`, asm.py
   showed no method worse than main. The queue's empty-tail test went with the helper (a local guard was on par).
+  #355 put the dense recursive path through `NinoRuns.WriteLoop` again (2595830a8 and 54b2b7090).
+  Keep the dense reference loop directly in `NinoRuns.Write` and the stride/key/free-entry loop for sparse
+  storage. Test the two string formatter types before importing the value-only cursor query. Check the formatter's
+  nesting trait before the sealed-type test and avoid a static on `<T, TFormatter>` in shared reference code. In the
+  follow-up x64 listing, `SelfTree`'s list writer still had 28 stack accesses (main 15), with
+  `NinoCursor.Own` outside the inline budget and shared generic static-base calls.
 - Keep the existing count reservation in the shared enumerable loop until a broader win is measured. Why: writing a
   known count before enumeration avoids carrying its patch position but does not remove a store (`ReserveInt32` itself
   writes no value). Evidence: four default-JIT M4 pairs favored small offset-one integer collections, while larger,
@@ -181,6 +187,25 @@ Rules in short:
   allocation matched and the .NET 8/10 targeted suites passed. Both trials were withdrawn. Arm64 only; x64 unmeasured.
 
 ## New dictionaries of objects
+
+- Reserve a raw dictionary's exact wire bytes at its caller, as main did. 03b36e114 made even a fixed-size
+  dictionary probe for free space and fall back through a second writer path. In #355 the `Dictionary<int, int>`
+  writer grew from 240 to 384 bytes and 7 to 16 stack accesses. Send the reservation to the existing strided block
+  kernel for dense entries and write sparse entries in enumeration order. Keep the free-space probe for
+  variable-size string pairs and the shared storage paths for the remaining kinds.
+
+- Use the checked raw pair count to advance the cursor once before calling `NinoEntries.AddBlock`. Only pass the
+  proof from the dictionary formatter that checked the exact stride. Other callers and layouts keep the payload
+  check. `AddBlock` still owns the scatter/add and hash-table checks introduced by 54ab7be30 and 44edba687.
+
+- Keep the string dictionary's fill outlined, as in 666696420, to limit locals in string-heavy bodies. For a
+  fresh plain dictionary with raw keys and default-encoded string values, pass the new dictionary and the input
+  cursor straight to the shared string-pair kernel. For other cases pass only the payload when both sides are
+  known context-preserving, or pass the reader by value. The first #355 trial imported the entire
+  raw-key/string-value fill into the caller and took SimpleClass's
+  `__ReadTop` from 29 to 109 stack accesses (main 13). Also outline the general refill behind a by-value reader
+  boundary. Otherwise the raw dictionary's reset and recycle paths import into pooled bodies such as
+  `PooledNode.__ReadBodyShallow` (19 stack accesses, main 13).
 
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add

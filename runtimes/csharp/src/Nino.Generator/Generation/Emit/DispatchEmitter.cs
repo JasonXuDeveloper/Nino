@@ -356,7 +356,7 @@ internal static class DispatchEmitter
             w.Close();
             w.Line();
             foreach (var s in subtypes)
-                w.Line(WriteCase(s, services, "ref writer", "return;"));
+                w.Line(WriteCase(s, services, "return;"));
             w.Line(WriteOtherCase(services, "ref writer"));
             w.Close();
             if (runLoop)
@@ -390,7 +390,8 @@ internal static class DispatchEmitter
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
         if (closedForm || runLoop)
-            EmitRunCases(w, t, cases, runLoop && subtypes.Count <= MaxWriteChain, services);
+            EmitRunCases(w, t, cases, runLoop && subtypes.Count <= MaxWriteChain,
+                runLoop && WritesDenseBodies(root!, subtypes), services);
     }
 
     private static int MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
@@ -411,7 +412,7 @@ internal static class DispatchEmitter
     }
 
     private static void EmitRunCases(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, bool writeCases,
-        string services)
+        bool writeBodies, string services)
     {
         w.Line();
         w.Open($"private readonly struct __Cases : {services}INinoSubtypeCases<{t}>");
@@ -421,13 +422,24 @@ internal static class DispatchEmitter
         {
             w.Open(write);
             foreach (var subtype in subtypes)
-                w.Line(WriteCase(subtype, services, "ref cursor, ref writer", "return true;"));
+                w.Line(WriteCase(subtype, services, "return true;", cursor: true));
             w.Line("return false;");
             w.Close();
         }
         else
         {
             w.Line($"{write} => false;");
+        }
+
+        if (writeBodies)
+        {
+            w.Line();
+            w.Line(GeneratedCode.Inline);
+            w.Open($"public bool TryWriteBody({t} value, ref {Core}Writer writer)");
+            foreach (var subtype in subtypes)
+                w.Line(WriteCase(subtype, services, "return true;"));
+            w.Line("return false;");
+            w.Close();
         }
 
         w.Line();
@@ -453,14 +465,19 @@ internal static class DispatchEmitter
 
     /// <summary>
     /// The write of <paramref name="s"/> when the value is exactly that subtype and its body is not too deep, ending in
-    /// <paramref name="exit"/>: one call of Nino.Core's <c>NinoWriteCursor</c>, the same in <c>__WriteSubtype</c>
-    /// (<paramref name="at"/> the writer) and in the run loop (the loop's cursor and the target writer). A raw body's
-    /// type id and block go into one reservation (<c>Raw</c>), any other body through the writer (<c>Body</c>). The
-    /// subtype's own formatter is named: one the JIT leaves out of line is a call to it, not to shared generic code
-    /// that looks the formatter up (#305).
+    /// <paramref name="exit"/>. In a cursor run the cursor owns the reservation. In a single-value raw case emit
+    /// the reservation and exact formatter call directly, so a chain of these cases can spend its inline budget
+    /// on the subtype bodies rather than shared generic wrappers.
     /// </summary>
-    private static string WriteCase(DispatchEntry s, string services, string at, string exit) =>
-        $"if (value.GetType() == typeof({s.TypeName})) {{ {services}NinoWriteCursor.{(s.RawBody ? "Raw" : "Body")}<{s.TypeName}, {s.FormatterName}>(value, {at}); {exit} }}";
+    private static string WriteCase(DispatchEntry s, string services, string exit, bool cursor = false)
+    {
+        if (s.RawBody && !cursor)
+            return $$"""if (value.GetType() == typeof({{s.TypeName}})) { ref byte __block = ref writer.Reserve(sizeof(int) + default({{s.FormatterName}}).BodySize); {{services}}NinoUnsafe.Write(ref __block, {{s.TypeId.ToString(CultureInfo.InvariantCulture)}}); default({{s.FormatterName}}).WriteRawBody({{services}}NinoObject.SameType<{{s.TypeName}}>(value), ref __block, sizeof(int)); {{exit}} }""";
+
+        string method = s.RawBody ? "Raw" : "Body";
+        string args = cursor ? "ref cursor, ref writer" : "ref writer";
+        return $"if (value.GetType() == typeof({s.TypeName})) {{ {services}NinoWriteCursor.{method}<{s.TypeName}, {s.FormatterName}>(value, {args}); {exit} }}";
+    }
 
     /// <summary>The write of a subtype the chain does not know, through the registry, as <see cref="WriteCase"/>.</summary>
     private static string WriteOtherCase(string services, string at) => $"{services}NinoWriteCursor.Other(value, {at});";
@@ -500,8 +517,14 @@ internal static class DispatchEmitter
         w.Line("return;");
         w.Close();
         w.Line();
-        EmitRunSplit(w, t, root, services);
+        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), services);
     }
+
+    // A small dense dispatch with no raw case gives the cursor back around every body. Keep that run on the
+    // writer throughout; the cursor path still handles mixed/raw dispatches and runs of hash-table entries.
+    private static bool WritesDenseBodies(DispatchEntry root, List<DispatchEntry> subtypes) =>
+        subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop &&
+        (!root.IsTarget || !root.RawBody) && subtypes.All(static s => !s.RawBody);
 
     /// <summary>
     /// The rest of a run loop's method after the depth check: an array's or a list's run, which has no free entries and
@@ -509,7 +532,7 @@ internal static class DispatchEmitter
     /// which tests both. One loop testing a local for them held the key and the in-use test in two callee-saved
     /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
     /// </summary>
-    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, string services)
+    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies, string services)
     {
         string run = $"{services}NinoRun";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
@@ -528,7 +551,9 @@ internal static class DispatchEmitter
         }
 
         string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
-        w.Line($"{writeRun}(run, ref target, entries: false);");
+        w.Line(writeBodies
+            ? $"{services}NinoDispatch.WriteBodies<{t}, __Cases>(run, ref target);"
+            : $"{writeRun}(run, ref target, entries: false);");
         w.Close();
         w.Line();
         w.Line(GeneratedCode.NoInline);

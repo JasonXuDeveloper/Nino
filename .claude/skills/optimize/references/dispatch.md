@@ -195,6 +195,15 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   every deserialize on par; GenericSealedClassTupleBase serialize 1.04 to 1.16x except 0.93x on EPYC 9V45 and 9V74,
   CPUs whose floor reaches 0.87 there. Landed in 558b2a59.
 
+- Emit the reservation and exact formatter call directly for a single raw subtype. The cursor refactor
+  (3f4a4559d) constructed and returned a cursor even for the single-value path. A direct-reservation helper
+  still ran out of inline budget in GenericIntBase (x64 follow-up: calls to `WriteRawWithId` in three callers).
+  Keep the cursor reservation in run dispatch. GenericIntBase's write was 0.70–0.78x main in run 47472412804.
+- Run small dense hierarchies of non-raw bodies through a local writer. The cursor loop from 826f94353 and
+  b654a0238 hands the cursor back and takes it again around every body in those hierarchies. Keep the cursor
+  loop for raw/mixed cases and keyed/sparse entries. Check the dense Animal dispatch in Zoos, whose write was
+  0.77–0.90x main in run 47472412804.
+
 - Inside a large body whose inlining budget is spent, a list of a polymorphic base calls the dispatch per element
   and the dispatch tail-jumps to the subtype's body (two calls an element; `CharacterSaveData`'s `Bag`). Moving that
   loop into a `NoInlining` helper with the writer by reference (`NinoElements.WriteDispatched`, the dispatch inlined

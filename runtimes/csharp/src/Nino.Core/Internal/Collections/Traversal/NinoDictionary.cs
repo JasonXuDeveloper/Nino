@@ -24,6 +24,12 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        private static bool RawPairs
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>();
+        }
+
         /// <summary>The kind of the keys (<see cref="NinoKind"/>): a JIT-time constant.</summary>
         private static NinoElementKind KeyKind
         {
@@ -47,6 +53,15 @@ namespace Nino.Core
         public static void Write(Dictionary<TKey, TValue> value, ref Writer writer)
         {
             int count = value.Count;
+            if (RawPairs)
+            {
+                int stride = RawPairSize;
+                ref byte pairs = ref writer.ReserveCounted(count, stride);
+                if (count != 0)
+                    WriteRaw(value, count, ref pairs, stride);
+                return;
+            }
+
             // An empty dictionary skips the run and the copies of the writer in and out (as NinoRuns.Read).
             if (count == 0)
             {
@@ -91,6 +106,31 @@ namespace Nino.Core
                 WriteEntries(value, count, ref copy);
                 copy.CopyTo(ref writer);
             }
+        }
+
+        // The writer can reserve a raw dictionary's exact size before seeing its storage. Keep layout discovery
+        // and the sparse/unknown-layout case outside the caller's writer frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRaw(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride)
+        {
+            if (CollectionFields.Run(value, count, out var run) && run.InUse == NinoRun.AllInUse)
+            {
+                NinoElements.WriteBlock<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    ref pairs, ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First), count);
+                return;
+            }
+
+            int written = 0;
+            foreach (var pair in value)
+            {
+                if (++written > count)
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlocks.WriteItem<TKey, TKeyFormatter>(pair.Key, ref pairs);
+                NinoBlocks.WriteItem<TValue, TValueFormatter>(pair.Value, ref Unsafe.Add(ref pairs, Unsafe.SizeOf<TKey>()));
+                pairs = ref Unsafe.Add(ref pairs, stride);
+            }
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
         }
 
         /// <summary>
@@ -185,8 +225,14 @@ namespace Nino.Core
         public static int MinPairSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
+            get => RawPairs ? RawPairSize : NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
                    NinoElements.MinSingleSize<TValue, TValueFormatter>();
+        }
+
+        private static int RawPairSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
         }
 
         /// <summary>
@@ -242,7 +288,8 @@ namespace Nino.Core
         /// objects, collections and unchanged strings are reused. Keys missing from the data are removed (and their
         /// values recycled).
         /// </summary>
-        public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
+            bool minPairSizeChecked = false)
         {
             int before = dictionary.Count;
             // Also when the keys read (into an array of the length) would take far more memory than the data.
@@ -251,7 +298,7 @@ namespace Nino.Core
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
             {
                 Reset(dictionary, length, reader.Remaining);
-                Read(dictionary, length, ref reader);
+                Read(dictionary, length, ref reader, minPairSizeChecked);
                 return;
             }
 
@@ -483,7 +530,8 @@ namespace Nino.Core
         /// and linked, or each added (<see cref="NinoEntries{TEntry,TFormatter,TTable}"/>, as a set's).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
+            bool minPairSizeChecked = false)
         {
             // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
@@ -495,7 +543,10 @@ namespace Nino.Core
             }
 
             NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
-                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader);
+                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader,
+                    blockSizeChecked: minPairSizeChecked && RawPairs &&
+                        NinoKind.Stride<CollectionFields.MapEntry<TKey, TValue>,
+                            NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() == RawPairSize);
         }
 
         /// <summary>
@@ -506,7 +557,7 @@ namespace Nino.Core
         /// than a generic call in Read: from code shared over a class that took a runtime handle lookup (asm.py).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
+        internal static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
             NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
                 new MapTable<TKey, TValue>(dictionary), length, ref data, end, default);
 

@@ -113,7 +113,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Discard<T>(ref T value)
         {
-            if (NinoUnsafe.IsNull(value))
+            // Leave a fresh reference slot visible to the JIT as a known null, without passing it by address.
+            if (typeof(T).IsValueType ? NinoUnsafe.IsNull(value) : value == null)
                 return;
 
             var old = value;

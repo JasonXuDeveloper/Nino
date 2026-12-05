@@ -55,7 +55,7 @@ internal sealed partial class BodyEmitter
         }
     }
 
-    private static bool PreservesReadContext(MemberModel member) =>
+    internal static bool PreservesReadContext(MemberModel member) =>
         member.Raw != null || (member.Traits & FormatterTraits.PreservesReadContext) != 0;
 
     /// <summary>

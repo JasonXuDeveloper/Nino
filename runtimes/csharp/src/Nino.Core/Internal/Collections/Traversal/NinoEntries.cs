@@ -119,14 +119,18 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads <paramref name="length"/> entries into <paramref name="table"/>: as one block (taken here, so the
-        /// reader's address never leaves the caller), else value by value, out of line.
+        /// reader's address never leaves the caller), else value by value, out of line. The caller may pass
+        /// <paramref name="blockSizeChecked"/> only when its count check used the exact block stride.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read(TTable table, int length, ref Reader reader)
+        public static void Read(TTable table, int length, ref Reader reader, bool blockSizeChecked = false)
         {
             if (Blocks)
             {
-                ref byte source = ref reader.ReadElements(length, NinoKind.Stride<TEntry, TFormatter>());
+                int stride = NinoKind.Stride<TEntry, TFormatter>();
+                ref byte source = ref (blockSizeChecked
+                    ? ref reader.UnsafeAdvance(length * stride)
+                    : ref reader.ReadElements(length, stride));
                 if (length != 0)
                     AddBlock(table, ref source, length);
                 return;

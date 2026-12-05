@@ -48,7 +48,8 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool WritesOnLocal<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            WritesOnLocal<T>() || NinoKind<T, TFormatter>.FlatClass;
+            WritesOnLocal<T>() || !typeof(T).IsValueType &&
+            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && typeof(T).IsSealed;
 
         /// <summary>
         /// Whether <see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> overwrites every element

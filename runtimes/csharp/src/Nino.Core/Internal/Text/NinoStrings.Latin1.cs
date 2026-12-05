@@ -115,7 +115,7 @@ namespace Nino.Core.Internal
         /// vector state transition after Nino's own 256-bit code where tiering has not replaced it (#436). Overlapping
         /// loads of 8 chars, as <see cref="NarrowSmall"/> for fewer.
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static bool NarrowShortAscii(ref char source, ref byte destination, nuint n)
         {
             ref ushort chars = ref Unsafe.As<char, ushort>(ref source);

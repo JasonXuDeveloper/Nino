@@ -86,7 +86,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>The type id and the raw body of <paramref name="value"/>, in one reservation (no depth check).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
+        internal static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoRawBodyFormatter<T>
         {

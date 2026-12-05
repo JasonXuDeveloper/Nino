@@ -129,12 +129,8 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Raw<TSub, TFormatter>(object value, ref Writer writer)
             where TSub : class
-            where TFormatter : struct, INinoRawBodyFormatter<TSub>
-        {
-            var cursor = new NinoWriteCursor(ref writer);
-            Raw<TSub, TFormatter>(value, ref cursor, ref writer);
-            cursor.Back(ref writer);
-        }
+            where TFormatter : struct, INinoRawBodyFormatter<TSub> =>
+            NinoObject.WriteRawWithId<TSub, TFormatter>(Unsafe.As<TSub>(value), ref writer);
 
         /// <summary>
         /// Writes <paramref name="value"/>, exactly a <typeparamref name="TSub"/> (the caller compared its type), with

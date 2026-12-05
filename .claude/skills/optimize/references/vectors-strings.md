@@ -290,6 +290,12 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers. The ASCII path from 8527a5857 and 8a6f4ea5c
+  avoids the transcoder's vector-state transition. In #355 it expanded `Reader.Decode` from 248 to 784 bytes,
+  `ReadUtf8At` from 604 to 1,136 and `Writer.EncodeUtf8` from 532 to 868 against main. Outline the ASCII decode
+  (validation plus Latin-1 allocation and widening) and ASCII narrowing behind the existing length gates.
+  The x64 follow-up measured `Decode` at 316 bytes. Keep the one-pass long-string reservation from b30880b57.
+
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.

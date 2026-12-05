@@ -248,6 +248,15 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Tests that must fold
 
+- Keep a fresh reference slot's null check a value comparison in `NinoRecycler.Discard`. The by-reference
+  `NinoUnsafe.IsNull` introduced by 61694e6bc still serves value types, including nullable slots. Taking a known-null
+  reference local's address obscures it during inlining. The #355 SimpleClass listing added `RecycleCore` to
+  `__ReadTop`, `__ReadBodyFresh` and `__ReadBodyFreshInline`; check those callers for the fresh-slot fold.
+- Skip the generated top-level read's context release where every member proves `PreservesReadContext`, the
+  same proof that skips a region's context merge. Keep the release for a context-capable member, collection body
+  or tracking type. The #355 listing imported `NinoReadContext.Return` into `SimpleClass.__ReadTop` alongside the
+  expanded collection reads; check the whole caller's stack accesses against main.
+
 - Write a platform test that must fold as `A || B || ...` at each site, each operand a branch-free property (a
   constant or one `static readonly` field), never as one property whose body has `||`: the inliner gives a property
   with several returns a temporary, so the branch folds only after struct promotion was decided. Evidence: with

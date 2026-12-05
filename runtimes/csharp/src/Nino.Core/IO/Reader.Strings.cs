@@ -233,6 +233,16 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static string DecodeUtf8(ref byte src, int size, int length) => Decode(ref src, size, length);
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string DecodeShortAscii(ref byte source, int length)
+        {
+            if (!NinoStrings.IsShortAscii(ref source, (uint)length))
+                NinoThrow.InvalidData("invalid UTF-8 string.");
+            return NinoStrings.NewLatin1(ref source, length);
+        }
+#endif
+
         /// <summary><see cref="DecodeUtf8"/> inline, for <see cref="ReadUtf8At"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe string Decode(ref byte src, int size, int length)
@@ -248,11 +258,7 @@ namespace Nino.Core
             // tiering has not replaced it (NinoStrings.NarrowShortAscii; #436). Any other byte is invalid, as the
             // transcoder says.
             if (size == length && (uint)(length - 1) < NinoStrings.ShortAsciiChars)
-            {
-                if (!NinoStrings.IsShortAscii(ref src, (uint)length))
-                    NinoThrow.InvalidData("invalid UTF-8 string.");
-                return NinoStrings.NewLatin1(ref src, length);
-            }
+                return DecodeShortAscii(ref src, length);
 #endif
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
