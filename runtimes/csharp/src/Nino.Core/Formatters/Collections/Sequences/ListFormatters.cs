@@ -76,10 +76,11 @@ namespace Nino.Core
         private static void Fill(ref TList value, int length, ref Reader reader)
         {
             var list = value;
+            bool fresh = list == null;
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
-            if (list == null)
+            if (fresh)
             {
                 value = list = overwritten
                     ? ListAccess.CreateOverwritten<TList, T>(length, NinoElements.CopiedWhole<T, TFormatter>())
@@ -89,7 +90,12 @@ namespace Nino.Core
             else if (list.Count > length)
                 NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
 
-            var span = ListAccess.Open(list, length, overwritten, out var buffer);
+            T[] buffer = null;
+            // CreateOverwritten already set the count of the exact backing array for this fresh list.
+            var span = NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw && NinoLayout<T>.CopiesAsIs &&
+                       typeof(TList) == typeof(List<T>) && CollectionViews.List && fresh
+                ? MemoryMarshal.CreateSpan(ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(list)), length)
+                : ListAccess.Open(list, length, overwritten, out buffer);
             NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
             ListAccess.Close(list, length, buffer);
         }

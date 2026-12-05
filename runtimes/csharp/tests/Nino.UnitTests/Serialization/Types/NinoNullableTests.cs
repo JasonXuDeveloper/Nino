@@ -112,6 +112,8 @@ namespace Nino.UnitTests
 
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<NinoNullable<T>[]>(bytes), what);
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<List<NinoNullable<T>>>(bytes), "List " + what);
+                CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<IList<NinoNullable<T>>>(bytes).ToArray(),
+                    "IList " + what);
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<Queue<NinoNullable<T>>>(
                     NinoSerializer.Serialize(new Queue<NinoNullable<T>>(ninos))).ToArray(), "Queue " + what);
 
@@ -122,6 +124,11 @@ namespace Nino.UnitTests
                 var intoList = new List<NinoNullable<T>> { make(5), default };
                 NinoDeserializer.Deserialize(bytes, ref intoList);
                 CollectionAssert.AreEqual(ninos, intoList, "into List " + what);
+                IList<NinoNullable<T>> intoInterface = new List<NinoNullable<T>> { make(5), default };
+                var original = intoInterface;
+                NinoDeserializer.Deserialize(bytes, ref intoInterface);
+                Assert.AreSame(original, intoInterface);
+                CollectionAssert.AreEqual(ninos, intoInterface.ToArray(), "into IList " + what);
             }
 
             foreach (NinoNullable<T> single in new[] { (T?)null, make(3) })
@@ -240,6 +247,8 @@ namespace Nino.UnitTests
                 NinoDeserializer.Deserialize<NinoNullable<long>[]>(bytes.AsSpan(0, bytes.Length - 1)));
             Assert.ThrowsExactly<NinoDataException>(() =>
                 NinoDeserializer.Deserialize<List<NinoNullable<long>>>(bytes.AsSpan(0, bytes.Length - 1)));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<IList<NinoNullable<long>>>(bytes.AsSpan(0, bytes.Length - 1)));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<NinoNullable<long>>(new byte[15]));
         }
     }
