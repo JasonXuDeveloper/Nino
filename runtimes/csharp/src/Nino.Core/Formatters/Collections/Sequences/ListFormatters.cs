@@ -57,7 +57,7 @@ namespace Nino.Core
             // test in a call it imported the inline read as well, which spent the same locals.
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining));
                 return;
             }
 
@@ -65,10 +65,14 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadStrings(scoped ref TList value, int length, Reader reader)
+        private static int ReadStrings(scoped ref TList value, int length, ref byte data, int available)
         {
+            // Strings need nothing of the reader but the bytes: only the data and the bytes left cross the call, and
+            // the caller's reader stays in registers (a reader passed and returned by value went through memory: a
+            // class body holding one read with 13 to 29 stack accesses, #465).
+            var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
             Fill(ref value, length, ref reader);
-            return reader;
+            return available - reader.Remaining;
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>

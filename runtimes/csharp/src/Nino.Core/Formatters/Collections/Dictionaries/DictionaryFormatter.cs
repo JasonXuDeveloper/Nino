@@ -63,11 +63,26 @@ namespace Nino.Core
             if (typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter) ||
                 typeof(TValueFormatter) == typeof(StringFormatter) || typeof(TValueFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                // Pairs of strings and raw values need nothing of the reader but the bytes (see ListFormatter).
+                if ((RawFormatter.Is<TKey, TKeyFormatter>() || typeof(TKeyFormatter) == typeof(StringFormatter) ||
+                     typeof(TKeyFormatter) == typeof(Utf8StringFormatter)) &&
+                    (RawFormatter.Is<TValue, TValueFormatter>() || typeof(TValueFormatter) == typeof(StringFormatter) ||
+                     typeof(TValueFormatter) == typeof(Utf8StringFormatter)))
+                    reader.UnsafeAdvance(ReadPayload(ref value, length, ref reader.Peek(), reader.Remaining));
+                else
+                    reader = ReadStrings(ref value, length, reader);
                 return;
             }
 
             Fill(ref value, length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadPayload(scoped ref TDictionary value, int length, ref byte data, int available)
+        {
+            var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
+            Fill(ref value, length, ref reader);
+            return available - reader.Remaining;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
