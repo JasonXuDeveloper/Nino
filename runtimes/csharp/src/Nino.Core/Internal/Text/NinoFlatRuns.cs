@@ -24,10 +24,12 @@ namespace Nino.Core.Internal
         public const int Left = int.MinValue;
 
         /// <summary>
-        /// The fewest elements a flat struct's run takes the kernels with (<c>NinoRuns.ShortFlatValues</c>); a class's
-        /// runs take them at every length.
+        /// The fewest elements a flat struct's run takes the kernels with (<c>NinoRuns.ShortFlatValues</c>).
         /// </summary>
         public const int MinRun = 16;
+
+        /// <summary>The fewest elements a typed flat class run reads through its kernel.</summary>
+        internal const int MinTypedReadRun = 4;
 
         /// <summary>Writes a sealed class with a proven raw body, reserving space for a chunk's longest form once.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

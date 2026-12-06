@@ -311,6 +311,12 @@ namespace Nino.UnitTests
                 Write<List<string>, ListFormatter<List<string>, string, TFormatter>>(values.ToList()));
             var array = Read<string[], ArrayFormatter<string, TFormatter>>(expected);
             CollectionAssert.AreEqual(values, array);
+            var list = values.Append("discarded tail").ToList();
+            var first = list[0];
+            var filled = Read<List<string>, ListFormatter<List<string>, string, TFormatter>>(expected, list);
+            Assert.AreSame(list, filled);
+            Assert.AreSame(first, filled[0]);
+            CollectionAssert.AreEqual(values, filled);
 
             // Read again into the same array: short ASCII strings kept, not allocated anew (both encodings compare
             // them with the data).

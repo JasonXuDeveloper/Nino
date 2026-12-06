@@ -501,6 +501,25 @@ namespace Nino.Core
                 .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Dictionary<TKey, TValue> Create(int length, int available)
+        {
+            int capacity = Capacity(length, available);
+            return NinoLimits.Untrusted
+                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
+                : new Dictionary<TKey, TValue>(capacity);
+        }
+
+        // One outlined entry for allocation and cursor dispatch. Publish the empty dictionary before decoding,
+        // as the ordinary read does, so a rejected payload keeps the same destination semantics.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int ReadNewStrings(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int available)
+        {
+            dictionary = Create(length, available);
+            return length == 0 ? 0 : ReadStringEntries(dictionary, length, ref data, available);
+        }
+
         /// <summary>
         /// Reads <paramref name="length"/> pairs holding strings (not 0, <see cref="CursorPairs"/>) into
         /// <paramref name="dictionary"/>, new or emptied, from the data at <paramref name="data"/>
@@ -509,7 +528,11 @@ namespace Nino.Core
         /// than a generic call in Read: from code shared over a class that took a runtime handle lookup (asm.py).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
+        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
+            ReadStringEntries(dictionary, length, ref data, end);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
             NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
                 new MapTable<TKey, TValue>(dictionary), length, ref data, end, default);
 

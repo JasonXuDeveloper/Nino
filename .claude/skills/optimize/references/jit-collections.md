@@ -24,6 +24,12 @@ Rules in short:
   polymorphic run dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
   `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
   `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
+  them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
+  Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
+- Give the outlined string-list reader the input reference and length. It prepares the same list and hands its
+  span to the string kernel directly. MediaContent previously copied the full reader into that helper and back,
+  even though its string run consumes only the cursor.
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
   shared with non-empty dictionaries. Evidence: the Arm64 probe saved about 7–9 ns on empty dictionaries at both output
   offsets, with the non-empty controls on par. Arm64 only; x64 unmeasured.
@@ -191,6 +197,10 @@ Rules in short:
   `DictionaryFormatter.ReadStrings`, where the full reader was passed and returned even on fresh cursor reads.
   Keep the existing object and factory paths through the formatter so they can merge or use a custom comparer.
   Run 47572269015 did not establish a throughput gain from changing that call boundary.
+- Allocate a fresh string-pair dictionary in the same outlined call that selects its cursor kernel. The
+  mixed-pair member otherwise made two outlined calls before entering the shared fill. The local 1,000-pair
+  string-dictionary control stayed on par. Moving eligibility and linking into a single guarded block call
+  instead made the short raw dictionary probe slower, so that variant was withdrawn.
 - Give a pair of string leaves a concrete scratch slot in the shared run loop. A pair decoded into an address-taken
   entry in the caller had to store both strings and reload both for `TryAdd`. The 6b5a6b29 Arm64 listing had two
   checked reference write barriers per pair. A generic local over reference types replaced those with an

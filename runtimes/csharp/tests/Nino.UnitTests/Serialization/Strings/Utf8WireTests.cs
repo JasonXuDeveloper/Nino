@@ -185,6 +185,24 @@ public class Utf8WireTests
     }
 
     [TestMethod]
+    [DataRow(127)]
+    [DataRow(128)]
+    [DataRow(360)]
+    public void EqualCountsRequireAscii(int length)
+    {
+        string ascii = new string('a', length);
+        byte[] wire = Write(ascii);
+        Assert.AreEqual(ascii, Read(wire, out int position));
+        Assert.AreEqual(wire.Length, position);
+
+        byte[] payload = Encoding.UTF8.GetBytes(ascii);
+        payload[^2] = 0xC3;
+        payload[^1] = 0xA9;
+        Throws(Wire(length, payload));
+        Assert.AreEqual(ascii.Substring(0, length - 2) + "é", Read(Wire(length - 1, payload), out _));
+    }
+
+    [TestMethod]
     public void MalformedDataThrows()
     {
         // Truncated counts.

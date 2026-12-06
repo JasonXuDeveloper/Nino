@@ -253,9 +253,13 @@ namespace Nino.Core
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.
-            var status = System.Text.Unicode.Utf8.ToUtf16(MemoryMarshal.CreateReadOnlySpan(ref src, size),
-                MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), length),
-                out _, out int written, replaceInvalidSequences: false);
+            var source = MemoryMarshal.CreateReadOnlySpan(ref src, size);
+            var destination = MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+            // Equal counts can only describe ASCII. For a longer payload, validate and widen it in one pass.
+            int written;
+            var status = size == length && length >= 128
+                ? System.Text.Ascii.ToUtf16(source, destination, out written)
+                : System.Text.Unicode.Utf8.ToUtf16(source, destination, out _, out written, replaceInvalidSequences: false);
             if (status != System.Buffers.OperationStatus.Done || written != length)
                 NinoThrow.InvalidData("invalid UTF-8 string.");
 #else

@@ -294,6 +294,14 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Check the decoded path before outlining the short ASCII fast path. In the #355 Arm64 listings,
+  `Reader.Decode` grew from 248 to 784 bytes and `ReadUtf8At` from 604 to 1,136 after the short path was added.
+  SimpleClass's 360-byte description takes the strict transcoder. Outlining the short path did not reliably
+  improve that member, SimpleClass or TolerantClass in alternating local probes, so the experiment was withdrawn.
+- Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
+  counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
+  four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.
+
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.

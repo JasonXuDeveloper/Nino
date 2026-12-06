@@ -64,33 +64,15 @@ namespace Nino.Core
             {
                 if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) &&
                     NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
-                    reader.UnsafeAdvance(ReadNewStrings(ref value, length, ref reader.Peek(), reader.Remaining));
+                    reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewStrings(
+                        ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
+                        reader.Remaining));
                 else
                     reader = ReadStrings(ref value, length, reader);
                 return;
             }
 
             Fill(ref value, length, ref reader);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadNewStrings(ref TDictionary value, int length, ref byte data, int available)
-        {
-            var created = Create(length, available);
-            value = Unsafe.As<TDictionary>(created);
-            return length == 0
-                ? 0
-                : NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadStrings(created, length, ref data,
-                    available);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Dictionary<TKey, TValue> Create(int length, int available)
-        {
-            int capacity = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, available);
-            return NinoLimits.Untrusted
-                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
-                : new Dictionary<TKey, TValue>(capacity);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -107,7 +89,7 @@ namespace Nino.Core
             if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>))
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
-                var created = Create(length, reader.Remaining);
+                var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
                 value = Unsafe.As<TDictionary>(created);
                 NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader);
                 return;

@@ -50,14 +50,11 @@ namespace Nino.Core
                 return;
             }
 
-            // Strings: the whole read out of line, the reader by value and returned (ReadEach's way). Inlined into a
-            // generated body, the list's steps took that body's locals: a version-tolerant class with two lists of
-            // strings left its keyed loop's member reads as calls (ProfileCache read in 1.34 times main's time). The
-            // formatters tested here, not through NinoCursor.Own: the importer folds only a test it sees, and with the
-            // test in a call it imported the inline read as well, which spent the same locals.
+            // Keep list preparation out of the generated body and pass only the string cursor to it. Test the
+            // formatter types here so the JIT discards the unused path before importing its locals.
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining));
                 return;
             }
 
@@ -65,20 +62,32 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadStrings(scoped ref TList value, int length, Reader reader)
+        private static int ReadStrings(ref TList value, int length, ref byte data, int available)
         {
-            Fill(ref value, length, ref reader);
-            return reader;
+            var list = Prepare(ref value, length, overwritten: false);
+            var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
+            int read = length == 0 ? 0 : NinoStringRuns.Read<TFormatter>(NinoRun.Of<T>(span), ref data, available);
+            ListAccess.Close(list, length, buffer);
+            return read;
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Fill(ref TList value, int length, ref Reader reader)
         {
-            var list = value;
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
+            var list = Prepare(ref value, length, overwritten);
+            var span = ListAccess.Open(list, length, overwritten, out var buffer);
+            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
+            ListAccess.Close(list, length, buffer);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TList Prepare(ref TList value, int length, bool overwritten)
+        {
+            var list = value;
             if (list == null)
             {
                 value = list = overwritten
@@ -89,9 +98,7 @@ namespace Nino.Core
             else if (list.Count > length)
                 NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
 
-            var span = ListAccess.Open(list, length, overwritten, out var buffer);
-            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
-            ListAccess.Close(list, length, buffer);
+            return list;
         }
     }
 

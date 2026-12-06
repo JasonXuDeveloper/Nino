@@ -444,8 +444,7 @@ namespace Nino.Core.Internal
 
             // Keep the run dispatch out of the per-element driver so its loop can inline with a constant stride.
             if (!typeof(T).IsValueType &&
-                (NinoKind<TFormatter>.ReadRuns ||
-                 NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards)))
+                (NinoKind<TFormatter>.ReadRuns || UseFlatClassRead<TFormatter>(count)))
                 reader = ReadClassRun<T, TFormatter>(ref first, count, reader);
             else
                 reader = ReadEach<T, TFormatter>(ref first, count, reader);
@@ -558,6 +557,12 @@ namespace Nino.Core.Internal
             return reader;
         }
 
+        /// <summary>Short typed runs use the ordinary loop, which already reads their type ids.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool UseFlatClassRead<TFormatter>(int count) where TFormatter : struct, INinoFormatter =>
+            NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards) &&
+            (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
+
         /// <summary>
         /// Reads a class with a generated flat or polymorphic run. Keep the reader local to this call so dispatch
         /// can take its address without forcing the caller's reader into memory.
@@ -568,8 +573,7 @@ namespace Nino.Core.Internal
         {
             var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
                 Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse));
-            // A single forwarding formatter uses its individual read unless it also has a polymorphic run.
-            if (NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards))
+            if (UseFlatClassRead<TFormatter>(count))
                 default(TFormatter).ReadFlat(run, ref reader);
             else
                 default(TFormatter).ReadRun(run, ref reader);
