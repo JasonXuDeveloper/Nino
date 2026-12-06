@@ -1231,7 +1231,11 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            ReadAt(ref source, available, ref item, fresh, inlineReuse: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
         {
             // An unchanged string (a read into an existing collection or object) is not stored again: no write barrier;
             // the comparison out of line (Reader.ReadStringOver, ReadString(current)'s way): inline it kept the loop's
@@ -1246,7 +1250,9 @@ namespace Nino.Core.CompilerServices
                 return freshRead.Size;
             }
 
-            SizedString read = Reader.ReadStringOver(ref source, available, current);
+            SizedString read = inlineReuse
+                ? NinoStrings.Read(ref source, available, current)
+                : Reader.ReadStringOver(ref source, available, current);
             if (!ReferenceEquals(read.Value, current))
                 At(ref item) = read.Value;
             return read.Size;

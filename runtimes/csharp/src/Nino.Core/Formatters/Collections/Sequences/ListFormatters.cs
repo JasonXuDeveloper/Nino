@@ -172,10 +172,11 @@ namespace Nino.Core
 
             ref T first = ref ListAccess.OverwriteAll<TList, T>(ref value, length);
 
-            // The length was checked against the remaining bytes above: one block copy, no second bounds check.
-            ref byte source = ref reader.UnsafeAdvance(length * Unsafe.SizeOf<T>());
-            NinoPayload.ReadRaw<T>(ref Unsafe.As<T, byte>(ref first), ref source, length, fresh: false,
-                mayOverlap: Unsafe.SizeOf<T>() == 1);
+            // The guards above established both the wire bounds and that these values can be copied as is.
+            int bytes = length * Unsafe.SizeOf<T>();
+            ref byte source = ref reader.UnsafeAdvance(bytes);
+            NinoUnsafe.CopyElements(ref Unsafe.As<T, byte>(ref first), ref source, (uint)bytes,
+                mayOverlap: Unsafe.SizeOf<T>() == 1, preferShortCopy: true);
         }
     }
 

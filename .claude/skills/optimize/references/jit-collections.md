@@ -190,17 +190,26 @@ Rules in short:
   cursor. Return the consumed byte count to the caller. The #355 x64 listings moved string dictionaries out to
   `DictionaryFormatter.ReadStrings`, where the full reader was passed and returned even on fresh cursor reads.
   Keep the existing object and factory paths through the formatter so they can merge or use a custom comparer.
+  Run 47572269015 did not establish a throughput gain from changing that call boundary.
+- Give a pair of string leaves a concrete scratch slot in the shared run loop. A pair decoded into an address-taken
+  entry in the caller had to store both strings and reload both for `TryAdd`. The 6b5a6b29 Arm64 listing had two
+  checked reference write barriers per pair. A generic local over reference types replaced those with an
+  indirect `ReadAt` call. With a concrete slot, both decoders and the guarded store inline into the same loop
+  and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
+  both string encodings.
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add
-  (`NinoEntries.AddBlock`, then `NinoBlockCollections.ReadAll` and `HashTables.Link`), never the reader. Why: with the fill behind a reader
+  (`NinoEntries.AddBlock`), never the reader. For an eligible block up to 128 wire bytes, decode and link in the same
+  `HashTables.Link` pass. Main fused these operations, while the separate scatter and link walked the entries twice.
+  Larger blocks keep the vector scatter and the shared link. Why: with the fill behind a reader
   copied into an out-of-line call, every read of a type holding a `Dictionary<int, int>` kept its reader in memory.
   Evidence: #355 step 4's first shape, `asm.py compare` against feat/storage-layer: `NinoDeserializeIntDictionary`
   260 -> 332 bytes and 3 -> 17 stack accesses, `SimpleClass.__ReadTop` 13 -> 69, `TolerantClass.__ReadBodyFreshInline`
   13 -> 101; with the block taken inline none of them is listed.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
-  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; pairs of raw items or
-  blocks scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
+  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
+  block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
   check `Insert` made: null key, repeated key, `MaxHashCollisions`), and clear entries and buckets on any exception
   (`HashTables.Unlink`) in a method of its own (`NinoDictionary.FillGuarded`; sets: `HashSetFormatter.FillGuarded`);
   below four pairs keep the one-at-a-time insert loop. Why: `HashTables.Insert` per pair is a call that loads the
@@ -212,9 +221,16 @@ Rules in short:
   pairs on par (0.95–1.10x), 12 to 100 int-keyed pairs 1.01–1.14x x64 and 1.02–1.18x N2, string keys on par
   (hashing and comparing strings dominate). Nino then leads LuminPack at every size with both key types, one
   int-keyed pair on par.
+- Keep the staged cursor fill from four pairs on until the actual class read wins with a different cutoff. Moving
+  runs from 4 to 15 pairs to guarded, one-pass insertion shortened a local 10-pair integer-key/string-value
+  member probe, but the Arm64 Quick `SimpleClass` read took longer. The one-pass variant was withdrawn.
 
 ## Dictionary refill (reading into an existing dictionary)
 
+- Keep the default string comparison in the cursor merge's decoding path. Main's raw-key/string merge performed
+  that comparison through the inline decoder. The shared cursor originally sent an occupied value slot to
+  `Reader.ReadStringOver` before comparing it. Inline the decoder in the dictionary merge and keep the outlined
+  short-reuse handler for ordinary string fields and runs.
 - Skip the discard walk for empty dictionaries and skip value-only recycler lookups on reset until a value handler
   is registered, except for formatters that can recycle their component items. The #355 pooled-node x64 listing
   picked up a generic static-base lookup and `DiscardAll` on the raw dictionary path. The registration flag is

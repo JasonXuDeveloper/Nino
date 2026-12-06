@@ -434,6 +434,22 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void StringPairScratchKeepsKeyAndValueEncoding()
+        {
+            var map = new Dictionary<string, string>
+            {
+                ["café"] = "水",
+                ["東京"] = null,
+                [""] = "été"
+            };
+            var bytes = Write<Dictionary<string, string>,
+                DictionaryFormatter<string, string, Utf8StringFormatter, StringFormatter>>(map);
+            var result = Read<Dictionary<string, string>,
+                DictionaryFormatter<string, string, Utf8StringFormatter, StringFormatter>>(bytes);
+            CollectionAssert.AreEqual(map.ToArray(), result.ToArray());
+        }
+
+        [TestMethod]
         public void StringCollectionsRejectDuplicatesUnderTheTargetComparer()
         {
             var source = new Dictionary<string, int> { ["alpha"] = 1, ["ALPHA"] = 2 };

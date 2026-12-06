@@ -213,7 +213,17 @@ namespace Nino.Core.Internal
             where TStore : struct, INinoRunStore
         {
             if (store.OneSlot)
+            {
+                if ((typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item)) &&
+                    (typeof(TItemB) == typeof(NinoUtf16Item) || typeof(TItemB) == typeof(NinoUtf8Item)))
+                {
+                    var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, TItemA,
+                        NinoItemAt<NinoStringRuns.StringPair.ValueMember, TItemB>>);
+                    return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringPair));
+                }
+
                 return NinoStringRuns.Read(run, Of<TItemA, TItemB>(a, b), ref data, end, store);
+            }
             return NinoStringRuns.Read(run.Items(a), From<TItemA, TItemB>(b - a), ref data, end, store);
         }
 

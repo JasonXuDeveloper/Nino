@@ -345,7 +345,28 @@ namespace Nino.Core.Internal
 
         // Link with the hashing given: the startup checks try each (CheckSet, CheckMap).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Link<TKey, TValue>(object table, in Fields at, bool set, int count, int mask, int bias)
+        private static void Link<TKey, TValue>(object table, in Fields at, bool set, int count, int mask, int bias) =>
+            Link<TKey, TValue, byte, UnmanagedFormatter<byte>>(table, at, set, count, mask, bias,
+                ref Unsafe.NullRef<byte>(), 0, 0, decode: false);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LinkBlock<TKey, TValue, TFormatter>(Dictionary<TKey, TValue> dictionary, int count,
+            scoped ref byte source, int size)
+            where TFormatter : struct, INinoFormatter<CollectionFields.MapEntry<TKey, TValue>> =>
+            Link<TKey, TValue, CollectionFields.MapEntry<TKey, TValue>, TFormatter>(dictionary, MapFields, false,
+                count, MapMask, MapBias, ref source, size, 0, decode: true);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LinkBlock<T, TEntry, TFormatter>(HashSet<T> set, int count, scoped ref byte source,
+            int size, int offset)
+            where TFormatter : struct, INinoFormatter<TEntry> =>
+            Link<T, T, TEntry, TFormatter>(set, SetFields, true, count, SetMask, SetBias, ref source, size, offset,
+                decode: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
+            int mask, int bias, scoped ref byte source, int size, int offset, bool decode)
+            where TFormatter : struct, INinoFormatter<TEntry>
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
             ulong multiplier = at.FastMod >= 0 ? ObjectFields.At<ulong>(table, at.FastMod) : 0;
@@ -357,6 +378,13 @@ namespace Nino.Core.Internal
             // the loop, which the collision count takes (with it, the first entry's address was kept on the stack).
             for (int i = 0; i < count; i++)
             {
+                if (decode)
+                {
+                    // A short wire block is decoded into its empty table entry as the bucket is linked.
+                    default(TFormatter).ReadBlock(ref Unsafe.As<byte, TEntry>(ref Unsafe.Add(ref entry, offset)),
+                        ref source);
+                    source = ref Unsafe.Add(ref source, size);
+                }
                 TKey key = Key<TKey, TValue>(ref entry, set);
                 int hash = Hash(table, key, mask, set);
                 ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));

@@ -522,12 +522,14 @@ namespace Nino.Core
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Fill(scoped NinoRun run, ref byte data, int end) =>
-                NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref data, end);
+                NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                    run, KeyOffset, ValueOffset, ref data, end, default);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Add(MapTable<TKey, TValue> table, int length, ref byte data, int end, bool insert, bool walk)
             {
                 var dictionary = table.Dictionary;
+                // A pair of strings uses a non-generic local in the kernel; mixed pairs use the entry's layout.
                 CollectionFields.MapEntry<TKey, TValue> entry = default;
                 var run = new NinoRun(ref Unsafe.As<CollectionFields.MapEntry<TKey, TValue>, byte>(ref entry), length, 0,
                     NinoRun.NoKey, NinoRun.AllInUse);

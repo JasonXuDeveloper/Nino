@@ -32,6 +32,10 @@ namespace Nino.Core.Internal
         /// <summary>Links the first <paramref name="count"/> entries a fill wrote (<see cref="HashTables"/>).</summary>
         void Link(int count);
 
+        /// <summary>Decodes a short wire block into the empty entries as their buckets are linked.</summary>
+        void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
+            where TFormatter : struct, INinoFormatter<TEntry>;
+
         /// <summary>Empties it after a fill the data rejected part way.</summary>
         void Unlink();
 
@@ -173,11 +177,16 @@ namespace Nino.Core.Internal
         {
             try
             {
-                // Blocks are entries of values, whose runs are their entries in a row.
-                NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
-                    ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length,
-                    NinoKind.Stride<TEntry, TFormatter>());
-                table.Link(length);
+                int size = NinoKind.Stride<TEntry, TFormatter>();
+                // A short block can be read during linking. Larger blocks keep the vector scatter.
+                if ((long)length * size <= 128)
+                    table.LinkBlock<TFormatter>(length, ref source, size);
+                else
+                {
+                    NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
+                        ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length, size);
+                    table.Link(length);
+                }
             }
             catch
             {
@@ -305,6 +314,15 @@ namespace Nino.Core.Internal
         public void Link(int count) => HashTables.Link(_set, count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoHashTable<CollectionFields.SetEntry<T>, SetTable<T>>.LinkBlock<TFormatter>(int count,
+            scoped ref byte source, int size) =>
+            HashTables.LinkBlock<T, CollectionFields.SetEntry<T>, TFormatter>(_set, count, ref source, size, 0);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoHashTable<T, SetTable<T>>.LinkBlock<TFormatter>(int count, scoped ref byte source, int size) =>
+            HashTables.LinkBlock<T, T, TFormatter>(_set, count, ref source, size, CollectionFields.SetEntry<T>.ValueOffset);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlink() => HashTables.Unlink(_set);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -360,6 +378,11 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Link(int count) => HashTables.Link(_dictionary, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
+            where TFormatter : struct, INinoFormatter<CollectionFields.MapEntry<TKey, TValue>> =>
+            HashTables.LinkBlock<TKey, TValue, TFormatter>(_dictionary, count, ref source, size);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlink() => HashTables.Unlink(_dictionary);

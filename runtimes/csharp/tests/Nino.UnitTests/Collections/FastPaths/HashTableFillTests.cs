@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -79,6 +80,28 @@ public class HashTableFillTests
         CheckDictionary(Enumerable.Range(0, 64).Select(i => (long)i << 32 | (uint)i).ToArray(), k => (byte)k, 3L);
         CheckDictionary(Enumerable.Range(0, 100).Select(i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)).ToArray(),
             g => (double)g.GetHashCode(), Guid.Empty);
+    }
+
+    [TestMethod]
+    public void RejectedShortRawRefillLeavesNoLinkedEntries()
+    {
+        var map = new Dictionary<int, int>(4) { [100] = 200 };
+        var pairs = new[]
+        {
+            new KeyValuePair<int, int>(1, 10),
+            new KeyValuePair<int, int>(2, 20),
+            new KeyValuePair<int, int>(1, 30),
+        };
+        byte[] repeated = NinoSerializer.Serialize(pairs);
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(repeated, ref map));
+        if (HashTables.CanInsert(new Dictionary<int, int>(4), pairs.Length))
+            Assert.AreEqual(0, map.Count);
+
+        var source = new Dictionary<int, int> { [2] = 40, [3] = 50 };
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref map);
+        CollectionAssert.AreEqual(source.ToArray(), map.ToArray());
+        Assert.IsTrue(map.TryAdd(1, 60));
     }
 
     [TestMethod]
