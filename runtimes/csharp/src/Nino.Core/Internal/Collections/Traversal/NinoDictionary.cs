@@ -258,54 +258,81 @@ namespace Nino.Core
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            // Small merges use a bounded, GC-tracked local for their keys. Larger keys or runs rent as before.
+            if (length <= ShortKeyCount && Unsafe.SizeOf<TKey>() <= 16)
+            {
+                ShortKeys keys = default;
+                RefillEntries(dictionary, before, length, keys, ref reader);
+                return;
+            }
+#endif
             var seen = System.Buffers.ArrayPool<TKey>.Shared.Rent(length);
             try
             {
-                int matched = 0;
-                if (CursorPairs)
-                {
-                    // The merge in the cursor form, each key kept in seen and each value read over the one it maps to.
-                    ulong read = MergeCursors(dictionary, seen, length, ref reader.Peek(), reader.Remaining);
-                    reader.UnsafeAdvance((int)read);
-                    matched = (int)(read >> 32);
-                }
-                else
-                for (int i = 0; i < length; i++)
-                {
-                    TKey key = default;
-                    default(TKeyFormatter).Deserialize(ref reader, ref key);
-                    if (NinoUnsafe.IsNull(key))
-                        NinoThrow.NullKey(dictionary);
-                    seen[i] = key;
-#if NET8_0_OR_GREATER
-                    // Reading the value never touches this dictionary, so the reference stays valid.
-                    ref TValue slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
-                        dictionary, key, out bool exists);
-                    if (exists)
-                        matched++;
-                    else
-                        Walked(dictionary, key);
-                    default(TValueFormatter).Deserialize(ref reader, ref slot);
-#else
-                    bool exists = dictionary.TryGetValue(key, out TValue item);
-                    if (exists)
-                        matched++;
-                    default(TValueFormatter).Deserialize(ref reader, ref item);
-                    dictionary[key] = item;
-                    if (!exists)
-                        Walked(dictionary, key);
-#endif
-                }
-
-                // Every key that was there before was read again, unless the data repeats a key: a repeated key
-                // counts twice, so equal counts are only trusted when the keys come back in the same order.
-                if (matched != before || !SameKeys(dictionary, seen, length))
-                    RemoveStale(dictionary, seen, length);
+                RefillEntries(dictionary, before, length, seen, ref reader);
             }
             finally
             {
                 NinoCollections.ReturnRented(seen);
             }
+        }
+
+#if NET8_0_OR_GREATER
+        private const int ShortKeyCount = 16;
+
+        [InlineArray(ShortKeyCount)]
+        private struct ShortKeys
+        {
+            private TKey _first;
+        }
+#endif
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RefillEntries(Dictionary<TKey, TValue> dictionary, int before, int length,
+            scoped Span<TKey> seen, ref Reader reader)
+        {
+            int matched = 0;
+            if (CursorPairs)
+            {
+                // The merge in the cursor form, each key kept in seen and each value read over the one it maps to.
+                ulong read = MergeCursors(dictionary, ref MemoryMarshal.GetReference(seen), length, ref reader.Peek(),
+                    reader.Remaining);
+                reader.UnsafeAdvance((int)read);
+                matched = (int)(read >> 32);
+            }
+            else
+            for (int i = 0; i < length; i++)
+            {
+                TKey key = default;
+                default(TKeyFormatter).Deserialize(ref reader, ref key);
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(dictionary);
+                seen[i] = key;
+#if NET8_0_OR_GREATER
+                // Reading the value never touches this dictionary, so the reference stays valid.
+                ref TValue slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                    dictionary, key, out bool exists);
+                if (exists)
+                    matched++;
+                else
+                    Walked(dictionary, key);
+                default(TValueFormatter).Deserialize(ref reader, ref slot);
+#else
+                bool exists = dictionary.TryGetValue(key, out TValue item);
+                if (exists)
+                    matched++;
+                default(TValueFormatter).Deserialize(ref reader, ref item);
+                dictionary[key] = item;
+                if (!exists)
+                    Walked(dictionary, key);
+#endif
+            }
+
+            // Every key that was there before was read again, unless the data repeats a key: a repeated key
+            // counts twice, so equal counts are only trusted when the keys come back in the same order.
+            if (matched != before || !SameKeys(dictionary, seen, length))
+                RemoveStale(dictionary, seen, length);
         }
 
         // A key Refill added (not in the dictionary before): its bucket walked (HashTables.Plan). Out of line, with the
@@ -322,7 +349,7 @@ namespace Nino.Core
         /// Whether the dictionary holds exactly the <paramref name="count"/> keys read, in that order: true when it
         /// was filled from data of the same shape, without hashing anything.
         /// </summary>
-        private static bool SameKeys(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static bool SameKeys(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             if (dictionary.Count != count)
                 return false;
@@ -339,7 +366,7 @@ namespace Nino.Core
 
         /// <summary>Removes (and recycles) the entries whose key is not among the <paramref name="count"/>
         /// read.</summary>
-        private static void RemoveStale(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static void RemoveStale(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             if (count == 0)
             {
@@ -401,10 +428,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             var comparer = dictionary.Comparer;
-            ref TKey first = ref NinoUnsafe.GetArrayDataReference(keys);
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
             KeyHashes hashes = default;
             bool distinct = dictionary.Count == count;
             for (int i = 0; i < count; i++)
@@ -532,9 +559,14 @@ namespace Nino.Core
             ReadStringEntries(dictionary, length, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
-            NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
-                new MapTable<TKey, TValue>(dictionary), length, ref data, end, default);
+        private static int ReadStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
+        {
+            var table = new MapTable<TKey, TValue>(dictionary);
+            if (HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.Strings)
+                return default(StringPairs).Add(table, length, ref data, end, insert: false, walk: false);
+            return NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
+                table, length, ref data, end, default);
+        }
 
         /// <summary>
         /// The string run kernels for a dictionary's pairs (<see cref="NinoItems.Read{TA,TB,TFormatterA,TFormatterB,TStore}"/>):
@@ -608,18 +640,17 @@ namespace Nino.Core
 
         /// <summary>
         /// <see cref="Refill"/>'s merge in the cursor form: <paramref name="length"/> pairs (not 0) from the data at
-        /// <paramref name="data"/> (<paramref name="end"/> bytes), each key kept in <paramref name="seen"/> and each
+        /// <paramref name="data"/> (<paramref name="end"/> bytes), each key stored starting at <paramref name="keys"/> and each
         /// value read over the one it maps to (kept when the data holds the same, a string's chars), a key not there
         /// before added with its bucket walked. Its key is read before its value's place is known, so the merge reads
         /// the two items itself (<see cref="NinoCursor.ReadAt{T,TFormatter}"/>), the dictionary's own layer. Returns
         /// the bytes read (low half) and the keys already there (high half).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong MergeCursors(Dictionary<TKey, TValue> dictionary, TKey[] seen, int length, ref byte data,
+        private static ulong MergeCursors(Dictionary<TKey, TValue> dictionary, scoped ref TKey keys, int length, ref byte data,
             int end)
         {
             int pos = 0, matched = 0;
-            ref TKey keys = ref NinoUnsafe.GetArrayDataReference(seen);
             for (int i = 0; i < length; i++)
             {
                 TKey key = default;

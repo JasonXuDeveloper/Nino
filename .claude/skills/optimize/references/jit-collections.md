@@ -207,6 +207,10 @@ Rules in short:
   indirect `ReadAt` call. With a concrete slot, both decoders and the guarded store inline into the same loop
   and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
   both string encodings.
+- Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
+  reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
+  store directly, without the table's fill eligibility call. The 1,000 two-entry inventories took 44–45 µs
+  against 52–53 µs in three alternating Arm64 probes. The standalone scratch-slot change was much smaller.
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add
   (`NinoEntries.AddBlock`), never the reader. For an eligible block up to 128 wire bytes, decode and link in the same
@@ -237,6 +241,10 @@ Rules in short:
 
 ## Dictionary refill (reading into an existing dictionary)
 
+- Keep the seen keys in a GC-tracked inline array for merges of up to 16 keys of at most 16 bytes on .NET 8+.
+  Pass both that array and the rented fallback as a span to the same merge. Four alternating warm PooledSimpleClass
+  probes improved from 136–139 ns to 131–134 ns including the pool return. The raw dictionary's reset and link
+  are separate from this path.
 - Keep the default string comparison in the cursor merge's decoding path. Main's raw-key/string merge performed
   that comparison through the inline decoder. The shared cursor originally sent an occupied value slot to
   `Reader.ReadStringOver` before comparing it. Inline the decoder in the dictionary merge and keep the outlined

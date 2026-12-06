@@ -93,9 +93,10 @@ namespace Nino.Core.Internal
         // String keys of tables the runtime protects itself: .NET's (Core) Dictionary and HashSet, and .NET Framework's
         // Dictionary, switch to a randomized comparer after 100 collisions. Mono and IL2CPP are not counted on.
 #if NET8_0_OR_GREATER
-        private const bool GuardsStringMaps = true, GuardsStringSets = true;
+        internal const bool GuardsStringMaps = true;
+        private const bool GuardsStringSets = true;
 #else
-        private static readonly bool GuardsStringMaps =
+        internal static readonly bool GuardsStringMaps =
             RuntimeInformation.FrameworkDescription.StartsWith(".NET", StringComparison.Ordinal);
         private static readonly bool GuardsStringSets = GuardsStringMaps &&
             !RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);

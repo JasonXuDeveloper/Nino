@@ -395,6 +395,8 @@ namespace Nino.UnitTests
         [TestMethod]
         [DataRow(2)]
         [DataRow(8)]
+        [DataRow(16)]
+        [DataRow(17)]
         [DoNotParallelize]
         public void StringCollectionsRefillAndRecycleWithTheirComparer(int count)
         {

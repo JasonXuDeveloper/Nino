@@ -419,7 +419,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, TValue>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
                 MapTable<string, TValue>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
             }
         }
@@ -475,6 +475,31 @@ namespace Nino.Core.Internal
 
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 public ref byte Ref(ref byte item) => ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair>(ref item).Value);
+            }
+        }
+
+        /// <summary>A scratch pair with one string key and a value of the other item type.</summary>
+        internal struct StringKey<T>
+        {
+            public string Key;
+            public T Value;
+
+            internal readonly struct KeyMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<string>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Key);
+            }
+
+            internal readonly struct ValueMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<T>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<T, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Value);
             }
         }
 
@@ -556,7 +581,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, TValue>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
                 if (entry.Key == null)
                     NinoThrow.NullKey(_dictionary);
                 NinoCollections.AddUnique(_dictionary, entry.Key, entry.Value);
