@@ -49,6 +49,40 @@ namespace Nino.Core.CompilerServices
             CopyOver64(ref destination, ref source, size);
         }
 
+        /// <summary>
+        /// <see cref="Copy"/> for a run of canonical values written to the wire (<c>NinoLayout&lt;T&gt;.CopyToWire</c>):
+        /// on AMD with 64-byte vectors, runs of 16 to 32 KB with 32-byte vectors (the downward copy where a forward one
+        /// <see cref="Aliases"/>). The loop aligns its stores, so its loads lie where the source falls against them (a run
+        /// follows a 4-byte count): every 64-byte load then crosses a cache line, only every second 32-byte one does.
+        /// Aimed at runs that outgrow the L1 with their buffer (a <c>NinoNullable&lt;decimal&gt;[1000]</c> is 32,000
+        /// bytes).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyCanonical(ref byte destination, ref byte source, uint size)
+        {
+#if NET8_0_OR_GREATER
+            const uint minimum = 16 * 1024;
+            if (NinoSimd.Amd && Vector512.IsHardwareAccelerated &&
+                size - minimum <= MaxVectorCopy - minimum)
+            {
+                CopyLargeCanonicalAmd(ref destination, ref source, size);
+                return;
+            }
+#endif
+            Copy(ref destination, ref source, size);
+        }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CopyLargeCanonicalAmd(ref byte destination, ref byte source, uint size)
+        {
+            if (Aliases(ref destination, ref source))
+                CopyVectorsDown(ref destination, ref source, size);
+            else
+                CopyVectors<Vector256<byte>>(ref destination, ref source, size);
+        }
+#endif
+
         /// <summary>33 to 64 bytes: two 32-byte vectors where they are accelerated, else four 16-byte moves.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Copy33To64(ref byte destination, ref byte source, uint size)
