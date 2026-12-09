@@ -33,6 +33,7 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              config), PayloadColumn; Formats/ (v4 only): CaseFormats.cs (protobuf wrappers),
                              ProtobufModel.cs (protobuf-net's model, .proto generation and read-back), BenchmarkFormats.g.cs
                              (JSON contexts and protobuf contract lists written by BenchGen);
+                             Fixtures/DotNet/ holds the .NET-only ReferenceTest models.
                              Fixtures/ contains shared models and payloads (NullableBenchmarkData.cs: NullableTest's
                              models and MemoryPack's SafeNullable copies). NINO_BENCH_V3=true builds the same cases and
                              data with v3 3.3.13, with conditional call sites in Cases/ or in their generated files.
@@ -79,6 +80,9 @@ reports/                     what a release publishes: the results of runners as
   bdn.py                     the one parser of BenchmarkDotNet github reports, units and FLOOR_NS (1 ns), for every
                              script that reads one (compare/ and members/table.py import it from here); show: the time
                              format of every section's table; cpu: how tables name the machine
+  report_shards.jq           derives the x64 and Arm64 release matrix from shards.json, including the x64 v3 filters
+                             (also used by run.sh)
+  test_report_shards.py      compares the v3 selection against the legacy sharding of --list flat (fixtures/v3-report-methods.txt)
   merge_reports.py           merges the reports of parallel jobs into one report (report.yml)
   release_assets.py          the release's benchmark assets: their names (NAMES), benchmarks-manifest.json, the release
                              (GitHub, or a directory in a dry run), fetch, has (report.yml's skip checks)

@@ -102,6 +102,7 @@
     {"class":"RawArraysTest","case":"Ints10000","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","LuminPack"]},"broken":[]},
     {"class":"RawArraysTest","case":"GenericBoxes","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","LuminPack"]},"broken":[]},
     {"class":"RawArraysTest","case":"LongBoxes","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","LuminPack"]},"broken":[]},
+    {"class":"ReferenceTest","case":"Graph","quick":false,"libraries":{"v4":["Nino","MemoryPack"]},"broken":[]},
     {"class":"SimpleTest","case":"SimpleClass","quick":true,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","GoogleProtobuf","Json","LuminPack"]},"broken":[]},
     {"class":"SimpleTest","case":"SimpleStruct","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","GoogleProtobuf","Json","LuminPack"]},"broken":[]},
     {"class":"SimpleTest","case":"SimpleClasses","quick":true,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","GoogleProtobuf","Json","LuminPack"]},"broken":[]},

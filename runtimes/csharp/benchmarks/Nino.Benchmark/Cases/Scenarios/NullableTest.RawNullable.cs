@@ -1,7 +1,6 @@
 using System;
 using MemoryPack;
 #if !NINO_BENCH_V3
-using BenchmarkDotNet.Attributes;
 using Nino.Core;
 #endif
 
@@ -30,29 +29,11 @@ public partial class NullableTest
     // The fourth value of the sequence: a Total and no Score.
     private static readonly RawNullable Raw = RawNullable.Create(3);
     private static readonly RawNullable[] Raws = RawNullable.CreateArray(1000);
-    private static readonly RawNullableMemoryPack RawMemoryPack = RawNullableMemoryPack.From(Raw);
+    private static readonly RawNullableMemoryPack RawMemoryPack = SafeNullables.From(Raw);
     private static readonly RawNullableMemoryPack[] RawsMemoryPack = SafeNullables.From(Raws);
 #if !NINO_BENCH_V3
     private static readonly RawNullableNino RawNino = RawNullableNino.From(Raw);
     private static readonly RawNullableNino[] RawsNino = Array.ConvertAll(Raws, RawNullableNino.From);
-
-    // MemoryPack's conversion of a model of its own (RawNullableMemoryPack).
-    [Benchmark, BenchmarkCategory("RawNullableSerialize")]
-    public int MemoryPackConvertedSerializeRawNullable()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, RawNullableMemoryPack.From(Raw));
-        return _memoryPackBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("RawNullableDeserialize")]
-    public RawNullable MemoryPackConvertedDeserializeRawNullable() =>
-        MemoryPackSerializer.Deserialize<RawNullableMemoryPack>(MemoryPackRawNullableBytes).ToNullable();
-
-    [Benchmark, BenchmarkCategory("RawNullablesDeserialize")]
-    public RawNullable[] MemoryPackConvertedDeserializeRawNullables() =>
-        Array.ConvertAll(MemoryPackSerializer.Deserialize<RawNullableMemoryPack[]>(MemoryPackRawNullablesBytes),
-            v => v.ToNullable());
 #endif
 }
 

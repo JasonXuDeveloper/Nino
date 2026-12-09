@@ -47,7 +47,7 @@ internal static class Program
         var adapters = Directory.GetFiles(Path.Combine(project, "Adapters"), "*.cs").Order(StringComparer.Ordinal)
             .SelectMany(Adapter.Read).ToList();
         foreach (var adapter in adapters.Where(a => a.Like != null))
-            adapter.Inherit(adapters.Single(a => a.Like == null && a.Name == adapter.Like && a.Builds.Intersect(adapter.Builds).Any()));
+            adapter.Inherit(adapters.Single(a => a.Like == null && a.Name == adapter.Like && (adapter.Builds.Length == 0 || a.Builds.Intersect(adapter.Builds).Any())));
         var sources = Directory.GetFiles(project, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.EndsWith(".g.cs", StringComparison.Ordinal) && !Ignored(project, f))
             .Order(StringComparer.Ordinal).ToList();
@@ -127,24 +127,32 @@ internal static class Program
         var texts = sources.ToDictionary(s => s, File.ReadAllText);
         // Per build, every partial declaration of every class, by its full name.
         var views = new List<Dictionary<string, List<Part>>>();
+        var types = new List<Dictionary<string, List<TypeDeclarationSyntax>>>();
         foreach (var (_, symbol) in Builds)
         {
             var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview)
                 .WithPreprocessorSymbols(symbol.Length > 0 ? new[] { symbol } : Array.Empty<string>());
             var parts = new Dictionary<string, List<Part>>();
+            var declarations = new Dictionary<string, List<TypeDeclarationSyntax>>();
             foreach (string source in sources)
             {
                 var unit = (CompilationUnitSyntax)CSharpSyntaxTree.ParseText(texts[source], options, source).GetRoot();
-                foreach (var c in unit.DescendantNodes().OfType<ClassDeclarationSyntax>())
+                foreach (var c in unit.DescendantNodes().OfType<TypeDeclarationSyntax>())
                 {
                     string ns = c.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToString() ?? "";
                     string key = ns + "." + c.Identifier.ValueText;
-                    if (!parts.TryGetValue(key, out var list)) parts[key] = list = [];
-                    list.Add(new Part(source, c, unit));
+                    if (!declarations.TryGetValue(key, out var models)) declarations[key] = models = [];
+                    models.Add(c);
+                    if (c is ClassDeclarationSyntax model)
+                    {
+                        if (!parts.TryGetValue(key, out var list)) parts[key] = list = [];
+                        list.Add(new Part(source, model, unit));
+                    }
                 }
             }
 
             views.Add(parts);
+            types.Add(declarations);
         }
 
         var classes = views.SelectMany(v => v).Where(p => p.Value.Any(d => Attributes(d.Class.AttributeLists, "BenchCase").Any()))
@@ -175,7 +183,7 @@ internal static class Program
                 {
                     // The class's own file first, then its other parts in the order of their names.
                     parts = parts.OrderBy(p => p.File == main ? 0 : 1).ThenBy(p => p.File, StringComparer.Ordinal).ToList();
-                    var benchClass = new BenchClass(parts, Builds[b].Name, adapters.Where(a => a.Builds.Contains(Builds[b].Name)).ToList());
+                    var benchClass = new BenchClass(parts, Builds[b].Name, adapters.Where(a => a.Builds.Contains(Builds[b].Name)).ToList(), types[b]);
                     sb.Append(benchClass.Write());
                     manifest[b].AddRange(benchClass.Cases);
                     if (b == 0) formats.AddRange(benchClass.Formats());
@@ -321,6 +329,7 @@ internal sealed class Adapter
     public bool Baseline;
     public string[] Builds = [];
     public string? Prepared, PrepareFrom, When, Unless, Like, Reads;
+    public Adapter? Identity { get; private set; }
     public readonly Dictionary<string, string> Args = new();
     public readonly Dictionary<string, MethodDeclarationSyntax> Methods = new();
     public List<string> Usings = [];
@@ -368,6 +377,15 @@ internal sealed class Adapter
     /// <summary>An adapter <c>Like</c> another takes the templates it does not write from it.</summary>
     public void Inherit(Adapter from)
     {
+        // A same-library variant replaces its call site while keeping its report identity and storage.
+        if (Builds.Length == 0 && Name == from.Name)
+        {
+            Order = from.Order;
+            Slot = from.Slot;
+            Baseline = from.Baseline;
+            Builds = from.Builds;
+            Identity = from;
+        }
         foreach (var (name, method) in from.Methods)
             Methods.TryAdd(name, method);
         foreach (var (name, format) in from.Args)
@@ -412,7 +430,8 @@ internal sealed class Adapter
 /// is a format: <c>{Case}</c>, <c>{Library}</c>, <c>{Slot}</c>, other properties' names and <c>{Type:Property}</c>
 /// (the type of the field a property names) are put in.
 /// </summary>
-internal sealed class BenchCase(string name, Dictionary<string, string> properties, IReadOnlyDictionary<string, string> fields)
+internal sealed class BenchCase(string name, Dictionary<string, string> properties,
+    IReadOnlyDictionary<string, string> fields, Func<string, string, string> memberType)
 {
     public readonly string Name = name;
     public readonly Dictionary<string, string> Properties = properties;
@@ -447,6 +466,7 @@ internal sealed class BenchCase(string name, Dictionary<string, string> properti
                 "Case" => Name,
                 "Library" => library?.Name ?? throw new InvalidOperationException($"{Name}: {{Library}} outside a library"),
                 "Slot" => library?.Slot.ToString() ?? throw new InvalidOperationException($"{Name}: {{Slot}} outside a library"),
+                _ when key.StartsWith("MemberType:") => MemberType(key["MemberType:".Length..], library),
                 _ when key.StartsWith("Type:") => TypeOf(Get(key[5..], library) ?? throw new MissingProperty(key[5..])),
                 _ => Get(key, library) ?? throw new MissingProperty(key),
             });
@@ -456,6 +476,15 @@ internal sealed class BenchCase(string name, Dictionary<string, string> properti
         return sb.ToString();
     }
 
+    private string MemberType(string format, Adapter? library)
+    {
+        if (format.Split(':') is not [var fieldKey, var memberKey])
+            throw new InvalidOperationException($"expected an adapter argument in the form {{MemberType:Field:Member}}, got {format}");
+        string field = Get(fieldKey, library) ?? throw new MissingProperty(fieldKey);
+        string member = Get(memberKey, library) ?? throw new MissingProperty(memberKey);
+        return memberType(TypeOf(field), member);
+    }
+
     /// <summary>A copy that reads the previous version's data: Old* properties in place of their own.</summary>
     public BenchCase Old()
     {
@@ -463,7 +492,7 @@ internal sealed class BenchCase(string name, Dictionary<string, string> properti
         foreach (var (key, value) in Properties)
             if (key.StartsWith("Old") && key is not ("Old" or "OldBytes"))
                 properties[key[3..]] = value;
-        return new BenchCase(Name, properties, _fields);
+        return new BenchCase(Name, properties, _fields, memberType);
     }
 }
 
@@ -483,6 +512,7 @@ internal sealed class BenchClass
         ["Serialize"] = "buffer",
         ["JsonContext"] = "CaseJson",
         ["NinoGen"] = "NinoGen",
+        ["ProtobufMember"] = "Items",
     };
 
     private readonly string _name;
@@ -497,7 +527,8 @@ internal sealed class BenchClass
     /// <summary>A library's methods for a case: the names its templates get.</summary>
     private sealed record Row(Adapter Adapter, Dictionary<string, string> Args, Dictionary<string, string>? OldArgs);
 
-    public BenchClass(List<Part> parts, string build, List<Adapter> adapters)
+    public BenchClass(List<Part> parts, string build, List<Adapter> adapters,
+        IReadOnlyDictionary<string, List<TypeDeclarationSyntax>> types)
     {
         _name = parts[0].Class.Identifier.ValueText;
         _namespace = parts[0].Class.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().First().Name.ToString();
@@ -522,7 +553,8 @@ internal sealed class BenchClass
             var properties = new Dictionary<string, string>(classProperties);
             foreach (var a in arguments.Skip(1))
                 properties[a.NameEquals!.Name.Identifier.ValueText] = Program.Value(a.Expression);
-            var benchCase = new BenchCase(Program.Value(arguments[0].Expression), properties, fields);
+            var benchCase = new BenchCase(Program.Value(arguments[0].Expression), properties, fields,
+                (type, member) => MemberType(types, type, member));
             if (benchCase.Get("Builds") is { } builds && !builds.Split(' ').Contains(build))
                 continue;
             benchCase.TypeOf(benchCase.Get("Value")!);
@@ -564,6 +596,40 @@ internal sealed class BenchClass
             .Concat(_adapters.SelectMany(a => a.Usings)).Distinct()
             .OrderBy(u => u.Contains(" = ") ? 2 : Namespace(u) == "System" || Namespace(u).StartsWith("System.") ? 0 : 1)
             .ThenBy(Namespace, StringComparer.Ordinal).ToList();
+    }
+
+    private string MemberType(IReadOnlyDictionary<string, List<TypeDeclarationSyntax>> types, string type, string member)
+    {
+        // Contracts live beside the models. Apply the closed contract's type arguments to its member declaration.
+        var syntax = SyntaxFactory.ParseTypeName(type);
+        var name = syntax switch
+        {
+            SimpleNameSyntax local => local,
+            QualifiedNameSyntax qualified => qualified.Right,
+            _ => throw new InvalidOperationException($"{_name}: unsupported contract type {type}"),
+        };
+        string scope = syntax is QualifiedNameSyntax q ? q.Left.ToString() : _namespace;
+        types.TryGetValue(scope + "." + name.Identifier.ValueText, out var declarations);
+        var args = name is GenericNameSyntax generic ? generic.TypeArgumentList.Arguments : default;
+        foreach (var declaration in declarations ?? [])
+        {
+            var parameters = declaration.TypeParameterList?.Parameters ?? default;
+            if (parameters.Count != args.Count) continue;
+            foreach (var candidate in declaration.Members)
+            {
+                TypeSyntax? memberType = candidate switch
+                {
+                    FieldDeclarationSyntax field when field.Declaration.Variables.Any(v => v.Identifier.ValueText == member)
+                        => field.Declaration.Type,
+                    PropertyDeclarationSyntax property when property.Identifier.ValueText == member => property.Type,
+                    _ => null,
+                };
+                if (memberType == null) continue;
+                var map = parameters.Zip(args).ToDictionary(p => p.First.Identifier.ValueText, p => p.Second.ToString());
+                return Template.Type(memberType, map);
+            }
+        }
+        throw new InvalidOperationException($"{_name}: cannot find the declaration of {type}.{member}");
     }
 
     /// <summary>The cases of this build, as bench-cases.json lists them.</summary>
@@ -642,8 +708,8 @@ internal sealed class BenchClass
     private static string Value(BenchCase c, Adapter a) => a.Prepared != null ? c.Name + a.Prepared : Field(c, a);
 
     /// <summary>The field a library's Prepare reads: its own, or that of the library it prepares from.</summary>
-    private string PrepareSource(BenchCase c, Adapter a) =>
-        a.PrepareFrom == null ? Field(c, a) : Field(c, _adapters.Single(s => s.Name == a.PrepareFrom));
+    private static string PrepareSource(BenchCase c, Adapter a) =>
+        c.Get((a.PrepareFrom ?? a.Name) + "Value") ?? c.Get("Value")!;
 
     /// <summary>
     /// Whether the class holds the adapter's state (Setup's buffers): not for an adapter <c>Like</c> another, which
@@ -671,7 +737,7 @@ internal sealed class BenchClass
 
         if (_arrays)
         {
-            var slots = string.Join(", ", _adapters.Where(a => a.Reads == null).OrderBy(a => a.Slot).Select(a => $"{a.Name} {a.Slot}"));
+            var slots = string.Join(", ", _adapters.Where(a => a.Reads == null).OrderBy(a => a.Slot).Select(a => $"{a.Name} {a.Slot}").Distinct());
             sb.Append($"    // Serialized<Case>[slot]: the bytes each library reads ({slots}).\n");
         }
 
@@ -719,11 +785,17 @@ internal sealed class BenchClass
             sb.Append('\n');
         }
 
-        foreach (var adapter in _adapters)
+        var registrations = _adapters.GroupBy(a => a.Identity ?? a).ToArray();
+        foreach (var group in registrations)
         {
-            foreach (var (c, _) in _cases.Where(c => c.Rows.Any(r => r.Adapter == adapter)))
-                sb.Append($"        BenchmarkPayloadRegistry.Register(nameof({adapter.Name}Serialize{c.Name}), {Bytes(c, adapter)});\n");
-            if (adapter != _adapters[^1]) sb.Append('\n');
+            foreach (var (c, rows) in _cases)
+            foreach (var row in rows.Where(r => (r.Adapter.Identity ?? r.Adapter) == group.Key))
+            {
+                string payload = Bytes(c, row.Adapter);
+                if (c.Get("Export") == "false") payload += ".Length";
+                sb.Append($"        BenchmarkPayloadRegistry.Register(nameof({group.Key.Name}Serialize{c.Name}), {payload});\n");
+            }
+            if (group != registrations[^1]) sb.Append('\n');
         }
 
         sb.Append("    }\n\n");
@@ -799,7 +871,10 @@ internal sealed class BenchClass
 internal static class Template
 {
     public static string Type(MethodDeclarationSyntax m, Dictionary<string, string> map) =>
-        new Substitute(map).Visit(m.ReturnType).ToString();
+        Type(m.ReturnType, map);
+
+    public static string Type(TypeSyntax type, Dictionary<string, string> map) =>
+        new Substitute(map).Visit(type).ToString();
 
     /// <summary>The expression of an expression-bodied method.</summary>
     public static string Expression(MethodDeclarationSyntax m, Dictionary<string, string> map) =>
@@ -826,10 +901,11 @@ internal static class Template
         public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
         {
             // A member's name (x.value) is not the parameter.
-            if (node.Parent is MemberAccessExpressionSyntax access && access.Name == node ||
-                node.Parent is QualifiedNameSyntax qualified && qualified.Right == node)
+            if (node.Parent is QualifiedNameSyntax qualified && qualified.Right == node)
                 return node;
-            return map.TryGetValue(node.Identifier.ValueText, out string? text)
+            string key = node.Parent is MemberAccessExpressionSyntax access && access.Name == node
+                ? "." + node.Identifier.ValueText : node.Identifier.ValueText;
+            return map.TryGetValue(key, out string? text)
                 ? node.WithIdentifier(SyntaxFactory.Identifier(node.Identifier.LeadingTrivia, text,
                     node.Identifier.TrailingTrivia))
                 : node;

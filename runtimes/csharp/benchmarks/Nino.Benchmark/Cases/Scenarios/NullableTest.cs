@@ -2,9 +2,7 @@ using System;
 using System.Linq;
 using MemoryPack;
 #if !NINO_BENCH_V3
-using BenchmarkDotNet.Attributes;
 using Nino.Core;
-using ProtoBuf;
 using P = Nino.Benchmark.Proto;
 #endif
 
@@ -38,12 +36,12 @@ namespace Nino.Benchmark;
 [BenchCase("NullableFieldsArray", Quick = true, Value = "FieldsArray", MemoryPackValue = "FieldsArrayMemoryPack",
     NinoNullableValue = "FieldsArrayNino", MemoryPackUnsafeValue = "FieldsArrayUnsafe", NullableForms = true,
     Proto = "NullableFieldsList", Json = "NullableFieldsArray")]
-[BenchCase("NullableStruct", Value = "Struct", MemoryPackValue = "StructMemoryPack", ProtobufValue = "StructProtobuf",
+[BenchCase("NullableStruct", Value = "Struct", MemoryPackValue = "StructMemoryPack", ProtobufValue = "StructProtobuf", ProtobufMember = "Value",
     NinoNullableValue = "StructNino", NullableForms = true, Proto = "OptionalSimpleStruct", Json = "NullableSimpleStruct")]
 [BenchCase("NullableStructs", Quick = true, Value = "Structs", MemoryPackValue = "StructsMemoryPack", ProtobufValue = "StructsProtobuf",
     NinoNullableValue = "StructsNino", NullableForms = true, Proto = "OptionalSimpleStructList",
     Json = "NullableSimpleStructArray")]
-[BenchCase("NullableObject", Value = "NullObject", ProtobufValue = "NullObjectProtobuf", Proto = "OptionalSimpleClass",
+[BenchCase("NullableObject", Value = "NullObject", ProtobufValue = "NullObjectProtobuf", ProtobufMember = "Value", Proto = "OptionalSimpleClass",
     Json = "SimpleClass", ReadsNull = true)]
 [BenchCase("NullableObjects", Value = "Objects", ProtobufValue = "ObjectsProtobuf", Proto = "NullableObjectList",
     Json = "SimpleClassArray")]
@@ -56,7 +54,7 @@ public partial class NullableTest
     private static readonly NullableFields Fields = NullableFields.Create(0, ValuesRandom);
     private static readonly NullableFields[] FieldsArray =
         Enumerable.Range(0, 100).Select(i => NullableFields.Create(i, ValuesRandom)).ToArray();
-    private static readonly NullableFieldsMemoryPack FieldsMemoryPack = NullableFieldsMemoryPack.From(Fields);
+    private static readonly NullableFieldsMemoryPack FieldsMemoryPack = SafeNullables.From(Fields);
     private static readonly NullableFieldsMemoryPack[] FieldsArrayMemoryPack = SafeNullables.From(FieldsArray);
     // Every fifth element null, as CollectionsTest's nullable collections.
     private static readonly SimpleStruct? Struct = SimpleStruct.Create();
@@ -80,52 +78,5 @@ public partial class NullableTest
     private static readonly NinoNullable<SimpleStruct>[] StructsNino = NullableForms.Nino(Structs);
     private static readonly NullableFieldsUnsafe FieldsUnsafe = NullableFieldsUnsafe.From(Fields);
     private static readonly NullableFieldsUnsafe[] FieldsArrayUnsafe = Array.ConvertAll(FieldsArray, NullableFieldsUnsafe.From);
-
-    // protobuf-net reads a nullable value through its contract: the member that holds it.
-    [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
-    public SimpleStruct? ProtobufDeserializeNullableStruct() =>
-        Serializer.Deserialize<OptionalSimpleStruct>(new ReadOnlySpan<byte>(ProtobufNullableStructBytes)).Value;
-
-    [Benchmark, BenchmarkCategory("NullableStructsDeserialize")]
-    public OptionalSimpleStruct[] ProtobufDeserializeNullableStructs() =>
-        Serializer.Deserialize<OptionalSimpleStructList>(new ReadOnlySpan<byte>(ProtobufNullableStructsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableObjectDeserialize")]
-    public SimpleClass ProtobufDeserializeNullableObject() =>
-        Serializer.Deserialize<OptionalSimpleClass>(new ReadOnlySpan<byte>(ProtobufNullableObjectBytes)).Value;
-
-    [Benchmark, BenchmarkCategory("NullableObjectsDeserialize")]
-    public SimpleClass[] ProtobufDeserializeNullableObjects() =>
-        Serializer.Deserialize<NullableObjectList>(new ReadOnlySpan<byte>(ProtobufNullableObjectsBytes)).Items;
-
-    // MemoryPack's conversion of a model of its own (NullableFieldsMemoryPack) and of one value.
-    [Benchmark, BenchmarkCategory("NullableFieldsSerialize")]
-    public int MemoryPackConvertedSerializeNullableFields()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, NullableFieldsMemoryPack.From(Fields));
-        return _memoryPackBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("NullableFieldsDeserialize")]
-    public NullableFields MemoryPackConvertedDeserializeNullableFields() =>
-        MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack>(MemoryPackNullableFieldsBytes).ToNullable();
-
-    [Benchmark, BenchmarkCategory("NullableFieldsArrayDeserialize")]
-    public NullableFields[] MemoryPackConvertedDeserializeNullableFieldsArray() =>
-        Array.ConvertAll(MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack[]>(MemoryPackNullableFieldsArrayBytes),
-            v => v.ToNullable());
-
-    [Benchmark, BenchmarkCategory("NullableStructSerialize")]
-    public int MemoryPackConvertedSerializeNullableStruct()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, (SafeNullable<SimpleStruct>)Struct);
-        return _memoryPackBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
-    public SimpleStruct? MemoryPackConvertedDeserializeNullableStruct() =>
-        MemoryPackSerializer.Deserialize<SafeNullable<SimpleStruct>>(MemoryPackNullableStructBytes).ToNullable();
 #endif
 }

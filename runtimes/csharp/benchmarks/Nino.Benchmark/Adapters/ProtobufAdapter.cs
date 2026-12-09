@@ -6,7 +6,7 @@ using ProtoBuf;
 
 namespace Nino.Benchmark.Adapters;
 
-[BenchLibrary("Protobuf", Order = 6, Slot = 3, Builds = "v4")]
+[BenchLibrary("Protobuf", Order = 6, Slot = 3, Builds = "v4", Unless = "ProtobufValue")]
 internal static class ProtobufAdapter
 {
     public static void Setup(out MemoryStream stream, int capacity)

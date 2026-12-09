@@ -7,7 +7,6 @@ using Nino.Benchmark.Workloads;
 #if !NINO_BENCH_V3
 using BenchmarkDotNet.Attributes;
 using Nino.Core;
-using ProtoBuf;
 using P = Nino.Benchmark.Proto;
 #endif
 
@@ -118,21 +117,5 @@ public partial class CollectionsTest
     private static readonly NullableDecimalList NullableDecimalsProtobuf = new() { Items = NullableDecimals };
     private static readonly OptionalVec3List NullableVec3sProtobuf = new() { Items = OptionalVec3.From(NullableVec3s) };
 
-    // protobuf-net reads the nullable collections through their contracts: the collection they hold.
-    [Benchmark, BenchmarkCategory("NullableLongsDeserialize")]
-    public long?[] ProtobufDeserializeNullableLongs() =>
-        Serializer.Deserialize<NullableLongList>(new ReadOnlySpan<byte>(ProtobufNullableLongsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableIntsDeserialize")]
-    public List<int?> ProtobufDeserializeNullableInts() =>
-        Serializer.Deserialize<NullableIntList>(new ReadOnlySpan<byte>(ProtobufNullableIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableDecimalsDeserialize")]
-    public decimal?[] ProtobufDeserializeNullableDecimals() =>
-        Serializer.Deserialize<NullableDecimalList>(new ReadOnlySpan<byte>(ProtobufNullableDecimalsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
-    public OptionalVec3[] ProtobufDeserializeNullableVec3s() =>
-        Serializer.Deserialize<OptionalVec3List>(new ReadOnlySpan<byte>(ProtobufNullableVec3sBytes)).Items;
 #endif
 }

@@ -36,6 +36,7 @@ partial class WorkloadTest
     private IdleSaveV2 _ninoIdleSave;
     private IdleSaveV2 _memoryPackIdleSave;
 
+    private static readonly P.MediaContent MediaContentProto;
     private static readonly byte[] NinoMediaContentPayload;
     private static readonly byte[] MemoryPackMediaContentPayload;
     private static readonly byte[] MessagePackMediaContentPayload;
@@ -43,6 +44,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufMediaContentPayload;
     private static readonly byte[] JsonMediaContentPayload;
     private static readonly byte[] LuminPackMediaContentPayload;
+    private static readonly P.StackOverflowPage StackOverflowPageProto;
     private static readonly byte[] NinoStackOverflowPagePayload;
     private static readonly byte[] MemoryPackStackOverflowPagePayload;
     private static readonly byte[] MessagePackStackOverflowPagePayload;
@@ -50,6 +52,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufStackOverflowPagePayload;
     private static readonly byte[] JsonStackOverflowPagePayload;
     private static readonly byte[] LuminPackStackOverflowPagePayload;
+    private static readonly P.RpcCall RpcCallProto;
     private static readonly byte[] NinoRpcCallPayload;
     private static readonly byte[] MemoryPackRpcCallPayload;
     private static readonly byte[] MessagePackRpcCallPayload;
@@ -57,6 +60,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufRpcCallPayload;
     private static readonly byte[] JsonRpcCallPayload;
     private static readonly byte[] LuminPackRpcCallPayload;
+    private static readonly P.ProfileV2 ProfileCacheProto;
     private static readonly byte[] NinoProfileCachePayload;
     private static readonly byte[] MemoryPackProfileCachePayload;
     private static readonly byte[] MessagePackProfileCachePayload;
@@ -71,6 +75,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufProfileCacheOldBytes;
     private static readonly byte[] JsonProfileCacheOldBytes;
     private static readonly byte[] LuminPackProfileCacheOldBytes;
+    private static readonly P.EventStream EventStreamProto;
     private static readonly byte[] NinoEventStreamPayload;
     private static readonly byte[] MemoryPackEventStreamPayload;
     private static readonly byte[] MessagePackEventStreamPayload;
@@ -78,6 +83,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufEventStreamPayload;
     private static readonly byte[] JsonEventStreamPayload;
     private static readonly byte[] LuminPackEventStreamPayload;
+    private static readonly P.LogBatch LogBatchProto;
     private static readonly byte[] NinoLogBatchPayload;
     private static readonly byte[] MemoryPackLogBatchPayload;
     private static readonly byte[] MessagePackLogBatchPayload;
@@ -85,6 +91,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufLogBatchPayload;
     private static readonly byte[] JsonLogBatchPayload;
     private static readonly byte[] LuminPackLogBatchPayload;
+    private static readonly P.StateSnapshot StateSnapshotProto;
     private static readonly byte[] NinoStateSnapshotPayload;
     private static readonly byte[] MemoryPackStateSnapshotPayload;
     private static readonly byte[] MessagePackStateSnapshotPayload;
@@ -92,6 +99,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufStateSnapshotPayload;
     private static readonly byte[] JsonStateSnapshotPayload;
     private static readonly byte[] LuminPackStateSnapshotPayload;
+    private static readonly P.LockstepFrames LockstepFramesProto;
     private static readonly byte[] NinoLockstepFramesPayload;
     private static readonly byte[] MemoryPackLockstepFramesPayload;
     private static readonly byte[] MessagePackLockstepFramesPayload;
@@ -99,6 +107,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufLockstepFramesPayload;
     private static readonly byte[] JsonLockstepFramesPayload;
     private static readonly byte[] LuminPackLockstepFramesPayload;
+    private static readonly P.AoiUpdate AoiUpdateProto;
     private static readonly byte[] NinoAoiUpdatePayload;
     private static readonly byte[] MemoryPackAoiUpdatePayload;
     private static readonly byte[] MessagePackAoiUpdatePayload;
@@ -106,6 +115,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufAoiUpdatePayload;
     private static readonly byte[] JsonAoiUpdatePayload;
     private static readonly byte[] LuminPackAoiUpdatePayload;
+    private static readonly P.WorldRegion WorldRegionProto;
     private static readonly byte[] NinoWorldRegionPayload;
     private static readonly byte[] MemoryPackWorldRegionPayload;
     private static readonly byte[] MessagePackWorldRegionPayload;
@@ -113,6 +123,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufWorldRegionPayload;
     private static readonly byte[] JsonWorldRegionPayload;
     private static readonly byte[] LuminPackWorldRegionPayload;
+    private static readonly P.CardBattleLog CardBattleLogProto;
     private static readonly byte[] NinoCardBattleLogPayload;
     private static readonly byte[] MemoryPackCardBattleLogPayload;
     private static readonly byte[] MessagePackCardBattleLogPayload;
@@ -120,6 +131,7 @@ partial class WorkloadTest
     private static readonly byte[] GoogleProtobufCardBattleLogPayload;
     private static readonly byte[] JsonCardBattleLogPayload;
     private static readonly byte[] LuminPackCardBattleLogPayload;
+    private static readonly P.IdleSaveV2 IdleSaveProto;
     private static readonly byte[] NinoIdleSavePayload;
     private static readonly byte[] MemoryPackIdleSavePayload;
     private static readonly byte[] MessagePackIdleSavePayload;
@@ -137,6 +149,7 @@ partial class WorkloadTest
 
     static WorkloadTest()
     {
+        MediaContentProto = P.MediaContent.Parser.ParseFrom(ProtobufModel.Serialize(MediaContentValue));
         NinoMediaContentPayload = NinoSerializer.Serialize(MediaContentValue);
         MemoryPackMediaContentPayload = MemoryPackSerializer.Serialize(MediaContentValue);
         MessagePackMediaContentPayload = MessagePackSerializer.Serialize(MediaContentValue);
@@ -145,6 +158,7 @@ partial class WorkloadTest
         JsonMediaContentPayload = JsonSerializer.SerializeToUtf8Bytes(MediaContentValue, WorkloadJson.Default.MediaContent);
         LuminPackMediaContentPayload = LuminPackBuffers.Bytes(MediaContentValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        StackOverflowPageProto = P.StackOverflowPage.Parser.ParseFrom(ProtobufModel.Serialize(StackOverflowPageValue));
         NinoStackOverflowPagePayload = NinoSerializer.Serialize(StackOverflowPageValue);
         MemoryPackStackOverflowPagePayload = MemoryPackSerializer.Serialize(StackOverflowPageValue);
         MessagePackStackOverflowPagePayload = MessagePackSerializer.Serialize(StackOverflowPageValue);
@@ -153,6 +167,7 @@ partial class WorkloadTest
         JsonStackOverflowPagePayload = JsonSerializer.SerializeToUtf8Bytes(StackOverflowPageValue, WorkloadJson.Default.StackOverflowPage);
         LuminPackStackOverflowPagePayload = LuminPackBuffers.Bytes(StackOverflowPageValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        RpcCallProto = P.RpcCall.Parser.ParseFrom(ProtobufModel.Serialize(RpcCallValue));
         NinoRpcCallPayload = NinoSerializer.Serialize(RpcCallValue);
         MemoryPackRpcCallPayload = MemoryPackSerializer.Serialize(RpcCallValue);
         MessagePackRpcCallPayload = MessagePackSerializer.Serialize(RpcCallValue);
@@ -161,6 +176,7 @@ partial class WorkloadTest
         JsonRpcCallPayload = JsonSerializer.SerializeToUtf8Bytes(RpcCallValue, WorkloadJson.Default.RpcCall);
         LuminPackRpcCallPayload = LuminPackBuffers.Bytes(RpcCallValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        ProfileCacheProto = P.ProfileV2.Parser.ParseFrom(ProtobufModel.Serialize(ProfileCacheValue));
         NinoProfileCachePayload = NinoSerializer.Serialize(ProfileCacheValue);
         MemoryPackProfileCachePayload = MemoryPackSerializer.Serialize(ProfileCacheValue);
         MessagePackProfileCachePayload = MessagePackSerializer.Serialize(ProfileCacheValue);
@@ -176,6 +192,7 @@ partial class WorkloadTest
         JsonProfileCacheOldBytes = JsonSerializer.SerializeToUtf8Bytes(ProfileCacheOld, WorkloadJson.Default.ProfileV1);
         LuminPackProfileCacheOldBytes = LuminPackBuffers.Bytes(ProfileCacheOld, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        EventStreamProto = P.EventStream.Parser.ParseFrom(ProtobufModel.Serialize(EventStreamValue));
         NinoEventStreamPayload = NinoSerializer.Serialize(EventStreamValue);
         MemoryPackEventStreamPayload = MemoryPackSerializer.Serialize(EventStreamValue);
         MessagePackEventStreamPayload = MessagePackSerializer.Serialize(EventStreamValue);
@@ -184,6 +201,7 @@ partial class WorkloadTest
         JsonEventStreamPayload = JsonSerializer.SerializeToUtf8Bytes(EventStreamValue, WorkloadJson.Default.EventStream);
         LuminPackEventStreamPayload = LuminPackBuffers.Bytes(EventStreamValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        LogBatchProto = P.LogBatch.Parser.ParseFrom(ProtobufModel.Serialize(LogBatchValue));
         NinoLogBatchPayload = NinoSerializer.Serialize(LogBatchValue);
         MemoryPackLogBatchPayload = MemoryPackSerializer.Serialize(LogBatchValue);
         MessagePackLogBatchPayload = MessagePackSerializer.Serialize(LogBatchValue);
@@ -192,6 +210,7 @@ partial class WorkloadTest
         JsonLogBatchPayload = JsonSerializer.SerializeToUtf8Bytes(LogBatchValue, WorkloadJson.Default.LogBatch);
         LuminPackLogBatchPayload = LuminPackBuffers.Bytes(LogBatchValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        StateSnapshotProto = P.StateSnapshot.Parser.ParseFrom(ProtobufModel.Serialize(StateSnapshotValue));
         NinoStateSnapshotPayload = NinoSerializer.Serialize(StateSnapshotValue);
         MemoryPackStateSnapshotPayload = MemoryPackSerializer.Serialize(StateSnapshotValue);
         MessagePackStateSnapshotPayload = MessagePackSerializer.Serialize(StateSnapshotValue);
@@ -200,6 +219,7 @@ partial class WorkloadTest
         JsonStateSnapshotPayload = JsonSerializer.SerializeToUtf8Bytes(StateSnapshotValue, WorkloadJson.Default.StateSnapshot);
         LuminPackStateSnapshotPayload = LuminPackBuffers.Bytes(StateSnapshotValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        LockstepFramesProto = P.LockstepFrames.Parser.ParseFrom(ProtobufModel.Serialize(LockstepFramesValue));
         NinoLockstepFramesPayload = NinoSerializer.Serialize(LockstepFramesValue);
         MemoryPackLockstepFramesPayload = MemoryPackSerializer.Serialize(LockstepFramesValue);
         MessagePackLockstepFramesPayload = MessagePackSerializer.Serialize(LockstepFramesValue);
@@ -208,6 +228,7 @@ partial class WorkloadTest
         JsonLockstepFramesPayload = JsonSerializer.SerializeToUtf8Bytes(LockstepFramesValue, WorkloadJson.Default.LockstepFrames);
         LuminPackLockstepFramesPayload = LuminPackBuffers.Bytes(LockstepFramesValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        AoiUpdateProto = P.AoiUpdate.Parser.ParseFrom(ProtobufModel.Serialize(AoiUpdateValue));
         NinoAoiUpdatePayload = NinoSerializer.Serialize(AoiUpdateValue);
         MemoryPackAoiUpdatePayload = MemoryPackSerializer.Serialize(AoiUpdateValue);
         MessagePackAoiUpdatePayload = MessagePackSerializer.Serialize(AoiUpdateValue);
@@ -216,6 +237,7 @@ partial class WorkloadTest
         JsonAoiUpdatePayload = JsonSerializer.SerializeToUtf8Bytes(AoiUpdateValue, WorkloadJson.Default.AoiUpdate);
         LuminPackAoiUpdatePayload = LuminPackBuffers.Bytes(AoiUpdateValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        WorldRegionProto = P.WorldRegion.Parser.ParseFrom(ProtobufModel.Serialize(WorldRegionValue));
         NinoWorldRegionPayload = NinoSerializer.Serialize(WorldRegionValue);
         MemoryPackWorldRegionPayload = MemoryPackSerializer.Serialize(WorldRegionValue);
         MessagePackWorldRegionPayload = MessagePackSerializer.Serialize(WorldRegionValue);
@@ -224,6 +246,7 @@ partial class WorkloadTest
         JsonWorldRegionPayload = JsonSerializer.SerializeToUtf8Bytes(WorldRegionValue, WorkloadReferenceJson.Default.WorldRegion);
         LuminPackWorldRegionPayload = LuminPackBuffers.Bytes(WorldRegionValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        CardBattleLogProto = P.CardBattleLog.Parser.ParseFrom(ProtobufModel.Serialize(CardBattleLogValue));
         NinoCardBattleLogPayload = NinoSerializer.Serialize(CardBattleLogValue);
         MemoryPackCardBattleLogPayload = MemoryPackSerializer.Serialize(CardBattleLogValue);
         MessagePackCardBattleLogPayload = MessagePackSerializer.Serialize(CardBattleLogValue);
@@ -232,6 +255,7 @@ partial class WorkloadTest
         JsonCardBattleLogPayload = JsonSerializer.SerializeToUtf8Bytes(CardBattleLogValue, WorkloadReferenceJson.Default.CardBattleLog);
         LuminPackCardBattleLogPayload = LuminPackBuffers.Bytes(CardBattleLogValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        IdleSaveProto = P.IdleSaveV2.Parser.ParseFrom(ProtobufModel.Serialize(IdleSaveValue));
         NinoIdleSavePayload = NinoSerializer.Serialize(IdleSaveValue);
         MemoryPackIdleSavePayload = MemoryPackSerializer.Serialize(IdleSaveValue);
         MessagePackIdleSavePayload = MessagePackSerializer.Serialize(IdleSaveValue);

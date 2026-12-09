@@ -89,6 +89,18 @@ public static class NullableForms
     public static List<NinoNullable<T>> Nino<T>(List<T?> values) where T : unmanaged =>
         values.ConvertAll(v => (NinoNullable<T>)v);
 
+    public static T? ToNullable<T>(SafeNullable<T> value) where T : unmanaged => value.ToNullable();
+
+    public static NullableFields ToNullable(NullableFieldsMemoryPack value) => value.ToNullable();
+
+    public static NullableFields[] ToNullable(NullableFieldsMemoryPack[] values) =>
+        Array.ConvertAll(values, value => value.ToNullable());
+
+    public static RawNullable ToNullable(RawNullableMemoryPack value) => value.ToNullable();
+
+    public static RawNullable[] ToNullable(RawNullableMemoryPack[] values) =>
+        Array.ConvertAll(values, value => value.ToNullable());
+
     public static T?[] ToNullable<T>(SafeNullable<T>[] values) where T : unmanaged =>
         Array.ConvertAll(values, v => v.ToNullable());
 

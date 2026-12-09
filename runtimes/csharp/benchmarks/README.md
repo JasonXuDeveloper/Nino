@@ -21,7 +21,7 @@ type. The case classes document v3-specific behavior and omissions, including po
 runtimes/csharp/benchmarks/run.sh                          # v3, then the full v4 suite; about six hours
 runtimes/csharp/benchmarks/run.sh /path/to/out             # write the results somewhere else
 QUICK=1 runtimes/csharp/benchmarks/run.sh                  # development run, about 30 to 45 minutes (see below)
-FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 always runs all of its cases: shards.json's v3 globs)
+FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 uses the release report's derived filters)
 FILTER='*Vectors* *FixedStruct*' runtimes/csharp/benchmarks/run.sh   # several patterns, separated by spaces
 FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and MemoryPack only (337 of 728 cases)
 ```
@@ -31,7 +31,7 @@ FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and M
 the error is within 2% of the mean. Do not publish its numbers: the README, the docs site
 and the release notes use the full protocol, which is what supports "x× faster" and "on par" (within 5%).
 
-Requires the .NET 11 SDK and Python 3. The script prints `v4 vs v3` per case; the BenchmarkDotNet
+Requires the .NET 11 SDK, Python 3 and jq. The script prints `v4 vs v3` per case; the BenchmarkDotNet
 reports are in `<out>/v3` and `<out>/v4`. Both runs use one project, `runtimes/csharp/benchmarks/Nino.Benchmark`: built with
 `NINO_BENCH_V3=true` (an environment variable, so the builds BenchmarkDotNet makes for its runs take it too), it
 references Nino 3.3.13 from nuget.org instead of the repository's code, compiles the shared cases with their conditional v3 call sites, references `V3/Versioned`, and goes to `bin/v3` and
@@ -62,11 +62,10 @@ blocks of its own) and writes one collapsed section per result with a one-line s
 assets; README, docs and the documentation site read the assets.
 BenchmarkDotNet writes a report of one class without a Type column: `merge_reports.py` then takes the class
 from the file name (`Nino.Benchmark.SimpleTest-report-github.md`), so keep that name when copying one.
-Every runner builds the v3 project and runs its shard's v3 cases (the `v3` globs of `shards.json`: the Nino and
-MemoryPack cases available in the v3 build) directly before its v4 cases, with the same settings; the v3
-report, every runner's merged, is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart,
-between v4 and the other libraries (n/a where v3 does not run). The
-documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
+Each x64 shard runs its v3 cases directly before its v4 cases with the same settings. The planner derives Nino and
+MemoryPack globs from the report filters in `shards.json`. Local `run.sh` uses the same derivation. The merged v3
+report is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart between v4 and the other
+libraries (n/a where v3 does not run). The documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
 failure only leaves the v3 results out; re-running the workflow for the tag publishes them all again.
 
 The runtimes outside .NET get a section each: **🌐 TypeScript runtime benchmark** (`runtimes/typescript/bench`,
@@ -166,7 +165,7 @@ the `Payload` column key rows by method name alone.
 A class can declare its cases instead of writing their methods ([#271](https://github.com/JasonXuDeveloper/Nino/issues/271);
 every class that compares libraries case by case: `SimpleTest`, `PolymorphicTest`, `GenericPolymorphicTest`,
 `WorkloadTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-`VersionTolerantTest`, `StringsTest`, `RawArraysTest` and `AppDataTest`): one
+`VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest` and `ReferenceTest`): one
 `[BenchCase("Name", ...)]` per case on the class, and a library per adapter in `Nino.Benchmark/Adapters/`. An adapter
 is a C# class of templates (`Setup`, `ToBytes`, `Serialize`, `Deserialize`, `DeserializeInto` for a read into an
 existing object, and `Prepare` for a value made outside the timed region, as Google.Protobuf's message), not compiled:
@@ -185,6 +184,8 @@ in, and default to the class's `[BenchClass]`:
 |---|---|---|
 | `Value` | the static field of the value | `{Case}` |
 | `<Library>Value` | the field one library writes instead (`MemoryPackValue`: its `SafeNullable<T>` copy, `ProtobufValue`: a contract wrapping the value, `NinoNullableValue`, `MemoryPackUnsafeValue`) | `Value` |
+| `ProtobufMember` | member returned by protobuf-net after it reads the concrete `ProtobufValue` contract | `Items` |
+| `Export` | include the case in the data exported to other runtimes. `ReferenceTest` sets false and keeps its models in `Fixtures/DotNet/` | true |
 | `NullableForms` | also time the other forms of a nullable value: the adapters with `When = "NullableForms"` (`NinoNullable`, `MemoryPackConverted`, `MemoryPackUnsafe`) | false |
 | `Libraries`, `Without` | only these libraries, or not these (adapter names, space separated): a library without the type has no rows | every library that can |
 | `Broken` | the libraries that break on the case, `"<Library> <kind>: <reason>"` separated by `;`, kind `compile`, `throws`, `crash` or `wrong-read`: no rows, listed in `bench-cases.json`, drawn as error with the reason | none |
@@ -251,11 +252,10 @@ the same files with the other libraries' attributes as no-op stand-ins (`Competi
 and Unity read for the other platforms' benchmarks, and ci.yml checks that nino-gen writes the same code for its types
 as for `Nino.Benchmark`'s. A model the schema should have goes in `Fixtures/`, never in a `Cases/` file.
 
-The scenario classes are written by hand, with conditional Nino call sites for v3 where supported: they time one of Nino's features in the way
-each library has of doing it, not a serialize and a deserialize per library. `PooledTest` and `PooledGraphTest` (new,
-pooled, overwritten in place), `ReferenceTest` (a graph with shared references and cycles, Nino and MemoryPack only),
-`UntrustedTest` (Nino's untrusted mode, in a process of its own), `ExternalBufferTest` (every library writing to the
-caller's one writer and reading a segmented sequence) and `ScatteredTest` (a million objects out of memory order,
+The hand-written scenario classes keep conditional Nino call sites for v3 where supported. They include
+`PooledTest` and `PooledGraphTest` (new, pooled, overwritten in place), `UntrustedTest` (Nino's untrusted mode,
+in a process of its own), `ExternalBufferTest` (each library writes to the caller's writer and reads a segmented sequence)
+and `ScatteredTest` (a million objects out of memory order,
 serialized only, their bytes not kept). Their method names are the ones the charts and the docs site read, and a
 library added there is a method in the class. `[NinoJob]` supplies the job and report config. The pooled pair omit
 Payload and Min/Max, and UntrustedTest omits Payload.

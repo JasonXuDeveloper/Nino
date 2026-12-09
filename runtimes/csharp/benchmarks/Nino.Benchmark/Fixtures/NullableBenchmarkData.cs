@@ -84,12 +84,6 @@ namespace Nino.Benchmark
         public SafeNullable<decimal> Price;
         public SafeNullable<NullablePriority> Priority;
 
-        public static NullableFieldsMemoryPack From(NullableFields value) => new()
-        {
-            Count = value.Count, Total = value.Total, Score = value.Score, Enabled = value.Enabled,
-            UpdatedAt = value.UpdatedAt, OwnerId = value.OwnerId, Price = value.Price, Priority = value.Priority,
-        };
-
         public NullableFields ToNullable() => new()
         {
             Count = Count, Total = Total, Score = Score, Enabled = Enabled,
@@ -165,9 +159,6 @@ namespace Nino.Benchmark
         public SafeNullable<long> Total;
         public SafeNullable<double> Score;
 
-        public static RawNullableMemoryPack From(RawNullable value) =>
-            new() { Id = value.Id, Total = value.Total, Score = value.Score };
-
         public RawNullable ToNullable() => new() { Id = Id, Total = Total, Score = Score };
     }
 
@@ -177,6 +168,17 @@ namespace Nino.Benchmark
     /// </summary>
     public static class SafeNullables
     {
+        public static SafeNullable<T> From<T>(T? value) where T : unmanaged => value;
+
+        public static NullableFieldsMemoryPack From(NullableFields value) => new()
+        {
+            Count = value.Count, Total = value.Total, Score = value.Score, Enabled = value.Enabled,
+            UpdatedAt = value.UpdatedAt, OwnerId = value.OwnerId, Price = value.Price, Priority = value.Priority,
+        };
+
+        public static RawNullableMemoryPack From(RawNullable value) =>
+            new() { Id = value.Id, Total = value.Total, Score = value.Score };
+
         public static SafeNullable<T>[] From<T>(T?[] values) where T : unmanaged =>
             Array.ConvertAll(values, v => (SafeNullable<T>)v);
 
@@ -184,10 +186,10 @@ namespace Nino.Benchmark
             values.ConvertAll(v => (SafeNullable<T>)v);
 
         public static NullableFieldsMemoryPack[] From(NullableFields[] values) =>
-            Array.ConvertAll(values, NullableFieldsMemoryPack.From);
+            Array.ConvertAll(values, From);
 
         public static RawNullableMemoryPack[] From(RawNullable[] values) =>
-            Array.ConvertAll(values, RawNullableMemoryPack.From);
+            Array.ConvertAll(values, From);
 
         // CollectionsTest's other collections of T?: an element at a time into a collection of the same size, what a
         // model that holds T? does before MemoryPack writes it (the MemoryPackConverted cases time these).
