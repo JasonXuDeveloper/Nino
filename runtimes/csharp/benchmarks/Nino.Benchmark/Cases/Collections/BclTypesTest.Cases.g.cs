@@ -49,7 +49,6 @@ partial class BclTypesTest
     private static readonly byte[] NinoVersionBytes;
     private static readonly byte[] MemoryPackVersionBytes;
     private static readonly byte[] MessagePackVersionBytes;
-    private static readonly byte[] LuminPackVersionBytes;
     private static readonly byte[] NinoStringBuilderBytes;
     private static readonly byte[] MemoryPackStringBuilderBytes;
     private static readonly byte[] MessagePackStringBuilderBytes;
@@ -137,7 +136,6 @@ partial class BclTypesTest
         NinoVersionBytes = NinoSerializer.Serialize(VersionValue);
         MemoryPackVersionBytes = MemoryPackSerializer.Serialize(VersionValue);
         MessagePackVersionBytes = MessagePackSerializer.Serialize(VersionValue);
-        LuminPackVersionBytes = LuminPackBuffers.Bytes(VersionValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoStringBuilderBytes = NinoSerializer.Serialize(StringBuilderValue);
         MemoryPackStringBuilderBytes = MemoryPackSerializer.Serialize(StringBuilderValue);
@@ -297,7 +295,6 @@ partial class BclTypesTest
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBigInteger), LuminPackBigIntegerBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUri), LuminPackUriBytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeVersion), LuminPackVersionBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeStringBuilder), LuminPackStringBuilderBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBitArray), LuminPackBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCultureInfo), LuminPackCultureInfoBytes);
@@ -471,14 +468,6 @@ partial class BclTypesTest
         return _messagePackBuffer.WrittenCount;
     }
 
-    [Benchmark, BenchmarkCategory("VersionSerialize")]
-    public int LuminPackSerializeVersion()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(VersionValue, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("VersionDeserialize")]
     public object NinoDeserializeVersion()
     {
@@ -495,14 +484,6 @@ partial class BclTypesTest
     public object MessagePackDeserializeVersion()
     {
         return MessagePackSerializer.Deserialize<Version>(MessagePackVersionBytes);
-    }
-
-    [Benchmark, BenchmarkCategory("VersionDeserialize")]
-    public object LuminPackDeserializeVersion()
-    {
-        Version result = default;
-        LuminPackSerializer.Deserialize(LuminPackVersionBytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("StringBuilderSerialize")]
