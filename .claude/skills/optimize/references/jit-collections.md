@@ -192,6 +192,10 @@ Rules in short:
 
 ## New dictionaries of objects
 
+- Feed a fresh concurrent table's builder from a bounded read-only wire span when its raw pairs match memory
+  and need no value validation. This skips the intermediate gathered chunk. Use the same node builder and
+  bucket checks as the gathered path. The local 1,000-pair concurrent read improved while the scalar-key
+  gate kept user-defined hash code out of the borrowed-input path.
 - Pass the input byref and remaining byte count from the formatter when a new dictionary can use a string-pair
   cursor. Return the consumed byte count to the caller. The #355 x64 listings moved string dictionaries out to
   `DictionaryFormatter.ReadStrings`, where the full reader was passed and returned even on fresh cursor reads.
@@ -241,6 +245,14 @@ Rules in short:
 
 ## Dictionary refill (reading into an existing dictionary)
 
+- For a short raw dictionary with the default scalar-key comparer, verify that the incoming key bytes already
+  match the dense entries in order. Then overwrite only the values. The shared reset-and-link path takes any
+  different key, free entry, recycler, checked layout or count that could exceed the configured collision limit.
+  In the local class probes the 10-pair and 16-pair
+  refills were consistently slower than main before this change, even though the large raw fill was faster.
+- Keep the short raw-link eligibility and the version-tolerant wrapper boundaries until a whole-object case
+  wins. Inlining the block fill into the guarded add, inlining a flat region read, and omitting the flat
+  subreader's final cursor update each failed to improve both SimpleClass and TolerantClass consistently.
 - Keep the seen keys in a GC-tracked inline array for merges of up to 16 keys of at most 16 bytes on .NET 8+.
   Pass both that array and the rented fallback as a span to the same merge. Four alternating warm PooledSimpleClass
   probes improved from 136–139 ns to 131–134 ns including the pool return. The raw dictionary's reset and link

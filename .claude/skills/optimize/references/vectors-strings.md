@@ -301,6 +301,9 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
   counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
   four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.
+- Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
+  strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
+  TolerantClass probes.
 
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
