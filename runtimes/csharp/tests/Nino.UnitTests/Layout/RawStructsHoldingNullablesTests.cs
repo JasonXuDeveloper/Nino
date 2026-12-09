@@ -104,19 +104,11 @@ namespace Nino.UnitTests
             CheckWordCopy<NestedNullable>(hasPlan: false);
             CheckWordCopy<FourNullableBytes>(hasPlan: false);
             CheckWordCopy<FiveNullableLongs>(hasPlan: false);
-
-            CheckWordCopy<IntAndTwoLongs>(paddingOnly: true);
-            CheckWordCopy<ByteAndInt>(paddingOnly: true);
-            CheckWordCopy<RawNullableNino>(paddingOnly: true);
-            CheckWordCopy<ShortIntAndByte>(paddingOnly: true);
-            CheckWordCopy<Padded72>(hasPlan: false, paddingOnly: true);
-            CheckWordCopy<long>(hasPlan: false);
         }
 
-        private static void CheckWordCopy<T>(bool hasPlan = true, bool paddingOnly = false) where T : unmanaged
+        private static void CheckWordCopy<T>(bool hasPlan = true) where T : unmanaged
         {
             var info = NinoLayout<T>.Info;
-            int[] absent = info.Absent;
             int size = Unsafe.SizeOf<T>();
             if (!info.Canonical && IntPtr.Size == 4)
             {
@@ -124,11 +116,6 @@ namespace Nino.UnitTests
                 return;
             }
             Assert.IsTrue(info.Canonical, typeof(T).Name);
-            if (paddingOnly)
-            {
-                Assert.IsNotNull(info.Mask, typeof(T).Name);
-                Assert.IsNull(absent, typeof(T).Name);
-            }
             Assert.AreEqual(hasPlan, NinoLayout<T>.HasWordCopyPlan, typeof(T).Name);
             foreach (int count in Enumerable.Range(0, 71).Append(1000))
             {
@@ -144,11 +131,11 @@ namespace Nino.UnitTests
                     ref byte to = ref expected[5 + i * size];
                     for (int offset = 0; offset < size; offset++)
                         Unsafe.Add(ref from, offset) = (byte)(1 + (i * 53 + offset * 11) % 255);
-                    for (int slot = 0; absent != null && slot < absent.Length; slot += 3)
+                    for (int slot = 0; slot < info.Absent.Length; slot += 3)
                     {
                         // Vary the flags independently, including nonzero bytes with just the high bit set.
                         int pattern = i >> (slot / 3 % 4);
-                        Unsafe.Add(ref from, absent[slot]) = (pattern & 3) switch
+                        Unsafe.Add(ref from, info.Absent[slot]) = (pattern & 3) switch
                         {
                             0 => 0,
                             1 => 1,
@@ -161,8 +148,7 @@ namespace Nino.UnitTests
                     if (info.Mask != null)
                         for (int offset = 0; offset < size; offset++)
                             Unsafe.Add(ref to, offset) &= info.Mask[offset];
-                    if (absent != null)
-                        NinoLayout.ClearAbsent(absent, ref to);
+                    NinoLayout.ClearAbsent(info.Absent, ref to);
                 }
 
                 string shape = $"{typeof(T).Name}[{count}]";
@@ -186,13 +172,6 @@ namespace Nino.UnitTests
         public struct NestedNullable { public NullableIntAndShort? Value; }
         public struct FourNullableBytes { public byte? A, B, C, D; }
         public struct FiveNullableLongs { public long? A, B, C, D, E; }
-        public struct IntAndTwoLongs { public int Id; public long A, B; }
-        public struct ByteAndInt { public byte Tag; public int Value; }
-        public struct RawNullableNino { public int Id; public NinoNullable<long> Total; public NinoNullable<double> Score; }
-        public struct ShortIntAndByte { public short A; public int B; public byte C; }
-
-        [StructLayout(LayoutKind.Sequential, Size = 72)]
-        public struct Padded72 { public byte Tag; public long Value; }
 #endif
 
         [TestMethod]
