@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 #endif
 using System;
 using System.Runtime.CompilerServices;
@@ -143,9 +144,16 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             // 17 to 63 chars: at most four 128-bit steps, faster than Ascii.FromUtf16's setup (a URL of 53 chars took
             // 10% longer through it, as the header was moved to its odd offset).
-            bool narrowed = Vector128.IsHardwareAccelerated
-                ? Narrow16s(ref Unsafe.As<char, ushort>(ref chars), ref Unsafe.Add(ref destination, 1), (uint)length)
-                : Narrow(ref chars, ref Unsafe.Add(ref destination, 1), (uint)length);
+            ref byte body = ref Unsafe.Add(ref destination, 1);
+            ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
+            bool narrowed;
+            if (!Vector128.IsHardwareAccelerated)
+                narrowed = Narrow(ref chars, ref body, (uint)length);
+            // The 17 to 31-char range on AVX2 still reaches this entry.
+            else if (Vector256.IsHardwareAccelerated)
+                narrowed = Narrow16s(ref source, ref body, (uint)length);
+            else
+                narrowed = NarrowUpTo64(ref source, ref body, (uint)length);
             if (!narrowed)
             {
                 // 33 to 63 chars: 66 to 126 bytes.
@@ -209,6 +217,46 @@ namespace Nino.Core.Internal
 
             destination = (byte)(length * 2 + 1);
             return 1 + (int)length;
+        }
+
+        // 17 to 64 chars. Take whole 16-char blocks and an overlapping tail, then check every high byte at once.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool NarrowUpTo64(ref ushort source, ref byte body, nuint length)
+        {
+            nuint tail = length - 16;
+            var firstLo = Vector128.LoadUnsafe(ref source);
+            var firstHi = Vector128.LoadUnsafe(ref source, 8);
+            var tailLo = Vector128.LoadUnsafe(ref source, tail);
+            var tailHi = Vector128.LoadUnsafe(ref source, tail + 8);
+            var combined = (firstLo | firstHi) | (tailLo | tailHi);
+            Vector128<ushort> secondLo = default, secondHi = default, thirdLo = default, thirdHi = default;
+            if (length > 32)
+            {
+                secondLo = Vector128.LoadUnsafe(ref source, 16);
+                secondHi = Vector128.LoadUnsafe(ref source, 24);
+                combined |= secondLo | secondHi;
+                if (length > 48)
+                {
+                    thirdLo = Vector128.LoadUnsafe(ref source, 32);
+                    thirdHi = Vector128.LoadUnsafe(ref source, 40);
+                    combined |= thirdLo | thirdHi;
+                }
+            }
+
+            if (AdvSimd.Arm64.IsSupported
+                    ? AdvSimd.ShiftRightLogicalNarrowingLower(combined, 8).AsUInt64().ToScalar() != 0
+                    : (combined & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return false;
+
+            Vector128.Narrow(firstLo, firstHi).StoreUnsafe(ref body);
+            if (length > 32)
+            {
+                Vector128.Narrow(secondLo, secondHi).StoreUnsafe(ref body, 16);
+                if (length > 48)
+                    Vector128.Narrow(thirdLo, thirdHi).StoreUnsafe(ref body, 32);
+            }
+            Vector128.Narrow(tailLo, tailHi).StoreUnsafe(ref body, tail);
+            return true;
         }
 #endif
 

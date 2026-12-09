@@ -181,8 +181,12 @@ namespace Nino.Core.Internal
                     int next = 0;
                     if (!typeof(T).IsValueType)
                     {
-                        ulong left = WriteStringsFree<TFormatter>(run, ref writer.FreeSpace(out int available),
-                            available);
+                        ref byte destination = ref writer.FreeSpace(out int available);
+                        ulong left;
+                        if (row)
+                            left = WriteStringRowFree<TFormatter>(ref run.First, count, ref destination, available);
+                        else
+                            left = WriteStringsFree<TFormatter>(run, ref destination, available);
                         writer.Commit(available - (int)left);
                         if (left >> 32 == 0)
                             return;
@@ -195,7 +199,10 @@ namespace Nino.Core.Internal
                     // whole writer copied each way cost the caller twice the stack accesses.
                     Writer copy = default;
                     writer.CopyCursorTo(ref copy);
-                    WriteStrings<T, TFormatter>(run, next, ref copy);
+                    if (row && !typeof(T).IsValueType)
+                        WriteStringRowFrom<TFormatter>(ref run.First, count, next, ref copy);
+                    else
+                        WriteStrings<T, TFormatter>(run, next, ref copy);
                     copy.CopyCursorTo(ref writer);
                 }
 
@@ -475,7 +482,7 @@ namespace Nino.Core.Internal
         {
             // Strings: those WriteStringsFree left, from the element at next, the first that did not fit.
             if (!typeof(T).IsValueType)
-                NinoStringRuns.WriteFrom<TFormatter>(run, next, ref writer);
+                NinoStringRuns.WriteFrom<TFormatter>(ref run.First, run.Count, run.Stride, run.InUse, next, ref writer);
             // A generated struct whose body is flat (#355): its chain of items, in place (from NinoFlatRuns.MinRun
             // elements on: ShortFlatValues).
             else if (NinoKind<TFormatter>.Flat)
@@ -493,6 +500,20 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static ulong WriteStringsFree<TFormatter>(scoped in NinoRun run, ref byte destination, int available) =>
             NinoStringRuns.WriteFree<TFormatter>(run, ref destination, available);
+
+        /// <summary>
+        /// The same write for a row. Pass the start and count in registers so even a short run can enter the
+        /// shared loop directly, with no stride or free-entry check to set up.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ulong WriteStringRowFree<TFormatter>(ref byte first, int count, ref byte destination,
+            int available) =>
+            NinoStringRuns.WriteRowFree<TFormatter>(ref first, count, ref destination, available);
+
+        // A row keeps its constant stride and in-use test on the growth path too.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteStringRowFrom<TFormatter>(ref byte first, int count, int next, ref Writer writer) =>
+            NinoStringRuns.WriteFrom<TFormatter>(ref first, count, IntPtr.Size, NinoRun.AllInUse, next, ref writer);
 
         /// <summary>
         /// As <see cref="WriteStrings{T,TFormatter}"/>, the read in place. The data and the bytes left go to the call,

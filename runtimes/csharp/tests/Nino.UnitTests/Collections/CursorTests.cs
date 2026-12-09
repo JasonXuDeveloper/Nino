@@ -374,6 +374,23 @@ namespace Nino.UnitTests
                 Read<HashSet<string>, HashSetFormatter<HashSet<string>, string, StringFormatter>>(bytes).ToList());
         }
 
+        [TestMethod]
+        public void ShortStringArraysAndListsMatchIndividualWrites()
+        {
+            string[] sample = { "a", null, "", "héllo", "日本語", "checkout", "z\uD83D\uDE00", "tail" };
+            for (int count = 0; count <= sample.Length; count++)
+            {
+                string[] values = sample.Take(count).ToArray();
+                Elements<StringFormatter>(values);
+                Elements<Utf8StringFormatter>(values);
+            }
+
+            // The first element fits in the initial buffer. Resume at the second after growing it.
+            string[] grows = { "a", new string('界', 512), null, "after" };
+            Elements<StringFormatter>(grows);
+            Elements<Utf8StringFormatter>(grows);
+        }
+
         /// <summary>What the element loop must write: the count, then each string through its formatter.</summary>
         private static byte[] Expected<TFormatter>(string[] values) where TFormatter : struct, INinoFormatter<string>
         {
@@ -399,7 +416,8 @@ namespace Nino.UnitTests
             var first = list[0];
             var filled = Read<List<string>, ListFormatter<List<string>, string, TFormatter>>(expected, list);
             Assert.AreSame(list, filled);
-            Assert.AreSame(first, filled[0]);
+            if (filled.Count != 0)
+                Assert.AreSame(first, filled[0]);
             CollectionAssert.AreEqual(values, filled);
 
             // Read again into the same array: short ASCII strings kept, not allocated anew (both encodings compare

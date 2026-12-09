@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -55,17 +56,29 @@ namespace Nino.Core.Internal
             return WriteFree(run, default(NinoUtf16Item), ref destination, available);
         }
 
-        /// <summary>
-        /// The strings of <paramref name="run"/> from the one at <paramref name="next"/> (which did not fit the free
-        /// space, <see cref="WriteFree{TFormatter}"/>) on, the buffer grown for each that does not fit.
-        /// </summary>
+        /// <summary>The free-space write for consecutive strings, whose stride and in-use test are constants.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteFrom<TFormatter>(scoped in NinoRun run, int next, ref Writer writer)
+        public static ulong WriteRowFree<TFormatter>(ref byte first, int count, ref byte destination, int available)
         {
             if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                WriteGrown(ref run.First, run.Count, run.Stride, run.InUse, default(NinoUtf8Item), next, ref writer);
+                return WriteFitting(ref first, count, IntPtr.Size, NinoRun.AllInUse, default(NinoUtf8Item), 0,
+                    ref destination, available);
+            return WriteFitting(ref first, count, IntPtr.Size, NinoRun.AllInUse, default(NinoUtf16Item), 0,
+                ref destination, available);
+        }
+
+        /// <summary>
+        /// Writes the remaining strings from the one at <paramref name="next"/>, which did not fit the free space,
+        /// growing the buffer as needed.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteFrom<TFormatter>(ref byte first, int count, int stride, int inUse, int next,
+            ref Writer writer)
+        {
+            if (typeof(TFormatter) == typeof(Utf8StringFormatter))
+                WriteGrown(ref first, count, stride, inUse, default(NinoUtf8Item), next, ref writer);
             else
-                WriteGrown(ref run.First, run.Count, run.Stride, run.InUse, default(NinoUtf16Item), next, ref writer);
+                WriteGrown(ref first, count, stride, inUse, default(NinoUtf16Item), next, ref writer);
         }
 
         /// <summary>As <see cref="WriteFree{TFormatter}"/>, the read of <see cref="ReadUtf16"/>.</summary>
