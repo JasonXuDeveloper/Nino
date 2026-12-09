@@ -62,7 +62,7 @@ namespace Nino.Core
                 return;
             }
 
-            // An empty dictionary skips the run and the copies of the writer in and out (as NinoRuns.Read).
+            // An empty dictionary skips the entry run (as NinoRuns.Read).
             if (count == 0)
             {
                 writer.WriteLength(0);
@@ -70,7 +70,8 @@ namespace Nino.Core
             }
 
             // Entries without references (raw or block items) and pairs holding strings: the free space to one call
-            // and the bytes written back, in registers, as main's pair loops had it; through a copy of the writer (below) each step of the cursor went through memory, the
+            // and the bytes written back, in registers, as main's pair loops had it. With the full writer by reference,
+            // each step of the cursor went through memory, the
             // caller's stores loaded back in the call and its stores loaded back here (a top-level
             // Dictionary<int, string> of one pair written in 1.4 times main's time). What does not fit there takes the
             // writer's path, which grows the buffer.
@@ -85,26 +86,21 @@ namespace Nino.Core
                 }
             }
 
-            // One call: reaching the entries, the run's kind tests and its block path inlined here took the budget and
-            // the registers of the generated body around it (SimpleClass's top-level write 112 to 159 stack accesses, a
-            // class-init helper call; 1.2 times main's time). Through a copy of the writer, field by field: a writer
-            // passed and returned by value is copied with loads wider than the stores that built it (store forwarding
-            // fails).
-            Writer copy = default;
-            // Entries of raw values and strings open no class body, defer nothing and track no reference: the cursor
-            // alone (a JIT-time constant), as NinoRuns' strings.
+            // Keep the caller's writer promotable even when Tier1 folds the kind tests after inlining.
+            // Only the fallback's temporary crosses the call.
+            Writer fallback = default;
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() ||
-                NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>())
+                CursorPairs)
             {
-                writer.CopyCursorTo(ref copy);
-                WriteEntries(value, count, ref copy);
-                copy.CopyCursorTo(ref writer);
+                writer.CopyCursorTo(ref fallback);
+                WriteEntries(value, count, ref fallback);
+                fallback.CopyCursorTo(ref writer);
             }
             else
             {
-                writer.CopyTo(ref copy);
-                WriteEntries(value, count, ref copy);
-                copy.CopyTo(ref writer);
+                writer.CopyTo(ref fallback);
+                WriteEntries(value, count, ref fallback);
+                fallback.CopyTo(ref writer);
             }
         }
 
@@ -113,13 +109,19 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteRaw(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride)
         {
-            if (CollectionFields.Run(value, count, out var run) && run.InUse == NinoRun.AllInUse)
+            if (CollectionFields.DenseEntries(value, count) is { } entries)
             {
-                NinoElements.WriteBlock<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
-                    ref pairs, ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First), count);
+                NinoBlockCollections.WriteAll<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    ref pairs, ref NinoUnsafe.GetArrayDataReference(entries), count, stride);
                 return;
             }
 
+            WriteRawEnumerated(value, count, ref pairs, stride);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRawEnumerated(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride)
+        {
             int written = 0;
             foreach (var pair in value)
             {
@@ -134,7 +136,7 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Writes the count and the pairs of a dictionary's entries, out of line, on the caller's copy of the writer:
+        /// Writes the count and the pairs of a dictionary's entries, out of line:
         /// entries without references as one run of blocks or values (<see cref="NinoRuns.Write{T,TFormatter}(NinoRun,
         /// int, ref Writer)"/>); entries holding references by the loop chosen from what the key and value formatters
         /// say, with the offsets of the key and value read from the entry itself; pairs holding strings through the
@@ -201,12 +203,10 @@ namespace Nino.Core
             return left >> 32 != 0 ? -1 : available - (int)left;
         }
 
-        /// <summary>The count and standalone pairs through the enumerator, out of line, using a local writer.</summary>
+        /// <summary>The count and standalone pairs through the enumerator, out of line.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer targetWriter)
+        private static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             writer.WriteLength(count);
             int written = 0;
             foreach (var pair in value)
@@ -216,7 +216,6 @@ namespace Nino.Core
                 default(KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Serialize(pair, ref writer);
             }
 
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>

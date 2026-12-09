@@ -40,12 +40,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteQueue(ConcurrentQueue<T> value, ref Writer targetWriter)         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
+        private static void WriteQueue(ConcurrentQueue<T> value, ref Writer writer)
+        {
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(value.GetEnumerator()), -1,
                 ref writer);
-            writer.CopyTo(ref targetWriter);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -27,14 +27,12 @@ namespace Nino.Immutable
             Write(value, ref writer);
         }
 
-        // Out of line, using a local writer, as Nino.Core's own trees (BclCollections.WriteSorted): inlined,
+        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
         // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line, the writer's copy in and out).
+        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Write(ImmutableSortedDictionary<TKey, TValue> value, ref Writer targetWriter)
+        private static void Write(ImmutableSortedDictionary<TKey, TValue> value, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             // As ImmutableSortedSet<T>'s: its tree walked in order, a node's key and value made into its pair, each
             // chunk of pairs written by Nino.Core's run loops (pairs of raw items as one block, the string kernels, a
             // polymorphic value's run loop).
@@ -48,8 +46,6 @@ namespace Nino.Immutable
                     KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableSortedDictionary<TKey, TValue>.Enumerator>>(
                     new(value.GetEnumerator()), value.Count, ref writer);
-
-            writer.CopyTo(ref targetWriter);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedDictionary<TKey, TValue> value)

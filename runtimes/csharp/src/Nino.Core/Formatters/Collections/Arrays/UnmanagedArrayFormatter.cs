@@ -154,15 +154,12 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void DeserializeConverted(T[] current, int length, ref Reader targetReader, out T[] array)
+        private static void DeserializeConverted(T[] current, int length, ref Reader reader, out T[] array)
         {
-            Reader reader = default;
-            targetReader.CopyCursorTo(ref reader);
             // Bools and Untrusted mode's values are checked by the read: a new array takes the slot once filled, so
             // its values are checked while they are copied.
             array = NinoElements.NewOrSame(current, length);
             reader.ReadUnmanagedRaw(array.AsSpan(), fresh: array != current);
-            reader.CopyCursorTo(ref targetReader);
         }
     }
 }

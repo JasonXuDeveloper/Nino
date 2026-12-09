@@ -307,8 +307,8 @@ public class ElementFormatterTests
     {
         Assert.IsFalse(NinoKind<NotePlainFormatter>.Runs);
         Assert.IsTrue(NinoKind<NoteLoopFormatter>.Runs);
-        Assert.IsFalse(NinoElements.WritesOnLocal<Note, NotePlainFormatter>());
-        Assert.IsTrue(NinoElements.WritesOnLocal<Note, NoteLoopFormatter>());
+        Assert.IsFalse(NinoElements.OutlineWriteEach<Note, NotePlainFormatter>());
+        Assert.IsTrue(NinoElements.OutlineWriteEach<Note, NoteLoopFormatter>());
 
         var notes = Enumerable.Range(0, 9).Select(i => new Note { Code = i * 7 - 20, Text = "n" + i }).ToArray();
         static bool Same(IEnumerable<Note> a, IEnumerable<Note> b) =>

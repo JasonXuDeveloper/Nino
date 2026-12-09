@@ -50,7 +50,7 @@ namespace Nino.Core
                 return;
             }
 
-            // Strings: the whole read out of line, using a local reader (ReadEach's way). Inlined into a
+            // Strings: the whole read out of line. Inlined into a
             // generated body, the list's steps took that body's locals: a version-tolerant class with two lists of
             // strings left its keyed loop's member reads as calls (ProfileCache read in 1.34 times main's time). The
             // formatters tested here, not through NinoCursor.Own: the importer folds only a test it sees, and with the
@@ -65,12 +65,9 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadStrings(scoped ref TList value, int length, ref Reader targetReader)
+        private static void ReadStrings(scoped ref TList value, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             Fill(ref value, length, ref reader);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>

@@ -79,14 +79,32 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoFormatter<T>
         {
             int count = run.Count;
-            if ((uint)(count - 1) < NinoRuns.ShortRunLimit &&
-                run.InUse == NinoRun.AllInUse && run.Key == NinoRun.NoKey)
+            // Nested class chains already have an outlined payload loop. Keep that chain out of this short path
+            // so the JIT can inline the cursor operations for small exact bodies.
+            if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0 &&
+                (uint)(count - 1) < NinoRuns.ShortRunLimit &&
+                run.InUse == NinoRun.AllInUse && run.Key == NinoRun.NoKey &&
+                writer.Depth + depth <= NinoDepth.Inline)
             {
-                Writer local = default;
-                writer.CopyTo(ref local);
-                NinoRuns.WriteLoop<T, TFormatter>(ref run.First, count, run.Stride,
-                    NinoRun.NoKey, NinoRun.AllInUse, ref local);
-                local.CopyTo(ref writer);
+                var cursor = new NinoWriteCursor(ref writer);
+                ref byte slot = ref run.First;
+                int stride = run.Stride;
+                for (; count > 0; count--, slot = ref NinoRun.Next(ref slot, stride))
+                {
+                    T value = NinoRun.Value<T>(ref slot);
+                    if (value == null)
+                        NinoWriteCursor.Null(ref cursor, ref writer);
+                    else if (default(TLayout).IsExact(value))
+                        WriteDispatchBody(value, default(TLayout).TypeId, ref cursor, ref writer);
+                    else
+                    {
+                        cursor.Back(ref writer);
+                        default(TFormatter).Serialize(value, ref writer);
+                        cursor.Take(ref writer);
+                    }
+                }
+
+                cursor.Back(ref writer);
                 return;
             }
 

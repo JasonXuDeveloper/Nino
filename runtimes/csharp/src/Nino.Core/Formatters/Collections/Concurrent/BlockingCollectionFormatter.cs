@@ -40,16 +40,13 @@ namespace Nino.Core
                 ReadQueue(length, ref reader, out value);
         }
 
-        // Out of line with a local reader: the queue is built from a rented array (no array of its own to
+        // Out of line: the queue is built from a rented array (no array of its own to
         // collect), whose try/finally and constructor would otherwise be inlined into every caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadQueue(int length, ref Reader targetReader, out BlockingCollection<T> value)
+        private static void ReadQueue(int length, ref Reader reader, out BlockingCollection<T> value)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             value = new BlockingCollection<T>(
                 BclCollections<T, TFormatter>.TryCreate<ConcurrentQueue<T>>(length, ref reader));
-            reader.CopyTo(ref targetReader);
         }
     }
 }

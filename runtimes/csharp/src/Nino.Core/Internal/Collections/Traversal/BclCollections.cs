@@ -41,14 +41,12 @@ namespace Nino.Core
 
         /// <summary>
         /// Walked out of its tree a chunk at a time (its enumerator keeps a stack of nodes and checks the version per
-        /// element), else through that enumerator. Out of line, using a local writer: inlined, the walk's setup took
+        /// element), else through that enumerator. Out of line: inlined, the walk's setup took
         /// registers and stack from every caller (asm.py: SortedSet&lt;int&gt;'s write 55 to 76 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSorted(SortedSet<T> sorted, ref Writer targetWriter)
+        private static void WriteSorted(SortedSet<T> sorted, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             object root = SortedSetTrees.RootOf(sorted);
             if (root != null)
             {
@@ -60,15 +58,13 @@ namespace Nino.Core
                 NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>>(
                     new(sorted.GetEnumerator()), sorted.Count, ref writer);
             }
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>Walked along its ring of nodes a chunk at a time where its layout was checked, else its enumerator.
         /// Out of line as <see cref="WriteSorted"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteLinked(LinkedList<T> linked, ref Writer targetWriter)         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
+        private static void WriteLinked(LinkedList<T> linked, ref Writer writer)
+        {
             if (CollectionViews.LinkedList)
             {
                 NinoGather.Write<T, TFormatter, Ring>(new Ring(linked), linked.Count, ref writer);
@@ -78,7 +74,6 @@ namespace Nino.Core
                 NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, LinkedList<T>.Enumerator>>(
                     new(linked.GetEnumerator()), linked.Count, ref writer);
             }
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -231,27 +226,23 @@ namespace Nino.Core
 
         /// <summary>
         /// Read a chunk at a time and linked (<see cref="Links"/>), or added through AddLast where the list's layout
-        /// is not known or it is not empty. Out of line with a local reader: the target's fields and both calls
+        /// is not known or it is not empty. Out of line: the target's fields and both calls
         /// inlined into every read of a list took stack there (asm.py).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadLinked(LinkedList<T> linked, int length, ref Reader targetReader)
+        private static void ReadLinked(LinkedList<T> linked, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             if (!CollectionViews.LinkedList || linked.Count != 0)
             {
                 var adds = new NinoGather.Adds<LinkedList<T>, T, AddLast>(linked);
                 NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<LinkedList<T>, T, AddLast>>(ref adds, length,
                     ref reader);
-                reader.CopyTo(ref targetReader);
                 return;
             }
 
             var links = new Links(linked);
             NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
             links.Close();
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>

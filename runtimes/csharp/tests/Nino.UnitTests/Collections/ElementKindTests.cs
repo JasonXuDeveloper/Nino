@@ -88,13 +88,13 @@ namespace Nino.UnitTests
             Assert.IsTrue(NinoKind<RootFormatter>.Runs);
             Assert.AreEqual(0, NinoKind<SealedFormatter>.Traits & NinoBodyTraits.Dispatches);
             Assert.IsFalse(NinoKind<SealedFormatter>.Runs);
-            // A sealed class of strings and raw members opens no class body: written through a local writer.
+            // A sealed class of strings and raw members opens no class body: its per-value loop can stay out of line.
             Assert.AreEqual(0, NinoKind<SealedFormatter>.Traits & NinoBodyTraits.Nests);
-            Assert.IsTrue(NinoElements.WritesOnLocal<KindSealed, SealedFormatter>());
-            Assert.IsFalse(NinoElements.WritesOnLocal<DispatchRoot, RootFormatter>());
+            Assert.IsTrue(NinoElements.OutlineWriteEach<KindSealed, SealedFormatter>());
+            Assert.IsFalse(NinoElements.OutlineWriteEach<DispatchRoot, RootFormatter>());
             // A formatter that says nothing: the defaults.
             Assert.AreEqual(NinoBodyTraits.Nests, NinoKind<LabelFormatter>.Traits);
-            Assert.IsFalse(NinoElements.WritesOnLocal<Label, LabelFormatter>());
+            Assert.IsFalse(NinoElements.OutlineWriteEach<Label, LabelFormatter>());
         }
 
         private static void Kind<T, TFormatter>(NinoElementKind kind, int stride)

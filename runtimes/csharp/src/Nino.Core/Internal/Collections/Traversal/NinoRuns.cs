@@ -181,12 +181,7 @@ namespace Nino.Core.Internal
                 if (counted)
                     writer.WriteLength(length);
                 if (!row || count != 0)
-                {
-                    Writer copy = default;
-                    writer.CopyCursorTo(ref copy);
-                    WriteStrings<T, TFormatter>(run, ref copy);
-                    copy.CopyCursorTo(ref writer);
-                }
+                    WriteStrings<T, TFormatter>(run, ref writer);
 
                 return;
             }
@@ -209,10 +204,9 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Values without references through a local copy of the writer, out of line, the length too; others by
-            // reference, as their formatters' calls take it anyway (NinoElements.WritesOnLocal). Empty collections (the
-            // leaves of a tree) skip the call and the copies of the writer in and out.
-            if (NinoElements.WritesOnLocal<T, TFormatter>())
+            // Keep small non-recursive formatters out of the calling collection's inlining budget.
+            // Empty rows write only their optional length.
+            if (NinoElements.OutlineWriteEach<T, TFormatter>())
             {
                 if (row && count == 0)
                 {
@@ -241,21 +235,18 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Writes the optional length and the dense row through a local writer, then commits it on success.
+        /// Writes the optional length and the dense row through the caller's writer.
         /// A by-value Writer uses an argument home on SysV x64: the old short flat loop reloaded and stored
         /// the cursor through that home. The loop stays out of the calling collection's inlining budget.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteEach<T, TFormatter>(scoped ref byte first, int count, int length, ref Writer targetWriter)
+        private static void WriteEach<T, TFormatter>(scoped ref byte first, int count, int length, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             if (length != NoLength)
                 writer.WriteLength(length);
             for (ref T item = ref Unsafe.As<byte, T>(ref first); count > 0; count--, item = ref Unsafe.Add(ref item, 1))
                 default(TFormatter).Serialize(item, ref writer);
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -263,15 +254,12 @@ namespace Nino.Core.Internal
         /// (any stride, free entries skipped): a set's or a dictionary's; <paramref name="length"/> written first.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteEach<T, TFormatter>(scoped in NinoRun run, int length, ref Writer targetWriter)
+        internal static void WriteEach<T, TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             if (length != NoLength)
                 writer.WriteLength(length);
             WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -522,13 +510,10 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadFlatValues<T, TFormatter>(NinoRun run, ref Reader targetReader)
+        private static void ReadFlatValues<T, TFormatter>(NinoRun run, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             default(TFormatter).ReadFlat(run, ref reader);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>The read of <see cref="ReadStrings{T,TFormatter}(NinoRun, ref Reader)"/> from the data at
@@ -559,16 +544,13 @@ namespace Nino.Core.Internal
         /// The <paramref name="count"/> values (not 0) in a row from <paramref name="item"/> read one by one, out of
         /// line: inlined into a read (also where they are blocks and it is never reached), the loop and the element's
         /// formatter used up what the JIT inlines into the method, and helpers as small as Reader.Skip were left calls.
-        /// The helper copies the reader's state into a local and commits it on success. The row stride is constant.
+        /// The formatter receives the caller's reader. The row stride is constant.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadEach<T, TFormatter>(scoped ref T item, int count, ref Reader targetReader)
+        private static void ReadEach<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>
@@ -578,18 +560,15 @@ namespace Nino.Core.Internal
         /// (asm.py: 8 to 21 stack accesses, ChatMessage, ScatteredItem).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadClasses<T, TFormatter>(scoped ref T item, int count, ref Reader targetReader)
+        private static void ReadClasses<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             // A single value reached through CachedFormatter is read as one: the run's construction and calls on top of
             // the forward read one flat class in 1.06 to 1.15 times the time of its virtual call (local, alternated, #440).
             if (NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards))
             {
                 default(TFormatter).ReadFlat(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
                     Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
-                reader.CopyTo(ref targetReader);
                 return;
             }
 
@@ -600,12 +579,10 @@ namespace Nino.Core.Internal
             {
                 default(TFormatter).ReadRun(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
                     Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
-                reader.CopyTo(ref targetReader);
                 return;
             }
 
             ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>
@@ -617,9 +594,6 @@ namespace Nino.Core.Internal
         internal static void ReadLoop<T, TFormatter>(scoped ref byte value, int count, int stride, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // The callers' reader a local, its cursor in registers, where through a reference every element would
-            // store it and load it back (List<(int, long)>: 2x faster); by reference here, which inlined is that local
-            // (by value, each caller copied its reader parameter in its prolog). By reference, see WriteLoop.
             for (int left = count; left > 0; left--, value = ref Unsafe.Add(ref value, stride))
             {
                 if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())

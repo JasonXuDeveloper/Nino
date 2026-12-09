@@ -33,13 +33,8 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteBodies<TBase, TCases>(NinoRun run, ref Writer target)
             where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
-        {
-            Writer writer = default;
-            target.CopyTo(ref writer);
-            WriteRun<TBase, TCases>(run, ref writer, entries: false, throughWriter: true);
-            writer.CopyTo(ref target);
-        }
+            where TCases : struct, INinoSubtypeCases<TBase> =>
+            WriteRun<TBase, TCases>(run, ref target, entries: false, throughWriter: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool throughWriter)

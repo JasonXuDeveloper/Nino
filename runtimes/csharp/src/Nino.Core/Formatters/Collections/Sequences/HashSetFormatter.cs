@@ -64,15 +64,12 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSet(TSet value, int count, ref Writer targetWriter)
+        private static void WriteSet(TSet value, int count, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             if (!CollectionFields.Run(value, count, out var run))
             {
                 NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
                 new(((HashSet<T>)value).GetEnumerator()), count, ref writer);
-                writer.CopyTo(ref targetWriter);
                 return;
             }
 
@@ -83,7 +80,6 @@ namespace Nino.Core
                 NinoRuns.Write<T, TFormatter>(run.Items(CollectionFields.SetEntry<T>.ValueOffset), count, ref writer);
             else
                 NinoRuns.Write<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(run, count, ref writer);
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -171,17 +167,14 @@ namespace Nino.Core
 
         /// <summary>
         /// The values of a set of values with references other than strings,
-        /// through <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: out of line, using a local reader,
+        /// through <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: out of line,
         /// so that the caller keeps its reader in registers (asm.py: HashSet&lt;string&gt;'s read in code shared over
         /// a class 44 to 81 stack accesses with it inlined).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadValues(TSet set, int length, ref Reader targetReader)
+        private static void ReadValues(TSet set, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             NinoEntries<T, TFormatter, SetTable<T>>.Read(new SetTable<T>(set), length, ref reader);
-            reader.CopyTo(ref targetReader);
         }
     }
 }

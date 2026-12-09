@@ -98,12 +98,9 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader targetReader)
+        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             Fill(ref value, length, ref reader);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> pairs.</summary>
@@ -136,13 +133,10 @@ namespace Nino.Core
         // A refill can inline the reset and recycle paths into its caller. Keep that work behind a by-value
         // boundary, so neither those paths nor a declined inline can expose the original reader's address.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Refill(TDictionary value, int length, ref Reader targetReader)
+        private static void Refill(TDictionary value, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(value, length, ref reader,
                 minPairSizeChecked: true);
-            reader.CopyTo(ref targetReader);
         }
     }
 }

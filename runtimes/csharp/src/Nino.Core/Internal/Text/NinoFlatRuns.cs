@@ -167,13 +167,10 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteRest<T, TFormatter>(scoped ref byte first, int count, int stride, int inUse,
-            ref Writer targetWriter)
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -275,23 +272,17 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadOne<T, TFormatter>(scoped ref byte element, ref Reader targetReader)
+        private static void ReadOne<T, TFormatter>(scoped ref byte element, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             default(TFormatter).Deserialize(ref reader, ref Unsafe.As<byte, T>(ref element));
-            reader.CopyTo(ref targetReader);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader targetReader)
+        private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref reader);
-            reader.CopyTo(ref targetReader);
         }
     }
 }

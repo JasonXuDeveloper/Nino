@@ -38,13 +38,11 @@ namespace Nino.Core
 
         /// <summary>
         /// Walked out of its tree a chunk at a time, as a SortedSet is (BclCollections), else through its enumerator; out
-        /// of line with a local writer, as there.
+        /// of line, as there.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer targetWriter)
+        private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             object root = SortedSetTrees.RootOf(sorted);
             if (root != null)
             {
@@ -57,7 +55,6 @@ namespace Nino.Core
                     NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>>(
                     new(sorted.GetEnumerator()), sorted.Count, ref writer);
             }
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -275,9 +272,8 @@ namespace Nino.Core
         /// walked after it).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer targetWriter)         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
+        private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer writer)
+        {
             if (ConcurrentTables.Plan<TKey, TValue>.Chained)
             {
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
@@ -289,7 +285,6 @@ namespace Nino.Core
                     NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>>(
                     new(concurrent.GetEnumerator()), -1, ref writer);
             }
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -389,20 +384,17 @@ namespace Nino.Core
         /// comparer (as Nino writes them), whatever the keys and values are; otherwise, or where its layout is not
         /// known or the arrays would take far more memory than the data, added one by one.
         /// </summary>
-        /// <remarks>Out of line with using a local reader: inlined into a top-level read, its paths
+        /// <remarks>Out of line: inlined into a top-level read, its paths
         /// doubled the caller (asm.py: SortedList&lt;int, int&gt;'s 598 to 1,166 bytes, 17 to 34 stack accesses).</remarks>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadSortedList(SortedList<TKey, TValue> list, int length, ref Reader targetReader)
+        private static void ReadSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             if (!CollectionViews.SortedList || length == 0 ||
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), reader.Remaining))
             {
                 var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);
                 NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>>(ref adds, length, ref reader);
-                reader.CopyTo(ref targetReader);
                 return;
             }
 
@@ -429,7 +421,6 @@ namespace Nino.Core
             {
                 CollectionFields.Size(list) = length;
                 CollectionFields.Version(list)++;
-                reader.CopyTo(ref targetReader);
                 return;
             }
 
@@ -440,7 +431,6 @@ namespace Nino.Core
             Array.Clear(keys, 0, length);
             Array.Clear(values, 0, length);
             AddEach(list, pairs, length);
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>The pairs of each chunk split into a <see cref="SortedList{TKey,TValue}"/>'s keys and values.</summary>

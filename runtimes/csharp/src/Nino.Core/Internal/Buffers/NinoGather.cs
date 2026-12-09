@@ -68,17 +68,16 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes the count (<paramref name="count"/>, or the elements the source gave where it is -1, patched
         /// after) and the elements of <paramref name="source"/>, a chunk at a time through the run loops.
-        /// The outlined helper runs on a local writer and commits it on success.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             if (count >= 0 && InPlace<T, TFormatter>())
             {
+                Writer writer = default;
+                targetWriter.CopyTo(ref writer);
                 // The writer's free space is the chunk: no copy but the walk's.
                 ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
                 if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref at), count)) != count)
@@ -90,13 +89,12 @@ namespace Nino.Core.Internal
 
             int patch = -1;
             if (count >= 0)
-                writer.WriteLength(count);
+                targetWriter.WriteLength(count);
             else
-                patch = writer.ReserveInt32();
-            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref writer);
+                patch = targetWriter.ReserveInt32();
+            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter);
             if (patch >= 0)
-                writer.PatchInt32(patch, total);
-            writer.CopyTo(ref targetWriter);
+                targetWriter.PatchInt32(patch, total);
         }
 
         /// <summary>
@@ -170,15 +168,13 @@ namespace Nino.Core.Internal
         /// (a stack walked from its top, written bottom to top): walked into chunks first, as many as it holds (the
         /// first in a local, any more in an array of them), then each chunk from the last reversed in place and
         /// written by the run loops. A walk per chunk from the far end would walk the collection once per chunk, and
-        /// a count taken first walks its nodes twice, which is what costs (#305). Out of line with a local writer, as <see cref="Write{T,TFormatter,TSource}"/>.
+        /// a count taken first walks its nodes twice, which is what costs (#305). Out of line, as <see cref="Write{T,TFormatter,TSource}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer targetWriter)
+        public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             var first = NinoGather<T>.Take();
             int last = source.Fill(first.Span);
             NinoGather<T>.Chunk[] full = null;
@@ -217,7 +213,6 @@ namespace Nino.Core.Internal
             }
 
             NinoGather<T>.Return(chunk, last);
-            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -269,19 +264,17 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads <paramref name="length"/> elements and hands them to <paramref name="target"/>: a chunk at a time
-        /// where that pays (<see cref="ReadsChunks{T,TFormatter}"/>), else one at a time. Out of line with a local reader, one call in the collection's read: inlined, both loops and their setup took registers and stack from
-        /// every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
+        /// where that pays (<see cref="ReadsChunks{T,TFormatter}"/>), else one at a time. Inlining both loops and their
+        /// setup took registers and stack from every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader targetReader)
+        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
             if (length == 0)
                 return;
 
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             if (ReadsChunks<T, TFormatter>())
             {
                 Read<T, TFormatter, TTarget>(ref target, length, ref reader);
@@ -290,7 +283,6 @@ namespace Nino.Core.Internal
             {
                 ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
             }
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>

@@ -208,6 +208,19 @@ namespace Nino.Core.Internal
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static MapEntry<TKey, TValue>[] MapEntries<TKey, TValue>(Dictionary<TKey, TValue> dictionary) =>
+            Unsafe.As<MapEntry<TKey, TValue>[]>(ObjectFields.At<object>(dictionary, CollectionViews.DictionaryEntries));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static MapEntry<TKey, TValue>[] DenseEntries<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count)
+        {
+            if (!CollectionViews.Dictionary || ObjectFields.At<int>(dictionary, CollectionViews.DictionaryBound) != count)
+                return null;
+            var entries = MapEntries(dictionary);
+            return entries != null && count <= entries.Length ? entries : null;
+        }
+
         /// <summary>
         /// As <see cref="Run{T}(HashSet{T}, int, out NinoRun)"/>, for a dictionary: the run of its entries, each the
         /// element (<see cref="NinoMapEntryFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). The check is the set's, written out again: a helper of both,
@@ -222,8 +235,7 @@ namespace Nino.Core.Internal
             if (!CollectionViews.Dictionary)
                 return false;
             int bound = ObjectFields.At<int>(dictionary, CollectionViews.DictionaryBound);
-            var entries = Unsafe.As<MapEntry<TKey, TValue>[]>(
-                ObjectFields.At<object>(dictionary, CollectionViews.DictionaryEntries));
+            var entries = MapEntries(dictionary);
             if (entries == null || bound > entries.Length || bound < count ||
                 bound != count && CollectionViews.MapFree == CollectionViews.FreeEntries.Unknown)
                 return false;

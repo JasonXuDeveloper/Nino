@@ -57,13 +57,11 @@ namespace Nino.Core
         /// <summary>
         /// Enumeration is top to bottom; written bottom to top so reading is a sequence of pushes: the snapshot
         /// reversed, then written as a span (a block for elements of a fixed size). Out of line, where the stack's
-        /// fields are not known, using a local writer.
+        /// fields are not known.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteReversed(TStack value, int count, ref Writer targetWriter)
+        private static void WriteReversed(TStack value, int count, ref Writer writer)
         {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
             var buffer = ArrayPool<T>.Shared.Rent(count);
             try
             {
@@ -77,7 +75,6 @@ namespace Nino.Core
                 NinoCollections.ReturnRented(buffer);
             }
 
-            writer.CopyTo(ref targetWriter);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

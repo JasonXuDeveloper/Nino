@@ -282,13 +282,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Writes a subtype out of line when its body is too deep for the inline dispatch.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void SerializeDeep(TBase value, ref Writer targetWriter)
-        {
-            Writer writer = default;
-            targetWriter.CopyTo(ref writer);
-            Serialize(value, ref writer);
-            writer.CopyTo(ref targetWriter);
-        }
+        public static void SerializeDeep(TBase value, ref Writer targetWriter) => Serialize(value, ref targetWriter);
 
         /// <summary>
         /// Writes a non-null value whose reference header has been written (by the formatter of a tracked

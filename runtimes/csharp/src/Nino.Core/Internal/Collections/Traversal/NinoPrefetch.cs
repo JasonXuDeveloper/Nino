@@ -194,11 +194,9 @@ namespace Nino.Core.Internal
         /// and returned, as there.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Read<T, TFormatter>(Span<T> values, ref Reader targetReader)
+        private static void Read<T, TFormatter>(Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader reader = default;
-            targetReader.CopyTo(ref reader);
             ref T item = ref MemoryMarshal.GetReference(values);
             int ahead = values.Length;
             for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
@@ -212,7 +210,6 @@ namespace Nino.Core.Internal
                 default(TFormatter).Deserialize(ref reader, ref item);
             }
 
-            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>
