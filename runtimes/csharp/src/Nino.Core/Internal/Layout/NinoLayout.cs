@@ -708,7 +708,8 @@ namespace Nino.Core.Internal
 
 #if NET8_0_OR_GREATER
         internal static bool HasWordCopyPlan =>
-            IsCanonical && Info.Absent != null && (WordCopyPlan.WordCount != 0 || WordCopyPlan.HasTail);
+            IsCanonical && (Info.Mask != null || Info.Absent != null) &&
+            (WordCopyPlan.WordCount != 0 || WordCopyPlan.HasTail);
 
         private static class WordCopyPlan
         {
@@ -767,34 +768,37 @@ namespace Nino.Core.Internal
             private static bool Build(Span<WordMasks> words)
             {
                 int size = Info.Size;
+                byte[] paddingMask = Info.Mask;
                 int[] absent = Info.Absent;
                 if (!BitConverter.IsLittleEndian || !IsCanonical || size < 4 || size > 64 || (size & 3) != 0 ||
-                    absent == null)
+                    (paddingMask == null && absent == null))
                     return false;
 
-                Span<int> valueFlags = stackalloc int[size];
-                valueFlags.Fill(-1);
-                for (int i = 0; i < absent.Length; i += 3)
+                Span<int> valueFlags = stackalloc int[absent == null ? 0 : size];
+                if (absent != null)
                 {
-                    int flag = absent[i];
-                    int start = absent[i + 1];
-                    int end = start + absent[i + 2];
-                    for (int offset = start; offset < end; offset++)
+                    valueFlags.Fill(-1);
+                    for (int i = 0; i < absent.Length; i += 3)
                     {
-                        if (valueFlags[offset] >= 0)
-                            return false;
-                        valueFlags[offset] = flag;
+                        int flag = absent[i];
+                        int start = absent[i + 1];
+                        int end = start + absent[i + 2];
+                        for (int offset = start; offset < end; offset++)
+                        {
+                            if (valueFlags[offset] >= 0)
+                                return false;
+                            valueFlags[offset] = flag;
+                        }
                     }
-                }
 
-                byte[] paddingMask = Info.Mask;
-                // ClearAbsent tests the destination flags in order. A source flag is equivalent only if
-                // it survives the padding mask and is outside every conditional value.
-                for (int i = 0; i < absent.Length; i += 3)
-                {
-                    int flag = absent[i];
-                    if (valueFlags[flag] >= 0 || paddingMask != null && paddingMask[flag] == 0)
-                        return false;
+                    // ClearAbsent tests the destination flags in order. A source flag is equivalent only if
+                    // it survives the padding mask and is outside every conditional value.
+                    for (int i = 0; i < absent.Length; i += 3)
+                    {
+                        int flag = absent[i];
+                        if (valueFlags[flag] >= 0 || paddingMask != null && paddingMask[flag] == 0)
+                            return false;
+                    }
                 }
 
                 for (int offset = 0; offset < size; offset++)
@@ -803,7 +807,7 @@ namespace Nino.Core.Internal
                         continue;
                     ref WordMasks word = ref words[offset / sizeof(ulong)];
                     ulong bits = 0xFFUL << (8 * (offset % sizeof(ulong)));
-                    int flag = valueFlags[offset];
+                    int flag = valueFlags.IsEmpty ? -1 : valueFlags[offset];
                     if (flag < 0)
                         word.Keep |= bits;
                     else if (word.First == 0 || word.FirstFlag == flag)
