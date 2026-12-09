@@ -6,6 +6,9 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+using Nino.Core.Internal;
+#endif
 using Nino.UnitTests.Subset.RawNullables;
 
 namespace Nino.UnitTests
@@ -85,6 +88,91 @@ namespace Nino.UnitTests
                                   read[i].Score == (i % 3 == 0 ? null : i + 0.5));
             }
         }
+
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        [TestMethod]
+        public void RawNullableWordCopyMatchesScalarReference()
+        {
+            CheckWordCopy<RawHoldsNullables>();
+            CheckWordCopy<ByteAndNullableInt>();
+            CheckWordCopy<TwoNullableShortsAndLong>();
+            CheckWordCopy<ThreeNullableInts>();
+            CheckWordCopy<NullableDoubleFirst>();
+            CheckWordCopy<NullableIntAndShort>();
+            CheckWordCopy<NullableShorts>();
+            CheckWordCopy<FourNullableLongs>();
+            CheckWordCopy<NestedNullable>(hasPlan: false);
+            CheckWordCopy<FourNullableBytes>(hasPlan: false);
+            CheckWordCopy<FiveNullableLongs>(hasPlan: false);
+        }
+
+        private static void CheckWordCopy<T>(bool hasPlan = true) where T : unmanaged
+        {
+            var info = NinoLayout<T>.Info;
+            int size = Unsafe.SizeOf<T>();
+            if (!info.Canonical && IntPtr.Size == 4)
+            {
+                Assert.IsFalse(NinoLayout<T>.HasWordCopyPlan, typeof(T).Name);
+                return;
+            }
+            Assert.IsTrue(info.Canonical, typeof(T).Name);
+            Assert.AreEqual(hasPlan, NinoLayout<T>.HasWordCopyPlan, typeof(T).Name);
+            foreach (int count in Enumerable.Range(0, 71).Append(1000))
+            {
+                // The offsets deliberately leave the source and destination unaligned. Compare the guard bytes too.
+                byte[] source = new byte[3 + size * count + 8];
+                byte[] expected = new byte[5 + size * count + 8];
+                expected.AsSpan().Fill(0xDA);
+                byte[] actual = (byte[])expected.Clone();
+                byte[] dispatched = (byte[])expected.Clone();
+                for (int i = 0; i < count; i++)
+                {
+                    ref byte from = ref source[3 + i * size];
+                    ref byte to = ref expected[5 + i * size];
+                    for (int offset = 0; offset < size; offset++)
+                        Unsafe.Add(ref from, offset) = (byte)(1 + (i * 53 + offset * 11) % 255);
+                    for (int slot = 0; slot < info.Absent.Length; slot += 3)
+                    {
+                        // Vary the flags independently, including nonzero bytes with just the high bit set.
+                        int pattern = i >> (slot / 3 % 4);
+                        Unsafe.Add(ref from, info.Absent[slot]) = (pattern & 3) switch
+                        {
+                            0 => 0,
+                            1 => 1,
+                            2 => 0x80,
+                            _ => 0xFF,
+                        };
+                    }
+
+                    Unsafe.CopyBlockUnaligned(ref to, ref from, (uint)size);
+                    if (info.Mask != null)
+                        for (int offset = 0; offset < size; offset++)
+                            Unsafe.Add(ref to, offset) &= info.Mask[offset];
+                    NinoLayout.ClearAbsent(info.Absent, ref to);
+                }
+
+                string shape = $"{typeof(T).Name}[{count}]";
+                if (hasPlan)
+                {
+                    NinoLayout<T>.CopyWordsToWire(ref actual[5], ref source[3], count);
+                    CollectionAssert.AreEqual(expected, actual, shape);
+                }
+                NinoLayout<T>.CopyToWire(ref dispatched[5], ref source[3], count);
+                CollectionAssert.AreEqual(expected, dispatched, shape);
+            }
+        }
+
+        public struct ByteAndNullableInt { public byte Tag; public int? Value; }
+        public struct TwoNullableShortsAndLong { public short? A, B; public long? C; }
+        public struct ThreeNullableInts { public int? A, B, C; }
+        public struct NullableDoubleFirst { public double? Value; public byte Tag; }
+        public struct NullableIntAndShort { public int? A; public short? B; }
+        public struct NullableShorts { public short? A; }
+        public struct FourNullableLongs { public long? A, B, C, D; }
+        public struct NestedNullable { public NullableIntAndShort? Value; }
+        public struct FourNullableBytes { public byte? A, B, C, D; }
+        public struct FiveNullableLongs { public long? A, B, C, D, E; }
+#endif
 
         [TestMethod]
         public void AStructThatIsNotRawKeepsItsMembers()

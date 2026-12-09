@@ -9,6 +9,8 @@ using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using WordMasks = (ulong Keep, ulong First, ulong Second, int FirstFlag, int SecondFlag);
 #endif
 
 namespace Nino.Core.Internal
@@ -689,6 +691,214 @@ namespace Nino.Core.Internal
         private static readonly int Absent1Value = AbsentCount > 1 ? Info.Absent[4] : 0;
         private static readonly int Absent1Size = AbsentCount > 1 ? Info.Absent[5] : 0;
 
+#if NET8_0_OR_GREATER
+        private const int WordCopyMinCount = 16;
+        private static readonly bool UseWordCopy = AdvSimd.Arm64.IsSupported && HasWordCopyPlan;
+
+        internal static bool HasWordCopyPlan =>
+            IsCanonical && Info.Absent != null && (WordCopyPlan.WordCount != 0 || WordCopyPlan.HasTail);
+
+        private static class WordCopyPlan
+        {
+            // Scalar statics let the optimized JIT fold each word's masks and flag offsets into the loop.
+            internal static readonly int WordCount;
+            internal static readonly bool HasTail;
+            internal static readonly ulong Word0Keep, Word0First, Word0Second;
+            internal static readonly int Word0FirstFlag, Word0SecondFlag;
+            internal static readonly ulong Word1Keep, Word1First, Word1Second;
+            internal static readonly int Word1FirstFlag, Word1SecondFlag;
+            internal static readonly ulong Word2Keep, Word2First, Word2Second;
+            internal static readonly int Word2FirstFlag, Word2SecondFlag;
+            internal static readonly ulong Word3Keep, Word3First, Word3Second;
+            internal static readonly int Word3FirstFlag, Word3SecondFlag;
+            internal static readonly ulong Word4Keep, Word4First, Word4Second;
+            internal static readonly int Word4FirstFlag, Word4SecondFlag;
+            internal static readonly ulong Word5Keep, Word5First, Word5Second;
+            internal static readonly int Word5FirstFlag, Word5SecondFlag;
+            internal static readonly ulong Word6Keep, Word6First, Word6Second;
+            internal static readonly int Word6FirstFlag, Word6SecondFlag;
+            internal static readonly ulong Word7Keep, Word7First, Word7Second;
+            internal static readonly int Word7FirstFlag, Word7SecondFlag;
+            internal static readonly ulong TailKeep, TailFirst, TailSecond;
+            internal static readonly int TailFirstFlag, TailSecondFlag;
+
+            static WordCopyPlan()
+            {
+                Span<WordMasks> words = stackalloc WordMasks[8];
+                words.Clear();
+                if (!Build(words))
+                    return;
+
+                WordCount = Info.Size / sizeof(ulong);
+                HasTail = (Info.Size & sizeof(uint)) != 0;
+                (Word0Keep, Word0First, Word0Second, Word0FirstFlag, Word0SecondFlag) =
+                    words[0];
+                (Word1Keep, Word1First, Word1Second, Word1FirstFlag, Word1SecondFlag) =
+                    words[1];
+                (Word2Keep, Word2First, Word2Second, Word2FirstFlag, Word2SecondFlag) =
+                    words[2];
+                (Word3Keep, Word3First, Word3Second, Word3FirstFlag, Word3SecondFlag) =
+                    words[3];
+                (Word4Keep, Word4First, Word4Second, Word4FirstFlag, Word4SecondFlag) =
+                    words[4];
+                (Word5Keep, Word5First, Word5Second, Word5FirstFlag, Word5SecondFlag) =
+                    words[5];
+                (Word6Keep, Word6First, Word6Second, Word6FirstFlag, Word6SecondFlag) =
+                    words[6];
+                (Word7Keep, Word7First, Word7Second, Word7FirstFlag, Word7SecondFlag) =
+                    words[7];
+                if (HasTail)
+                    (TailKeep, TailFirst, TailSecond, TailFirstFlag, TailSecondFlag) =
+                        words[WordCount];
+            }
+
+            private static bool Build(Span<WordMasks> words)
+            {
+                int size = Info.Size;
+                int[] absent = Info.Absent;
+                if (!BitConverter.IsLittleEndian || !IsCanonical || size < 4 || size > 64 || (size & 3) != 0 ||
+                    absent == null)
+                    return false;
+
+                Span<int> valueFlags = stackalloc int[size];
+                valueFlags.Fill(-1);
+                for (int i = 0; i < absent.Length; i += 3)
+                {
+                    int flag = absent[i];
+                    int start = absent[i + 1];
+                    int end = start + absent[i + 2];
+                    for (int offset = start; offset < end; offset++)
+                    {
+                        if (valueFlags[offset] >= 0)
+                            return false;
+                        valueFlags[offset] = flag;
+                    }
+                }
+
+                byte[] paddingMask = Info.Mask;
+                // ClearAbsent tests the destination flags in order. A source flag is equivalent only if
+                // it survives the padding mask and is outside every conditional value.
+                for (int i = 0; i < absent.Length; i += 3)
+                {
+                    int flag = absent[i];
+                    if (valueFlags[flag] >= 0 || paddingMask != null && paddingMask[flag] == 0)
+                        return false;
+                }
+
+                for (int offset = 0; offset < size; offset++)
+                {
+                    if (paddingMask != null && paddingMask[offset] == 0)
+                        continue;
+                    ref WordMasks word = ref words[offset / sizeof(ulong)];
+                    ulong bits = 0xFFUL << (8 * (offset % sizeof(ulong)));
+                    int flag = valueFlags[offset];
+                    if (flag < 0)
+                        word.Keep |= bits;
+                    else if (word.First == 0 || word.FirstFlag == flag)
+                    {
+                        word.First |= bits;
+                        word.FirstFlag = flag;
+                    }
+                    else if (word.Second == 0 || word.SecondFlag == flag)
+                    {
+                        word.Second |= bits;
+                        word.SecondFlag = flag;
+                    }
+                    else
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        // Compile the loop once with the initialized plan and leave the caller's inlining budget to the write path.
+        // The caller has checked plan availability and supplied disjoint source and destination storage.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        internal static void CopyWordsToWire(ref byte destination, ref byte source, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                // Group loads and stores so the Arm64 JIT can pair adjacent words.
+                ulong word0 = WordCopyPlan.WordCount > 0
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 0)) : 0;
+                ulong word1 = WordCopyPlan.WordCount > 1
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8)) : 0;
+                ulong word2 = WordCopyPlan.WordCount > 2
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 16)) : 0;
+                ulong word3 = WordCopyPlan.WordCount > 3
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 24)) : 0;
+                ulong word4 = WordCopyPlan.WordCount > 4
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 32)) : 0;
+                ulong word5 = WordCopyPlan.WordCount > 5
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 40)) : 0;
+                ulong word6 = WordCopyPlan.WordCount > 6
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 48)) : 0;
+                ulong word7 = WordCopyPlan.WordCount > 7
+                    ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 56)) : 0;
+
+                word0 &= WordMask(ref source, WordCopyPlan.Word0Keep, WordCopyPlan.Word0First,
+                    WordCopyPlan.Word0Second, WordCopyPlan.Word0FirstFlag, WordCopyPlan.Word0SecondFlag);
+                word1 &= WordMask(ref source, WordCopyPlan.Word1Keep, WordCopyPlan.Word1First,
+                    WordCopyPlan.Word1Second, WordCopyPlan.Word1FirstFlag, WordCopyPlan.Word1SecondFlag);
+                word2 &= WordMask(ref source, WordCopyPlan.Word2Keep, WordCopyPlan.Word2First,
+                    WordCopyPlan.Word2Second, WordCopyPlan.Word2FirstFlag, WordCopyPlan.Word2SecondFlag);
+                word3 &= WordMask(ref source, WordCopyPlan.Word3Keep, WordCopyPlan.Word3First,
+                    WordCopyPlan.Word3Second, WordCopyPlan.Word3FirstFlag, WordCopyPlan.Word3SecondFlag);
+                word4 &= WordMask(ref source, WordCopyPlan.Word4Keep, WordCopyPlan.Word4First,
+                    WordCopyPlan.Word4Second, WordCopyPlan.Word4FirstFlag, WordCopyPlan.Word4SecondFlag);
+                word5 &= WordMask(ref source, WordCopyPlan.Word5Keep, WordCopyPlan.Word5First,
+                    WordCopyPlan.Word5Second, WordCopyPlan.Word5FirstFlag, WordCopyPlan.Word5SecondFlag);
+                word6 &= WordMask(ref source, WordCopyPlan.Word6Keep, WordCopyPlan.Word6First,
+                    WordCopyPlan.Word6Second, WordCopyPlan.Word6FirstFlag, WordCopyPlan.Word6SecondFlag);
+                word7 &= WordMask(ref source, WordCopyPlan.Word7Keep, WordCopyPlan.Word7First,
+                    WordCopyPlan.Word7Second, WordCopyPlan.Word7FirstFlag, WordCopyPlan.Word7SecondFlag);
+
+                if (WordCopyPlan.WordCount > 0)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 0), word0);
+                if (WordCopyPlan.WordCount > 1)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), word1);
+                if (WordCopyPlan.WordCount > 2)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 16), word2);
+                if (WordCopyPlan.WordCount > 3)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 24), word3);
+                if (WordCopyPlan.WordCount > 4)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 32), word4);
+                if (WordCopyPlan.WordCount > 5)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 40), word5);
+                if (WordCopyPlan.WordCount > 6)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 48), word6);
+                if (WordCopyPlan.WordCount > 7)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 56), word7);
+
+                if (WordCopyPlan.HasTail)
+                {
+                    int offset = Unsafe.SizeOf<T>() - sizeof(uint);
+                    uint value = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, offset));
+                    uint mask = (uint)WordMask(ref source, WordCopyPlan.TailKeep, WordCopyPlan.TailFirst,
+                        WordCopyPlan.TailSecond, WordCopyPlan.TailFirstFlag, WordCopyPlan.TailSecondFlag);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset), value & mask);
+                }
+
+                source = ref Unsafe.Add(ref source, Unsafe.SizeOf<T>());
+                destination = ref Unsafe.Add(ref destination, Unsafe.SizeOf<T>());
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong WordMask(ref byte source, ulong keep, ulong first, ulong second,
+            int firstFlag, int secondFlag)
+        {
+            if (first != 0)
+                keep |= first & PresentMask(Unsafe.Add(ref source, firstFlag));
+            if (second != 0)
+                keep |= second & PresentMask(Unsafe.Add(ref source, secondFlag));
+            return keep;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong PresentMask(byte flag) => unchecked((ulong)(-(long)flag >> 63));
+#endif
+
         /// <summary>
         /// Copies <paramref name="count"/> canonical values to the wire, padding cleared in the same pass (masking
         /// after a block copy would reload freshly stored bytes and stall on store forwarding). The destination is
@@ -698,7 +908,16 @@ namespace Nino.Core.Internal
         public static void CopyToWire(ref byte destination, ref byte source, int count)
         {
             if (HasPadding)
+            {
+#if NET8_0_OR_GREATER
+                if (UseWordCopy && count >= WordCopyMinCount)
+                {
+                    CopyWordsToWire(ref destination, ref source, count);
+                    return;
+                }
+#endif
                 Mask.Copy(ref destination, ref source, count);
+            }
             else
                 NinoUnsafe.Copy(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>());
         }
