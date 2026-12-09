@@ -12,9 +12,14 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   in a hash map. `IsInstSealed` compares `obj->klass` directly. The first word of a live object holds its
   exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
-  registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does. Keep
-  `value.GetType() == typeof(X)` intact on CoreCLR. Hoisting `GetType()` into a local breaks the JIT's
-  fold to one method-table comparison.
+  registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
+- Keep `value.GetType() == typeof(X)` intact in CoreCLR dispatch chains. Never hoist `var t = value.GetType()`
+  before the `typeof` comparisons: it breaks the JIT's fold to one method-table comparison. In the .NET 11
+  Arm64 union probe's Tier 1 code, the hoisted form called `GetType` and kept two unbox and two class-cast helpers.
+  Convert the payload with `Unsafe.Unbox<T>` or `Unsafe.As<T>` under the dominating exact comparison and pass the
+  typed value to the write helper. A helper that receives an object still emits its own unbox check when compiled
+  separately. Retain the checked cast for cases that can match subtypes. The large union's dictionary still needs
+  the runtime type as its key.
 
 - Keep the existing `IBufferWriter<byte>` overload for reference-type writers. A plain
   interface constraint accepts both classes and structs, but a shared reference-type
