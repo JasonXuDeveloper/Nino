@@ -31,6 +31,9 @@ namespace Nino.Core.Internal
         private readonly int[] _gaps; // (offset, length) of each run of cleared bytes in one element
         private readonly int[] _absent; // NinoLayout.Info.Absent: values cleared when their flag is 0
 #if NET8_0_OR_GREATER
+        private const int WordCopyMinCount = 16;
+        private readonly unsafe delegate* managed<ref byte, ref byte, int, void> _wordCopy;
+
         // CopyCleared: whether it takes these elements (ClearedRows.Plan), and its tables, built by the first long run.
         private readonly bool _clears;
         private ClearedRows _rows;
@@ -79,8 +82,16 @@ namespace Nino.Core.Internal
         /// Returns a mask, or null when <paramref name="mask"/> keeps every byte and there are no
         /// <paramref name="absent"/> values (<see cref="NinoLayout.Info.Absent"/>) to clear.
         /// </summary>
+#if NET8_0_OR_GREATER
+        public static unsafe NinoMask Create(byte[] mask, int[] absent = null) => Create(mask, absent, null);
+
+        internal static unsafe NinoMask Create(byte[] mask, int[] absent,
+            delegate* managed<ref byte, ref byte, int, void> wordCopy) =>
+            Array.IndexOf(mask, (byte)0) < 0 && absent == null ? null : new NinoMask(mask, absent, wordCopy);
+#else
         public static NinoMask Create(byte[] mask, int[] absent = null) =>
             Array.IndexOf(mask, (byte)0) < 0 && absent == null ? null : new NinoMask(mask, absent);
+#endif
 
         /// <summary>A mask of <paramref name="size"/> bytes that keeps every byte.</summary>
         public static byte[] Whole(int size)
@@ -90,10 +101,17 @@ namespace Nino.Core.Internal
             return mask;
         }
 
+#if NET8_0_OR_GREATER
+        private unsafe NinoMask(byte[] mask, int[] absent, delegate* managed<ref byte, ref byte, int, void> wordCopy)
+#else
         private NinoMask(byte[] mask, int[] absent)
+#endif
         {
             _mask = mask;
             _absent = absent;
+#if NET8_0_OR_GREATER
+            _wordCopy = wordCopy;
+#endif
             var gaps = new List<int>();
             for (int i = 0; i < mask.Length; i++)
             {
@@ -211,9 +229,16 @@ namespace Nino.Core.Internal
         // data), its loops took the inlining budget of the generated body writing the collection, which then left
         // helpers such as Writer.SetBuffer as calls.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Copy(ref byte destination, ref byte source, int count)
+        public unsafe void Copy(ref byte destination, ref byte source, int count)
         {
 #if NET8_0_OR_GREATER
+            // CopyToWire is inlined into raw collection writers, including those that never use a mask.
+            if (count >= WordCopyMinCount && _wordCopy != null)
+            {
+                _wordCopy(ref destination, ref source, count);
+                return;
+            }
+
             if (_clears && count * _mask.Length >= 64)
             {
                 // The elements whole vectors hold; the last few of a run under two vectors take the path below.
