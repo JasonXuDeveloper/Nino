@@ -622,9 +622,24 @@ namespace Nino.Core.Internal
         internal static readonly bool CopiesAsIs = Info.Canonical && typeof(T) != typeof(bool) && Checks == null;
 
 
-        private static readonly NinoMask Mask = Info.Mask == null && Info.Absent == null
-            ? null
-            : NinoMask.Create(Info.Mask ?? NinoMask.Whole(Info.Size), Info.Absent);
+#if NET8_0_OR_GREATER
+        private static readonly bool UseWordCopy = AdvSimd.Arm64.IsSupported && HasWordCopyPlan;
+#endif
+
+        private static readonly NinoMask Mask = CreateMask();
+
+        private static unsafe NinoMask CreateMask()
+        {
+            if (Info.Mask == null && Info.Absent == null)
+                return null;
+
+            byte[] mask = Info.Mask ?? NinoMask.Whole(Info.Size);
+#if NET8_0_OR_GREATER
+            return NinoMask.Create(mask, Info.Absent, UseWordCopy ? &CopyWordsToWire : null);
+#else
+            return NinoMask.Create(mask, Info.Absent);
+#endif
+        }
 
         /// <summary>
         /// Whether the canonical layout has bytes cleared on write: padding, or the values of <c>Nullable</c> fields
@@ -692,9 +707,6 @@ namespace Nino.Core.Internal
         private static readonly int Absent1Size = AbsentCount > 1 ? Info.Absent[5] : 0;
 
 #if NET8_0_OR_GREATER
-        private const int WordCopyMinCount = 16;
-        private static readonly bool UseWordCopy = AdvSimd.Arm64.IsSupported && HasWordCopyPlan;
-
         internal static bool HasWordCopyPlan =>
             IsCanonical && Info.Absent != null && (WordCopyPlan.WordCount != 0 || WordCopyPlan.HasTail);
 
@@ -908,16 +920,7 @@ namespace Nino.Core.Internal
         public static void CopyToWire(ref byte destination, ref byte source, int count)
         {
             if (HasPadding)
-            {
-#if NET8_0_OR_GREATER
-                if (UseWordCopy && count >= WordCopyMinCount)
-                {
-                    CopyWordsToWire(ref destination, ref source, count);
-                    return;
-                }
-#endif
                 Mask.Copy(ref destination, ref source, count);
-            }
             else
                 NinoUnsafe.Copy(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>());
         }
