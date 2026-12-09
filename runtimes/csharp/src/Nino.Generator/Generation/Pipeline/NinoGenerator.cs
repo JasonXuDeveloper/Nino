@@ -338,6 +338,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                     ? new DispatchEntry(m.TypeName, m.FormatterName, m.TypeParameterList, m.TypeId, isBase, isTarget,
                         m.Inheritance.NinoBaseClasses, m.Inheritance.NinoInterfaces, m.Inheritance.NinoGenericAncestors,
                         m.RawBody, !m.Depth.Nests, middle, FlatRuns: m.Flat is { NestOnly: false },
+                        FlatWrite: !m.Depth.Nests && m.Flat is { NestOnly: false, WriteSingle: true },
                         DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m))
                     : null;
             })

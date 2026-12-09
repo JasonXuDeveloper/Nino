@@ -50,6 +50,14 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
             writer.UnsafeWrite(default(TFormatter).TypeId);
+            WriteShallowBody<TSub, TFormatter>(value, ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteShallowBody<TSub, TFormatter>(object value, ref Writer writer)
+            where TSub : class
+            where TFormatter : struct, INinoBodyFormatter<TSub>
+        {
             // WriteBody spelled out: where this is not inlined it is shared code, and an inlined WriteBody (a
             // generic method) would look up its generic context on every call, though only its deep path needs it.
             var sub = Unsafe.As<TSub>(value);

@@ -474,6 +474,9 @@ internal static class DispatchEmitter
         if (s.RawBody && !cursor)
             return $$"""if (value.GetType() == typeof({{s.TypeName}})) { ref byte __block = ref writer.Reserve(sizeof(int) + default({{s.FormatterName}}).BodySize); {{services}}NinoUnsafe.Write(ref __block, {{s.TypeId.ToString(CultureInfo.InvariantCulture)}}); default({{s.FormatterName}}).WriteRawBody({{services}}NinoObject.SameType<{{s.TypeName}}>(value), ref __block, sizeof(int)); {{exit}} }""";
 
+        if (cursor && s.FlatWrite && !s.RawBody)
+            return $"if (value.GetType() == typeof({s.TypeName})) {{ {s.FormatterName}.__WriteDispatchBody(value, {s.TypeId.ToString(CultureInfo.InvariantCulture)}, ref cursor, ref writer); {exit} }}";
+
         string method = s.RawBody ? "Raw" : "Body";
         string args = cursor ? "ref cursor, ref writer" : "ref writer";
         return $"if (value.GetType() == typeof({s.TypeName})) {{ {services}NinoWriteCursor.{method}<{s.TypeName}, {s.FormatterName}>(value, {args}); {exit} }}";
@@ -520,11 +523,11 @@ internal static class DispatchEmitter
         EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), services);
     }
 
-    // A small dense dispatch with no raw case gives the cursor back around every body. Keep that run on the
-    // writer throughout; the cursor path still handles mixed/raw dispatches and runs of hash-table entries.
+    // A small dense dispatch with no cursor-native case can keep its run on the writer throughout.
     private static bool WritesDenseBodies(DispatchEntry root, List<DispatchEntry> subtypes) =>
         subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop &&
-        (!root.IsTarget || !root.RawBody) && subtypes.All(static s => !s.RawBody);
+        (!root.IsTarget || !root.RawBody && !root.FlatWrite) &&
+        subtypes.All(static s => !s.RawBody && !s.FlatWrite);
 
     /// <summary>
     /// The rest of a run loop's method after the depth check: an array's or a list's run, which has no free entries and

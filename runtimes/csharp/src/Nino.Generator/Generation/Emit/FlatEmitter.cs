@@ -249,6 +249,12 @@ internal static class FlatEmitter
         string write = m.InlineBody && m.Kind != FormatterKind.SealedClass ? "WriteInline" : "WriteBody";
         w.Line(names.Inline);
         w.Line($"{Signature.WriteBody(t)} => {body}.{write}(value, ref writer);");
+        if (m.IsDispatchTarget && !m.Depth.Nests)
+        {
+            w.Line();
+            w.Line(names.Inline);
+            w.Line($"internal static void __WriteDispatchBody(object value, int id, ref {Services}NinoWriteCursor cursor, ref {Core}Writer writer) => {body}.WriteDispatchBody(value, id, ref cursor, ref writer);");
+        }
         // A subtype supplies its own region, so a version-tolerant base's unframed WriteMembers stays in BodyEmitter.
         if (!m.Inheritance.EmitMembers || m.Format != NinoFormat.Positional)
             return;
