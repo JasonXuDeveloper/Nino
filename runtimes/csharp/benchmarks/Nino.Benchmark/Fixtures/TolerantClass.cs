@@ -28,7 +28,7 @@ namespace Nino.Benchmark
 #else
     [NinoType(format: NinoFormat.VersionTolerant)]
 #endif
-    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable(GeneratorType.VersionTolerant)]
+    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
     [MessagePackObject]
     [ProtoContract]
     public sealed partial class TolerantClass

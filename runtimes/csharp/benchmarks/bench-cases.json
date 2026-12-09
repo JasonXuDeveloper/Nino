@@ -10,7 +10,7 @@
     {"class":"AppDataTest","case":"Events","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"BigInteger","quick":false,"libraries":{"v4":["Nino","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"Uri","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","Protobuf","LuminPack"]},"broken":[]},
-    {"class":"BclTypesTest","case":"Version","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
+    {"class":"BclTypesTest","case":"Version","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack"]},"broken":[{"library":"LuminPack","kind":"compile","reason":"its generated System.Version formatter calls its writer through the alias VersionWriter, which the class LuminPackSerializer.VersionWriter it writes for the write-only version-tolerant models (IdleSaveV1, ProfileV1) hides (CS1501)"}]},
     {"class":"BclTypesTest","case":"StringBuilder","quick":true,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"BitArray","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"CultureInfo","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
