@@ -15,13 +15,14 @@ Rules in short:
 - Write fixed-stride runs (queue runs, heap nodes, sorted-set nodes, linked-list rings, lookup groups) with a reference
   and a count into one reservation, gated by a measured size threshold, with the small path kept as it was.
 - Keep a single loop rather than a separate single-item arm that duplicates the inlined formatter.
-- In a dictionary refill, skip the seen-key set only for small, bounded cases; copy the `Reader` with struct
-  assignments; keep ordered-key probing and ordinal-only loops out until they win at both tiers.
+- In a dictionary refill, skip the seen-key set only for small, bounded cases. Keep ordered-key probing and
+  ordinal-only loops out until they win at both tiers.
 
 ## Empty collections and shared helpers
 
-- Route ordinary class runs to the same by-value `NinoRuns.ReadEach` as ordinary values. Put only flat and
-  polymorphic run dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
+- Route ordinary class runs to the same by-value `NinoRuns.ReadEach` as ordinary values, so a run's outlined
+  entry point can leave a top-level caller's local reader in registers. Put only flat and polymorphic run
+  dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
   `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
   `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
@@ -298,10 +299,10 @@ Rules in short:
   the new helper used 320 B; for int keys the Arm64 FullOpts entry grew from 816 to 1,076 B plus a 776 B helper, and
   emulated x64 from 619 to 841 + 764 B. Duplicate keys, custom comparers, all-colliding hashes, wire bytes, recycling
   and both netstandard builds passed; .NET 10/8 passed 133/121 targeted tests (`77bfb0ea`).
-- Copy the dictionary refill's `Reader` with struct assignments, in the refill, in the fresh dictionary pair loops and
-  in the outer fresh dictionary copy (the pair loop still receives a local and the caller writes it back only after
-  success). Why: the Arm64 JIT emitted redundant zero stores for a default local followed by field-wise `CopyTo`;
-  passing and returning `Reader` by value instead grew both callers and both refill listings. Evidence: in the refill,
+- Use a struct assignment where a dictionary loop needs a reader snapshot, including the refill boundary where
+  passing the caller's local reader would expose it (see [Reader and Writer](jit-io.md#reader-and-writer)).
+  Why: the Arm64 JIT emitted redundant zero stores for a default local followed by field-wise `CopyTo`.
+  Passing and returning `Reader` by value in those loops grew both callers and both refill listings. In the refill,
   Deserialize IL went from 181 to 171 B and the Arm64 caller from 1,100 to 1,088 B for string keys and 536 to 520 B for
   integer keys, emulated x64 callers from 947 to 935 and 397 to 383 B; four warmed M4 pairs did not reproduce the first
   run's large integer-key swings. In the fresh pair loops `ReadPairs` and `ReadGuarded` each lost 10 IL bytes; the
