@@ -149,13 +149,26 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Registers
 
-- Pass a full reader or writer by `ref` across an out-of-line boundary and copy its fields into a local inside
-  the callee. Commit the local back on success. Use `CopyCursorTo` for context-preserving bodies and `CopyTo`
-  when the loop can open regions, defer bodies or track references. Prefer a payload reference and byte count
-  when a kernel only needs those. SysV x64 homes a 48-byte by-value `Writer` in memory. In #355's Tier1
+- Pass a full reader or writer by `ref` across an out-of-line boundary. Keep a local cursor only where its address
+  stays in inlined code. Before a formatter, grow or dispatch call that needs the full cursor, give the position
+  back to the caller's reader or writer, pass that reference, then take the position again. Forwarding helpers
+  can pass the caller's reference directly. Prefer a payload reference and byte count when a kernel only needs
+  those. In Linux x64 Tier1 at c64ddbf6, the subtype fallback took the address of the local in
+  `NinoFlat.WriteTyped<Image>` and `WriteTyped<Comment>` and left the hot cursor in memory (88 and 70 stack
+  accesses). Use `NinoWriteCursor.Back` and `Take` at those boundaries. SysV x64 homes a 48-byte by-value
+  `Writer` in memory. In #355's Tier1
   MediaContent listing, `NinoRuns.WriteEach` had 94 stack accesses in 1,712 bytes and reloaded and stored
   the cursor through that argument home on each element. The corresponding loop inlined into main's
   `MediaContent.__WriteBody`, with 15 stack accesses in the whole method.
+  In an inlined entry point, isolate an outlined, context-free fallback on its own cursor copy when forwarding
+  the caller's writer would expose its address before the JIT folds the fast-path test. Forwarding the original
+  writer to `NinoDictionary.WriteEntries` made the raw `Dictionary<int,int>` benchmark entry emit
+  `NinoWriteContext.Return` and go from 9 to 39 stack accesses. A cursor copy confined to the fallback brought
+  it back to 9 in Arm64 Tier1, with the dense `WriteRaw` still at 1.
+  Keep the context-aware alternative isolated too. Passing the original writer in that branch alone still spilled
+  `SimpleClass`'s top-level writer through its `Dictionary<int,string>` member before the kind test folded.
+  Giving that fallback a full state copy restored Arm64 Tier1 stack accesses from 181 to 24 in
+  `__SerializeTop` and from 184 to 22 in `__WriteTop`.
   An instance method of `Reader` or `Writer` left out of line passes `this` the same way: `Reader.ReadString(current)`
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
