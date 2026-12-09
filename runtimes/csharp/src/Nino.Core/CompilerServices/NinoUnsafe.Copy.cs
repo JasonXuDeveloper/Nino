@@ -229,7 +229,7 @@ namespace Nino.Core.CompilerServices
 #endif
         /// <summary>
         /// <see cref="Copy"/> into memory that may have just been allocated (a read into a new array): Memmove from
-        /// <see cref="MinUninitializedArrayBytes"/>, where a new array is uninitialized and vector stores read each of
+        /// <see cref="MinUninitializedReadBytes"/>, where a new array is uninitialized and vector stores read each of
         /// its lines from memory first (Memmove's rep movsb writes whole lines without reading them). Below, where a
         /// new array was zeroed into the cache, as <see cref="Copy"/>. Measured on an AVX-512 Xeon (.NET 10): 1,000
         /// ints read into a new uninitialized array in 470 to 710 ns with Memmove, 760 to 830 with vector stores; into
@@ -242,7 +242,7 @@ namespace Nino.Core.CompilerServices
         public static void CopyToNew(ref byte destination, ref byte source, uint size)
         {
 #if NET8_0_OR_GREATER
-            if (size >= MinUninitializedArrayBytes && !NinoSimd.Amd)
+            if (size >= (uint)MinUninitializedReadBytes && !NinoSimd.Amd)
             {
                 Unsafe.CopyBlockUnaligned(ref destination, ref source, size);
                 return;

@@ -5,8 +5,6 @@ using System.Runtime.InteropServices;
 using Nino.Core.Internal;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics.Arm;
-#endif
-#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -33,6 +31,18 @@ namespace Nino.Core.CompilerServices
         /// slowly. Between that and 4 KB, 6 KB.
         /// </summary>
         internal const int MinUninitializedArrayBytes = 6 * 1024;
+
+        /// <summary>
+        /// Smallest array a read allocates uninitialized (<see cref="NewArray{T}"/>) and fills with Memmove
+        /// (<see cref="CopyToNew"/>): <see cref="MinUninitializedArrayBytes"/>, but 16 KB on Intel. There an
+        /// IList&lt;NinoNullable&lt;int&gt;&gt; of 1,000 (8,000 bytes) read in 1.13 to 1.15 times MemoryPack's time,
+        /// which allocates its list zeroed and copies into it (Xeon 8573C 633 ns against 560, 6975P 514 against 447;
+        /// run 47325553376), while every AMD and Arm64 runner read it faster than MemoryPack. A hypothesis for the
+        /// runner A/B: below 16 KB, a zeroed array (its lines in the cache) and the vector copy beat an uninitialized
+        /// one filled with Memmove (NewArrayCopyProbe's Zeroed arms measure it).
+        /// </summary>
+        internal static readonly int MinUninitializedReadBytes =
+            X86Base.IsSupported && !NinoSimd.Amd ? 16 * 1024 : MinUninitializedArrayBytes;
 #endif
 
         /// <summary>
@@ -389,9 +399,9 @@ namespace Nino.Core.CompilerServices
         private static int MaxZeroedLength<T>(bool uninitialized)
         {
 #if NET8_0_OR_GREATER
-            // length * size < MinUninitializedArrayBytes.
+            // length * size < MinUninitializedReadBytes (a JIT-time constant once NinoUnsafe is initialized).
             if (uninitialized)
-                return (MinUninitializedArrayBytes - 1) / Unsafe.SizeOf<T>();
+                return (MinUninitializedReadBytes - 1) / Unsafe.SizeOf<T>();
 #endif
             return int.MaxValue;
         }
