@@ -18,6 +18,41 @@ Rules in short:
 - In a dictionary refill, skip the seen-key set only for small, bounded cases; copy the `Reader` with struct
   assignments; keep ordered-key probing and ordinal-only loops out until they win at both tiers.
 
+## Unified run kernels
+
+- Pass an out-of-line cursor kernel the destination reference and available byte count, and return the bytes written.
+  Keep the writer and the cursor out of the call's arguments so their fields stay in registers. In the Arm64 Tier1
+  listings, Zoos passed the writer to each flat body and paid nine loads and stores per element.
+- Hand the cursor back only around a call that cannot inline. Write type ids and fixed parts through the cursor
+  before handing it back. Each Back/Take pair adds two stores and a dependent reload to the polymorphic write loop.
+- Decide the element kind in the write root with a formatter type test, `IsValueType` or
+  `IsReferenceOrContainsReferences<T>()`. A Boolean helper left out of line imports both arms. In the Arm64 Tier1
+  listings, `Own` left the string path in SelfTree and `WritesOnLocal` and `ShortFlatValues` took calls in StackOverflowPage.
+- Read layout-dependent `NinoKind<T, TFormatter>` statics only in code specialized for the element type. Put
+  formatter-only flags on `NinoKind<TFormatter>`, and use `default(TFormatter).HasFlat` or `HasRunLoop` when the
+  formatter is exact so the JIT can fold the capability before a static has initialized. SelfTree's shared class
+  writer called `GET_NONGCSTATIC_BASE`.
+- Compile at most one by-value fallback into each write root. Put the alternative paths behind one out-of-line call
+  per collection where that root needs a local writer. In the Arm64 Tier1 listings, NullableHashSetInts grew from
+  364 to 652 bytes with two paths copying the writer, and Tree imported both `WriteEach` overloads.
+- Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
+  `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
+  row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
+  #355's row and kind experiments improved Tree in Quick runs but slowed warmed SelfTree and were withdrawn.
+- Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
+  GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
+- Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
+  write barrier per pair.
+- Keep incremental growth for variable-size flat class runs unless a full-run reservation wins on scattered
+  objects too. #355's sizing prepass left SimpleClasses on par and slowed ScatteredItems by 54% in the local
+  alternating probe. The fixed-size sealed path can reserve without that prepass.
+- Keep the interface writer's array type test until a replacement wins in the whole caller. Replacing
+  `is T[]` with an exact runtime type test for value elements in #355 slowed NullableIListInts by about 7%
+  in the local alternating probe.
+- Recheck short string runs under an alternating warm probe before changing the growth path. In #355,
+  caller-driven string growth with short flat runs sent through the per-value loop looked faster in Quick
+  but warmed MediaContent went from 34.1 to 35.8 ns. The string change alone gave no repeatable gain.
+
 ## Empty collections and shared helpers
 
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
@@ -51,9 +86,8 @@ Rules in short:
   showed no method worse than main. The queue's empty-tail test went with the helper (a local guard was on par).
   #355 put the dense recursive path through `NinoRuns.WriteLoop` again (2595830a8 and 54b2b7090).
   Keep the dense reference loop directly in `NinoRuns.Write` and the stride/key/free-entry loop for sparse
-  storage. Test the two string formatter types before importing the value-only cursor query. Check the formatter's
-  nesting trait before the sealed-type test and avoid a static on `<T, TFormatter>` in shared reference code. In the
-  follow-up x64 listing, `SelfTree`'s list writer still had 28 stack accesses (main 15), with
+  storage. Check the formatter's nesting trait before the sealed-type test. In the follow-up x64 listing,
+  `SelfTree`'s list writer still had 28 stack accesses (main 15), with
   `NinoCursor.Own` outside the inline budget and shared generic static-base calls.
 - Keep the existing count reservation in the shared enumerable loop until a broader win is measured. Why: writing a
   known count before enumeration avoids carrying its patch position but does not remove a store (`ReserveInt32` itself
