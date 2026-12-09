@@ -22,11 +22,21 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
-- Route ordinary class runs to the same by-value `NinoRuns.ReadEach` as ordinary values, so a run's outlined
-  entry point can leave a top-level caller's local reader in registers. Put only flat and polymorphic run
+- Route ordinary class runs to the same `NinoRuns.ReadEach` as ordinary values. Pass large cursor structs by
+  reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
+  on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
+  Keep the dictionary formatter's cold string refill by value until that edge can carry only the cursor:
+  taking a reader copy by reference there moved SimpleClass's Arm64 `__ReadTop` from 30 to 98 stack accesses.
+  Put only flat and polymorphic run
   dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
   `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
   `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Keep dictionary cursor dispatch on the dictionary's closed formatter type. Use the string type supplied by
+  the formatter binding in the fill and link kernels; for a value-type key the kernel can then have a fully
+  known instantiation. The Linux x64 listing at `34a1357b` showed 53 stack accesses in `ReadNewStrings`
+  for ten int/string pairs, with runtime handle lookups at each step of `FillAndLinkCursor`. A fresh,
+  fully sized dictionary with a default comparer can use the cached hash plan; a seeded or clamped table
+  still needs an instance eligibility check.
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
   them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
   Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
