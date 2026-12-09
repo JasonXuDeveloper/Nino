@@ -571,9 +571,14 @@ namespace Nino.UnitTests
 
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortMap, ref map));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortSet, ref set));
-            map.Add("probe", "probe");
-            Assert.AreEqual("probe", map["probe"]);
-            Assert.IsTrue(map.Remove("probe"));
+            if (existing)
+            {
+                map.Add("probe", "probe");
+                Assert.AreEqual("probe", map["probe"]);
+                Assert.IsTrue(map.Remove("probe"));
+            }
+            else
+                Assert.IsNull(map);
             Assert.IsTrue(set.Add("probe"));
             Assert.IsTrue(set.Remove("probe"));
 

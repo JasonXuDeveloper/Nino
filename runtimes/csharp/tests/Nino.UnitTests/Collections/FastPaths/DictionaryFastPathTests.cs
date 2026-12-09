@@ -15,6 +15,49 @@ namespace Nino.UnitTests;
 public class DictionaryFastPathTests
 {
     [TestMethod]
+    [DataRow(10)]
+    [DataRow(32)]
+    public void RejectedFreshDictionaryDoesNotPublishItsTable(int count)
+    {
+        Check<int, UnmanagedFormatter<int>>(42);
+        Check<string, StringFormatter>("a long enough string to reach the pair decoder even when truncated");
+
+        void Check<TValue, TFormatter>(TValue item) where TFormatter : struct, INinoFormatter<TValue>
+        {
+            Dictionary<int, TValue> result = null;
+            byte[] duplicate = WritePairs(duplicate: true);
+            var error = Assert.ThrowsExactly<NinoDataException>(() => Read(duplicate));
+            StringAssert.Contains(error.Message, "same key");
+            Assert.IsNull(result);
+
+            byte[] truncated = WritePairs(duplicate: false)[..^1];
+            Assert.ThrowsExactly<NinoDataException>(() => Read(truncated));
+            Assert.IsNull(result);
+
+            byte[] WritePairs(bool duplicate)
+            {
+                var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                writer.WriteLength(count);
+                for (int i = 0; i < count; i++)
+                {
+                    writer.Write(duplicate && i == count / 2 ? 0 : i);
+                    default(TFormatter).Serialize(item, ref writer);
+                }
+                writer.Flush();
+                return buffer.ToArray();
+            }
+
+            void Read(byte[] data)
+            {
+                var reader = new Reader(data);
+                default(DictionaryFormatter<int, TValue, UnmanagedFormatter<int>, TFormatter>)
+                    .Deserialize(ref reader, ref result);
+            }
+        }
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void RawDictionaryRefillPreservesIncomingOrder(bool reordered)

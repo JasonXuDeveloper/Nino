@@ -56,6 +56,17 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool ShouldFill(bool insert, int length) => insert && length >= HashTables.FillFrom;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int FillAndLinkCursor<TEntry, TTable, TCursor>(TTable table, int length, ref byte data,
+            int end, TCursor cursor)
+            where TTable : struct, INinoHashTable<TEntry, TTable>
+            where TCursor : struct, INinoEntryCursor<TTable>
+        {
+            int read = cursor.Fill(table.Run(length), ref data, end);
+            table.Link(length);
+            return read;
+        }
+
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) through <paramref name="cursor"/>'s string run kernels into
         /// <paramref name="table"/>, new or emptied: filled then linked where the table takes them (from
@@ -87,9 +98,7 @@ namespace Nino.Core.Internal
         {
             try
             {
-                int read = cursor.Fill(table.Run(length), ref data, end);
-                table.Link(length);
-                return read;
+                return FillAndLinkCursor<TEntry, TTable, TCursor>(table, length, ref data, end, cursor);
             }
             catch
             {
@@ -124,22 +133,29 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads <paramref name="length"/> entries into <paramref name="table"/>: as one block (taken here, so the
         /// reader's address never leaves the caller), else value by value, out of line.
+        /// An <paramref name="unpublished"/> table can be discarded on failure. A reachable table must be unlinked.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read(TTable table, int length, ref Reader reader)
+        public static void Read(TTable table, int length, ref Reader reader, bool unpublished = false)
         {
             if (Blocks)
             {
                 ref byte source = ref reader.ReadElements(length, NinoKind.Stride<TEntry, TFormatter>());
-                if (length != 0)
+                if (length == 0)
+                    return;
+                if (!unpublished)
                     AddBlock(table, ref source, length);
+                else if (table.CanInsert(length))
+                    FillAndLinkBlock(table, ref source, length);
+                else
+                    AddBlockEntries(table, ref source, length);
                 return;
             }
 
             // Out of line, a copy of the reader to the call; an empty collection skips it.
             if (length == 0)
                 return;
-            reader = ReadEach(table, length, reader);
+            reader = ReadEach(table, length, reader, unpublished);
         }
 
         /// <summary>
@@ -147,15 +163,18 @@ namespace Nino.Core.Internal
         /// scattered into the entries of a collection that takes them and linked, else each read from the block and
         /// added.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void AddBlock(TTable table, ref byte source, int length)
         {
             if (table.CanInsert(length))
-            {
                 FillBlock(table, ref source, length);
-                return;
-            }
+            else
+                AddBlockEntries(table, ref source, length);
+        }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AddBlockEntries(TTable table, ref byte source, int length)
+        {
             // The one loop of the adds that does not read from the reader: the caller took the block.
             var adds = new NinoTableAdds<TEntry, TTable>(table, false, table.Walks);
             int size = NinoKind.Stride<TEntry, TFormatter>();
@@ -177,22 +196,32 @@ namespace Nino.Core.Internal
         {
             try
             {
-                int size = NinoKind.Stride<TEntry, TFormatter>();
-                // A short block can be read during linking. Larger blocks keep the vector scatter.
-                if ((long)length * size <= 128)
-                    table.LinkBlock<TFormatter>(length, ref source, size);
-                else
-                {
-                    NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
-                        ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length, size);
-                    table.Link(length);
-                }
+                FillAndLinkBlock(table, ref source, length);
             }
             catch
             {
                 table.Unlink();
                 throw;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void FillAndLinkBlock(TTable table, ref byte source, int length)
+        {
+            int size = NinoKind.Stride<TEntry, TFormatter>();
+            // A short block is decoded during linking. Larger blocks keep the vector scatter.
+            if ((long)length * size <= 128)
+                table.LinkBlock<TFormatter>(length, ref source, size);
+            else
+                ScatterAndLink(table, ref source, length, size);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ScatterAndLink(TTable table, ref byte source, int length, int size)
+        {
+            NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
+                ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length, size);
+            table.Link(length);
         }
 
         /// <summary>
@@ -202,11 +231,17 @@ namespace Nino.Core.Internal
         /// by value: a local here, its cursor in registers.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadEach(TTable table, int length, Reader reader)
+        private static Reader ReadEach(TTable table, int length, Reader reader, bool unpublished)
         {
             bool insert = table.CanInsert(length);
             if (NinoEntries.ShouldFill(insert, length))
-                return FillEach(table, length, reader);
+            {
+                if (!unpublished)
+                    return FillEach(table, length, reader);
+
+                FillAndLinkEach(table, length, ref reader);
+                return reader;
+            }
 
             // The one loop that reads values one by one and hands each on (the gather's), the choice made per entry:
             // predicted, and cheaper than a second copy of the loop, which kept more of its state on the stack.
@@ -226,9 +261,7 @@ namespace Nino.Core.Internal
         {
             try
             {
-                var run = table.Run(length);
-                NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
-                table.Link(length);
+                FillAndLinkEach(table, length, ref reader);
                 return reader;
             }
             catch
@@ -236,6 +269,14 @@ namespace Nino.Core.Internal
                 table.Unlink();
                 throw;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void FillAndLinkEach(TTable table, int length, ref Reader reader)
+        {
+            var run = table.Run(length);
+            NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
+            table.Link(length);
         }
     }
 

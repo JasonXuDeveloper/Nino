@@ -549,21 +549,25 @@ namespace Nino.Core
         /// <summary>
         /// Reads <paramref name="length"/> pairs into <paramref name="dictionary"/>, new or emptied: its entries filled
         /// and linked, or each added (<see cref="NinoEntries{TEntry,TFormatter,TTable}"/>, as a set's).
+        /// <paramref name="unpublished"/> requires a freshly allocated dictionary whose caller will expose it
+        /// only after success.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
+            bool unpublished = false)
         {
             // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() && CursorPairs)
             {
                 if (length != 0)
-                    reader.UnsafeAdvance(ReadStrings(dictionary, length, ref reader.Peek(), reader.Remaining));
+                    reader.UnsafeAdvance(ReadStrings(dictionary, length, ref reader.Peek(), reader.Remaining,
+                        unpublished));
                 return;
             }
 
             NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
-                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader);
+                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader, unpublished);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -575,14 +579,15 @@ namespace Nino.Core
                 : new Dictionary<TKey, TValue>(capacity);
         }
 
-        // One outlined entry for allocation and cursor dispatch. Publish the empty dictionary before decoding,
-        // as the ordinary read does, so a rejected payload keeps the same destination semantics.
+        // One outlined entry for allocation and fill. A rejected read leaves the caller's slot untouched.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int ReadNewStrings(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
-            dictionary = Create(length, available);
-            return length == 0 ? 0 : ReadStringEntries(dictionary, length, ref data, available);
+            var created = Create(length, available);
+            int read = length == 0 ? 0 : ReadFreshStringEntries(created, length, ref data, available);
+            dictionary = created;
+            return read;
         }
 
         /// <summary>
@@ -593,17 +598,35 @@ namespace Nino.Core
         /// than a generic call in Read: from code shared over a class that took a runtime handle lookup (asm.py).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
-            ReadStringEntries(dictionary, length, ref data, end);
+        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end,
+            bool unpublished) =>
+            unpublished
+                ? ReadFreshStringEntries(dictionary, length, ref data, end)
+                : ReadExistingStringEntries(dictionary, length, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
+        private static int ReadExistingStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end)
         {
             var table = new MapTable<TKey, TValue>(dictionary);
             if (HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.Strings)
                 return default(StringPairs).Add(table, length, ref data, end, insert: false, walk: false);
             return NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
                 table, length, ref data, end, default);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadFreshStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end)
+        {
+            var table = new MapTable<TKey, TValue>(dictionary);
+            bool guarded = HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.Strings;
+            bool insert = !guarded && table.CanInsert(length);
+            if (NinoEntries.ShouldFill(insert, length))
+                return NinoEntries.FillAndLinkCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>,
+                    StringPairs>(table, length, ref data, end, default);
+
+            return default(StringPairs).Add(table, length, ref data, end, insert, !guarded && table.Walks);
         }
 
         /// <summary>

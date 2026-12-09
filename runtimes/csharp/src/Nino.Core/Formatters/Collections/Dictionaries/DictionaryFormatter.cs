@@ -90,17 +90,24 @@ namespace Nino.Core
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
                 var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
+                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader,
+                    unpublished: true);
                 value = Unsafe.As<TDictionary>(created);
-                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader);
                 return;
             }
 
-            value ??= NinoActivator<TDictionary>.Create();
+            // Derived dictionaries may have their own comparer or initial contents. Keep their refill path,
+            // and publish an instance created here only after it succeeds.
+            var dictionary = value;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                dictionary ??= NinoActivator<TDictionary>.Create();
             // Through a copy: the reader's own address must not reach a call that is not inlined (see
             // NinoObject.ReadBody), or none of its fields stay in registers in the caller.
             Reader copy = reader;
-            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(value, length, ref copy);
+            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(dictionary, length, ref copy);
             reader = copy;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                value = dictionary;
         }
     }
 }
