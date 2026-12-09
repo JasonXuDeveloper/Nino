@@ -288,7 +288,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   FooArray read 18.8 us in a fixed cycle, 19.2 random, 17.3 grouped (Tier1), so no dispatch shape can win more than
   a few percent there.
 - Write the deep path of a generated write dispatch through the registry (`NinoSubtypes<T>.SerializeDeep`, the
-  writer by value, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
+  writer by reference with a local copy, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
   chain was a copy of every subtype per base. Evidence (#355 switch step): same Tier1 code for every hot method
   (PolymorphicFooBase `WriteRun` 5,021 against 5,017 bytes), time on par. Keep the chain written twice, in
   `__WriteSubtype` and in the run loop: one shared `AggressiveInlining` chain (returning whether it wrote, or ending in

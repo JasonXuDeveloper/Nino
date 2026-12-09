@@ -32,7 +32,7 @@ Rules in short:
   formatter-only flags on `NinoKind<TFormatter>`, and use `default(TFormatter).HasFlat` or `HasRunLoop` when the
   formatter is exact so the JIT can fold the capability before a static has initialized. SelfTree's shared class
   writer called `GET_NONGCSTATIC_BASE`.
-- Compile at most one by-value fallback into each write root. Put the alternative paths behind one out-of-line call
+- Compile at most one out-of-line fallback into each write root. Put the alternative paths behind one out-of-line call
   per collection where that root needs a local writer. In the Arm64 Tier1 listings, NullableHashSetInts grew from
   364 to 652 bytes with two paths copying the writer, and Tree imported both `WriteEach` overloads.
   Keep dense fixed-width set entries on the shared block path without that fallback's writer copy. In runner
@@ -59,8 +59,13 @@ Rules in short:
   but warmed MediaContent went from 34.1 to 35.8 ns. The string change alone gave no repeatable gain.
 - Keep the short-run body behind an out-of-line boundary shared with the other run paths. Inlining both bodies
   grew the Arm64 Tier1 string read root from 244 to 948 bytes and the string list reader from 444 to 2,568.
-  Select short strings inside the existing cursor entry and send short typed flat runs through the existing
-  depth fallback so both have one out-of-line per-value entry.
+  Keep the formatter loop out of inlined string and flat write callers too. Inlining that loop grew the
+  Arm64 `WriteSpan<Image>` from 256 to 2,460 bytes. A second call site for an outlined short writer still
+  grew it to 592 bytes. Select the short path inside the existing outlined string or typed-flat write driver
+  and keep its cursor local there. Select short string reads inside the cursor entry. Keep the typed flat
+  read's short fallback out of line, shared with the depth fallback. Route sparse flat entries directly to the
+  sparse writer: letting the cold branch reach dense dispatch duplicated the Arm64 epilogue in
+  `NinoRuns.Write<Image>` (22 stack accesses with it, 14 after).
 
 ## Empty collections and shared helpers
 
@@ -118,7 +123,7 @@ Rules in short:
   2,445 bytes on x64 cross-JIT; the `DateTimeOffset` caller grew on Arm64 (2,236 to 2,284) and shrank on x64 (1,969 to
   1,934). The wire and 577 generated files matched. Arm64 only; x64 unmeasured.
 - Build a `BlockingCollection<T>`'s (and a `ConcurrentQueue<T>`'s) queue from a rented array through
-  `BclCollections.Run`, a sealed `ICollection<T>` that is its own enumerator, out of line with the reader by value;
+  `BclCollections.Run`, a sealed `ICollection<T>` that is its own enumerator, out of line with a local reader;
   never through an `ArraySegment<T>` of it, nor inlined into the formatter. Why: the queue's constructor enumerates its
   argument through `IEnumerable<T>`, and a segment's enumerator is a boxed struct that checks its range per item;
   inlined, the try/finally and the constructor grew every caller. Evidence: 89738283 (segment, inlined) grew the read
@@ -143,7 +148,7 @@ Rules in short:
 
 ## PriorityQueue
 
-- Reserve the raw `PriorityQueue` count and pairs together inside its existing by-value writer helper, and keep the
+- Reserve the raw `PriorityQueue` count and pairs together inside its existing out-of-line writer helper, and keep the
   public writer's dispatch intact. Why: putting the raw gate in `Serialize` slowed the reference-element loop, while
   moving it into the helper restored the original Arm64 and x64 listings for that loop. Evidence: the local
   257-integer-pair case cut write time by 56–61%, with the enumerator preserving heap order.
@@ -176,11 +181,10 @@ Rules in short:
   (`BlockStride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
   with `NinoCollections.RentCopied` (`ICollection<T>.CopyTo` into a pooled array) and write the span as one block.
   `NinoCollections.WriteEnumerable` does it for every interface and `Collection<T>`-like formatter, `GroupingFormatter`
-  for groupings (.NET's `Lookup` groupings are lists), out of line with the writer by value; a `NinoGrouping` is
+  for groupings (.NET's `Lookup` groupings are lists), out of line with a local writer; a `NinoGrouping` is
   written from its own array for any element type. Elements formatted one by one take the same path from
   `NinoCollections.CopiedFrom` (16) elements on: strings through a `ReadOnlyCollection` measured locally 20% slower
-  copied at 4 elements, 25% faster at 16, 35% at 64, 40% at 1,000, and the enumerator's 40 B gone. Never put such a
-  path behind a `ref writer` call from a collection's top level. When timing such a pair in one process, the first
+  copied at 4 elements, 25% faster at 16, 35% at 64, 40% at 1,000, and the enumerator's 40 B gone. Keep the copy and loop inside the out-of-line helper. When timing such a pair in one process, the first
   case to take a new path reads slow (tiering): repeat it later in the run before believing it. Why: enumeration cost two
   interface calls per element and an enumerator per collection. Evidence: 45570cc1's `WriteArray(lookup, ref writer)`
   served only deserialized lookups, raised the top-level stack accesses from 75 to 127, and the runner A/B of the
@@ -244,10 +248,9 @@ Rules in short:
 - Keep the string dictionary's fill outlined, as in 666696420, to limit locals in string-heavy bodies. For a
   fresh plain dictionary with raw keys and default-encoded string values, pass the new dictionary and the input
   cursor straight to the shared string-pair kernel. For other cases pass only the payload when both sides are
-  known context-preserving, or pass the reader by value. The first #355 trial imported the entire
+  known context-preserving, or pass a reader by reference and copy it locally. The first #355 trial imported the entire
   raw-key/string-value fill into the caller and took SimpleClass's
-  `__ReadTop` from 29 to 109 stack accesses (main 13). Also outline the general refill behind a by-value reader
-  boundary. Otherwise the raw dictionary's reset and recycle paths import into pooled bodies such as
+  `__ReadTop` from 29 to 109 stack accesses (main 13). Also outline the general refill with a local reader. Otherwise the raw dictionary's reset and recycle paths import into pooled bodies such as
   `PooledNode.__ReadBodyShallow` (19 stack accesses, main 13).
 
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read

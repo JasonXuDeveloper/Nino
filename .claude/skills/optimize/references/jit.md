@@ -149,17 +149,19 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Registers
 
-- Never pass `ref reader` or `ref writer` to a method that is not inlined, even in a dead branch, while the caller
-  holds the cursor in registers: the address keeps the struct in memory for the whole method. (Where the caller
-  already holds the cursor by reference, the address costs nothing more: compare caller and helper listings, as in
-  the multidimensional heavy read, [vectors-multidim.md](vectors-multidim.md#heavy-reads).) Pass it by value and return it (`reader = ReadEach(values, reader)`).
+- Pass a full reader or writer by `ref` across an out-of-line boundary and copy its fields into a local inside
+  the callee. Commit the local back on success. Use `CopyCursorTo` for context-preserving bodies and `CopyTo`
+  when the loop can open regions, defer bodies or track references. Prefer a payload reference and byte count
+  when a kernel only needs those. SysV x64 homes a 48-byte by-value `Writer` in memory. In #355's Tier1
+  MediaContent listing, `NinoRuns.WriteEach` had 94 stack accesses in 1,712 bytes and reloaded and stored
+  the cursor through that argument home on each element. The corresponding loop inlined into main's
+  `MediaContent.__WriteBody`, with 15 stack accesses in the whole method.
   An instance method of `Reader` or `Writer` left out of line passes `this` the same way: `Reader.ReadString(current)`
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
   A loop that may outgrow the buffer takes only the free space (`ref writer.FreeSpace(out int available)`, the bytes
-  left) and returns where it stopped; its driver, which grows the buffer and goes on, is out of line with the writer
-  by value (#347's pair loop, now `NinoStringRuns.Write`): that loop then keeps the value, end, stride, cursor and bytes
+  left) and returns where it stopped; its driver, which grows the buffer and goes on, is out of line (#347's pair loop, now `NinoStringRuns.Write`): that loop then keeps the value, end, stride, cursor and bytes
   left in five callee-saved registers with only the string kernels' slow paths as calls (Tier1 x64, the
   all-in-use body; with free entries the in-use test takes a sixth and the bytes left go to the stack). The driver
   inline cost AppData's lookups 117 to 301 stack accesses, its first pass inline alone 15 to 47 in a string array's

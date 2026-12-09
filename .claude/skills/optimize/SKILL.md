@@ -93,7 +93,7 @@ says which CPUs and cases moved.
   `ReadOnlyCollection<int>` of 1,000 copied in one `Array.Copy` where an enumerator makes two interface calls per
   element. Never wrap a gather in a try/finally to give its chunk back: a write or read that throws leaves its chunk to
   the collector, so a chunk half filled never returns to the buffer. Keep each gather one out-of-line call in the
-  collection's write or read, the writer or reader by value (`NinoGather.Write`, `ReadAll`), and `Take`/`Return` calls
+  collection's write or read, with the writer or reader passed by reference (`NinoGather.Write`, `ReadAll`), and `Take`/`Return` calls
   too: inlined, the walk's setup, the thread-static lookups and a stateful target (a linked list's nodes) took the
   caller's registers (asm.py: `LinkedList<int>`'s read 29 to 62 stack accesses, a `ReadOnlyCollection<int>`'s write 35
   to 76). A copy of the writer around such a call (`CopyTo` in and out) did not help there. A new collection is
@@ -256,7 +256,7 @@ says which CPUs and cases moved.
   with the local). Walk linked nodes through a checked mirror where the enumerator's steps are calls
   (`ImmutableQueue`'s and `ImmutableStack`'s enumerators call `Pop` and `Peek` per element, another assembly's, not
   inlined: the queue 1.55 times the base's time through them, 0.81 through `StackNodes`, the stack 0.72). Keep each
-  collection's write one out-of-line call with the writer by value, the walk's source built inside it with any
+  collection's write one out-of-line call with the writer by reference, the walk's source built inside it with any
   enumerator fallback: built inline and passed by value, the source and the fallback's setup took every caller's
   registers (asm.py, a top-level `ImmutableSortedSet<int>` write 14 to 43 stack accesses, 33 out of line;
   `ImmutableHashSet<int>` 33 to 47, back under asm.py's threshold). Add no generic member to `INinoFormatter<T>`:
@@ -324,7 +324,7 @@ says which CPUs and cases moved.
   19 to 86 stack accesses); guard a slot path with the intrinsic before the kind and pass the value with `in` (by
   value with a span over it, every `ManagedStruct` array write and every `ReadEach` gained 6 stack accesses); take
   the reader of an inlined loop by `ref` (by value, each caller copied its reader parameter in its prolog); and
-  leave the by-value write of a row (`WriteEach`) to the JIT with its loop spelled out, as `WriteOnLocal` was: a
+  leave the write of a row (`WriteEach`) to the JIT with its loop spelled out, as `WriteOnLocal` was: a
   `NoInlining` one left `FixedClasses`' writer in memory (8 to 30), one more level of inlining (`WriteLoop` inside
   it) spent `Events`' budget. Tried and dropped: a call to the full `NinoRuns.Read` from a set's fill (shared code
   read `NinoKind<Entries>.Cursor` as a lookup: `NinoEntries<MapEntry<int, __Canon>>` 450 to 922 bytes; it calls
@@ -346,7 +346,7 @@ says which CPUs and cases moved.
   #295). A collection's own fast paths are
   layers inside its one read and one write, never entry points beside them (#350: `SortedList`'s int-only read, its
   `TypeCode` split and its hand zip became `BclDictionaries.SplitInPlace` and `Zip` under the gather); keep that one
-  read out of line with the reader by value once it holds every path (inlined into a top-level `SortedList<int, int>`
+  read out of line once it holds every path (inlined into a top-level `SortedList<int, int>`
   read it doubled it, 598 to 1,166 bytes and 17 to 34 stack accesses), and gate a layer on what the kernel needs, never on one
   kind: "memory is the wire form" is `NinoGather.InPlace` (raw without padding, or a block that is its memory), and a
   `KeyValuePair` of raw items is a block, not raw (its formatter is no raw formatter), so the split first gated on
@@ -371,6 +371,7 @@ says which CPUs and cases moved.
   234 (asm.py); the flat check placed after the local writes left sealed flat classes on the loop, and ScatteredTest's
   write of a million items took 1.33 times the base's time.
 - **Pass a run by `in` and a writer or reader by `ref`; never copy a struct by value right after storing its fields.**
+  Use a local fieldwise copy inside an out-of-line reader or writer helper ([Registers](references/jit.md#registers)).
   A `NinoRun` (a ref and four ints) or a `Writer` passed or returned by value is copied with 16- to 32-byte loads just
   after the narrow stores that built it, which the CPU cannot forward: each copy waits for those stores to retire (a
   store-forwarding stall). #423's string run and dictionary paths did that at every level (`NinoStringRuns`,
@@ -393,7 +394,7 @@ says which CPUs and cases moved.
   type's run hook on every type argument being a value type (`HasFlat => typeof(T).IsValueType`) and write its one value
   member by member: over a class argument the chain is code shared over it, where each accessor is a call (the rule on
   shared code above). Send a flat struct's runs through the public `HasFlat` hooks from the cursor branch
-  (`NinoCursor.Own`, `NinoRuns.WriteStrings`/`ReadStrings`, the reader by value out of line), not through the internal
+  (`NinoCursor.Own`, `NinoRuns.WriteStrings`/`ReadStrings`, with the reader by reference out of line), not through the internal
   `HasCursor` trio, whose `scoped` parameters generated code for Unity's C# 9 cannot implement. The prototype's v1 read each member's offset
   and size from generic statics (`static readonly`, #436): B's write loop was 3,708 bytes with 165 stack operands and
   wrote in 1.08 times the base's time; v2's accessor structs made it 1,056 bytes and 31 operands, writes 0.85-0.90
