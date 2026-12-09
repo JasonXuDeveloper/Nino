@@ -153,10 +153,10 @@ internal static class UnionEmitter
         }
 
         w.Open($"private static void __WriteCase(object payload, ref {Core}Writer writer)");
-        w.Line("var runtimeType = payload.GetType();");
         // A broad case such as object must not hide an explicitly declared case of the actual type.
         if (useTable)
         {
+            w.Line("var runtimeType = payload.GetType();");
             w.Open("if (s_writeCases.TryGetValue(runtimeType, out int index))");
             w.Open("switch (index)");
             for (int i = 0; i < cases.Length; i++)
@@ -167,24 +167,63 @@ internal static class UnionEmitter
         else
         {
             for (int i = 0; i < cases.Length; i++)
-                w.Line($"if (runtimeType == typeof({cases[i].MatchType})) {{ __WriteExact{i}(payload, ref writer); return; }}");
+            {
+                var item = cases[i];
+                // Keep GetType next to typeof so CoreCLR can fold the comparison to a method-table check.
+                if (!item.CanMatchSubtype)
+                {
+                    w.Line("#if ENABLE_IL2CPP");
+                    w.Line($"if (payload is {item.MatchType})");
+                    w.Line("#else");
+                }
+                w.Line($"if (payload.GetType() == typeof({item.MatchType}))");
+                if (!item.CanMatchSubtype)
+                    w.Line("#endif");
+                // Unbox while the exact type check is still visible to the JIT, even if it outlines the write.
+                string value = item.CanMatchSubtype ? "payload" : ExactPayload(item);
+                w.Line($"{{ __WriteExact{i}({value}, ref writer); return; }}");
+            }
         }
         for (int i = 0; i < cases.Length; i++)
         {
             if (cases[i].CanMatchSubtype)
                 w.Line($"if (payload is {cases[i].MatchType}) {{ __WriteExact{i}(payload, ref writer); return; }}");
         }
-        w.Line("throw new global::System.InvalidOperationException($\"Nino: {runtimeType} is not a declared union case.\");");
+        const string invalidCase = "new global::System.InvalidOperationException($\"Nino: {runtimeType} is not a declared union case.\")";
+        w.Line(useTable ? $"throw {invalidCase};" : "throw __InvalidPayload(payload);");
         w.Close();
+
+        if (!useTable)
+        {
+            w.Line(GeneratedCode.NoInline);
+            w.Open("private static global::System.InvalidOperationException __InvalidPayload(object payload)");
+            w.Line("var runtimeType = payload.GetType();");
+            w.Line($"return {invalidCase};");
+            w.Close();
+        }
 
         for (int i = 0; i < cases.Length; i++)
         {
             var item = cases[i];
-            w.Open($"private static void __WriteExact{i}(object payload, ref {Core}Writer writer)");
+            bool typed = !useTable && !item.CanMatchSubtype;
+            string parameter = typed ? $"{item.TypeName} value" : "object payload";
+            string value = typed ? "value" : item.CanMatchSubtype ? $"({item.TypeName})payload" : ExactPayload(item);
+            w.Open($"private static void __WriteExact{i}({parameter}, ref {Core}Writer writer)");
             w.Line($"writer.UnsafeWrite({Id(item, i)});");
-            w.Line($"default({item.Formatter}).Serialize(({item.TypeName})payload, ref writer);");
+            w.Line($"default({item.Formatter}).Serialize({value}, ref writer);");
             w.Close();
         }
+    }
+
+    private static string ExactPayload(UnionCase item)
+    {
+        const string unsafeType = "global::System.Runtime.CompilerServices.Unsafe";
+        if (!item.MatchIsValueType)
+            return $"{unsafeType}.As<{item.TypeName}>(payload)";
+
+        string value = $"{unsafeType}.Unbox<{item.MatchType}>(payload)";
+        // A boxed Nullable<T> contains a T. Reconstruct the declared case before calling its formatter.
+        return item.TypeName == item.MatchType ? value : $"({item.TypeName}){value}";
     }
 
     private static void EmitIdCheck(CodeWriter w, EquatableArray<UnionCase> cases)

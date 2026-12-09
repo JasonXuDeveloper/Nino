@@ -145,7 +145,8 @@ internal static partial class ModelBuilder
             bool leaf = matchType.SpecialType == SpecialType.System_String || facts.Raw.IsRawUnmanaged(matchType);
             cases.Add(new UnionCase(Global(caseType), Global(matchType),
                 resolved?.Code ?? FormatterResolver.Cached(caseType),
-                !matchType.IsValueType && matchType is not INamedTypeSymbol { IsSealed: true }, id, leaf));
+                !matchType.IsValueType && matchType is not INamedTypeSymbol { IsSealed: true },
+                matchType.IsValueType, id, leaf));
         }
         return new EquatableArray<UnionCase>(cases);
     }

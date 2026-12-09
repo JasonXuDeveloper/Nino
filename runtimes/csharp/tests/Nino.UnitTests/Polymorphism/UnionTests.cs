@@ -2,6 +2,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -67,6 +69,35 @@ internal sealed class UnionHolder
 [TestClass]
 public class UnionTests
 {
+    [TestMethod]
+    public void GeneratedWriteDispatchChecksExactBoxedTypesBeforeSubtypeMatches()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            using Nino.Core;
+            [NinoType] internal union Choice(int?, string, BaseCase);
+            [NinoType] internal abstract class BaseCase { }
+            """, TestCompilation.Parse.WithLanguageVersion(LanguageVersion.Preview));
+        var compilation = TestCompilation.Create("UnionDispatch" + Guid.NewGuid().ToString("N"), new[] { tree });
+        var generated = TestCompilation.Generate(compilation);
+        string source = generated.Results.Single().GeneratedSources
+            .Single(file => file.HintName == "NinoGen.ChoiceFormatter.g.cs").SourceText.ToString();
+
+        StringAssert.Contains(source, "#if ENABLE_IL2CPP");
+        StringAssert.Contains(source, "if (payload is int)");
+        StringAssert.Contains(source, "if (payload is string)");
+        StringAssert.Contains(source, "if (payload.GetType() == typeof(int))");
+        StringAssert.Contains(source, "if (payload.GetType() == typeof(string))");
+        StringAssert.Contains(source, ".Unbox<int>(payload), ref writer)");
+        StringAssert.Contains(source, "__WriteExact0((global::System.Nullable<int>)");
+        StringAssert.Contains(source, "__WriteExact0(global::System.Nullable<int> value,");
+        StringAssert.Contains(source, ".As<string>(payload), ref writer)");
+        StringAssert.Contains(source, "Serialize((global::BaseCase)payload, ref writer)");
+        StringAssert.Contains(source, "throw __InvalidPayload(payload);");
+        int exact = source.IndexOf("if (payload.GetType() == typeof(global::BaseCase))", StringComparison.Ordinal);
+        int subtype = source.IndexOf("if (payload is global::BaseCase)", StringComparison.Ordinal);
+        Assert.IsTrue(exact >= 0 && exact < subtype);
+    }
+
     [TestMethod]
     public void CaseTypeIdsAndDefaultHaveStableBytes()
     {
