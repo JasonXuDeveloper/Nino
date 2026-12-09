@@ -46,7 +46,7 @@ each harness                          -->  reads cases.json, looks the codec up 
 
 - In a class that declares its cases (`[BenchCase]`: `SimpleTest`, `PolymorphicTest`, `WorkloadTest`,
   `GenericPolymorphicTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-  `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the scenario classes, Pooled*, Reference,
+  `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
   Untrusted, ExternalBuffer and Scattered, keep their hand-written methods and conditional v3 call sites): add the attribute and
   the value's field, run `dotnet run --project runtimes/csharp/tools/BenchGen`, never edit a `.Cases.g.cs` by hand;
   the methods of every library and the v3 part follow from the adapters (`Nino.Benchmark/Adapters/`), and a new
@@ -64,10 +64,10 @@ each harness                          -->  reads cases.json, looks the codec up 
   four times larger). Compare IL with the renamed fields mapped back (a script that rewrites the old names), never by
   eye. A migration that moves where values or bytes are allocated is proven by one A/B on runners of the classes it
   touched, not by IL alone: allocation order alone moves timings (4K aliasing).
-- Keep a method no adapter expresses in the class, beside its cases (protobuf-net's `.Items`, a conversion of a model
-  of its own, v3's way through a type it writes no overload for), rather than growing BenchGen into a language: an
-  adapter is for what every case of a library does. A variant every case of a library needs (MessagePack with options)
-  is an adapter `Like` the library's, gated by `When`, with the plain adapter's `Unless`.
+- Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
+  `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
+  (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
+  special call for a type with no overload. Check the IL when moving an existing timed method into an adapter.
 - .NET: a class in `runtimes/csharp/benchmarks/Nino.Benchmark` with Nino and every competitor that can express the case (MemoryPack,
   MessagePack, protobuf-net; Google.Protobuf and System.Text.Json in `SimpleTest`, `PolymorphicTest`, `NullableTest`,
   `CollectionsTest`'s nullable collections and the workloads), and its class in a chart group
@@ -83,6 +83,11 @@ each harness                          -->  reads cases.json, looks the codec up 
   class by prefix, so their 80 Nino and MemoryPack cases all landed in A/B shard e (187 cases, the others about 50)
   until CollectionsTest was split by verb between a and e. Setup that calls an ISA's API (a probe's `X86Base.CpuId`) checks `IsSupported`:
   ci.yml runs `--verify` on x64 and on Arm64 (`audit-ci`, Scripts only a release runs).
+- Set report filters once in `shards.json`. The release plan and local `run.sh` share `reports/report_shards.jq`.
+  The x64 plan expands method globs starting with `*` to Nino and MemoryPack, keeps explicitly named Nino and
+  MemoryPack globs, and drops other libraries. The merge step counts v3 shards from that plan.
+- Use `Export = false` for a .NET-only case that must stay out of `--write-data`. Keep its model in
+  `Fixtures/DotNet/` when the cross-runtime schema and Unity should also exclude it (`ReferenceTest`).
 - A case that needs a process-wide setting frozen on first use (`NinoSettings.Untrusted`, `UntrustedTest`) sets it in
   its class's static constructor inside `try`/`catch (InvalidOperationException)` and never throws from
   `[GlobalSetup]` when it is already frozen: BenchmarkDotNet times each case in a process of its own, but
