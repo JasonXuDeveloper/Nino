@@ -248,6 +248,10 @@ namespace Nino.Core
         public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
+            if (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
+                (uint)(length - 1) < 16 && TryOverwriteRawValues(dictionary, length, ref reader))
+                return;
+
             // Also when the keys read (into an array of the length) would take far more memory than the data.
             if (before == 0 || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
@@ -276,6 +280,40 @@ namespace Nino.Core
             {
                 NinoCollections.ReturnRented(seen);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryOverwriteRawValues(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
+        {
+            // Only built-in scalar equality: a user-defined key may compute its hash from mutable state.
+            if ((!typeof(TKey).IsPrimitive && !typeof(TKey).IsEnum) || count - 1 > NinoLimits.MaxHashCollisions)
+                return false;
+            int keySize = Unsafe.SizeOf<TKey>();
+            long bytes = (long)count * ((long)keySize + Unsafe.SizeOf<TValue>());
+            if (!NinoLayout<TKey>.CopiesAsIs || !NinoLayout<TValue>.CopiesAsIs ||
+                bytes > Math.Min(reader.Remaining, 128) || PairsMayRecycle ||
+                !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
+                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
+                return false;
+
+            int size = keySize + Unsafe.SizeOf<TValue>();
+            ref byte source = ref reader.Peek();
+            ref var entries = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First);
+            ref byte cursor = ref source;
+            // Prove that every incoming key is already in its final slot before changing any value.
+            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
+            {
+                ref TKey key = ref Unsafe.Add(ref entries, i).Key;
+                if (!MemoryMarshal.CreateReadOnlySpan(ref cursor, keySize).SequenceEqual(
+                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), keySize)))
+                    return false;
+            }
+
+            cursor = ref Unsafe.Add(ref source, keySize);
+            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
+                Unsafe.Add(ref entries, i).Value = Unsafe.ReadUnaligned<TValue>(ref cursor);
+            reader.UnsafeAdvance((int)bytes);
+            return true;
         }
 
 #if NET8_0_OR_GREATER

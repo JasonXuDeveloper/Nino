@@ -15,6 +15,22 @@ namespace Nino.UnitTests;
 public class DictionaryFastPathTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RawDictionaryRefillPreservesIncomingOrder(bool reordered)
+    {
+        var target = Enumerable.Range(0, 16).ToDictionary(i => i, i => i);
+        var original = target;
+        var keys = Enumerable.Range(0, 16);
+        var source = (reordered ? keys.Reverse() : keys).ToDictionary(i => i, i => i * 3);
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref target);
+
+        Assert.AreSame(original, target);
+        CollectionAssert.AreEqual(source.ToArray(), target.ToArray());
+    }
+
+    [TestMethod]
     public void StringDictionaryRefillKeepsTheSingleKeyUsingItsComparer()
     {
         var target = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

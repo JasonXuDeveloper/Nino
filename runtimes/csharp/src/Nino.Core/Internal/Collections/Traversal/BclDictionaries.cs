@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -134,10 +135,31 @@ namespace Nino.Core
         private static ConcurrentDictionary<TKey, TValue> CreateConcurrentBuilt(int length, ref Reader reader)
         {
             var builds = new Builds(ConcurrentTables.Create<TKey, TValue>(length));
+#if NET8_0_OR_GREATER
+            if (length != 0 && IntPtr.Size == 8 &&
+                ReadsConcurrentInPlace())
+            {
+                ref byte data = ref reader.ReadElements(length, Unsafe.SizeOf<KeyValuePair<TKey, TValue>>());
+                builds.Add(MemoryMarshal.CreateReadOnlySpan(
+                    ref Unsafe.As<byte, KeyValuePair<TKey, TValue>>(ref data), length));
+                return builds.Concurrent;
+            }
+#endif
             reader = NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
                 length, reader);
             return builds.Concurrent;
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool ReadsConcurrentInPlace() =>
+            (typeof(TKey).IsPrimitive || typeof(TKey).IsEnum) &&
+            RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>() &&
+            NinoLayout<TKey>.CopiesAsIs && NinoLayout<TValue>.CopiesAsIs &&
+            NinoGather.InPlace<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() &&
+            NinoBlockCollections.ReadSize<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() > 0 &&
+            NinoBlockPlan<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>.Bools == null;
+#endif
 
         /// <summary>
         /// Its two arrays zipped into its pairs (<see cref="Zip"/>) and written through the gather, the one write of a
@@ -293,7 +315,9 @@ namespace Nino.Core
                 _builder = _nodes != IntPtr.Zero ? new ConcurrentTables.Builder<TKey, TValue>(concurrent, _nodes) : default;
             }
 
-            public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
+            public void Add(Span<KeyValuePair<TKey, TValue>> chunk) => Add((ReadOnlySpan<KeyValuePair<TKey, TValue>>)chunk);
+
+            public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
             {
                 foreach (var pair in chunk)
                 {
