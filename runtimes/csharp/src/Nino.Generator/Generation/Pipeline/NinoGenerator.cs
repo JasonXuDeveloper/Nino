@@ -339,6 +339,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         m.Inheritance.NinoBaseClasses, m.Inheritance.NinoInterfaces, m.Inheritance.NinoGenericAncestors,
                         m.RawBody, !m.Depth.Nests, middle, FlatRuns: m.Flat is { NestOnly: false },
                         FlatWrite: !m.Depth.Nests && m.Flat is { NestOnly: false, WriteSingle: true },
+                        Sealed: m.Kind == FormatterKind.SealedClass,
                         DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m))
                     : null;
             })

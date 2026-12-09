@@ -674,7 +674,7 @@ internal sealed record InterceptedCall(string Signature, string Method, string T
 internal sealed record DispatchEntry(string TypeName, string FormatterName, string TypeParameterList, int TypeId,
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
-    bool FlatWrite,
+    bool FlatWrite, bool Sealed,
     int DispatchPrefixSize)
 {
     /// <inheritdoc cref="TypeModel.Self"/>

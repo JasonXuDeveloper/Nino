@@ -83,6 +83,52 @@ namespace Nino.UnitTests
     [TestClass]
     public class DispatchTests
     {
+        [NinoType(format: NinoFormat.VersionTolerant)]
+        public abstract class CacheRoot
+        {
+            public int A;
+        }
+
+        [NinoType(format: NinoFormat.VersionTolerant)]
+        public class CacheOpen : CacheRoot
+        {
+            public int B;
+        }
+
+        [NinoType(format: NinoFormat.VersionTolerant)]
+        public sealed class CacheLeaf : CacheOpen
+        {
+            public int C;
+        }
+
+        // Tracked types are registered but deliberately excluded from the generated dispatch.
+        [NinoType(format: NinoFormat.VersionTolerant, trackReferences: true)]
+        public sealed class CacheTracked : CacheOpen
+        {
+            public int D;
+        }
+
+        [TestMethod]
+        public void MixedListWritesTheSameBytesBeforeAndAfterHeaderCapture()
+        {
+            var values = new List<CacheRoot>
+            {
+                new CacheOpen { A = 1, B = 2 }, null, new CacheLeaf { A = 3, B = 4, C = 5 },
+                new CacheTracked { A = 6, B = 7, D = 8 },
+            };
+
+            byte[] first = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(first, NinoSerializer.Serialize(values));
+            CollectionAssert.AreEqual(Elements(values, values.Count), first);
+
+            var result = NinoDeserializer.Deserialize<List<CacheRoot>>(first);
+            Assert.AreEqual(2, ((CacheOpen)result[0]).B);
+            Assert.AreEqual(typeof(CacheOpen), result[0].GetType());
+            Assert.IsNull(result[1]);
+            Assert.AreEqual(5, ((CacheLeaf)result[2]).C);
+            Assert.AreEqual(8, ((CacheTracked)result[3]).D);
+        }
+
         [TestMethod]
         public void ElementLoopWritesWhatEachElementWritesAlone()
         {

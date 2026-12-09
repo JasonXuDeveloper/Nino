@@ -256,7 +256,7 @@ internal static class DispatchEmitter
             var s = subtypes[i];
             w.Line(s.Flat ? GeneratedCode.Inline : GeneratedCode.NoInline);
             w.Open($"static void __ReadExact{i}(ref {Core}Reader reader, ref {t} value, bool prefixChecked)");
-            w.Line(ReadCase(s, t, services));
+            EmitReadCase(w, s, t, services);
             w.Close();
         }
     }
@@ -344,8 +344,13 @@ internal static class DispatchEmitter
         // inlining level more than a non-generic base's: it is marked to inline, or a collection loop calls it per
         // element (341560ef without it: GenericIntBase serialize 0.84x on x64 runners, run 43174700489). The
         // non-generic one stays to the JIT's heuristics: forced, a 20-subtype dispatch grew its callers up to 9x.
+        bool hasOwnCase = root is { IsTarget: true };
+        int firstSubtype = hasOwnCase ? 1 : 0;
+        var cases = hasOwnCase ? (subtypes ?? Enumerable.Empty<DispatchEntry>()).Prepend(root!).ToArray()
+            : subtypes?.ToArray() ?? Array.Empty<DispatchEntry>();
         if (subtypes is { Count: > 0 and <= MaxWriteChain })
         {
+            EmitHeaderCache(w, cases, runLoop ? 0 : firstSubtype, hasOwnCase);
             if (closedForm)
                 w.Line(GeneratedCode.Inline);
             w.Open(WriteSubtype(t));
@@ -355,8 +360,7 @@ internal static class DispatchEmitter
             w.Line("return;");
             w.Close();
             w.Line();
-            foreach (var s in subtypes)
-                w.Line(WriteCase(s, services, "return;"));
+            EmitWriteCases(w, cases, firstSubtype, services, "return;");
             w.Line(WriteOtherCase(services, "ref writer"));
             w.Close();
             if (runLoop)
@@ -374,7 +378,6 @@ internal static class DispatchEmitter
             return;
         }
 
-        var cases = root is { IsTarget: true } ? subtypes.Prepend(root) : subtypes;
         w.Line();
         int prefix = MaxDispatchPrefix(cases);
         w.Line($"internal const int __MaxDispatchPrefix = {prefix.ToString(CultureInfo.InvariantCulture)};");
@@ -411,7 +414,7 @@ internal static class DispatchEmitter
         w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, __MaxDispatchPrefix);");
     }
 
-    private static void EmitRunCases(CodeWriter w, string t, IEnumerable<DispatchEntry> subtypes, bool writeCases,
+    private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, bool writeCases,
         bool writeBodies, string services)
     {
         w.Line();
@@ -421,8 +424,7 @@ internal static class DispatchEmitter
         if (writeCases)
         {
             w.Open(write);
-            foreach (var subtype in subtypes)
-                w.Line(WriteCase(subtype, services, "return true;", cursor: true));
+            EmitWriteCases(w, subtypes, 0, services, "return true;", cursor: true);
             w.Line("return false;");
             w.Close();
         }
@@ -436,8 +438,7 @@ internal static class DispatchEmitter
             w.Line();
             w.Line(GeneratedCode.Inline);
             w.Open($"public bool TryWriteBody({t} value, ref {Core}Writer writer)");
-            foreach (var subtype in subtypes)
-                w.Line(WriteCase(subtype, services, "return true;"));
+            EmitWriteCases(w, subtypes, 0, services, "return true;");
             w.Line("return false;");
             w.Close();
         }
@@ -447,20 +448,93 @@ internal static class DispatchEmitter
         w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked)");
         w.Open("switch (id)");
         foreach (var subtype in subtypes)
-            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: {ReadCase(subtype, t, services)} return true; // {Display(subtype.TypeName)}");
+        {
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
+            using var indent = w.Indent();
+            EmitReadCase(w, subtype, t, services);
+            w.Line("return true;");
+        }
         w.Close();
         w.Line("return false;");
         w.Close();
         w.Close();
     }
 
-    private static string ReadCase(DispatchEntry s, string t, string services)
+    private static void EmitReadCase(CodeWriter w, DispatchEntry s, string t, string services)
     {
         string obj = services + "NinoObject";
-        return s.Flat
-            ? $"if (!{obj}.ReadOtherIfDifferent<{t}, {s.TypeName}>({s.TypeId.ToString(CultureInfo.InvariantCulture)}, ref reader, ref value)) " +
-              $"{s.FormatterName}.__ReadDispatchBody(ref reader, ref {obj}.SameTypeSlot<{t}, {s.TypeName}>(ref value), prefixChecked);"
-            : $"{obj}.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);";
+        if (!s.Flat)
+        {
+            w.Line($"{obj}.ReadExactShallow<{t}, {s.TypeName}, {s.FormatterName}>(ref reader, ref value);");
+            return;
+        }
+
+        string id = s.TypeId.ToString(CultureInfo.InvariantCulture);
+        if (s.Sealed)
+        {
+            w.Line("#if ENABLE_IL2CPP");
+            w.Line($"if (!(value is null) && !(value is {s.TypeName}))");
+            w.IndentedLine($"{services}NinoSubtypes<{t}>.DeserializeOther({id}, ref reader, ref value);");
+            w.Line("else");
+            w.Line("#else");
+        }
+        w.Line($"if (!{obj}.ReadOtherIfDifferent<{t}, {s.TypeName}>({id}, ref reader, ref value))");
+        if (s.Sealed)
+            w.Line("#endif");
+        w.IndentedLine($"{s.FormatterName}.__ReadDispatchBody(ref reader, ref {obj}.SameTypeSlot<{t}, {s.TypeName}>(ref value), prefixChecked);");
+    }
+
+    private static void EmitHeaderCache(CodeWriter w, DispatchEntry[] cases, int first, bool hasOwnCase)
+    {
+        if (Array.FindIndex(cases, first, static s => !s.Sealed) < 0)
+            return;
+
+        w.Line("#if ENABLE_IL2CPP");
+        // A slot starts at zero. All captures of a known type publish the same nonzero native word.
+        w.Open("private static class __DispatchHeaders");
+        for (int i = first; i < cases.Length; i++)
+            if (!cases[i].Sealed)
+                w.Line($"internal static nint Slot{i};");
+        w.Close();
+        w.Line(GeneratedCode.NoInline);
+        w.Open("private static bool __CaptureDispatchHeader(object value, nint header, bool includeOwnCase)");
+        w.Line("var type = value.GetType();");
+        for (int i = first; i < cases.Length; i++)
+        {
+            if (cases[i].Sealed)
+                continue;
+
+            string include = i == 0 && hasOwnCase ? "includeOwnCase && " : "";
+            w.Line($"if ({include}type == typeof({cases[i].TypeName})) {{ __DispatchHeaders.Slot{i} = header; return true; }}");
+        }
+        w.Line("return false;");
+        w.Close();
+        w.Line("#endif");
+    }
+
+    private static void EmitWriteCases(CodeWriter w, DispatchEntry[] cases, int first, string services, string exit,
+        bool cursor = false)
+    {
+        bool cacheHeaders = Array.FindIndex(cases, first, static s => !s.Sealed) >= 0;
+        if (cacheHeaders)
+        {
+            w.Line("#if ENABLE_IL2CPP");
+            w.Line($"nint __header = {services}NinoObject.Header(value);");
+            w.Line("__Dispatch:");
+            w.Line("#endif");
+        }
+
+        for (int i = first; i < cases.Length; i++)
+            WriteCase(w, cases[i], i, services, exit, cursor);
+
+        if (cacheHeaders)
+        {
+            // A successful capture fills an exact slot in this chain. Retry the compares without reloading the header.
+            w.Line("#if ENABLE_IL2CPP");
+            w.Line($"if (__CaptureDispatchHeader(value, __header, includeOwnCase: {(first == 0 ? "true" : "false")}))");
+            w.IndentedLine("goto __Dispatch;");
+            w.Line("#endif");
+        }
     }
 
     /// <summary>
@@ -469,17 +543,29 @@ internal static class DispatchEmitter
     /// the reservation and exact formatter call directly, so a chain of these cases can spend its inline budget
     /// on the subtype bodies rather than shared generic wrappers.
     /// </summary>
-    private static string WriteCase(DispatchEntry s, string services, string exit, bool cursor = false)
+    private static void WriteCase(CodeWriter w, DispatchEntry s, int slot, string services, string exit, bool cursor)
     {
+        w.Line("#if ENABLE_IL2CPP");
+        w.Line(s.Sealed ? $"if (value is {s.TypeName})" : $"if (__header == __DispatchHeaders.Slot{slot})");
+        w.Line("#else");
+        w.Line($"if (value.GetType() == typeof({s.TypeName}))");
+        w.Line("#endif");
+
+        string id = s.TypeId.ToString(CultureInfo.InvariantCulture);
         if (s.RawBody && !cursor)
-            return $$"""if (value.GetType() == typeof({{s.TypeName}})) { ref byte __block = ref writer.Reserve(sizeof(int) + default({{s.FormatterName}}).BodySize); {{services}}NinoUnsafe.Write(ref __block, {{s.TypeId.ToString(CultureInfo.InvariantCulture)}}); default({{s.FormatterName}}).WriteRawBody({{services}}NinoObject.SameType<{{s.TypeName}}>(value), ref __block, sizeof(int)); {{exit}} }""";
-
-        if (cursor && s.FlatWrite && !s.RawBody)
-            return $"if (value.GetType() == typeof({s.TypeName})) {{ {s.FormatterName}.__WriteDispatchBody(value, {s.TypeId.ToString(CultureInfo.InvariantCulture)}, ref cursor, ref writer); {exit} }}";
-
-        string method = s.RawBody ? "Raw" : "Body";
-        string args = cursor ? "ref cursor, ref writer" : "ref writer";
-        return $"if (value.GetType() == typeof({s.TypeName})) {{ {services}NinoWriteCursor.{method}<{s.TypeName}, {s.FormatterName}>(value, {args}); {exit} }}";
+        {
+            w.Line($"{{ ref byte __block = ref writer.Reserve(sizeof(int) + default({s.FormatterName}).BodySize); {services}NinoUnsafe.Write(ref __block, {id}); default({s.FormatterName}).WriteRawBody({services}NinoObject.SameType<{s.TypeName}>(value), ref __block, sizeof(int)); {exit} }}");
+        }
+        else if (cursor && s.FlatWrite && !s.RawBody)
+        {
+            w.Line($"{{ {s.FormatterName}.__WriteDispatchBody(value, {id}, ref cursor, ref writer); {exit} }}");
+        }
+        else
+        {
+            string method = s.RawBody ? "Raw" : "Body";
+            string args = cursor ? "ref cursor, ref writer" : "ref writer";
+            w.Line($"{{ {services}NinoWriteCursor.{method}<{s.TypeName}, {s.FormatterName}>(value, {args}); {exit} }}");
+        }
     }
 
     /// <summary>The write of a subtype the chain does not know, through the registry, as <see cref="WriteCase"/>.</summary>
@@ -562,7 +648,7 @@ internal static class DispatchEmitter
         w.Line(GeneratedCode.NoInline);
         w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {writeRun}(run, ref target, entries: true);");
         if (flat)
-            EmitWriteFlat(w, t, root.Self, services);
+            EmitWriteFlat(w, root, services);
     }
 
     /// <summary>
@@ -575,8 +661,9 @@ internal static class DispatchEmitter
     /// four-value run took 1.5 (the copy and the probe), and without the probe a run alternating with subtypes took 1.6
     /// to 2.3.
     /// </summary>
-    private static void EmitWriteFlat(CodeWriter w, string t, string self, string services)
+    private static void EmitWriteFlat(CodeWriter w, DispatchEntry root, string services)
     {
+        string t = root.TypeName;
         string run = $"{services}NinoRun";
         w.Line();
         w.Line(GeneratedCode.NoInline);
@@ -587,11 +674,19 @@ internal static class DispatchEmitter
         w.Line($"for (int i = {FlatRunProbe}; i > 0; i--, entry = ref {run}.Next(ref entry, run.Stride))");
         w.Open();
         w.Line($"var value = {run}.Value<{t}>(ref entry);");
+        if (root.Sealed)
+        {
+            w.Line("#if ENABLE_IL2CPP");
+            w.Line($"if (!(value is null) && !(value is {t}) && ++subtypes > 1)");
+            w.Line("#else");
+        }
         w.Line($"if (value != null && value.GetType() != typeof({t}) && ++subtypes > 1)");
+        if (root.Sealed)
+            w.Line("#endif");
         w.Line("    return false;");
         w.Close();
         w.Line();
-        w.Line($"default({self}).WriteFlat(in run, ref target);");
+        w.Line($"default({root.Self}).WriteFlat(in run, ref target);");
         w.Line("return true;");
         w.Close();
     }
