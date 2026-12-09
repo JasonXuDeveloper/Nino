@@ -49,40 +49,6 @@ namespace Nino.Core.CompilerServices
             CopyOver64(ref destination, ref source, size);
         }
 
-        /// <summary>
-        /// <see cref="Copy"/> for a run of canonical values written to the wire (<c>NinoLayout&lt;T&gt;.CopyToWire</c>):
-        /// on AMD with 64-byte vectors, runs of 16 to 32 KB with 32-byte vectors (the downward copy where a forward one
-        /// <see cref="Aliases"/>). The loop aligns its stores, so its loads lie where the source falls against them (a run
-        /// follows a 4-byte count): every 64-byte load then crosses a cache line, only every second 32-byte one does.
-        /// Aimed at runs that outgrow the L1 with their buffer (a <c>NinoNullable&lt;decimal&gt;[1000]</c> is 32,000
-        /// bytes).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void CopyCanonical(ref byte destination, ref byte source, uint size)
-        {
-#if NET8_0_OR_GREATER
-            const uint minimum = 16 * 1024;
-            if (NinoSimd.Amd && Vector512.IsHardwareAccelerated &&
-                size - minimum <= MaxVectorCopy - minimum)
-            {
-                CopyLargeCanonicalAmd(ref destination, ref source, size);
-                return;
-            }
-#endif
-            Copy(ref destination, ref source, size);
-        }
-
-#if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CopyLargeCanonicalAmd(ref byte destination, ref byte source, uint size)
-        {
-            if (Aliases(ref destination, ref source))
-                CopyVectorsDown(ref destination, ref source, size);
-            else
-                CopyVectors<Vector256<byte>>(ref destination, ref source, size);
-        }
-#endif
-
         /// <summary>33 to 64 bytes: two 32-byte vectors where they are accelerated, else four 16-byte moves.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Copy33To64(ref byte destination, ref byte source, uint size)
@@ -162,8 +128,28 @@ namespace Nino.Core.CompilerServices
         // NinoUnsafe's class init and loads NinoSimd.Amd and IceLakeMemmove) and saved four registers in the prolog of the
         // 65 to 128 byte copies, the ones most callers make.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void CopyOver64(ref byte destination, ref byte source, uint size) =>
+        internal static void CopyOver64(ref byte destination, ref byte source, uint size)
+        {
+#if NET8_0_OR_GREATER
+            // On AMD with 64-byte vectors, 16 to 32 KB to Memmove, as MemoryPack copies them: with the source and the
+            // buffer past the L1, the vector loop lost to it (NinoNullable<decimal>[1000], 32,000 bytes, on the EPYC
+            // 9V45: 429 ns against MemoryPack's 327; NinoNullable<Vec3>[1000], 24,000 bytes, on the 9V74: 422
+            // against 377; run 47325553376). Not below 16 KB, where the C library's rep movsb on GitHub's EPYC runners
+            // took 2 to 30 times as long (MaxVector256Copy). Reads into a new array keep CopyToNew's path.
+            if (NinoSimd.Amd && Vector512.IsHardwareAccelerated &&
+                size - MinAmdMemmove <= MaxVectorCopy - MinAmdMemmove)
+            {
+                Unsafe.CopyBlockUnaligned(ref destination, ref source, size);
+                return;
+            }
+#endif
             CopyOver64Inline(ref destination, ref source, size);
+        }
+
+#if NET8_0_OR_GREATER
+        /// <summary>The smallest block <see cref="CopyOver64"/> hands to Memmove on AMD with 64-byte vectors.</summary>
+        private const uint MinAmdMemmove = 16 * 1024;
+#endif
 
         /// <summary><see cref="CopyOver64"/>'s body, inlined there and into <see cref="CopyToNew"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
