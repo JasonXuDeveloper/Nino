@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Benchmark.Workloads;
 #if !NINO_BENCH_V3
@@ -59,15 +58,8 @@ namespace Nino.Benchmark;
 [BenchCase("ConcurrentDictionary")]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
-public partial class CollectionsTest : IReadBack
+public partial class CollectionsTest
 {
     private const int N = 1000;
     private static readonly List<(int, long)> TupleList = Enumerable.Range(0, N).Select(i => (i, (long)i * 31)).ToList();
@@ -104,7 +96,6 @@ public partial class CollectionsTest : IReadBack
     private static readonly Vec3?[] NullableVec3s =
         Enumerable.Range(0, N).Select(i => i % 5 == 0 ? null : (Vec3?)new Vec3 { X = i * 0.5f, Y = i * 1.25f, Z = -i }).ToArray();
 
-
 #if !NINO_BENCH_V3
     private static readonly SelfTree SelfTree = SelfTree.Create(6, 4);
 #endif
@@ -127,20 +118,6 @@ public partial class CollectionsTest : IReadBack
     private static readonly NullableDecimalList NullableDecimalsProtobuf = new() { Items = NullableDecimals };
     private static readonly OptionalVec3List NullableVec3sProtobuf = new() { Items = OptionalVec3.From(NullableVec3s) };
 
-    partial void OnSetup() => ProtoFile.Cases.Check();
-
-    /// <summary>Verify.cs: MemoryPack's SafeNullable collections and Google.Protobuf's messages as the nullable collections.</summary>
-    public object ReadBack(object result, Type model) => result switch
-    {
-        P.NullableLongList => ((NullableLongList)ProtobufModel.ReadBack(result, typeof(NullableLongList))).Items,
-        P.NullableIntList => ((NullableIntList)ProtobufModel.ReadBack(result, typeof(NullableIntList))).Items,
-        P.NullableDecimalList => ((NullableDecimalList)ProtobufModel.ReadBack(result, typeof(NullableDecimalList))).Items,
-        P.OptionalVec3List => OptionalVec3.ToNullable(
-            ((OptionalVec3List)ProtobufModel.ReadBack(result, typeof(OptionalVec3List))).Items),
-        OptionalVec3[] items => OptionalVec3.ToNullable(items),
-        _ => NullableForms.ReadBack(result),
-    };
-
     // protobuf-net reads the nullable collections through their contracts: the collection they hold.
     [Benchmark, BenchmarkCategory("NullableLongsDeserialize")]
     public long?[] ProtobufDeserializeNullableLongs() =>
@@ -157,8 +134,5 @@ public partial class CollectionsTest : IReadBack
     [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
     public OptionalVec3[] ProtobufDeserializeNullableVec3s() =>
         Serializer.Deserialize<OptionalVec3List>(new ReadOnlySpan<byte>(ProtobufNullableVec3sBytes)).Items;
-#else
-    /// <summary>Verify.cs: MemoryPack's SafeNullable collections as the nullable collections.</summary>
-    public object ReadBack(object result, Type model) => SafeNullables.ReadBack(result);
 #endif
 }

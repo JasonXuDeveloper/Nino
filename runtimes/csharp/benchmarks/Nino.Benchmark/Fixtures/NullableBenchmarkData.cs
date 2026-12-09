@@ -70,7 +70,7 @@ namespace Nino.Benchmark
     /// MemoryPack writes a <c>Nullable&lt;T&gt;</c> of an unmanaged T as its memory layout (bool, padding, value) and leaves
     /// the padding uninitialized, so one value can give different bytes, with leftover memory in them; SafeNullable writes
     /// (hasValue as a T, value) with no padding, which matches Nino's canonical bytes. Made from and read back as
-    /// <see cref="NullableFields"/> outside the timed region (Verify.cs: <see cref="IReadBack"/>).
+    /// <see cref="NullableFields"/> outside the timed region (Verify.cs calls ToNullable).
     /// </summary>
     [MemoryPackable]
     public sealed partial class NullableFieldsMemoryPack
@@ -250,25 +250,6 @@ namespace Nino.Benchmark
             foreach (var value in values) result.Add(value);
             return result;
         }
-
-        /// <summary>A MemoryPack result as the nullable data the other libraries read; any other result as it is.</summary>
-        public static object ReadBack(object result) => result switch
-        {
-            SafeNullable<long>[] longs => Array.ConvertAll(longs, v => v.ToNullable()),
-            SafeNullable<decimal>[] decimals => Array.ConvertAll(decimals, v => v.ToNullable()),
-            // The elements in order, which is how Verify compares two collections of any types.
-            SafeNullable<int>[,] grid => grid.Cast<SafeNullable<int>>().Select(v => v.ToNullable()).ToList(),
-            Memory<SafeNullable<int>> memory => new Memory<int?>(Array.ConvertAll(memory.ToArray(), v => v.ToNullable())),
-            IEnumerable<SafeNullable<int>> ints => ints.Select(v => v.ToNullable()).ToList(),
-            SafeNullable<SimpleStruct> single => single.ToNullable(),
-            SafeNullable<SimpleStruct>[] structs => Array.ConvertAll(structs, v => v.ToNullable()),
-            SafeNullable<Workloads.Vec3>[] vectors => Array.ConvertAll(vectors, v => v.ToNullable()),
-            NullableFieldsMemoryPack one => one.ToNullable(),
-            NullableFieldsMemoryPack[] many => Array.ConvertAll(many, v => v.ToNullable()),
-            RawNullableMemoryPack one => one.ToNullable(),
-            RawNullableMemoryPack[] many => Array.ConvertAll(many, v => v.ToNullable()),
-            _ => result,
-        };
     }
 
     /// <summary>

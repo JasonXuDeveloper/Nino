@@ -12,6 +12,7 @@ README.md                    options of run.sh, the classes, MessagePack / proto
                              (asm/asm.py, cross JIT), the runtimes' benchmarks
 run.sh                       the published runtime benchmark: v3 3.3.13 then the full v4 suite on one machine (QUICK=1,
                              FILTER=...); writes runtimes/csharp/benchmarks/results/ (ignored)
+bench-inputs.sh               the shared data, codegen and protos commands for the Go, Rust, TypeScript and Unity benchmark input scripts
 Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases/Graphs and Cases/Scenarios compare Nino
                              against MemoryPack, MessagePack and protobuf-net per class (SimpleTest, PolymorphicTest,
                              NullableTest and CollectionsTest's nullable collections against Google.Protobuf, through
@@ -28,17 +29,14 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              methods, v4 and v3; README.md, Cases and adapters), Harness/BenchCase.cs (the attribute),
                              Harness/Verify.cs (--verify: every case reads back right), Harness/LuminPackBuffers.cs
                              (LuminPack's writers, grown up front, and its cases' bytes), Harness/NinoCoreBuild.cs (stops a process that
-                             loaded another Nino.Core build than its framework's), NinoJobAttribute (the job, quick mode), PayloadColumn; V3/ +
-                             Fixtures/ contains shared models and payloads (ProtobufModel.cs: protobuf-net's model, the
-                             .proto files --write-proto generates, the read-back of Google.Protobuf's messages;
-                             NullableBenchmarkData.cs: NullableTest's models, NullableFields, RawNullable, a raw
-                             struct with nullable members, and ManagedStruct, a struct with a reference,
-                             CollectionsTest's collections of int? and MemoryPack's SafeNullable copies).
-                             Each class's models live in Fixtures/ (<Class>BenchmarkData.cs and the like), shared
-                             with its v3 port. NINO_BENCH_V3=true: the v3 3.3.13 build of every class's Nino and
-                             MemoryPack cases that 3.3.13 can express (V3/, each file listing what it does
-                             differently and leaves out; V3/Versioned: the version-tolerant models with
-                             WEAK_VERSION_TOLERANCE);
+                             loaded another Nino.Core build than its framework's), NinoJobAttribute (job and reporting
+                             config), PayloadColumn; Formats/ (v4 only): CaseFormats.cs (protobuf wrappers),
+                             ProtobufModel.cs (protobuf-net's model, .proto generation and read-back), BenchmarkFormats.g.cs
+                             (JSON contexts and protobuf contract lists written by BenchGen);
+                             Fixtures/ contains shared models and payloads (NullableBenchmarkData.cs: NullableTest's
+                             models and MemoryPack's SafeNullable copies). NINO_BENCH_V3=true builds the same cases and
+                             data with v3 3.3.13, with conditional call sites in Cases/ or in their generated files.
+                             V3/Versioned holds the project with WEAK_VERSION_TOLERANCE;
                              -p:NinoBenchLegacy for older refs
 Nino.GeneratorBenchmark/     the source generator on a synthetic workload: generator time, generated size, emit,
                              analyzer, re-generation after edits; --generics adds generic slots and subtypes,
@@ -60,7 +58,7 @@ shards.json                  the classes and the filters of each CI shard: "repo
 compare/                     comparisons of two runs, for development (never published on their own)
   ab.py                      two github reports of the same benchmarks (base, head): head against base, MemoryPack and
                              LuminPack (when head ran it); head alone (one report): head against them (ab-bench.yml)
-  compare_v3.py              v3 3.3.13 against v4 from a v3 and a v4 report (every case of V3/), with both MemoryPack runs (run.sh, and
+  compare_v3.py              v3 3.3.13 against v4 from a v3 and a v4 report (every case of the v3 build), with both MemoryPack runs (run.sh, and
                              the release body's v3 section)
 asm/                         the machine code of the cases
   asm.py                     the Tier1 machine code of the cases: dump / diff / compare REF (`compare origin/main`
@@ -114,7 +112,7 @@ reports/                     what a release publishes: the results of runners as
   runtimes_report.py, unity_report.py, generator_report.py) are read by the docs site (Nino.Docs
   `scripts/sync-benchmarks.ts`), which parses the old sections' headings in the bodies of releases up to
   v4.0.0-rc.9 too: change one only together with its parser there.
-- The models (`Fixtures/*.cs` but `CaseFormats.cs` and `ProtobufModel.cs`, and `Workloads/*Models.cs` and
+- The models (`Fixtures/*.cs` and `Workloads/*Models.cs` and
   `Common.cs`) are C# 9 (but `UnionBenchmarkData.cs`: C# 15 unions behind `NET11_0_OR_GREATER && !NINO_BENCH_V3`, so
   Unity and the v3 build compile nothing of it) (block-scoped namespaces, no collection expressions or primary constructors) on
   netstandard2.1's API (Unity compiles them): the schema project builds them so (`Nino.Benchmark.Schema`), and an API
@@ -125,15 +123,19 @@ reports/                     what a release publishes: the results of runners as
   collection of one that a case reads, such as `TolerantClass[]`, named in its `CollectionTypes.cs`, since v3 writes
   overloads only for the collection types its project names). A type v3's generator cannot take goes in `Fixtures/`
   behind `#if !NINO_BENCH_V3` (CollectionsTest's `SelfTree`), so the schema project, which nino-gen reads, has it.
-- Program.cs and the Harness files the v3 build lists (`Nino.Benchmark.csproj`, `NinoBenchV3`) compile against Nino
-  3.3.13 with only those files: guard what they reach outside them with `#if !NINO_BENCH_V3`, and build
+- Guard v4-only cases and API use with `#if !NINO_BENCH_V3`. The v3 project excludes the v4 formats and probes
+  by path. After changing a shared class or model, build
   `NINO_BENCH_V3=true dotnet build -c Release` (then `--verify` on `bin/v3`) after changing them or a model. No CI job
   but report.yml builds it, so a break shows only at a release (51a7bd18's `--write-proto` did, until the rc.10
   review).
-- A new benchmark case gets its v3 port in the class's `V3/` file and its v3 globs in `shards.json` (Nino and
-  MemoryPack only), or a line in that file saying why 3.3.13 cannot express it. In a class that declares its cases
-  (`[BenchCase]`) it is the attribute and its field, then BenchGen, which writes the v3 part too; never edit a
-  `.Cases.g.cs` by hand (ci.yml runs `BenchGen --check`).
+- Keep hand-written Nino call sites in the same case method, with the v3 API under `#if NINO_BENCH_V3`. Group
+  v4-only benchmark methods under one `#if !NINO_BENCH_V3` region per class. Explain when v3 omits a case or needs
+  a different API. Use `[BenchCase]` and BenchGen for generated classes. Keep their `.Cases.g.cs` files committed.
+- Declare JSON and protobuf cases through the case properties. BenchGen writes `Formats/BenchmarkFormats.g.cs`,
+  including one complete declaration per JSON context and the protobuf schema roots. Verify discovers timed methods
+  by reflection. It unwraps nullable forms through `ToNullable()` and protobuf contracts through `IProtoWrapper`.
+- Use `[NinoJob]` for the suite job and report config. Both pooled classes omit Payload and Min/Max. UntrustedTest
+  omits Payload. Probes own their separate configs.
 - A script that reads BenchmarkDotNet reports does it through `reports/bdn.py` (one parser, one unit table, one floor);
   the 1 ns floor is the docs site's (`src/lib/benchmarks.ts`) too.
 

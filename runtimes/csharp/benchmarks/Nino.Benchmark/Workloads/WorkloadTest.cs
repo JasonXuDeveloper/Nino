@@ -1,6 +1,4 @@
 using System;
-using System.Text.Json.Serialization;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using P = Nino.Benchmark.Workloads.Proto;
 #endif
@@ -35,18 +33,8 @@ namespace Nino.Benchmark.Workloads;
 [BenchCase("CardBattleLog", Proto = "CardBattleLog", Json = "CardBattleLog", JsonContext = "WorkloadReferenceJson")]
 [BenchCase("IdleSave", Proto = "IdleSaveV2", Json = "IdleSaveV2",
     Old = "IdleSaveOld", OldProto = "IdleSaveV1", OldJson = "IdleSaveV1", InPlace = true, NinoGen = "V3Versioned.NinoGen")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class WorkloadTest
-#if !NINO_BENCH_V3
-    : IReadBack
-#endif
 {
     // The values and Google.Protobuf's messages of them, made before the generated static constructor makes their
     // bytes, in this order; the previous version's values (Old) of the versioned workloads.
@@ -101,32 +89,4 @@ public partial class WorkloadTest
     private static readonly P.IdleSaveV2 IdleSaveProto = P.IdleSaveV2.Parser.ParseFrom(ProtobufModel.Serialize(IdleSaveValue));
 #endif
 
-#if !NINO_BENCH_V3
-    partial void OnSetup() => ProtoFile.Workloads.Check();
-
-    /// <summary>Verify.cs: a Google.Protobuf message read back through protobuf-net as the workload's model.</summary>
-    public object ReadBack(object result, Type model) => ProtobufModel.ReadBack(result, model);
-#endif
 }
-
-/// <summary>System.Text.Json's source-generated metadata of the workloads (fields included: the models have no properties).</summary>
-[JsonSourceGenerationOptions(IncludeFields = true)]
-[JsonSerializable(typeof(MediaContent))]
-[JsonSerializable(typeof(StackOverflowPage))]
-[JsonSerializable(typeof(RpcCall))]
-[JsonSerializable(typeof(ProfileV2))]
-[JsonSerializable(typeof(ProfileV1))]
-[JsonSerializable(typeof(EventStream))]
-[JsonSerializable(typeof(LogBatch))]
-[JsonSerializable(typeof(StateSnapshot))]
-[JsonSerializable(typeof(LockstepFrames))]
-[JsonSerializable(typeof(AoiUpdate))]
-[JsonSerializable(typeof(IdleSaveV2))]
-[JsonSerializable(typeof(IdleSaveV1))]
-public partial class WorkloadJson : JsonSerializerContext;
-
-/// <summary>The workloads that share objects, with System.Text.Json's reference handling ($id / $ref).</summary>
-[JsonSourceGenerationOptions(IncludeFields = true, ReferenceHandler = JsonKnownReferenceHandler.Preserve)]
-[JsonSerializable(typeof(WorldRegion))]
-[JsonSerializable(typeof(CardBattleLog))]
-public partial class WorkloadReferenceJson : JsonSerializerContext;

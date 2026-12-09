@@ -1,5 +1,5 @@
 // A BenchGen template (runtimes/csharp/tools/BenchGen), not compiled: protobuf-net, through the models' contracts
-// (Fixtures/ProtobufModel.cs). Its bytes are what Google.Protobuf's messages are parsed from.
+// (Formats/ProtobufModel.cs). Its bytes are what Google.Protobuf's messages are parsed from.
 using System;
 using System.IO;
 using ProtoBuf;

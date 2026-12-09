@@ -187,25 +187,5 @@ public static class NullableForms
         foreach (var value in values) result.Add(value.ToNullable());
         return result;
     }
-
-    /// <summary>A result of these forms as the nullable data the other cases read; any other result as it is.</summary>
-    public static object ReadBack(object result) => result switch
-    {
-        NinoNullable<long>[] longs => Array.ConvertAll(longs, v => v.ToNullable()),
-        NinoNullable<int>[,] grid => grid.Cast<NinoNullable<int>>().Select(v => v.ToNullable()).ToList(),
-        Memory<NinoNullable<int>> memory => new Memory<int?>(Array.ConvertAll(memory.ToArray(), v => v.ToNullable())),
-        IEnumerable<NinoNullable<int>> ints => ints.Select(v => v.ToNullable()).ToList(),
-        NinoNullable<decimal>[] decimals => Array.ConvertAll(decimals, v => v.ToNullable()),
-        NinoNullable<SimpleStruct> single => single.ToNullable(),
-        NinoNullable<SimpleStruct>[] structs => Array.ConvertAll(structs, v => v.ToNullable()),
-        NinoNullable<Workloads.Vec3>[] vectors => Array.ConvertAll(vectors, v => v.ToNullable()),
-        NullableFieldsNino one => one.ToNullable(),
-        NullableFieldsNino[] many => Array.ConvertAll(many, v => v.ToNullable()),
-        NullableFieldsUnsafe one => one.ToNullable(),
-        NullableFieldsUnsafe[] many => Array.ConvertAll(many, v => v.ToNullable()),
-        RawNullableNino one => one.ToNullable(),
-        RawNullableNino[] many => Array.ConvertAll(many, v => v.ToNullable()),
-        _ => SafeNullables.ReadBack(result),
-    };
 }
 #endif

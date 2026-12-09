@@ -3,7 +3,6 @@ using System.IO;
 using System.Numerics;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
-using Nino.Benchmark.Workloads;
 using ProtoBuf;
 using ProtoBuf.Meta;
 
@@ -40,15 +39,26 @@ public static class ProtobufModel
     }
 
     /// <summary>
-    /// Verify.cs (<see cref="IReadBack"/>): a Google.Protobuf message read back through protobuf-net as the case's
-    /// <paramref name="model"/>, any other result as it is. The message's subtype fields (each <c>oneof</c>) go first:
+    /// Reads a Google.Protobuf message through the matching protobuf-net contract, using the case's
+    /// <paramref name="model"/> when there is no named contract. The message's subtype fields (each <c>oneof</c>) go first:
     /// protobuf-net reads the subtype's field before the base's, and Google.Protobuf writes fields in the order of
     /// their numbers, which put the base's first where a type numbers its subtypes after its own members
     /// (SimpleTest's and PolymorphicTest's models, written long before Google.Protobuf joined).
     /// </summary>
-    public static object ReadBack(object result, Type model) => result is IMessage message
-        ? Serializer.NonGeneric.Deserialize(model, new MemoryStream(SubtypesFirst(message.ToByteArray(), message.Descriptor)))
-        : result;
+    public static object ReadBack(object result, Type model)
+    {
+        if (result is not IMessage message) return result;
+
+        const string protoNamespace = ".Proto";
+        var messageType = message.GetType();
+        var ns = messageType.Namespace;
+        var contract = ns?.EndsWith(protoNamespace, StringComparison.Ordinal) == true
+            ? typeof(ProtobufModel).Assembly.GetType(ns[..^protoNamespace.Length] + "." + message.Descriptor.Name)
+            : null;
+        using var data = new MemoryStream(SubtypesFirst(message.ToByteArray(), message.Descriptor));
+        var value = Serializer.NonGeneric.Deserialize(contract ?? model, data);
+        return value is IProtoWrapper wrapper ? wrapper.Content : value;
+    }
 
     /// <summary>The fields of a message of type <paramref name="descriptor"/>, those of a <c>oneof</c> first, at every level.</summary>
     private static byte[] SubtypesFirst(byte[] bytes, MessageDescriptor descriptor)
@@ -87,33 +97,30 @@ public static class ProtobufModel
     }
 }
 
+/// <summary>A protobuf-net contract that puts a case's value inside a message.</summary>
+public interface IProtoWrapper
+{
+    object Content { get; }
+}
+
 /// <summary>
 /// A .proto file Google.Protobuf's messages are compiled from (Grpc.Tools' protoc, at build time): what protobuf-net's
 /// contracts of the models generate (<c>RuntimeTypeModel.GetSchema</c>, proto3), so both libraries write the same
-/// messages and Google.Protobuf's data can be parsed from protobuf-net's bytes. The setup of a class that uses one
-/// fails while it is stale (<see cref="Check"/>); <c>Nino.Benchmark --write-proto</c>, run in runtimes/csharp/benchmarks/Nino.Benchmark,
+/// messages and Google.Protobuf's data can be parsed from protobuf-net's bytes. Program.Main checks every file
+/// before verification or benchmarking (<see cref="Check"/>); <c>Nino.Benchmark --write-proto</c>, run in runtimes/csharp/benchmarks/Nino.Benchmark,
 /// rewrites every file (<see cref="Write"/>).
 /// </summary>
-public sealed class ProtoFile(string path, string package, string csharpNamespace, string models, params Type[] types)
+public sealed partial class ProtoFile(string path, string package, string csharpNamespace, string models, params Type[] types)
 {
     /// <summary>SimpleTest's and PolymorphicTest's models, with protobuf-net's default representation of DateTime and
     /// Guid (its bcl.proto, which Fixtures/protobuf-net/bcl.proto holds for protoc), and NullableTest's and
     /// CollectionsTest's nullable data (CaseFormats.cs; NullableFields and the collections at Level300, with
     /// google.protobuf's wrappers and Timestamp).</summary>
     public static readonly ProtoFile Cases = new("Fixtures/cases.proto", "nino.cases", "Nino.Benchmark.Proto",
-        "SimpleTest, PolymorphicTest, NullableTest and CollectionsTest models", typeof(SimpleClassList),
-        typeof(SimpleStructList), typeof(VectorList), typeof(PolymorphicFooList), typeof(PolymorphicClassList),
-        typeof(NullableFieldsList), typeof(NullableLongList), typeof(NullableIntList), typeof(NullableDecimalList),
-        typeof(OptionalSimpleStruct), typeof(OptionalSimpleStructList), typeof(OptionalSimpleClass),
-        typeof(NullableObjectList), typeof(ManagedStructList), typeof(OptionalManagedStruct),
-        typeof(OptionalManagedStructList), typeof(OptionalVec3List), typeof(RawNullableList),
-        typeof(NullableStringList));
+        "SimpleTest, PolymorphicTest, NullableTest and CollectionsTest models", CaseContracts());
 
     public static readonly ProtoFile Workloads = new("Workloads/workloads.proto", "nino.workloads",
-        "Nino.Benchmark.Workloads.Proto", "workload models", typeof(MediaContent), typeof(StackOverflowPage),
-        typeof(RpcCall), typeof(ProfileV2), typeof(ProfileV1), typeof(EventStream), typeof(LogBatch),
-        typeof(StateSnapshot), typeof(LockstepFrames), typeof(AoiUpdate), typeof(WorldRegion), typeof(CardBattleLog),
-        typeof(IdleSaveV2), typeof(IdleSaveV1));
+        "Nino.Benchmark.Workloads.Proto", "workload models", WorkloadContracts());
 
     public static readonly ProtoFile[] All = [Cases, Workloads];
 
@@ -129,8 +136,7 @@ public sealed class ProtoFile(string path, string package, string csharpNamespac
             options.Types.Add(type);
         var schema = Once(RuntimeTypeModel.Default.GetSchema(options).Replace("\r\n", "\n"));
         return $"// Generated by Nino.Benchmark --write-proto from the protobuf-net contracts of the {models}: do not edit.\n" +
-               schema.Replace($"package {package};", $"package {package};\noption csharp_namespace = \"{csharpNamespace}\";")
-;
+               schema.Replace($"package {package};", $"package {package};\noption csharp_namespace = \"{csharpNamespace}\";");
     }
 
     /// <summary>

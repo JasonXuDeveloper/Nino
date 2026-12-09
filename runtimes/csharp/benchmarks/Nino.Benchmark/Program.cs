@@ -21,8 +21,6 @@ namespace Nino.Benchmark
         // bytes (WriteData).
         public static int Main(string[] args)
         {
-            if (args.Contains("--verify"))
-                return Verify.Run();
             if (Array.IndexOf(args, "--write-data") is var at and >= 0)
                 return WriteData(at + 1 < args.Length ? args[at + 1] : "bench-data");
 #if !NINO_BENCH_V3
@@ -32,7 +30,12 @@ namespace Nino.Benchmark
                     file.Write();
                 return 0;
             }
+
+            foreach (var file in ProtoFile.All)
+                file.Check();
 #endif
+            if (args.Contains("--verify"))
+                return Verify.Run();
 
             // The probes (classes named *Probe, CpuProbe.cs) time kernels on their own jobs: only
             // a filter that names one runs them, never the suite's '*'.

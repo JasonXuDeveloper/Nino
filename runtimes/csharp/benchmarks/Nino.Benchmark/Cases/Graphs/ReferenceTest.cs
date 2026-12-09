@@ -1,8 +1,8 @@
+#if !NINO_BENCH_V3
 using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 
@@ -71,14 +71,7 @@ public sealed partial class RefGraph
 /// with <see cref="GenerateType.CircularReference"/> (which needs an explicit <see cref="MemoryPackOrderAttribute"/>
 /// on each member); both write each object once and read shared references and cycles back as one instance.
 /// </summary>
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public class ReferenceTest
 {
     private static readonly RefGraph Graph = RefGraph.Create(200);
@@ -123,3 +116,4 @@ public class ReferenceTest
     [Benchmark, BenchmarkCategory("GraphDeserialize")]
     public RefGraph MemoryPackDeserializeGraph() => MemoryPackSerializer.Deserialize<RefGraph>(MemoryPackGraph);
 }
+#endif

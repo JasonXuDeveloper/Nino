@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Numerics;
-using System.Text.Json.Serialization;
 using Nino.Benchmark.Workloads;
 using ProtoBuf;
 
@@ -14,42 +10,54 @@ namespace Nino.Benchmark;
 // CollectionsTest's nullable collections (the v4 build only).
 
 // Google.Protobuf: protobuf-net writes an array at the top level as the repeated field 1 of a message; these contracts
-// name that message, so cases.proto (ProtoFile.Cases) has a message for each array case. They are never serialized.
+// name that message, so cases.proto (ProtoFile.Cases) has a message for each array case.
 
 [ProtoContract]
-public sealed class SimpleClassList
+public sealed class SimpleClassList : IProtoWrapper
 {
     [ProtoMember(1)] public SimpleClass[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public sealed class SimpleStructList
+public sealed class SimpleStructList : IProtoWrapper
 {
     [ProtoMember(1)] public SimpleStruct[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public sealed class VectorList
+public sealed class VectorList : IProtoWrapper
 {
     [ProtoMember(1)] public Vector4[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public sealed class PolymorphicFooList
+public sealed class PolymorphicFooList : IProtoWrapper
 {
     [ProtoMember(1)] public PolymorphicFooBase[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public sealed class PolymorphicClassList
+public sealed class PolymorphicClassList : IProtoWrapper
 {
     [ProtoMember(1)] public PolymorphicClassBase[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableFieldsList
+public sealed class NullableFieldsList : IProtoWrapper
 {
     [ProtoMember(1)] public NullableFields[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 // CollectionsTest's nullable collections. Protobuf has no null in a repeated field (protobuf-net throws on one: "An
@@ -59,21 +67,27 @@ public sealed class NullableFieldsList
 // wrapper gets a name protoc rejects).
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableLongList
+public sealed class NullableLongList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public long?[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableIntList
+public sealed class NullableIntList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public List<int?> Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableDecimalList
+public sealed class NullableDecimalList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public decimal?[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 /// <summary>
@@ -83,9 +97,11 @@ public sealed class NullableDecimalList
 /// so its case of each would be NullableInts' again.
 /// </summary>
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableIntsIn<TCollection>
+public sealed class NullableIntsIn<TCollection> : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public TCollection Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 // NullableTest's string[] with nulls: a null string is wrapped as the collections' nulls are (Level300:
@@ -93,15 +109,19 @@ public sealed class NullableIntsIn<TCollection>
 // NullableFields), named for cases.proto.
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableStringList
+public sealed class NullableStringList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public string[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class RawNullableList
+public sealed class RawNullableList : IProtoWrapper
 {
     [ProtoMember(1)] public RawNullable[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 // NullableTest's nullable structs and nullable references. A null message is an absent field, so one nullable struct is
@@ -112,111 +132,92 @@ public sealed class RawNullableList
 // [NullWrappedValue] (a message per element with an optional value: empty is null).
 
 [ProtoContract]
-public struct OptionalSimpleStruct
+public struct OptionalSimpleStruct : IProtoWrapper
 {
     [ProtoMember(1)] public SimpleStruct? Value;
 
     public static OptionalSimpleStruct[] From(SimpleStruct?[] values) =>
         System.Array.ConvertAll(values, v => new OptionalSimpleStruct { Value = v });
 
-    public static SimpleStruct?[] ToNullable(OptionalSimpleStruct[] values) =>
-        System.Array.ConvertAll(values, v => v.Value);
+    public SimpleStruct? ToNullable() => Value;
+
+    object IProtoWrapper.Content => ToNullable();
 }
 
 [ProtoContract]
-public sealed class OptionalSimpleStructList
+public sealed class OptionalSimpleStructList : IProtoWrapper
 {
     [ProtoMember(1)] public OptionalSimpleStruct[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 // NullableTest's ManagedStruct (a struct with a string) and CollectionsTest's Vec3?[] (the workloads' Vec3): the same
 // contracts as SimpleStruct's, a list that names the top-level array and an optional field for a nullable struct.
 
 [ProtoContract]
-public sealed class ManagedStructList
+public sealed class ManagedStructList : IProtoWrapper
 {
     [ProtoMember(1)] public ManagedStruct[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public struct OptionalManagedStruct
+public struct OptionalManagedStruct : IProtoWrapper
 {
     [ProtoMember(1)] public ManagedStruct? Value;
 
     public static OptionalManagedStruct[] From(ManagedStruct?[] values) =>
         System.Array.ConvertAll(values, v => new OptionalManagedStruct { Value = v });
 
-    public static ManagedStruct?[] ToNullable(OptionalManagedStruct[] values) =>
-        System.Array.ConvertAll(values, v => v.Value);
+    public ManagedStruct? ToNullable() => Value;
+
+    object IProtoWrapper.Content => ToNullable();
 }
 
 [ProtoContract]
-public sealed class OptionalManagedStructList
+public sealed class OptionalManagedStructList : IProtoWrapper
 {
     [ProtoMember(1)] public OptionalManagedStruct[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 [ProtoContract]
-public struct OptionalVec3
+public struct OptionalVec3 : IProtoWrapper
 {
     [ProtoMember(1)] public Vec3? Value;
 
     public static OptionalVec3[] From(Vec3?[] values) =>
         System.Array.ConvertAll(values, v => new OptionalVec3 { Value = v });
 
-    public static Vec3?[] ToNullable(OptionalVec3[] values) =>
-        System.Array.ConvertAll(values, v => v.Value);
+    public Vec3? ToNullable() => Value;
+
+    object IProtoWrapper.Content => ToNullable();
 }
 
 [ProtoContract]
-public sealed class OptionalVec3List
+public sealed class OptionalVec3List : IProtoWrapper
 {
     [ProtoMember(1)] public OptionalVec3[] Items;
+
+    object IProtoWrapper.Content => Items;
 }
 
 /// <summary>One nullable SimpleClass: protobuf has no null message at the top level, so it is an optional field (absent: null).</summary>
 [ProtoContract]
-public sealed class OptionalSimpleClass
+public sealed class OptionalSimpleClass : IProtoWrapper
 {
     [ProtoMember(1)] public SimpleClass Value;
+
+    object IProtoWrapper.Content => Value;
 }
 
 [ProtoContract]
-public sealed class NullableObjectList
+public sealed class NullableObjectList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public SimpleClass[] Items;
-}
 
-/// <summary>System.Text.Json's source-generated metadata of the cases (fields included: most members are fields).</summary>
-[JsonSourceGenerationOptions(IncludeFields = true)]
-[JsonSerializable(typeof(SimpleClass))]
-[JsonSerializable(typeof(SimpleClass[]))]
-[JsonSerializable(typeof(SimpleStruct))]
-[JsonSerializable(typeof(SimpleStruct[]))]
-[JsonSerializable(typeof(SimpleStruct?))]
-[JsonSerializable(typeof(SimpleStruct?[]))]
-[JsonSerializable(typeof(Vector4[]))]
-[JsonSerializable(typeof(PolymorphicClassBase))]
-[JsonSerializable(typeof(PolymorphicClassBase[]))]
-[JsonSerializable(typeof(PolymorphicFooBase[]))]
-[JsonSerializable(typeof(NullableFields))]
-[JsonSerializable(typeof(NullableFields[]))]
-[JsonSerializable(typeof(long?[]))]
-[JsonSerializable(typeof(List<int?>))]
-[JsonSerializable(typeof(decimal?[]))]
-[JsonSerializable(typeof(ManagedStruct))]
-[JsonSerializable(typeof(ManagedStruct[]))]
-[JsonSerializable(typeof(ManagedStruct?))]
-[JsonSerializable(typeof(ManagedStruct?[]))]
-[JsonSerializable(typeof(Vec3?[]))]
-[JsonSerializable(typeof(Queue<int?>))]
-[JsonSerializable(typeof(HashSet<int?>))]
-[JsonSerializable(typeof(LinkedList<int?>))]
-[JsonSerializable(typeof(Collection<int?>))]
-[JsonSerializable(typeof(ConcurrentQueue<int?>))]
-[JsonSerializable(typeof(Memory<int?>))]
-[JsonSerializable(typeof(IList<int?>))]
-[JsonSerializable(typeof(RawNullable))]
-[JsonSerializable(typeof(RawNullable[]))]
-[JsonSerializable(typeof(string[]))]
-public partial class CaseJson : JsonSerializerContext;
+    object IProtoWrapper.Content => Items;
+}

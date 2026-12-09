@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 #if !NINO_BENCH_V3
 using BenchmarkDotNet.Attributes;
@@ -49,15 +48,8 @@ namespace Nino.Benchmark;
 [BenchCase("NullableObjects", Value = "Objects", ProtobufValue = "ObjectsProtobuf", Proto = "NullableObjectList",
     Json = "SimpleClassArray")]
 [BenchClass(Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
-public partial class NullableTest : IReadBack
+public partial class NullableTest
 {
     // The values, in this order: the members of the first take the random sequence's first values.
     private static readonly Random ValuesRandom = new(20240607);
@@ -88,28 +80,6 @@ public partial class NullableTest : IReadBack
     private static readonly NinoNullable<SimpleStruct>[] StructsNino = NullableForms.Nino(Structs);
     private static readonly NullableFieldsUnsafe FieldsUnsafe = NullableFieldsUnsafe.From(Fields);
     private static readonly NullableFieldsUnsafe[] FieldsArrayUnsafe = Array.ConvertAll(FieldsArray, NullableFieldsUnsafe.From);
-
-    partial void OnSetup() => ProtoFile.Cases.Check();
-
-    /// <summary>
-    /// Verify.cs: MemoryPack's SafeNullable data, protobuf-net's OptionalSimpleStruct array and Google.Protobuf's messages
-    /// as the case's nullable values.
-    /// </summary>
-    public object ReadBack(object result, Type model) => result switch
-    {
-        P.OptionalSimpleStruct => ((OptionalSimpleStruct)ProtobufModel.ReadBack(result, typeof(OptionalSimpleStruct))).Value,
-        P.OptionalSimpleStructList => OptionalSimpleStruct.ToNullable(
-            ((OptionalSimpleStructList)ProtobufModel.ReadBack(result, typeof(OptionalSimpleStructList))).Items),
-        P.OptionalSimpleClass => ((OptionalSimpleClass)ProtobufModel.ReadBack(result, typeof(OptionalSimpleClass))).Value,
-        P.NullableObjectList => ((NullableObjectList)ProtobufModel.ReadBack(result, typeof(NullableObjectList))).Items,
-        P.NullableStringList => ((NullableStringList)ProtobufModel.ReadBack(result, typeof(NullableStringList))).Items,
-        OptionalSimpleStruct[] items => OptionalSimpleStruct.ToNullable(items),
-        P.OptionalManagedStruct => ((OptionalManagedStruct)ProtobufModel.ReadBack(result, typeof(OptionalManagedStruct))).Value,
-        P.OptionalManagedStructList => OptionalManagedStruct.ToNullable(
-            ((OptionalManagedStructList)ProtobufModel.ReadBack(result, typeof(OptionalManagedStructList))).Items),
-        OptionalManagedStruct[] items => OptionalManagedStruct.ToNullable(items),
-        _ => ProtobufModel.ReadBack(NullableForms.ReadBack(result), model),
-    };
 
     // protobuf-net reads a nullable value through its contract: the member that holds it.
     [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
@@ -157,8 +127,5 @@ public partial class NullableTest : IReadBack
     [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
     public SimpleStruct? MemoryPackConvertedDeserializeNullableStruct() =>
         MemoryPackSerializer.Deserialize<SafeNullable<SimpleStruct>>(MemoryPackNullableStructBytes).ToNullable();
-#else
-    /// <summary>Verify.cs: MemoryPack's SafeNullable data as the case's nullable values.</summary>
-    public object ReadBack(object result, Type model) => SafeNullables.ReadBack(result);
 #endif
 }

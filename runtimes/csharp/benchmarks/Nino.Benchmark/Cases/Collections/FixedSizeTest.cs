@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using Nino.Core;
 #endif
@@ -23,14 +22,7 @@ namespace Nino.Benchmark;
 [BenchCase("FixedClass")]
 [BenchCase("FixedClasses", Quick = true)]
 [BenchClass(Buffer = "16 * 1024", Serialize = "array", Bytes = "{Library}{Case}Bytes")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class FixedSizeTest
 {
 #if !NINO_BENCH_V3
