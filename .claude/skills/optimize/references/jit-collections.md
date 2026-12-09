@@ -10,6 +10,8 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- Publish a newly allocated dictionary only after the fill succeeds. Fill and link it without an exception
+  region. Keep the unlink on failure for reachable tables, and let a short wire block call `LinkBlock` directly.
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
   already has one.
 - Write fixed-stride runs (queue runs, heap nodes, sorted-set nodes, linked-list rings, lookup groups) with a reference
