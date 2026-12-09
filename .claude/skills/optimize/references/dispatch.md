@@ -6,6 +6,16 @@ stays, and what was measured. Read it when a listing shows `call [rax+0x..]`, `c
 adding a formatter lookup, a delegate or an interface call to a hot path. Go, Rust and TypeScript:
 `optimize-runtimes`, references/dispatch.md.
 
+- Emit sealed subtype tests as `value is X` and cache the exact object header for non-sealed cases under
+  `ENABLE_IL2CPP` (#355). In Unity 2021.3/2022.x IL2CPP output, `GetType() == typeof(X)` calls
+  `Object_GetType`, `Type_GetTypeFromHandle` and `Type_op_Equality`. The first two look up reflection types
+  in a hash map. `IsInstSealed` compares `obj->klass` directly. The first word of a live object holds its
+  exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
+  pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
+  registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does. Keep
+  `value.GetType() == typeof(X)` intact on CoreCLR. Hoisting `GetType()` into a local breaks the JIT's
+  fold to one method-table comparison.
+
 - Keep the existing `IBufferWriter<byte>` overload for reference-type writers. A plain
   interface constraint accepts both classes and structs, but a shared reference-type
   instantiation still keeps interface dispatch. The actual raw-int serializer and the
