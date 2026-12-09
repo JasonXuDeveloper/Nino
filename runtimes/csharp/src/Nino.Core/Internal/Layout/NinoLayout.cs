@@ -10,6 +10,7 @@ using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using WordMasks = (ulong Keep, ulong First, ulong Second, int FirstFlag, int SecondFlag);
 #endif
 
@@ -693,7 +694,9 @@ namespace Nino.Core.Internal
 
 #if NET8_0_OR_GREATER
         private const int WordCopyMinCount = 16;
-        private static readonly bool UseWordCopy = AdvSimd.Arm64.IsSupported && HasWordCopyPlan;
+        // Arm64, and x64 without 64-byte vectors (AVX2 or less: Zen 3's RawNullable[1000] wrote in 1.20x MemoryPack's time).
+        private static readonly bool UseWordCopy =
+            (AdvSimd.Arm64.IsSupported || X86Base.X64.IsSupported && !Vector512.IsHardwareAccelerated) && HasWordCopyPlan;
 
         internal static bool HasWordCopyPlan =>
             IsCanonical && Info.Absent != null && (WordCopyPlan.WordCount != 0 || WordCopyPlan.HasTail);
