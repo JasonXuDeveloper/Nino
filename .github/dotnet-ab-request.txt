@@ -531,6 +531,9 @@
 # done (run 48271367927): cpu='EPYC|Xeon|Neoverse' 5eeb4560 2cee07e4 3 *DeserializeSimpleClass* *DeserializeTolerantClass* *DeserializeLogBatch* *DeserializeEventStream* *DeserializeNew* *DeserializeNullableObjects* *DeserializeMediaContent* *DeserializeStackOverflowPage*
 # done (run 48271367927): cpu='EPYC|Xeon|Neoverse' 5eeb4560 00fca592 3 *SerializeUnion* *DeserializeUnion* *SerializeZoos* *SerializePolymorphicClassArray* *SerializePolymorphicFooArray*
 # done (run 48271367927): cpu='EPYC|Xeon|Neoverse' eac1d788 17048c02 3 *NullableTest*RawNullables* *RawArraysTest*Pairs* *RawArraysTest*Tuples*
-cpu='EPYC|Xeon|Neoverse' 5eeb4560 4e2461d9 3 *SerializeMediaContent* *SerializeNullableHashSetInts* *SerializePolymorphicClassArray* *SerializePaddedRaws32* *SerializeUtf8AsciiString1000* *SerializeStackOverflowPage* *SerializeZoos* *SerializeUtf8AsciiString100000*
-cpu='EPYC|Xeon|Neoverse' eac1d788 73abc584 3 *NullableTest*RawNullables* *RawArraysTest*Pairs* *RawArraysTest*Tuples*
-cpu='EPYC|Xeon|Neoverse' eac1d788 9c5b80a4 3 *CollectionsTest*NullableDecimals* *CollectionsTest*NullableVec3s* *CopyProbe* *RawArraysTest*1000*
+# done (run 48304356697): cpu='EPYC|Xeon|Neoverse' 5eeb4560 4e2461d9 3 *SerializeMediaContent* *SerializeNullableHashSetInts* *SerializePolymorphicClassArray* *SerializePaddedRaws32* *SerializeUtf8AsciiString1000* *SerializeStackOverflowPage* *SerializeZoos* *SerializeUtf8AsciiString100000*
+# done (run 48304356697): cpu='EPYC|Xeon|Neoverse' eac1d788 73abc584 3 *NullableTest*RawNullables* *RawArraysTest*Pairs* *RawArraysTest*Tuples*
+# done (run 48304356697): cpu='EPYC|Xeon|Neoverse' eac1d788 9c5b80a4 3 *CollectionsTest*NullableDecimals* *CollectionsTest*NullableVec3s* *CopyProbe* *RawArraysTest*1000*
+cpu='EPYC|Xeon|Neoverse' 5eeb4560 bb8b7d41 3 *SerializeMediaContent* *SerializeNullableHashSetInts* *SerializePolymorphicClassArray* *SerializeStackOverflowPage* *SerializeUtf8AsciiString1000* *SerializeZoos*
+cpu='EPYC|Xeon|Neoverse' 5eeb4560 34a1357b 3 *DeserializeSimpleClass* *DeserializeTolerantClass* *DeserializeNew* *DeserializeNullableObjects* *DeserializeIntDictionary* *DeserializeStringDictionary* *DeserializeLogBatch*
+cpu='EPYC|Xeon|Neoverse' 1035f4b8 230c7f35 3 *DeserializeLogBatch* *DeserializeEventStream* *DeserializePlayers* *DeserializeStackOverflowPage* *DeserializeSimpleClasses* *DeserializeUtf8AsciiString1000*
