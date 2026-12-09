@@ -49,7 +49,13 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool WritesOnLocal<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             WritesOnLocal<T>() || !typeof(T).IsValueType &&
-            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && typeof(T).IsSealed;
+            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && WriteType<T>.IsSealed;
+
+        private static class WriteType<T>
+        {
+            // Shared reference-type code cannot fold Type.IsSealed and would query the runtime on each run.
+            internal static readonly bool IsSealed = typeof(T).IsSealed;
+        }
 
         /// <summary>
         /// Whether <see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> overwrites every element

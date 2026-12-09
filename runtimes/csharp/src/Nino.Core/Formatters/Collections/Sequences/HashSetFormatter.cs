@@ -40,18 +40,22 @@ namespace Nino.Core
             // Only fixed-width entries can use the shared block kernels without a storage run.
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot && default(TFormatter).SlotsWriteInPlace)
+                // Read the block plan directly. The entry formatter only advertises blocks, so resolving all
+                // collection kinds here adds a static initialization dependency to the dense write.
+                int stride = NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Size;
+                if (stride > 0)
+                {
+                    if (CollectionFields.DenseEntries(value, count) is { } entries)
+                    {
+                        ref var first = ref NinoUnsafe.GetArrayDataReference(entries);
+                        NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
+                            ref writer.ReserveCounted(count, stride), ref first, count, stride);
+                        return;
+                    }
+                }
+                else if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot && default(TFormatter).SlotsWriteInPlace)
                 {
                     WriteSlots(value, count, ref writer);
-                    return;
-                }
-
-                int stride = NinoKind<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Stride;
-                if (stride > 0 && CollectionFields.DenseEntries(value, count) is { } entries)
-                {
-                    ref var first = ref NinoUnsafe.GetArrayDataReference(entries);
-                    NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
-                        ref writer.ReserveCounted(count, stride), ref first, count, stride);
                     return;
                 }
             }

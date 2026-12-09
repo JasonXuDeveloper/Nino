@@ -85,7 +85,7 @@ namespace Nino.Core.Internal
 #endif
             if (NinoUnsafe.Is64Bit && count == 1)
             {
-                int last = NinoBlockPlan<T, TFormatter>.SingleWrite.LastByte;
+                int last = NinoBlockPlan<T, TFormatter>.SingleWriteLastByte;
                 if (last >= 0)
                 {
                     ref byte source = ref Unsafe.As<T, byte>(ref first);

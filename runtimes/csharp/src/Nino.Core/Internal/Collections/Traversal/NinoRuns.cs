@@ -158,15 +158,7 @@ namespace Nino.Core.Internal
 
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
-                if (counted)
-                    writer.WriteLength(length);
-                if (count == 0)
-                    return;
-                ulong left = WriteStringsFree<TFormatter>(run, ref writer.FreeSpace(out int available), available);
-                writer.Commit(available - (int)left);
-                int remaining = (int)(left >> 32);
-                if (remaining != 0)
-                    NinoStringRuns.WriteFrom<TFormatter>(run, count - remaining, ref writer);
+                WriteStringRun<TFormatter>(run, counted ? length : NoLength, ref writer);
                 return;
             }
 
@@ -205,12 +197,12 @@ namespace Nino.Core.Internal
             // million items took 1.33 times the base's: a static readonly of NinoKind<TFormatter> read in code shared over
             // classes is no constant, and read first it turned a string array's and a polymorphic base's writes from 4 to 29
             // and 86 to 234 stack accesses (asm.py).
-            if (!typeof(T).IsValueType && NinoKind<TFormatter>.Flat && count != 0 &&
-                (row || run.InUse == NinoRun.AllInUse))
+            if (!typeof(T).IsValueType && NinoKind<TFormatter>.Flat && (row || run.InUse == NinoRun.AllInUse))
             {
                 if (counted)
                     writer.WriteLength(length);
-                default(TFormatter).WriteFlat(run, ref writer);
+                if (count != 0)
+                    default(TFormatter).WriteFlat(run, ref writer);
                 return;
             }
 
@@ -478,14 +470,23 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Writes the strings of <paramref name="run"/> (not empty) into the <paramref name="available"/> bytes at
-        /// <paramref name="destination"/> until one's longest form does not fit (<see cref="NinoStringRuns.WriteFree{TFormatter}"/>):
-        /// the bytes left (low half) and the strings left (high half, 0 when every one fit). Out of line, the free
-        /// space and the result in registers.
+        /// Keeps the short-string kernel and its growth continuation behind one call in a generated body.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong WriteStringsFree<TFormatter>(scoped in NinoRun run, ref byte destination, int available) =>
-            NinoStringRuns.WriteFree<TFormatter>(run, ref destination, available);
+        private static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
+        {
+            if (length != NoLength)
+                writer.WriteLength(length);
+            int count = run.Count;
+            if (count == 0)
+                return;
+
+            ulong left = NinoStringRuns.WriteFree<TFormatter>(run, ref writer.FreeSpace(out int available), available);
+            writer.Commit(available - (int)left);
+            int remaining = (int)(left >> 32);
+            if (remaining != 0)
+                NinoStringRuns.WriteFrom<TFormatter>(run, count - remaining, ref writer);
+        }
 
         /// <summary>
         /// As <see cref="WriteStrings{T,TFormatter}"/>, the read in place. The data and the bytes left go to the call,
