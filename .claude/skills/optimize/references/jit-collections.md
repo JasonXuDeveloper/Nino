@@ -35,6 +35,9 @@ Rules in short:
 - Compile at most one by-value fallback into each write root. Put the alternative paths behind one out-of-line call
   per collection where that root needs a local writer. In the Arm64 Tier1 listings, NullableHashSetInts grew from
   364 to 652 bytes with two paths copying the writer, and Tree imported both `WriteEach` overloads.
+  Keep dense fixed-width set entries on the shared block path without that fallback's writer copy. In runner
+  48243544929, the outlined set write took 1.35–1.61 times main's time for `HashSet<NinoNullable<int>>`
+  on EPYC 9V74 and 9V45.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
   `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
   row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
@@ -52,6 +55,10 @@ Rules in short:
 - Recheck short string runs under an alternating warm probe before changing the growth path. In #355,
   caller-driven string growth with short flat runs sent through the per-value loop looked faster in Quick
   but warmed MediaContent went from 34.1 to 35.8 ns. The string change alone gave no repeatable gain.
+- Keep the short-run body behind an out-of-line boundary shared with the other run paths. Inlining both bodies
+  grew the Arm64 Tier1 string read root from 244 to 948 bytes and the string list reader from 444 to 2,568.
+  Select short strings inside the existing cursor entry and send short typed flat runs through the existing
+  depth fallback so both have one out-of-line per-value entry.
 
 ## Empty collections and shared helpers
 
