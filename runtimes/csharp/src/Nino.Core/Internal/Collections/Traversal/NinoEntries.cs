@@ -47,7 +47,7 @@ namespace Nino.Core.Internal
     /// <summary>The cursor kernels for a hashed collection, chosen once per run.</summary>
     internal interface INinoEntryCursor<TTable>
     {
-        int Fill(scoped NinoRun run, ref byte data, int end);
+        int Fill(scoped in NinoRun run, ref byte data, int end);
         int Add(TTable table, int length, ref byte data, int end, bool insert, bool walk);
     }
 
@@ -62,7 +62,8 @@ namespace Nino.Core.Internal
             where TTable : struct, INinoHashTable<TEntry, TTable>
             where TCursor : struct, INinoEntryCursor<TTable>
         {
-            int read = cursor.Fill(table.Run(length), ref data, end);
+            var run = table.Run(length);
+            int read = cursor.Fill(in run, ref data, end);
             table.Link(length);
             return read;
         }
@@ -152,7 +153,7 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Out of line, a copy of the reader to the call; an empty collection skips it.
+            // An empty collection skips the outlined call.
             if (length == 0)
                 return;
             reader = ReadEach(table, length, reader, unpublished);
@@ -227,8 +228,8 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) value by value: in place into the entries of a collection
         /// that takes them and linked (from <see cref="HashTables.FillFrom"/> on: below it the read loop and the link
-        /// cost more than the inserts they save), else each read into one entry and added. Out of line with the reader
-        /// by value: a local here, its cursor in registers.
+        /// cost more than the inserts they save), else each read into one entry and added. Passing the caller's
+        /// reader by reference here would expose its fields even on the inlined block path.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Reader ReadEach(TTable table, int length, Reader reader, bool unpublished)
@@ -236,17 +237,19 @@ namespace Nino.Core.Internal
             bool insert = table.CanInsert(length);
             if (NinoEntries.ShouldFill(insert, length))
             {
-                if (!unpublished)
-                    return FillEach(table, length, reader);
-
-                FillAndLinkEach(table, length, ref reader);
-                return reader;
+                if (unpublished)
+                    FillAndLinkEach(table, length, ref reader);
+                else
+                    FillEach(table, length, ref reader);
+            }
+            else
+            {
+                var adds = new NinoTableAdds<TEntry, TTable>(table, insert, table.Walks);
+                NinoGather.ReadEach<TEntry, NinoGather.Formatted<TEntry, TFormatter>, NinoTableAdds<TEntry, TTable>>(
+                    ref adds, length, ref reader);
             }
 
-            // The one loop that reads values one by one and hands each on (the gather's), the choice made per entry:
-            // predicted, and cheaper than a second copy of the loop, which kept more of its state on the stack.
-            var adds = new NinoTableAdds<TEntry, TTable>(table, insert, table.Walks);
-            return NinoGather.ReadEach<TEntry, TFormatter, NinoTableAdds<TEntry, TTable>>(ref adds, length, reader);
+            return reader;
         }
 
         /// <summary>
@@ -257,12 +260,11 @@ namespace Nino.Core.Internal
         /// entries too (one int-keyed pair 5 to 7 % slower on Neoverse-N2, #320, run 44246428900).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader FillEach(TTable table, int length, Reader reader)
+        private static void FillEach(TTable table, int length, ref Reader reader)
         {
             try
             {
                 FillAndLinkEach(table, length, ref reader);
-                return reader;
             }
             catch
             {

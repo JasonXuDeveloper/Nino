@@ -112,7 +112,7 @@ namespace Nino.Core.Internal
             // element opens (its own and its nested members', a generator literal), the last at Depth + depth - 1.
             if (writer.Depth + depth > NinoDepth.Inline)
             {
-                writer = NinoRuns.WriteEach<T, TFormatter>(run, NinoRuns.NoLength, writer);
+                NinoRuns.WriteEach<T, TFormatter>(in run, NinoRuns.NoLength, ref writer);
                 return;
             }
 
@@ -156,8 +156,8 @@ namespace Nino.Core.Internal
             default(TFormatter).Serialize(Unsafe.As<byte, T>(ref element), ref writer);
             if (++next < count && ++left * MixedRun > next + MixedGrace)
             {
-                writer = WriteRest<T, TFormatter>(ref Unsafe.Add(ref element, stride), count - next, stride, run.InUse,
-                    writer);
+                WriteRest<T, TFormatter>(ref Unsafe.Add(ref element, stride), count - next, stride, run.InUse,
+                    ref writer);
                 next = count;
             }
 
@@ -168,12 +168,13 @@ namespace Nino.Core.Internal
         /// The rest of a run whose elements leave often (<see cref="WriteLeaving{T,TFormatter}"/>), element by element.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteRest<T, TFormatter>(scoped ref byte first, int count, int stride, int inUse,
-            Writer writer)
+        private static void WriteRest<T, TFormatter>(scoped ref byte first, int count, int stride, int inUse,
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
-            return writer;
+            Writer copy = writer;
+            NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref copy);
+            writer = copy;
         }
 
         /// <summary>
@@ -228,7 +229,7 @@ namespace Nino.Core.Internal
             int count = run.Count, stride = run.Stride;
             if (reader.Depth + depth > NinoDepth.Inline)
             {
-                reader = ReadEach<T, TFormatter>(ref run.First, count, stride, reader);
+                ReadEach<T, TFormatter>(ref run.First, count, stride, ref reader);
                 return;
             }
 
@@ -238,7 +239,7 @@ namespace Nino.Core.Internal
                 reader.UnsafeAdvance(Read<TItem>(run, ref next, ref reader.Peek(), reader.Remaining));
                 if (next >= count)
                     return;
-                reader = ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), reader);
+                ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), ref reader);
                 if (++next == count)
                     return;
             }
@@ -274,19 +275,21 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadOne<T, TFormatter>(scoped ref byte element, Reader reader)
+        private static void ReadOne<T, TFormatter>(scoped ref byte element, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            default(TFormatter).Deserialize(ref reader, ref Unsafe.As<byte, T>(ref element));
-            return reader;
+            Reader copy = reader;
+            default(TFormatter).Deserialize(ref copy, ref Unsafe.As<byte, T>(ref element));
+            reader = copy;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, Reader reader)
+        private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref reader);
-            return reader;
+            Reader copy = reader;
+            NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref copy);
+            reader = copy;
         }
     }
 }

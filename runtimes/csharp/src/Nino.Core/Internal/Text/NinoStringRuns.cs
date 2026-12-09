@@ -35,11 +35,11 @@ namespace Nino.Core.Internal
         /// <summary>Reads the strings of <paramref name="run"/> (not empty, every one in use) in the default encoding
         /// in place from the data at <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes
         /// read.</summary>
-        public static int ReadUtf16(scoped NinoRun run, ref byte data, int end) =>
+        public static int ReadUtf16(scoped in NinoRun run, ref byte data, int end) =>
             Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
 
         /// <summary>As <see cref="ReadUtf16"/>, UTF-8.</summary>
-        public static int ReadUtf8(scoped NinoRun run, ref byte data, int end) =>
+        public static int ReadUtf8(scoped in NinoRun run, ref byte data, int end) =>
             Read(run, default(NinoUtf8Item), ref data, end, default(InPlace));
 
         /// <summary>
@@ -70,7 +70,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteFree{TFormatter}"/>, the read of <see cref="ReadUtf16"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TFormatter>(scoped NinoRun run, ref byte data, int end) =>
+        public static int Read<TFormatter>(scoped in NinoRun run, ref byte data, int end) =>
             typeof(TFormatter) == typeof(Utf8StringFormatter) ? ReadUtf8(run, ref data, end) : ReadUtf16(run, ref data, end);
 
         /// <summary>
@@ -278,7 +278,7 @@ namespace Nino.Core.Internal
             internal SetCursor(bool utf8) => _utf8 = utf8;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(scoped NinoRun run, ref byte data, int end) => _utf8
+            public int Fill(scoped in NinoRun run, ref byte data, int end) => _utf8
                 ? Read(run, default(NinoUtf8Item), ref data, end, default(InPlace))
                 : Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
 

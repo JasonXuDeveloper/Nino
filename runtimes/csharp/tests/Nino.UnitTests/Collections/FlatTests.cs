@@ -108,7 +108,7 @@ namespace Nino.UnitTests
         {
             var buffer = new NinoArrayBufferWriter();
             var writer = new Writer(buffer);
-            writer = NinoRuns.WriteEach<T, TFormatter>(NinoRun.Of<T>(values), values.Length, writer);
+            NinoRuns.WriteEach<T, TFormatter>(NinoRun.Of<T>(values), values.Length, ref writer);
             writer.Flush();
             return buffer.WrittenSpan.ToArray();
         }

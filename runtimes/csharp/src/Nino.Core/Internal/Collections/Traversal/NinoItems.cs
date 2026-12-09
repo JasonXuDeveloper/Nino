@@ -158,7 +158,7 @@ namespace Nino.Core.Internal
         /// (in place, or a set's or a dictionary's adds); returns the bytes read.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TA, TB, TFormatterA, TFormatterB, TStore>(scoped NinoRun run, int a, int b,
+        public static int Read<TA, TB, TFormatterA, TFormatterB, TStore>(scoped in NinoRun run, int a, int b,
             ref byte data, int end, TStore store)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
@@ -179,7 +179,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadSecond<TItemA, TB, TFormatterB, TStore>(scoped NinoRun run, int a, int b, ref byte data,
+        private static int ReadSecond<TItemA, TB, TFormatterB, TStore>(scoped in NinoRun run, int a, int b, ref byte data,
             int end, TStore store)
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
@@ -206,7 +206,7 @@ namespace Nino.Core.Internal
         /// as it is.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadPair<TB, TItemA, TItemB, TStore>(scoped NinoRun run, int a, int b, ref byte data, int end,
+        private static int ReadPair<TB, TItemA, TItemB, TStore>(scoped in NinoRun run, int a, int b, ref byte data, int end,
             TStore store)
             where TItemA : struct, INinoItem
             where TItemB : struct, INinoItem
@@ -252,7 +252,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="Read{TA,TB,TFormatterA,TFormatterB,TStore}"/>, each pair read in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TA, TB, TFormatterA, TFormatterB>(scoped NinoRun run, int a, int b, ref byte data,
+        public static int Read<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b, ref byte data,
             int end)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
@@ -272,7 +272,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="Write{T,TFormatter,TNext}(NinoRun, NinoItemPlan{T,TFormatter,TNext}, ref Writer)"/>, the read in place: <see cref="INinoFormatter.ReadStrings"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<T, TFormatter, TNext>(scoped NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
+        public static int Read<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
             ref byte data, int end)
             where TFormatter : struct, INinoFormatter<T>
             where TNext : struct, INinoItemPlan =>
@@ -314,7 +314,7 @@ namespace Nino.Core.Internal
         /// <summary>Reads the run in place, each element this plan's items then <paramref name="tail"/>; returns the
         /// bytes read. Not generic over a store: a second type parameter of a node's method cost an instantiating stub
         /// per node over a class item (asm.py, List&lt;(string, int, string)&gt;).</summary>
-        int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end) where TTail : struct, INinoItem;
+        int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end) where TTail : struct, INinoItem;
     }
 
     /// <summary>
@@ -328,7 +328,7 @@ namespace Nino.Core.Internal
             NinoStringRuns.Write(run, tail, ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end)
+        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem =>
             NinoStringRuns.Read(run, tail, ref data, end, default(NinoStringRuns.InPlace));
     }
@@ -396,7 +396,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteLast"/>, the read in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadLast(scoped NinoRun run, ref byte data, int end)
+        public int ReadLast(scoped in NinoRun run, ref byte data, int end)
         {
             var at = new NinoOffset(_at);
             if (typeof(TFormatter) == typeof(StringFormatter))
@@ -413,7 +413,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end)
+        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem
         {
             var at = new NinoOffset(_at);
