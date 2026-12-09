@@ -452,9 +452,7 @@ func (b *builder) slot(t reflect.Type, e *codec) (*codec, error) {
 	return c, nil
 }
 
-// ninoNullable: a nino.NinoNullable[T], .NET's NinoNullable<T> of a raw T, its memory wherever it is: the presence,
-// a whole T (0 or 1 in its first byte, zeros above), then the value, zeros when absent. Reading checks all of it
-// (NinoNullableAt). The type says so by itself, whatever the layout.
+// ninoNullable builds the packed codec: one presence byte followed by the canonical value.
 func (b *builder) ninoNullable(c *codec) error {
 	t := c.typ
 	e, err := b.codec(t.Field(1).Type, variantDefault, nil)
@@ -465,17 +463,17 @@ func (b *builder) ninoNullable(c *codec) error {
 		return typeErr(t, "a NinoNullable holds a raw value (a number, a date, a raw struct), not %s", t.Field(1).Type)
 	}
 	size := e.size
-	c.kind, c.elem, c.size, c.align, c.min = kNinoNullable, e, 2*size, e.align, 2*size
+	c.kind, c.elem, c.size, c.align, c.min = kNinoNullable, e, 1+size, 1, 1+size
 	c.read = func(r *Reader, v reflect.Value) {
-		if len(r.buf) < 2*size {
+		if len(r.buf) < 1+size {
 			r.eof()
 			return
 		}
-		present := r.NinoNullableAt(r.buf[:size], r.buf[size:2*size])
+		present := r.NinoNullableAt(r.buf[:1], r.buf[1:1+size])
 		if r.err != nil {
 			return
 		}
-		r.Skip(size)
+		r.Skip(1)
 		if !present {
 			r.Skip(size)
 			v.SetZero()
@@ -486,11 +484,10 @@ func (b *builder) ninoNullable(c *codec) error {
 	}
 	c.write = func(w *Writer, v reflect.Value) {
 		if !v.Field(0).Bool() {
-			w.ExtendZero(2 * size)
+			w.ExtendZero(1 + size)
 			return
 		}
 		w.U8(1)
-		w.ExtendZero(size - 1)
 		e.write(w, v.Field(1))
 	}
 	return nil

@@ -27,9 +27,8 @@ public struct SlotPoint : IEquatable<SlotPoint>
 /// Every sequence of a raw <c>T?</c> writes its elements as slots of a fixed size (spec 6.2), the bytes of a
 /// <c>T?[]</c> of them: one block through NinoElements where the collection is
 /// contiguous, a rented copy where it is not. A single value (a member, a dictionary's value, a pair's or a tuple's
-/// item) stays a presence byte and the value when present. A <see cref="NinoNullable{T}"/> is a raw struct, its memory
-/// everywhere: every sequence of it is one block too, the bytes of the <c>T?</c> run where T is as large as its
-/// alignment.
+/// item) stays a presence byte and the value when present. Sequences of <see cref="NinoNullable{T}"/> use packed raw
+/// slots with a presence byte and the fixed-width value.
 /// </summary>
 [TestClass]
 public class NullableSlotTests
@@ -73,16 +72,16 @@ public class NullableSlotTests
     public void DateTimeSequences() => Each(Date, 16, comparable: true);
 
     [TestMethod]
-    public void NinoNullableIntSequences() => EachWrapped(Int, 8, asNullable: true);
+    public void NinoNullableIntSequences() => EachWrapped(Int, 5);
 
     [TestMethod]
-    public void NinoNullableLongSequences() => EachWrapped(Long, 16, asNullable: true);
+    public void NinoNullableLongSequences() => EachWrapped(Long, 9);
 
     [TestMethod]
-    public void NinoNullableDecimalSequences() => EachWrapped(Decimal, 32, asNullable: false);
+    public void NinoNullableDecimalSequences() => EachWrapped(Decimal, 17);
 
     [TestMethod]
-    public void NinoNullableStructSequences() => EachWrapped(Point, 16, asNullable: false);
+    public void NinoNullableStructSequences() => EachWrapped(Point, 9);
 
     private static void Each<T>(Func<int, T> value, int stride, bool comparable) where T : struct
     {
@@ -90,17 +89,10 @@ public class NullableSlotTests
             Sequences(Values(length, value), stride, comparable);
     }
 
-    /// <summary><paramref name="asNullable"/>: T as large as its alignment, the bytes of the <c>T?</c> run.</summary>
-    private static void EachWrapped<T>(Func<int, T> value, int stride, bool asNullable) where T : unmanaged
+    private static void EachWrapped<T>(Func<int, T> value, int stride) where T : unmanaged
     {
         foreach (int length in Lengths)
-        {
-            var values = Values(length, value);
-            var wrapped = Wrapped(values);
-            if (asNullable)
-                CollectionAssert.AreEqual(NinoSerializer.Serialize(values), NinoSerializer.Serialize(wrapped));
-            Sequences(wrapped, stride, comparable: false);
-        }
+            Sequences(Wrapped(Values(length, value)), stride, comparable: false);
     }
 
     /// <summary>
@@ -253,13 +245,12 @@ public class NullableSlotTests
             NinoSerializer.Serialize(new int?[,] { { 1, null, 3 } }));
 
         NinoNullable<long>[] longs = { 1, default };
-        byte[] wide = Rt.FromHex("02000000 0100000000000000 0100000000000000 0000000000000000 0000000000000000");
+        byte[] wide = Rt.FromHex("02000000 01 0100000000000000 00 0000000000000000");
         CollectionAssert.AreEqual(wide, NinoSerializer.Serialize(longs));
         CollectionAssert.AreEqual(wide, NinoSerializer.Serialize(new Queue<NinoNullable<long>>(longs)));
         CollectionAssert.AreEqual(wide, NinoSerializer.Serialize(new HashSet<NinoNullable<long>>(longs)));
         CollectionAssert.AreEqual(wide, NinoSerializer.Serialize(new LinkedList<NinoNullable<long>>(longs)));
         CollectionAssert.AreEqual(wide, NinoSerializer.Serialize<IList<NinoNullable<long>>>(longs));
-        CollectionAssert.AreEqual(wide, NinoSerializer.Serialize(new Queue<long?>(new long?[] { 1, null })));
 
         SlotPoint?[] points = { new SlotPoint { X = 3, Y = 4 }, null };
         byte[] padded = Rt.FromHex("02000000 01000000 03000000 04000000 00000000 00000000 00000000");
@@ -274,11 +265,10 @@ public class NullableSlotTests
         CollectionAssert.AreEqual(three, NinoSerializer.Serialize(decimals));
         CollectionAssert.AreEqual(three, NinoSerializer.Serialize(new Queue<decimal?>(decimals)));
         CollectionAssert.AreEqual(three, NinoSerializer.Serialize(new LinkedList<decimal?>(decimals)));
-        // A NinoNullable<decimal> is its memory, two decimals a value.
-        byte[] four = Rt.FromHex("02000000 0100000000000000 0000000000000000 00000000 00000000 01000000 00000000" +
-                                 "0000000000000000 0000000000000000 0000000000000000 0000000000000000");
-        CollectionAssert.AreEqual(four, NinoSerializer.Serialize(Wrapped(decimals)));
-        CollectionAssert.AreEqual(four, NinoSerializer.Serialize(new Queue<NinoNullable<decimal>>(Wrapped(decimals))));
+        byte[] packed = Rt.FromHex("02000000 01 00000000 00000000 01000000 00000000" +
+                                    "00 00000000 00000000 00000000 00000000");
+        CollectionAssert.AreEqual(packed, NinoSerializer.Serialize(Wrapped(decimals)));
+        CollectionAssert.AreEqual(packed, NinoSerializer.Serialize(new Queue<NinoNullable<decimal>>(Wrapped(decimals))));
     }
 
     /// <summary>
@@ -291,13 +281,13 @@ public class NullableSlotTests
         CollectionAssert.AreEqual(Rt.FromHex("01 07000000"), NinoSerializer.Serialize((int?)7));
         CollectionAssert.AreEqual(Rt.FromHex("00"), NinoSerializer.Serialize((int?)null));
         // A NinoNullable<T> has one encoding, its memory, single or not.
-        CollectionAssert.AreEqual(Rt.FromHex("01000000 07000000"), NinoSerializer.Serialize((NinoNullable<int>)7));
-        CollectionAssert.AreEqual(Rt.FromHex("00000000 00000000"), NinoSerializer.Serialize(default(NinoNullable<int>)));
+        CollectionAssert.AreEqual(Rt.FromHex("01 07000000"), NinoSerializer.Serialize((NinoNullable<int>)7));
+        CollectionAssert.AreEqual(Rt.FromHex("00 00000000"), NinoSerializer.Serialize(default(NinoNullable<int>)));
         CollectionAssert.AreEqual(Rt.FromHex("02000000 01000000 01 07000000 02000000 00"),
             NinoSerializer.Serialize(new Dictionary<int, int?> { { 1, 7 }, { 2, null } }));
         CollectionAssert.AreEqual(Rt.FromHex("02000000 01000000 01 07000000 02000000 00"),
             NinoSerializer.Serialize(new SortedDictionary<int, int?> { { 1, 7 }, { 2, null } }));
-        CollectionAssert.AreEqual(Rt.FromHex("02000000 01000000 01000000 07000000 02000000 00000000 00000000"),
+        CollectionAssert.AreEqual(Rt.FromHex("02000000 01000000 01 07000000 02000000 00 00000000"),
             NinoSerializer.Serialize(new Dictionary<int, NinoNullable<int>> { { 1, 7 }, { 2, default } }));
         CollectionAssert.AreEqual(Rt.FromHex("01000000 00"),
             NinoSerializer.Serialize(new KeyValuePair<int, int?>(1, null)));

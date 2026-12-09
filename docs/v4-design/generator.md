@@ -162,8 +162,8 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   stores a marked value through the property. An item with padding, references, a layout other than the canonical
   one or a block whose map says nothing (`DateTimeOffset`'s) fails the map, and the values are then moved one at a
   time. A `T?` member written individually is variable-length: its null value is one byte. A `T?` field in a
-  raw struct uses a fixed-stride slot, and `NinoNullable<T>` has a fixed-size raw encoding wherever it appears. The bytes are those
-  of the values written one at a time.
+  raw struct uses a fixed-stride slot. `NinoNullable<T>` uses a presence byte followed by the canonical value at
+  offset 1, for `1 + size(T)` bytes per value. Composites use the same bytes as individual writes.
 * **Composites compose their kind (#348).** A value tuple of any arity (`TupleFormatters.g.cs`, from
   `runtimes/csharp/tools/CodeGen`), a `KeyValuePair` (`KeyValuePairFormatter`) and a generic `[NinoType]` struct share
   one pattern: each item's size is `NinoBlocks.ItemSize<TItem, TFormatter>()` (its layout's for a raw item, its

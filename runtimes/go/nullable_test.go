@@ -13,55 +13,55 @@ import (
 // value type replaced (an allocation an element).
 
 func decodeNinoNullableI32(r *Reader, b []byte) NinoNullable[int32] {
-	_ = b[7]
-	if !r.NinoNullableAt(b[0:4], b[4:8]) {
+	_ = b[4]
+	if !r.NinoNullableAt(b[:1], b[1:5]) {
 		return NinoNullable[int32]{}
 	}
-	return NinoNullable[int32]{HasValue: true, Value: int32(binary.LittleEndian.Uint32(b[4:]))}
+	return NinoNullable[int32]{HasValue: true, Value: int32(binary.LittleEndian.Uint32(b[1:]))}
 }
 
 func encodeNinoNullableI32(b []byte, v NinoNullable[int32]) {
-	_ = b[7]
+	_ = b[4]
 	if v.HasValue {
 		b[0] = 1
-		binary.LittleEndian.PutUint32(b[4:], uint32(v.Value))
+		binary.LittleEndian.PutUint32(b[1:], uint32(v.Value))
 	}
 }
 
 func decodeNinoNullablePtrI32(r *Reader, b []byte) *int32 {
-	_ = b[7]
-	if !r.NinoNullableAt(b[0:4], b[4:8]) {
+	_ = b[4]
+	if !r.NinoNullableAt(b[:1], b[1:5]) {
 		return nil
 	}
-	x := int32(binary.LittleEndian.Uint32(b[4:]))
+	x := int32(binary.LittleEndian.Uint32(b[1:]))
 	return &x
 }
 
 func encodeNinoNullablePtrI32(b []byte, v *int32) {
-	_ = b[7]
+	_ = b[4]
 	if v != nil {
 		b[0] = 1
-		binary.LittleEndian.PutUint32(b[4:], uint32(*v))
+		binary.LittleEndian.PutUint32(b[1:], uint32(*v))
 	}
 }
 
 func readNinoNullableLoop(r *Reader) []NinoNullable[int32] {
-	n := r.Length(8)
+	n := r.Length(5)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 8)
-	if len(b) != n*8 {
+	b := r.Take(n * 5)
+	if len(b) != n*5 {
 		return nil
 	}
 	v := make([]NinoNullable[int32], 0, n)
-	for len(b) >= 8 {
-		e := decodeNinoNullableI32(r, b[:8:8])
+	for len(b) >= 5 {
+		e := decodeNinoNullableI32(r, b[:5:5])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[8:]
+		b = b[5:]
 	}
 	return v
 }
@@ -72,30 +72,30 @@ func writeNinoNullableLoop(w *Writer, v []NinoNullable[int32]) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 8)
-	for len(b) >= 8 && len(v) > 0 {
-		encodeNinoNullableI32(b[:8:8], v[0])
-		b, v = b[8:], v[1:]
+	b := w.ExtendZero(len(v) * 5)
+	for len(b) >= 5 && len(v) > 0 {
+		encodeNinoNullableI32(b[:5:5], v[0])
+		b, v = b[5:], v[1:]
 	}
 }
 
 func readNinoNullablePointers(r *Reader) []*int32 {
-	n := r.Length(8)
+	n := r.Length(5)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 8)
-	if len(b) != n*8 {
+	b := r.Take(n * 5)
+	if len(b) != n*5 {
 		return nil
 	}
 	v := make([]*int32, 0, n)
-	for len(b) >= 8 {
-		e := decodeNinoNullablePtrI32(r, b[:8:8])
+	for len(b) >= 5 {
+		e := decodeNinoNullablePtrI32(r, b[:5:5])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[8:]
+		b = b[5:]
 	}
 	return v
 }
@@ -106,10 +106,10 @@ func writeNinoNullablePointers(w *Writer, v []*int32) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 8)
-	for len(b) >= 8 && len(v) > 0 {
-		encodeNinoNullablePtrI32(b[:8:8], v[0])
-		b, v = b[8:], v[1:]
+	b := w.ExtendZero(len(v) * 5)
+	for len(b) >= 5 && len(v) > 0 {
+		encodeNinoNullablePtrI32(b[:5:5], v[0])
+		b, v = b[5:], v[1:]
 	}
 }
 
@@ -122,11 +122,11 @@ func ninoNullableBlock[T Primitive](t *testing.T, size int, value func(i int) T)
 	values := make([]NinoNullable[T], 9)
 	want := binary.LittleEndian.AppendUint32(nil, uint32(len(values)))
 	for i := range values {
-		element := make([]byte, 2*size)
+		element := make([]byte, (1 + size))
 		if i%3 != 2 {
 			values[i] = NinoNullableOf(value(i))
 			element[0] = 1
-			encodePrimitives(element[size:], []T{values[i].Value})
+			encodePrimitives(element[1:], []T{values[i].Value})
 		} else {
 			values[i].Value = value(i) // not written: absent
 		}
@@ -150,9 +150,9 @@ func ninoNullableBlock[T Primitive](t *testing.T, size int, value func(i int) T)
 		for _, bit := range []byte{1, 2, 0x80} {
 			bad := bytes.Clone(want)
 			bad[at] ^= bit
-			e := bad[4+(at-4)/(2*size)*2*size:][:2*size]
+			e := bad[4+(at-4)/(1+size)*(1+size):][:(1 + size)]
 			valid := NewReader(nil)
-			valid.NinoNullableAt(e[:size], e[size:])
+			valid.NinoNullableAt(e[:1], e[1:])
 			r := NewReader(bad)
 			got := ReadNinoNullables[T](r)
 			if (r.Err() == nil) != (valid.Err() == nil) {

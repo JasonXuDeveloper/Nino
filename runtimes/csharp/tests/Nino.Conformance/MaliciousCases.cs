@@ -106,18 +106,19 @@ namespace Conformance
                 "slots of 8.", NotNull, I32(2), new byte[] { 1 }, I32(1), new byte[] { 1 }, I32(2));
             Lengths<StringSet>("string-set", 0, Concat(V(3), new byte[] { (byte)'a' }, V(1)));
 
-            // NinoNullable<T>, 2 x size(T) bytes wherever it is: ninonullables-values is the control. Where its
-            // members start: the null flag, the four single values, then each collection's count and elements.
-            const int nnLong = 1, nnDecimal = nnLong + 16, nnGuid = nnDecimal + 32, nnPadded = nnGuid + 32,
-                nnLongArray = nnPadded + 32 + 4, nnLongList = nnLongArray + 4 * 16 + 4,
-                nnDecimalArray = nnLongList + 3 * 16 + 4, nnDecimalList = nnDecimalArray + 3 * 32 + 4,
-                nnGuidArray = nnDecimalList + 2 * 32 + 4, nnGuidList = nnGuidArray + 2 * 32 + 4,
-                nnPaddedArray = nnGuidList + 3 * 32 + 4, nnPaddedList = nnPaddedArray + 2 * 32 + 4,
-                nnGuidQueue = nnPaddedList + 3 * 32 + 4, nnDecimalMap = nnGuidQueue + 2 * 32 + 4,
-                nnFields = nnDecimalMap + 2 * (4 + 32), nnFieldsArray = nnFields + 48 + 4;
+            // Packed nullable strides and member offsets in the ninonullables-values control.
+            const int nnLongSize = 9, nnWideSize = 17, nnFieldsSize = 49, nnCount = 1, nnPrice = 6;
+            const int nnLong = 1, nnDecimal = nnLong + nnLongSize, nnGuid = nnDecimal + nnWideSize,
+                nnPadded = nnGuid + nnWideSize, nnLongArray = nnPadded + nnWideSize + 4,
+                nnLongList = nnLongArray + 4 * nnLongSize + 4, nnDecimalArray = nnLongList + 3 * nnLongSize + 4,
+                nnDecimalList = nnDecimalArray + 3 * nnWideSize + 4, nnGuidArray = nnDecimalList + 2 * nnWideSize + 4,
+                nnGuidList = nnGuidArray + 2 * nnWideSize + 4, nnPaddedArray = nnGuidList + 3 * nnWideSize + 4,
+                nnPaddedList = nnPaddedArray + 2 * nnWideSize + 4, nnGuidQueue = nnPaddedList + 3 * nnWideSize + 4,
+                nnDecimalMap = nnGuidQueue + 2 * nnWideSize + 4, nnInt = nnDecimalMap + 2 * (4 + nnWideSize),
+                nnFields = nnInt + 5 + 2 * (4 + 2 * 5), nnFieldsArray = nnFields + nnFieldsSize + 4;
             Add<NinoNullables>("length", "ninonullable-element-truncated",
-                "ninonullables-values without its last 24 bytes: the last of FieldsArray's three 48-byte elements is " +
-                "half there.", validBytes["ninonullables-values"][..^24]);
+                "ninonullables-values without the last byte of the last FieldsArray element's Pair value.",
+                validBytes["ninonullables-values"][..^1]);
             Add<NinoNullables>("length", "ninonullable-array-past-end",
                 "ninonullables-values with FieldsArray's count 4 where 3 elements are present.",
                 Patched("ninonullables-values", nnFieldsArray - 4, 4));
@@ -289,26 +290,25 @@ namespace Conformance
                     $"bcl-raw-nullables with the has-value byte of Array[1].B (a block of raw structs) 0x{hex}.",
                     Patched("bcl-raw-nullables", 1 + 40 + 4 + 40 + 4, b));
 
-                // NinoNullable<T> is raw memory wherever it is, so its presence is checked as a raw struct's bool
-                // is: in untrusted mode only.
+                // Packed nullable presence is checked in untrusted mode.
                 void NinoNullableFlag(string name, string what, int offset) =>
                     AddUntrusted<NinoNullables>("presence", $"ninonullable-{name}-flag-{hex}",
-                        $"ninonullables-values with the first presence byte of {what} 0x{hex}.",
+                        $"ninonullables-values with the presence byte of {what} 0x{hex}.",
                         Patched("ninonullables-values", offset, b));
 
-                NinoNullableFlag("long", "Long (a NinoNullable<long>: 8 bytes of presence, then the value)", nnLong);
-                NinoNullableFlag("padded", "Padded (a NinoNullable of a struct with padding: 16 bytes of presence)",
+                NinoNullableFlag("long", "Long", nnLong);
+                NinoNullableFlag("padded", "Padded",
                     nnPadded);
-                NinoNullableFlag("long-array", "LongArray[1], which has no value", nnLongArray + 16);
-                NinoNullableFlag("long-list", "LongList[1], which has a value", nnLongList + 16);
-                NinoNullableFlag("decimal-array", "DecimalArray[0] (an element of 32 bytes)", nnDecimalArray);
-                NinoNullableFlag("guid-list", "GuidList[2] (an element of 32 bytes)", nnGuidList + 64);
-                NinoNullableFlag("padded-array", "PaddedArray[1], which has no value", nnPaddedArray + 32);
+                NinoNullableFlag("long-array", "LongArray[1], which has no value", nnLongArray + nnLongSize);
+                NinoNullableFlag("long-list", "LongList[1], which has a value", nnLongList + nnLongSize);
+                NinoNullableFlag("decimal-array", "DecimalArray[0]", nnDecimalArray);
+                NinoNullableFlag("guid-list", "GuidList[2]", nnGuidList + 2 * nnWideSize);
+                NinoNullableFlag("padded-array", "PaddedArray[1], which has no value", nnPaddedArray + nnWideSize);
                 NinoNullableFlag("guid-queue", "GuidQueue's first element", nnGuidQueue);
                 NinoNullableFlag("decimal-map", "DecimalMap's first value (after its 4-byte key)", nnDecimalMap + 4);
-                NinoNullableFlag("field", "Fields.Count (at byte 4 of the raw struct)", nnFields + 4);
-                NinoNullableFlag("field-array", "FieldsArray[2].Price (at byte 16 of the third raw struct)",
-                    nnFieldsArray + 2 * 48 + 16);
+                NinoNullableFlag("field", "Fields.Count", nnFields + nnCount);
+                NinoNullableFlag("field-array", "FieldsArray[2].Price",
+                    nnFieldsArray + 2 * nnFieldsSize + nnPrice);
             }
 
             void SlotBytes<T>(string name, string control, int slot, int valueOffset)
@@ -328,37 +328,27 @@ namespace Conformance
             SlotBytes<NullableSlotRuns>("int-list", slotRuns, intSlots + 8, 4);
             SlotBytes<RawOptional>("raw-field", "struct-root-raw-optional", 8, 8);
 
-            // The rest of a NinoNullable<T>'s memory, which .NET checks in untrusted mode too: zeros above the first
-            // byte of its presence (a whole T), and zeros for a value that is absent.
+            // The payload of an absent packed nullable must be zero in untrusted mode.
             void NinoNullableByte(string name, string what, string control, int offset) =>
                 AddUntrusted<NinoNullables>("presence", $"ninonullable-{name}", $"{control} with {what} 0x01.",
                     Patched(control, offset, 1));
 
-            NinoNullableByte("long-upper-byte", "the last byte of Long's presence (8 bytes: 01, then zeros)",
-                "ninonullables-values", nnLong + 7);
-            NinoNullableByte("padded-upper-byte",
-                "the second byte of Padded's presence (16 bytes; in its value that byte is padding)",
-                "ninonullables-values", nnPadded + 1);
-            NinoNullableByte("decimal-array-upper-byte", "the last byte of the presence of DecimalArray[0]",
-                "ninonullables-values", nnDecimalArray + 15);
-            NinoNullableByte("guid-queue-upper-byte", "the fifth byte of the presence of GuidQueue's first element",
-                "ninonullables-values", nnGuidQueue + 4);
-            NinoNullableByte("field-upper-byte", "the second byte of the presence of Fields.Count",
-                "ninonullables-values", nnFields + 4 + 1);
             NinoNullableByte("long-absent-value", "a byte of Long's value, which is absent", "ninonullables-null",
-                nnLong + 8);
+                nnLong + 1);
             NinoNullableByte("decimal-absent-value", "the last byte of Decimal's value, which is absent",
-                "ninonullables-null", nnDecimal + 31);
+                "ninonullables-null", nnDecimal + nnWideSize - 1);
             NinoNullableByte("long-array-absent-value", "a byte of the value of LongArray[1], which is absent",
-                "ninonullables-values", nnLongArray + 16 + 8 + 3);
+                "ninonullables-values", nnLongArray + nnLongSize + 1 + 3);
+            NinoNullableByte("long-list-absent-value", "a byte of the value of LongList[0], which is absent",
+                "ninonullables-values", nnLongList + 1);
             NinoNullableByte("decimal-map-absent-value", "a byte of DecimalMap's second value, which is absent",
-                "ninonullables-values", nnDecimalMap + 36 + 4 + 16);
+                "ninonullables-values", nnDecimalMap + (4 + nnWideSize) + 4 + 1);
             NinoNullableByte("field-array-absent-value", "a byte of the value of FieldsArray[0].Count, which is absent",
-                "ninonullables-values", nnFieldsArray + 4 + 4);
+                "ninonullables-values", nnFieldsArray + nnCount + 1);
             // A value that is present is checked as its T is.
             AddUntrusted<NinoNullables>("decimal", "ninonullable-bad-scale",
                 "ninonullables-values with a scale of 200 in the value of DecimalArray[0] (present: a decimal's scale " +
-                "is at most 28).", Patched("ninonullables-values", nnDecimalArray + 16 + 2, 200));
+                "is at most 28).", Patched("ninonullables-values", nnDecimalArray + 1 + 2, 200));
 
             // ---------------------------------------------------------- type ids
 

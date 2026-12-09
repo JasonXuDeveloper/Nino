@@ -126,20 +126,16 @@ when absent. .NET checks sequence slot flags in both modes and checks raw field 
 with `NinoSettings.Untrusted`.
 [Wire format §9.3](spec/wire-format.md#93-presence-bytes-and-bool)
 
-`NinoNullable<T>` is to nino-gen what it is to .NET: a raw struct wherever it is declared, a presence and a value of
-a `T` each (`2 * size(T)` bytes, the presence's first byte 0 or 1). The generator publishes it as a `T?` in raw memory
-is, a flag at 0 and the value, here at `T`'s size (`raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)}`), alone, as
-an element of any collection and as a field of a raw struct; inside a type argument, which no layout describes, the
-IR gives it that encoding too (`CodegenModel.RawArgument`). The IR reads it as a nullable value with the flag and the
-value at those offsets (`ValueKind.RawNullable`), marked `Clean`: the generated readers reject a presence other than 0
-or 1, a byte set above it and a value that is not zeros where it is absent, as .NET does with `NinoSettings.Untrusted`. Each language names it apart from a `T?`: Go's `nino.NinoNullable[T]`, a value (`HasValue`, `Value`) whose slices
-hold no pointer and are one block for a number (`nino.ReadNinoNullables`); Rust's `nino::NinoNullable<T>`, a wrapper
-of `Option<T>` with those bytes; and TypeScript's `NinoNullable<T>`, an alias of `T | null` that only names the
-encoding (`ModelTests.NinoNullableIsItsMemoryWhereverItIs`, `TargetTests.NinoNullableIsGeneratedInEveryLanguage`; the
-corpus's `ninonullables-*` cases). A run of a `T` as large
-as its alignment has the bytes of a `T?[]` run, which the corpus writes as one and reads as the other
-(`ninonullable-runs-from-nullable`); a wider `T` (a decimal, a Guid, a struct of several fields) and a single value
-never do.
+`NinoNullable<T>` has one packed layout for values, members, collection elements and raw fields. It uses
+`1 + size(T)` bytes, with a presence byte at offset 0 and the canonical value at offset 1. For example,
+`NinoNullable<long>` publishes `raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)}`. For a type argument
+without published field layout, `CodegenModel.RawArgument` derives the same encoding. The IR represents it
+as `ValueKind.RawNullable` with `Clean` set.
+
+Generated readers always reject an invalid presence byte or a nonzero absent value. .NET applies those checks
+with `NinoSettings.Untrusted`. Go represents the value as `HasValue` and `Value`, Rust wraps an `Option<T>`,
+and TypeScript uses an alias of `T | null`. The `ninonullable-runs` and `nullable-twins` corpus cases encode
+the same values using packed and padded strides respectively.
 
 The three encodings of a nullable raw `T` and how each target spells them:
 
@@ -148,7 +144,7 @@ The three encodings of a nullable raw `T` and how each target spells them:
 | `T?`, a single value | a presence byte, then `T` when present | `T \| null` | `*T` | `Option<T>` |
 | `T?`, the element of a sequence or a grid | a slot: `align(T) + size(T)` bytes | `NullableSlot<T>` (an alias of `T \| null`) | `nino.NullableSlot[T]` | `nino::NullableSlot<T>` |
 | `T?`, a field of a raw struct | the same slot, at the field's offset | `T \| null` | `*T` | `Option<T>` |
-| `NinoNullable<T>`, wherever it is | its memory: `2 * size(T)` bytes, checked | `NinoNullable<T>` (an alias of `T \| null`) | `nino.NinoNullable[T]` | `nino::NinoNullable<T>` |
+| `NinoNullable<T>`, wherever it is | `1 + size(T)` bytes: presence byte, then canonical `T` | `NinoNullable<T>` (an alias of `T \| null`) | `nino.NinoNullable[T]` | `nino::NinoNullable<T>` |
 
 A generic type that holds itself with other arguments (`Nest<T>` holding `Nest<List<T>>`) needs a new instantiation for
 every level of the data. TypeScript builds the codec of the next level when it first reads or writes one. Go and Rust

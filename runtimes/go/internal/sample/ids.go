@@ -34,6 +34,7 @@ const (
 	idMiddle             int32 = -765756749  // Conformance.Middle, 0xD25B7AB3
 	idMixed              int32 = 235403483   // Conformance.Mixed, 0x0E07F8DB
 	idNested             int32 = 103626619   // Conformance.Nested, 0x062D377B
+	idNullableTwins      int32 = 1660874880  // Conformance.NullableTwins
 	idNinoNullableFields int32 = -18485656   // Conformance.NinoNullableFields, 0xFEE5EE68
 	idNinoNullableRuns   int32 = -1745896621 // Conformance.NinoNullableRuns, 0x97EFBB53
 	idNinoNullables      int32 = 1726570842  // Conformance.NinoNullables, 0x66E9615A
@@ -107,6 +108,7 @@ var typeNames = map[int32]string{
 	idMixed:              "Conformance.Mixed",
 	idNested:             "Conformance.Nested",
 	idNinoNullableFields: "Conformance.NinoNullableFields",
+	idNullableTwins:      "Conformance.NullableTwins",
 	idNinoNullableRuns:   "Conformance.NinoNullableRuns",
 	idNinoNullables:      "Conformance.NinoNullables",
 	idNullableSequences:  "Conformance.NullableSequences",

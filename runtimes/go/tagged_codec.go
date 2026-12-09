@@ -36,7 +36,7 @@ const (
 	kMap
 	kNullable
 	kSlot         // a T? of a raw T where it has a fixed size: an element of a kStride, a field of a raw struct (a *T)
-	kNinoNullable // .NET's NinoNullable<T>: raw memory, a presence and a value of a T each
+	kNinoNullable // .NET's NinoNullable<T>: raw memory, a presence byte and a canonical value
 	kClass        // pointer to a class: presence byte or type id, then the body
 	kStruct       // a struct written member by member
 	kRawStruct    // a raw struct

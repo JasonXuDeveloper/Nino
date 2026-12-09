@@ -164,7 +164,8 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   array it writes changes from build to build and process to process. CopyGapProbe, run 43823366011, 8,000 bytes: on
   the EPYC 9V45 forward 46-52 ns at distances of 132 to 1,028 bytes against 32-38 elsewhere, downward 32-36 at every
   distance but 4,036 (40 against 33); on the 9V74 downward 70-79 everywhere, forward 76-81. This was the 9V45's
-  NinoNullable `Memory<int>` and `Vec3` writes moving by 17-31 % between builds (run 43790865491, 43803558705).
+  NinoNullable `Memory<int>` and `Vec3` writes moving by 17-31 % between builds (historical `2 × size(T)`
+  layout, runs 43790865491 and 43803558705).
   Source alignment was not it (AlignedCopyProbe, run 43817418473: `NinoUnsafe.Copy` 33-36 ns for 8 KB at every source
   shift, faster than aligned loads, 32-byte loops and Memmove). An earlier downward copy for the 7763 and 9V74
   (df177383, never landed) used a 1 KB window and 32-byte vectors too.

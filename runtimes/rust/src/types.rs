@@ -870,15 +870,9 @@ fn nullable_present(presence: &[u8], value: &[u8]) -> Result<bool> {
     Ok(flag == 1)
 }
 
-/// .NET's `NinoNullable<T>` (`Nino.Core`), a nullable raw `T` that is written as its memory wherever it is (a member,
-/// an element of any collection, a field of a raw struct), `2 * size(T)` bytes: the presence, a whole `T` (0 or 1 in
-/// its first byte, zeros above), then the value, zeros when absent. A `T?` is not these bytes: alone it is a
-/// presence byte and the value only when present (`Option<T>`), and in an array a stride of `T`'s alignment plus
-/// its size ([`NullableSlot`]), which is the same only for a `T` as large as its alignment.
-///
-/// It wraps the `Option<T>` it stands for (`.0`, [`From`] both ways, [`core::ops::Deref`]). Reading rejects a
-/// presence other than 0 or 1, a byte set above it and an absent value that is not zeros, as .NET's untrusted mode
-/// does.
+/// .NET's packed `NinoNullable<T>`: one presence byte followed by the canonical bytes of `T`,
+/// with all bytes zero when absent. The wire alignment is 1.
+/// It wraps an `Option<T>` and rejects invalid flags and nonzero bytes in absent values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NinoNullable<T>(pub Option<T>);
 
@@ -915,12 +909,12 @@ impl<T> core::ops::DerefMut for NinoNullable<T> {
 }
 
 impl<T: Raw> Raw for NinoNullable<T> {
-    const SIZE: usize = T::SIZE.saturating_mul(2);
-    const ALIGN: usize = T::ALIGN;
+    const SIZE: usize = T::SIZE.saturating_add(1);
+    const ALIGN: usize = 1;
 
     #[inline]
     fn decode_raw(bytes: &[u8]) -> Result<Self> {
-        let (presence, value) = bytes.split_at_checked(T::SIZE).ok_or_else(Error::end)?;
+        let (presence, value) = bytes.split_at_checked(1).ok_or_else(Error::end)?;
         let value = value.get(..T::SIZE).ok_or_else(Error::end)?;
         if nullable_present(presence, value)? {
             T::decode_raw(value).map(|v| Self(Some(v)))
@@ -931,7 +925,7 @@ impl<T: Raw> Raw for NinoNullable<T> {
 
     #[inline]
     fn encode_raw(&self, out: &mut [u8]) {
-        if let (Some(v), Some((presence, value))) = (&self.0, out.split_at_mut_checked(T::SIZE)) {
+        if let (Some(v), Some((presence, value))) = (&self.0, out.split_at_mut_checked(1)) {
             if let Some(flag) = presence.first_mut() {
                 *flag = 1;
             }

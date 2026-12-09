@@ -339,7 +339,7 @@ public unsafe class KernelHookTests
         NinoKernels.Register(null);
         byte[] expected = NinoSerializer.Serialize(values);
         Assert.AreEqual((byte)1, expected[4]);
-        Assert.AreEqual((byte)7, expected[8]);
+        Assert.AreEqual((byte)7, expected[5]);
 
         NinoKernels.Register(ScalarKernels.Create());
         CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));

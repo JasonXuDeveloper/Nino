@@ -145,6 +145,9 @@ npx skills add JasonXuDeveloper/Nino
 <details>
 <summary><b>可空值</b></summary>
 
+`NinoNullable<T>` 固定占 `1 + size(T)` 字节。第一个字节标记有没有值，`T` 从偏移 1 开始写；没有值时整段都是零。
+例如，`NinoNullable<int>` 存 `5` 会写成 `01 05 00 00 00`。`T?` 的单值和集合元素各有自己的编码，见[线格式规范](docs/spec/wire-format.md#51-which-values-are-raw)。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable.svg">

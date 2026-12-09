@@ -1,0 +1,37 @@
+{
+  "case": "nullable-twins",
+  "description": "The values of ninonullable-runs in the fixed-stride T? format.",
+  "type": "Conformance.NullableTwins",
+  "features": [
+    "nullable",
+    "seq"
+  ],
+  "size": 151,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.NullableTwins": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x62FEF080; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});LongList:System.Collections.Generic.List<System.Nullable<long>>:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});IntArray:System.Nullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});ByteList:System.Collections.Generic.List<System.Nullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})"
+  },
+  "value": {
+    "$type": "Conformance.NullableTwins",
+    "LongArray": [
+      1,
+      null,
+      "9223372036854775807",
+      0
+    ],
+    "LongList": [
+      null,
+      -1,
+      null
+    ],
+    "IntArray": [
+      5,
+      null
+    ],
+    "ByteList": [
+      255,
+      null,
+      0
+    ]
+  }
+}

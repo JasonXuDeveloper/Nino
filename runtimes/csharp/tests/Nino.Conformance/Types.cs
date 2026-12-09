@@ -149,7 +149,7 @@ namespace Conformance
     /// <summary>
     /// Raw although it holds nullables: an unmanaged struct is its memory (spec 5.1). 4 bytes, 4 of padding, a
     /// <c>long?</c> (flag, 7 of padding, the value), a <c>decimal?</c> (flag, 7 of padding, 16 bytes) and a
-    /// <c>NinoNullable&lt;int&gt;</c> (two ints), 4 of padding at the end: 56 bytes.
+    /// <c>NinoNullable&lt;int&gt;</c> (5 bytes), 3 of padding at the end: 56 bytes.
     /// </summary>
     [NinoType]
     public struct RawOptional
@@ -433,13 +433,12 @@ namespace Conformance
         public byte Tag;
         public NinoNullable<int> Count;
         public NinoNullable<decimal> Price;
+        public NinoNullable<long> Number;
+        public NinoNullable<Padded> Pair;
     }
 
     /// <summary>
-    /// <see cref="NinoNullable{T}"/> alone, in arrays, lists, a queue, a dictionary and a raw struct: a T as large as
-    /// its alignment (long), larger than it (decimal, Guid: 16 bytes aligned to 4) and a raw struct with padding.
-    /// Every one is 2 x size(T) bytes: the presence (a whole T: 0 or 1 in its first byte, zeros above), then the
-    /// value (zeros when absent).
+    /// Packed nullables with scalar and struct values, in members, arrays, lists, a queue, a dictionary and raw fields.
     /// </summary>
     [NinoType]
     public sealed class NinoNullables
@@ -458,14 +457,14 @@ namespace Conformance
         public List<NinoNullable<Padded>> PaddedList;
         public Queue<NinoNullable<Guid>> GuidQueue;
         public Dictionary<int, NinoNullable<decimal>> DecimalMap;
+        public NinoNullable<int> Int;
+        public NinoNullable<int>[] IntArray;
+        public List<NinoNullable<int>> IntList;
         public NinoNullableFields Fields;
         public NinoNullableFields[] FieldsArray;
     }
 
-    /// <summary>
-    /// Runs of <see cref="NinoNullable{T}"/> of a T as large as its alignment: the bytes of the <c>T?</c> runs of
-    /// <see cref="NullableTwins"/> (a T?[] element is the presence byte, zeros up to T's alignment, then T).
-    /// </summary>
+    /// <summary>Runs of packed nullables with 9-, 5- and 2-byte elements.</summary>
     [NinoType]
     public sealed class NinoNullableRuns
     {
@@ -475,7 +474,7 @@ namespace Conformance
         public List<NinoNullable<byte>> ByteList;
     }
 
-    /// <summary><see cref="NinoNullableRuns"/> declared with <c>T?</c>: either reads the other's data.</summary>
+    /// <summary>The values of <see cref="NinoNullableRuns"/> with the strides of <c>T?</c>.</summary>
     [NinoType]
     public sealed class NullableTwins
     {

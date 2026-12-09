@@ -173,6 +173,10 @@ the workloads Nino wins by more than 5%; every time is in the docs.
 <details>
 <summary><b>Nullable values</b></summary>
 
+`NinoNullable<T>` uses `1 + size(T)` bytes. A presence byte comes first, followed by `T` at offset 1. An absent
+value is all zeros. The [wire format](docs/spec/wire-format.md#51-which-values-are-raw) also specifies the separate
+encodings for `T?`.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable.svg">

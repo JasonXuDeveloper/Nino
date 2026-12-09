@@ -34,8 +34,9 @@ value check in a runtime or a template.
   `types.rs`: eight bytes a copy), never as one copy wider than a register, and test the bytes that must be zero by
   ORing each run whole, never through `iter().chain().any()`. `extend_fixed` encodes each element into a buffer on
   the stack and copies it out; LLVM drops the buffer only when every store into it is a legal integer, so a `Guid`
-  (`[u8; 16]`, one 16-byte copy) at offset 4 of a `Guid?` slot or 16 of a `NinoNullable<Guid>` stayed in memory and
-  the copy out, split at other offsets, waited on store forwarding for every element (the listing: `movups %xmm,
+  (`[u8; 16]`, one 16-byte copy) at offset 4 of a `Guid?` slot stayed in memory, as did one at offset 16 in the
+  old `2 × size(T)` `NinoNullable<Guid>` layout. The current packed layout puts the `Guid` at offset 1.
+  In the historical measurements below, the split copy out waited on store forwarding for every element (the listing: `movups %xmm,
   3(%rsp)` then `movaps (%rsp)` and `movl 15(%rsp)`). Local Xeon, 10,000 elements, `--bench blocks` (a decision
   only, never published): writing `Vec<NullableSlot<Guid>>` 75 µs to 10.2 µs, `Vec<NinoNullable<Guid>>` 75 µs to
   13.4 µs, plain `Vec<Guid>` unchanged; reading `Vec<NinoNullable<Guid>>` 68 µs to 24 µs and

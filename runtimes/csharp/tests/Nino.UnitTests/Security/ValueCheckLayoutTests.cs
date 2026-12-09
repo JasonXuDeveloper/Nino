@@ -92,7 +92,7 @@ public class ValueCheckLayoutTests
     }
 
     /// <summary>
-    /// A <see cref="NinoNullable{T}"/>, alone and inside a struct: a presence of 0 or 1 with zeros above it, an
+    /// A <see cref="NinoNullable{T}"/>, alone and inside a struct: a presence of 0 or 1, an
     /// absent value all zeros, and the value's own checks only where it is present.
     /// </summary>
     [TestMethod]
@@ -100,7 +100,8 @@ public class ValueCheckLayoutTests
     {
         void Check<T>(T[] values, bool valid, string what) where T : unmanaged
         {
-            var checks = NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>());
+            var checks = NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(),
+                NinoLayout.Get(typeof(T), Unsafe.SizeOf<T>()).CheckedSlots);
             Assert.IsNotNull(checks, what);
             var data = System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan());
             Assert.AreEqual(valid, Passes(checks, ref data[0], values.Length, Unsafe.SizeOf<T>()), what);
@@ -118,20 +119,19 @@ public class ValueCheckLayoutTests
             var longs = new NinoNullable<long>[count];
             for (int i = 0; i < count; i++)
                 longs[i] = i % 3 == 0 ? default : new NinoNullable<long>(-i - 1);
-            int last = (count - 1) * 16;
+            int last = (count - 1) * 9;
             Check(longs, true, "long");
             Check(With(longs, last, 2), false, "a presence of 2");
-            Check(With(longs, last + 5, 1), false, "a presence with a byte above its first");
-            Check(With(longs, 8 + 3, 9), false, "a value without a presence");
-            Check(With(With(longs, 0, 1), 8 + 3, 9), true, "the same value, present");
+            Check(With(longs, last, 0x80), false, "a presence of 0x80");
+            Check(With(longs, 1 + 3, 9), false, "a value without a presence");
+            Check(With(With(longs, 0, 1), 1 + 3, 9), true, "the same value, present");
 
-            // A decimal: its flags are checked where it is present, and its presence (a decimal too) never as one.
+            // A decimal: its flags are checked where it is present,.
             var decimals = new NinoNullable<decimal>[count];
             for (int i = 0; i < count; i++)
                 decimals[i] = i % 3 == 1 ? default : new NinoNullable<decimal>(i + 0.5m);
             Check(decimals, true, "decimal");
-            Check(With(decimals, 16 + 2, 200), false, "a decimal's scale");
-            Check(With(decimals, 15, 1), false, "the presence's last byte");
+            Check(With(decimals, 1 + 2, 200), false, "a decimal's scale");
 
             var inside = new (int Id, NinoNullable<int> Count, bool Flag)[count];
             for (int i = 0; i < count; i++)
@@ -139,7 +139,7 @@ public class ValueCheckLayoutTests
             int at = (int)Unsafe.ByteOffset(ref Unsafe.As<(int, NinoNullable<int>, bool), byte>(ref inside[0]),
                 ref Unsafe.As<NinoNullable<int>, byte>(ref inside[0].Count));
             Check(inside, true, "inside a struct");
-            Check(With(inside, at + 4, 7), false, "inside a struct, a value without a presence");
+            Check(With(inside, at + 1, 7), false, "inside a struct, a value without a presence");
         }
     }
 

@@ -393,7 +393,7 @@ func (b *builder) fieldCodec(p *plan, d *layoutDecl, fi rawFieldInfo, f *field, 
 		declared = d.rawEnc.fields[at].typ
 	}
 	if declared != "" {
-		// A run of a narrow T has the bytes of a T? run, so the sizes alone would let the wrong one through.
+		// Byte-sized values can give the two nullable forms the same stride.
 		value, pointer := nullablesIn(fi.sf.Type, 8)
 		if named := strings.Contains(declared, ninoNullableName); (named && pointer) || (!named && value) {
 			return &TagError{Type: t, Field: fi.path, Detail: "the layout declares " + declared + ": a .NET NinoNullable<T> is a nino.NinoNullable[T], a T? a *T (a nino.NullableSlot[T] as the element of a sequence)"}

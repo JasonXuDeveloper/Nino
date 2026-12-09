@@ -226,7 +226,7 @@ string .NET publishes for it (spec §8), or any subset of its `key=value` parts:
 | `T?`, a single value (a member, a map's key or value, a tuple's item) | a presence byte, then the value when present | `*T` |
 | `T?`, the element of a sequence (`T?[]`, `List<T?>`, `HashSet<T?>`, `T?[,]`, nested ones) | a slot of `T`'s alignment plus its size: the presence byte, zeros, then the value, zeros when absent | `nino.NullableSlot[T]` (`[]nino.NullableSlot[T]`) |
 | `T?`, a field of a raw struct (an unmanaged `[NinoType]` struct, written as its memory) | the same slot, at the field's offset | `*T`, a field of a struct held by value whose every field is fixed-size |
-| `NinoNullable<T>`, wherever it is | its memory, `2 * size(T)` bytes: a presence as wide as `T` (0 or 1), then the value, zeros when absent | `nino.NinoNullable[T]` |
+| `NinoNullable<T>`, wherever it is | `1 + size(T)` bytes: one presence byte (0 or 1), then the canonical value, all zero when absent | `nino.NinoNullable[T]` |
 
 `nino.NullableSlot[T]` and `nino.NinoNullable[T]` are values of the same shape, `struct { HasValue bool; Value T }`,
 whose zero value is absent: `nino.NullableSlotOf(v)` and `nino.NinoNullableOf(v)` hold `v`, and `Get()` returns the
@@ -238,18 +238,13 @@ struct tags know the type as the element of a slice and as the key of a set (`ma
 `02000000 01000000 05000000 00000000 00000000`. A set of them (`HashSet<int?>`, `SortedSet<int?>`) is read with the
 check every set has: null twice or a value twice fails with `CodeDuplicateKey`. A slice of a number's slots is read and written as one block
 (`ReadNullableSlots` / `WriteNullableSlots`, copied as memory where Go lays the struct out as the wire does, with no
-allocation an element); any other `T` at its offsets from one bounds check. Reading rejects a presence byte other
-than 0 or 1 and leaves an absent `Value` zero whatever the data holds under it, as .NET does.
+allocation an element); any other `T` at its offsets from one bounds check. Reading rejects invalid presence, nonzero padding and nonzero absent values.
 
-A `NinoNullable<int>` of 5
-is `01000000 05000000` alone, as an element of any collection and inside a raw struct; `Value` is written only when
-`HasValue` is set. Generated code declares .NET's `NinoNullable<T>` members with it, and struct tags know the type by
-itself, with or without a `NinoLayout` (a layout that names the other nullable is a `*TagError`: a run of a narrow
-`NinoNullable<T>` has the bytes of a `T?` run). A slice of them holds no pointer an element: `[]nino.NinoNullable[T]`
-of a number is read and written as one block (`ReadNinoNullables` / `WriteNinoNullables`, copied as memory where
-Go lays the struct out as the wire does), any other `T` at its offsets from one bounds check. Reading rejects a
-presence other than 0 or 1, a byte set above it and a value that is not zeros where it is absent
-(`Reader.NinoNullableAt`), as .NET does with `NinoSettings.Untrusted`.
+A `NinoNullable<int>` of 5 is `01 05000000` as a value, collection element or raw field.
+Generated code and struct tags use `nino.NinoNullable[T]`. A layout declaring the other nullable form
+produces a `*TagError`. Primitive sequences use `ReadNinoNullables` and `WriteNinoNullables` to take or
+reserve one wire block. Readers reject flags other than 0 and 1 and nonzero bytes in absent values.
+
 
 Polymorphic types are registered once, by a value: `nino.Register((*Dog)(nil), (*Cat)(nil), Circle{})` (a nil pointer
 for a class, a zero value for a struct; `nino.RegisterID(id, v)` for a closed generic type, whose layout publishes

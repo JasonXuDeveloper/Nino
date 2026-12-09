@@ -1,6 +1,6 @@
 # Nino v4 wire format
 
-**Specification version 4.7 (draft), for Nino 4.0.0-rc.11.**
+**Specification version 4.8 (draft), for Nino 4.0.0-rc.11.**
 
 This document specifies the bytes Nino v4 writes and reads. A reader and a writer built from it, in any language,
 exchange data with the .NET implementation (`Nino.Core` plus the code `Nino.Generator` emits). Every rule here was
@@ -363,20 +363,18 @@ raw:
 
 Every other struct is written member by member (§7.4), with no padding.
 
-`NinoNullable<T>` (Nino.Core; `T` raw) is a raw struct under rule 2, and has this one encoding wherever it stands, as
-a value, a member, an element of any collection or a field of a raw struct: `2 × size(T)` bytes, a **presence** of
-`size(T)` bytes (its first byte `1` when there is a value and `0` when there is none, its other bytes `0`), then the
-value in `T`'s canonical layout, all `0` when there is none. Its layout metadata names the two parts as it names
-`Nullable<T>`'s inside a raw struct: `raw(2n){hasValue:bool@0:raw(1),value:T@n:...}`. It is not the encoding of
-`T?`: a single `T?` is a presence byte and the value only when present (§6.5), and an element of a `T?` sequence is
-`A + size(T)` bytes (§6.2), which is the same bytes only where `T` is as large as its alignment (`int`, `long`,
-`double`, `bool`, `DateTime`, an enum).
+`NinoNullable<T>` (Nino.Core; `T` raw) uses the same packed raw layout as a value, member, collection element or
+raw struct field. Its alignment is 1 and its size is `1 + size(T)` bytes. The presence byte at offset 0 is `1`
+when the value is present and `0` when absent. At offset 1 comes `T` in its canonical layout, including whatever
+zero padding that layout requires. When absent, every byte of the value region is zero. A single `T?` emits a value
+only when present (§6.5). A `T?` sequence uses slots of `A + size(T)` bytes (§6.2).
 
 | Value | Bytes |
 |---|---|
-| `NinoNullable<int>` = 5 | `01 00 00 00 05 00 00 00` (8; an element of an `int?` sequence is the same) |
-| `NinoNullable<int>` without a value | 8 × `00` |
-| `NinoNullable<decimal>` = 1 | `01`, 15 × `00`, then the `decimal` (32; an element of a `decimal?` sequence is 24) |
+| `NinoNullable<int>` = 5 | `01 05 00 00 00` (5 bytes) |
+| `NinoNullable<int>` without a value | 5 × `00` |
+| `NinoNullable<decimal>` = 1 | `01 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00` (17 bytes) |
+| `NinoNullable<RawPoint>` = { X = 1, Y = 2 } for `struct RawPoint { int X; byte Y; }` | `01 01 00 00 00 02 00 00 00` (9 bytes, including the three padding bytes of `RawPoint`) |
 
 For each type, the layout metadata (§8) is the normative statement of whether it is raw: `raw=true`, or a member
 encoding `raw(n)` / `raw(n){...}`. The rules above explain where that comes from.
@@ -1105,6 +1103,10 @@ hexdigit      = digit | "A" | "B" | "C" | "D" | "E" | "F" ;
 | `datetimeoffset`, `bigint`, `version`, `bits`, `timezone` | §3.4, §3.5 |
 | `formatter(F)` | written by `F` (§7.11) |
 
+For `NinoNullable<T>` with a canonical value size of `n`, metadata uses the raw struct grammar
+`raw(1+n){hasValue:bool@0:raw(1),value:T@1:...}`. The size expression is emitted as a decimal integer. For
+example, `NinoNullable<int>` is `raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}`.
+
 `Uri`, `CultureInfo` and `StringBuilder` are published as `string`. `nint` and `nuint` are published as `raw(8)`.
 A raw struct holding `nint`, `nuint`, pointers, function pointers, `Int128`/`UInt128` or `DateTimeOffset` publishes its fields at their
 canonical offsets (§5.2): `B:System.Int128@16:raw(16){_lower:ulong@0:raw(8),_upper:ulong@8:raw(8)}` after a `byte`,
@@ -1151,8 +1153,9 @@ member, the elements of a `bool[]` or `List<bool>` (and other raw blocks of `boo
 class, `T?`, `Lazy<T>` or `Tuple<...>`, and the presence bytes of the fixed-stride elements of a sequence (§6.2). **.NET:** done
 (`Nino: invalid bool byte`, `Nino: invalid presence byte`); so are the Go, Rust and TypeScript runtimes.
 
-A `NinoNullable<T>` (§5.1) MUST have a presence whose first byte is `0` or `1` and whose other bytes are `0`, and a
-value of zeros where the presence is `0`; readers MUST reject anything else, under the rule for raw structs below.
+A `NinoNullable<T>` (§5.1) MUST have a presence byte of `0` or `1`. If it is `0`, every byte in the value
+region MUST be zero. Readers MUST reject other encodings. .NET applies these checks to packed nullable values,
+collection elements and raw fields in `NinoSettings.Untrusted` mode.
 
 A fixed-stride `T?` slot (§5.1, §6.2) MUST have zero padding after the presence byte and a value of zeros when
 the presence byte is `0`. The Go, Rust and TypeScript readers MUST reject any nonzero byte in those regions.
@@ -1160,8 +1163,7 @@ the presence byte is `0`. The Go, Rust and TypeScript readers MUST reject any no
 `untrusted` (`presence-slot-absent-value-*`).
 
 Note: the .NET reader validates sequence slot flags in both modes. For raw struct fields (§5), it checks a
-`bool` or a `T?` flag only in untrusted mode. The same applies to the presence of `NinoNullable<T>`, whether it
-stands on its own or is a raw struct field. These checks run when `NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined
+`bool` or a `T?` flag only in untrusted mode. In the default mode a raw `bool` or `T?` flag other than 0 or 1 is undefined
 behavior to the .NET JIT, not only a wrong value: the struct can compare unequal to itself once its code is
 recompiled (a `long?` with a flag of 2 was boxed as null by one compiled body and as a value by another), and be lost
 as a key or value in a `Dictionary`. Data from an untrusted source MUST be read with `NinoSettings.Untrusted`. The
@@ -1510,6 +1512,9 @@ FF FF FF FF           reference header: new object #1
 ```
 [NinoType] struct RawPoint { int X; byte Y; }      {1, 2}       01 00 00 00 02 00 00 00
 RawPoint[] {(1,2), (3,4)}                          02 00 00 00 | 01 00 00 00 02 00 00 00 | 03 00 00 00 04 00 00 00
+NinoNullable<int> = 5                            01 05 00 00 00
+NinoNullable<int>[] {5, absent}                    02 00 00 00 | 01 05 00 00 00 | 00 00 00 00 00
+NinoNullable<RawPoint> = {1, 2}                    01 01 00 00 00 02 00 00 00
 long?[] {1, null}                                  02 00 00 00 | 01 00×7 01 00×7 | 00×16
 sealed class Nulls { int?[] Arr; List<int?> L; IList<int?> IL; Dictionary<int, int?> D; int? One; long? LongOne; }
   = { {1,null}, {1,null}, {1,null}, {1: 1, 2: null}, 7, null }

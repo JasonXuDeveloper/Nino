@@ -435,9 +435,12 @@ reported on the section of a type that is no longer a `[NinoType]` of the assemb
 match). 🔧 Accept the change; and, as the finding says, add `[NinoFormerName("Old.Name")]` to a renamed or moved type,
 make the class sealed again or not sealed, or move a member inserted into a version-tolerant type to the end of the
 type (offered when the type collects its members in declaration order and is declared in one place). A member
-changed between `T?` and `NinoNullable<T>` is reported with why: the two are different formats (a `NinoNullable<T>` is two `T`; a `T?` a presence byte and the
-value, or in a collection `T`'s alignment and a `T`), the same bytes only in a collection of a `T` as large as its
-alignment (`long?[]` to `NinoNullable<long>[]`, not reported); convert the values where old data must be read.
+changed between `T?` and `NinoNullable<T>` is reported when its encoding changes. A packed nullable takes
+`1 + size(T)` bytes with the value at offset 1. A standalone `T?` writes the value only when present. A raw
+`T?` slot uses the value's alignment as its offset. For example, changing `long?[]` to `NinoNullable<long>[]`
+changes the element stride from 16 to 9 bytes. `byte?[]` and `NinoNullable<byte>[]` both use two-byte slots.
+Convert values explicitly when migrating stored data.
+
 
 ### NINO035
 

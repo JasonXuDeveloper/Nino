@@ -78,7 +78,8 @@ says which CPUs and cases moved.
   runs of nodes gathered into a span or walked, whichever measures faster, and a bare `IEnumerable<T>` buffered into a
   span. The element kind is decided once per type and formatter, in one place (a `static readonly` trait the JIT
   folds on .NET 8+ and reads once on netstandard), never again per collection: unmanaged/raw: one block with the SIMD
-  kernels; `T?` or `NinoNullable<T>` of raw `T`: the slot kernels; a block formatter: the block path; a class:
+  kernels (including packed `NinoNullable<T>` when the runtime layout matches); a raw `T?`: the slot kernels;
+  a block formatter: the block path; a class:
   polymorphic dispatch inline and prefetch under `NinoPrefetch`'s gate; else the general formatter. Everything is
   devirtualized on .NET and netstandard (IL2CPP, Mono): capabilities through constrained calls on the formatter's
   struct type parameter, never an interface cast or a virtual call, and the dispatch of a polymorphic base in its
@@ -306,7 +307,8 @@ says which CPUs and cases moved.
   (`asm.py`, the listings in references/jit.md): a `static readonly` field of
   `NinoKind<TFormatter>` read in code shared over a class element (`__Canon`) is a constant only when the class was
   initialized before Tier1 compiled the method, and a path that returns before reading it (raw, block) leaves it a
-  helper call with the loop compiled in (`HashSet<NinoNullable<int>>` 811 to 1,174 bytes), so gate it behind the kind
+  helper call with the loop compiled in (`HashSet<NinoNullable<int>>` 811 to 1,174 bytes of machine code,
+  measured with the old `2 × size(T)` wire layout), so gate it behind the kind
   first; in shared code `typeof(T) == typeof(string)` with `T` a class is no constant, `typeof(TFormatter)` is; an
   instance method of a generic struct called from shared code is not inlined (an indirect `call r8` per pair), a
   static generic method is. One write of a run of any stride and one loop per direction (`NinoRuns.Write`,
@@ -524,7 +526,8 @@ says which CPUs and cases moved.
   Status). Declaring raw fields largest first would take the flat classes' chains from 91 to 56 nodes (all classes 524
   to 339, 76 gaining), but it changes the wire order, so a note for it helps only new types: left to the owner, no
   rule. Local, alternated, Xeon 2.10 GHz, median of 3, against main 9540e0bb at 1/3/32/1000 elements, Tier1 (TC=0): a
-  class of three blocks with bools, DateTime, Guid, decimal and NinoNullables wrote in 0.79/0.86/0.84/0.82
+  class of three blocks with bools, DateTime, Guid, decimal and the old `2 × size(T)` NinoNullable layout
+  wrote in 0.79/0.86/0.84/0.82
   (0.83/0.92/0.88/0.94) and read in 0.95-1.01 (0.95-1.01); Order and Comment on par (Order's Tier1 read at 32 ranged
   1,018-1,276 ns against main's 1,037-1,154: noise on a shared machine, a runner A/B decides).
 - **Never call the runtime's `Utf8` transcoder for a short ASCII string right after Nino's own 256-bit code.** The
@@ -569,7 +572,7 @@ says which CPUs and cases moved.
   before the field guarding it is set, boxes a value type. Test a value of a type parameter for null with
   `NinoUnsafe.IsNull`, never `== null`. Its design, each part measured: `default(T) != null` first, which optimized
   code folds for every value type, so only a `T?` reads anything (without it `HashTables.Link<NinoNullable<int>>` grew
-  486 -> 761 bytes); then one load of the presence byte at the `static readonly` offset `NinoPresence<T>` found, a
+  486 -> 761 bytes of machine code with the old `2 × size(T)` wire layout); then one load of the presence byte at the `static readonly` offset `NinoPresence<T>` found, a
   constant once the class is initialized (a static found on first use instead kept a load, a call and the recycling
   of a value known to be default in every top-level read of a `ManagedStruct?`, 657 -> 932 bytes, and
   `Nullable<T>.Equals(object)` boxed nothing but stayed a call, `HashTables.Hash<int?>` 1 -> 6 stack accesses); where the

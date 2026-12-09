@@ -153,7 +153,8 @@ func (r *Reader) BoolAt(b byte) bool {
 }
 
 // NinoNullableAt checks the presence and value of a .NET NinoNullable<T> or a raw T? slot.
-// The presence starts with 0 or 1 and its remaining bytes must be zero. The value must be all zero when absent.
+// The one-byte packed presence or the first byte of a padded slot must be 0 or 1.
+// Any slot padding and the payload of an absent value must be zero.
 func (r *Reader) NinoNullableAt(presence, value []byte) bool {
 	if len(presence) == 0 {
 		return false

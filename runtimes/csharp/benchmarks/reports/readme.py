@@ -76,10 +76,10 @@ FORMS = [("NinoNullable", "Nino (NinoNullable)"), ("MemoryPackConverted", "Memor
 FORM_NOTE = ("Nullable cases: MemoryPack writes SafeNullable<T> data the model already holds; MemoryPack (converted) "
              "converts the model's T? to it and back inside the timed region; MemoryPack (T?, unsafe) copies T? with its "
              "uninitialized padding (one value can give different bytes, with leftover memory in them). "
-             "Nino (NinoNullable) is NinoNullable<T> in place of T?: its own bytes, two T a value. Nino's T? is always safe.")
+             "The current Nino (NinoNullable) encoding uses 1 + size(T) bytes per value: a presence byte and the canonical payload at offset 1.")
 FORM_NOTE_ZH = ("可空值：MemoryPack 写的是模型里已备好的 SafeNullable<T>；MemoryPack (converted) 在计时内把模型的 T? "
                 "转成它、读完再转回；MemoryPack (T?, unsafe) 直接拷贝 T?，连同未初始化的填充字节（同一个值可能写出不同的字节，"
-                "还会带出进程里残留的内存）。Nino (NinoNullable) 是用 NinoNullable<T> 代替 T?：写它自己的内存，每个值占两个 T，字节与 T? 不通用。Nino 的 T? 始终安全。")
+                "还会带出进程里残留的内存）。当前 Nino (NinoNullable) 的每个值固定占 1 + size(T) 字节：首字节标记有没有值，T 从偏移 1 开始写；没有值时整段都写零。")
 
 # The libraries whose missing cases are n/a (a bar labelled n/a, a "n/a" cell) rather than left out, once a report
 # has any row of theirs: LuminPack runs every case MemoryPack runs in the classes that declare their cases, and a case

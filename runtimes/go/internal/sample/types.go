@@ -270,13 +270,14 @@ type NullableSequences struct {
 
 // NinoNullableFields is a raw struct holding .NET's NinoNullable<T>: each field its memory at its offset.
 type NinoNullableFields struct {
-	Tag   uint8                           `nino:"0" json:"tag" yaml:"tag"`
-	Count nino.NinoNullable[int32]        `nino:"1" json:"count" yaml:"count"`
-	Price nino.NinoNullable[nino.Decimal] `nino:"2" json:"price" yaml:"price"`
+	Tag    uint8                           `nino:"0" json:"tag" yaml:"tag"`
+	Count  nino.NinoNullable[int32]        `nino:"1" json:"count" yaml:"count"`
+	Price  nino.NinoNullable[nino.Decimal] `nino:"2" json:"price" yaml:"price"`
+	Number nino.NinoNullable[int64]        `nino:"3" json:"number" yaml:"number"`
+	Pair   nino.NinoNullable[Padded]       `nino:"4" json:"pair" yaml:"pair"`
 }
 
-// NinoNullables is .NET's NinoNullable<T> members: its memory wherever it is, a presence and a value of a T each
-// (2 x size(T) bytes), which is not the bytes of a T?: a nino.NinoNullable[T] each, where a T? is a *T.
+// NinoNullables holds packed values, sequences, map values and raw fields.
 type NinoNullables struct {
 	Long         nino.NinoNullable[int64]                             `nino:"0" json:"long" yaml:"long"`
 	Decimal      nino.NinoNullable[nino.Decimal]                      `nino:"1" json:"decimal" yaml:"decimal"`
@@ -292,8 +293,11 @@ type NinoNullables struct {
 	PaddedList   []nino.NinoNullable[Padded]                          `nino:"11" json:"paddedList" yaml:"paddedList"`
 	GuidQueue    []nino.NinoNullable[nino.Guid]                       `nino:"12" json:"guidQueue" yaml:"guidQueue"`
 	DecimalMap   []nino.Entry[int32, nino.NinoNullable[nino.Decimal]] `nino:"13" json:"decimalMap" yaml:"decimalMap"`
-	Fields       NinoNullableFields                                   `nino:"14" json:"fields" yaml:"fields"`
-	FieldsArray  []NinoNullableFields                                 `nino:"15" json:"fieldsArray" yaml:"fieldsArray"`
+	Int          nino.NinoNullable[int32]                             `nino:"14" json:"int" yaml:"int"`
+	IntArray     []nino.NinoNullable[int32]                           `nino:"15" json:"intArray" yaml:"intArray"`
+	IntList      []nino.NinoNullable[int32]                           `nino:"16" json:"intList" yaml:"intList"`
+	Fields       NinoNullableFields                                   `nino:"17" json:"fields" yaml:"fields"`
+	FieldsArray  []NinoNullableFields                                 `nino:"18" json:"fieldsArray" yaml:"fieldsArray"`
 }
 
 // RawOptional is a raw struct holding nullables, each where it lies in .NET's memory: Id at 0, Total (a long?: flag at
@@ -313,12 +317,20 @@ type RawOptionals struct {
 	Maybe *RawOptional  `nino:"3" json:"maybe" yaml:"maybe"`
 }
 
-// NinoNullableRuns is runs of NinoNullable<T> of a T as large as its alignment: the bytes of the T? runs.
+// NinoNullableRuns holds runs of packed nullable values.
 type NinoNullableRuns struct {
 	LongArray []nino.NinoNullable[int64] `nino:"0" json:"longArray" yaml:"longArray"`
 	LongList  []nino.NinoNullable[int64] `nino:"1" json:"longList" yaml:"longList"`
 	IntArray  []nino.NinoNullable[int32] `nino:"2" json:"intArray" yaml:"intArray"`
 	ByteList  []nino.NinoNullable[uint8] `nino:"3" json:"byteList" yaml:"byteList"`
+}
+
+// NullableTwins holds the values of NinoNullableRuns in the T? sequence slot format.
+type NullableTwins struct {
+	LongArray []nino.NullableSlot[int64] `nino:"0" json:"longArray" yaml:"longArray"`
+	LongList  []nino.NullableSlot[int64] `nino:"1" json:"longList" yaml:"longList"`
+	IntArray  []nino.NullableSlot[int32] `nino:"2" json:"intArray" yaml:"intArray"`
+	ByteList  []nino.NullableSlot[uint8] `nino:"3" json:"byteList" yaml:"byteList"`
 }
 
 // ---------------------------------------------------------------- version tolerant and keyed

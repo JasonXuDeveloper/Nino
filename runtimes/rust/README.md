@@ -50,16 +50,16 @@ each has a type:
 |---|---|---|
 | `T?`, a single value (a member, a map's key or value, a tuple's item) | a presence byte, then the value when present | `Option<T>` |
 | `T?`, the element of a sequence (`T?[]`, `List<T?>`, `Queue<T?>`, `HashSet<T?>`, `T?[,]`, nested ones) | a slot of `T`'s alignment plus its size: the presence byte, zeros, then the value, zeros when absent (`int?` 8 bytes, `long?` 16, `decimal?` 24) | `nino::NullableSlot<T>` |
-| `NinoNullable<T>`, wherever it is | its memory, `2 * size(T)` bytes: a presence as wide as `T` (0 or 1), then the value, zeros when absent | `nino::NinoNullable<T>` |
+| `NinoNullable<T>`, wherever it is | `1 + size(T)` bytes: one presence byte (0 or 1), then the canonical value, all zero when absent | `nino::NinoNullable<T>` |
 
 `NullableSlot<T>` and `NinoNullable<T>` wrap the `Option<T>` they stand for (`.0`, `From` both ways, `Deref`). The
 slot is the element in every collection: `Vec<NullableSlot<i32>>` for an `int?[]` or a `List<int?>`,
 `VecDeque<NullableSlot<i64>>` for a `Queue<long?>`, `HashSet<NullableSlot<i32>>` for a `HashSet<int?>`,
 `Grid<NullableSlot<i32>, 2>` for an `int?[,]`, each read and written as one block. `Queue<int?> {5, null}` is
 `02000000 01000000 05000000 00000000 00000000`; `Vec<Option<i32>>` is not those bytes (a presence byte and the value
-an element: what .NET writes for a `T?` whose `T` is not raw). A `NinoNullable<int>` of 5 is `01000000 05000000`
-alone, as an element of any collection (`Vec<NinoNullable<T>>`) and inside a raw struct, in the code nino-gen writes
-and with the derive alike: the bytes of a slot only for a `T` as large as its alignment. A `T?` field of a raw
+an element: what .NET writes for a `T?` whose `T` is not raw). A `NinoNullable<int>` of 5 is `01 05000000`
+as a value, a collection element (`Vec<NinoNullable<T>>`) or a raw field. The generated codecs and derive use
+the same packed layout. A `T?` field of a raw
 `[NinoType]` struct lies in the struct's memory as the same slot, at its offset: there it is an `Option<T>` field
 (`Raw for Option<T>`), in the code nino-gen writes and in a derived `kind = "raw"` struct.
 
@@ -98,8 +98,7 @@ every mode, some only with `NinoSettings.Untrusted` set, and the rest not at all
 - A `BigInteger` must be in its minimal form. A count of 0 reads as zero (.NET: no).
 - Nullable slots reject nonzero padding and nonzero bytes in an absent value (.NET: Untrusted mode).
 - The padding of raw structs must be zero (.NET: no).
-- A `NinoNullable<T>` must have a presence of 0 or 1 with zeros above its first byte, and a value of zeros where it is
-  absent (.NET: with `Untrusted`).
+- A `NinoNullable<T>` must have a presence byte of 0 or 1 and an all-zero absent payload (.NET: with `Untrusted`).
 - Sets and maps must not contain duplicate keys (.NET: in every mode).
 - A keyed member must use up its whole length (`end_member`) (.NET: in every mode).
 - A deferred-body section must be the outermost region, must be filled exactly by its entries, and every entry's key

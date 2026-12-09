@@ -1080,29 +1080,29 @@ namespace Nino.Core.CompilerServices
         public int RequiredWriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Unsafe.SizeOf<T>();
+            get => NinoLayout<T>.Size;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => Unsafe.SizeOf<T>();
+        public long MaxSize(ref byte item) => NinoLayout<T>.Size;
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            NinoUnsafe.WriteValueIn(ref destination, 0, in Unsafe.As<byte, T>(ref item));
-            return Unsafe.SizeOf<T>();
+            NinoLayout<T>.Write(ref destination, in Unsafe.As<byte, T>(ref item));
+            return NinoLayout<T>.Size;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
-            if ((uint)available < (uint)Unsafe.SizeOf<T>())
+            if ((uint)available < (uint)NinoLayout<T>.Size)
                 NinoThrow.EndOfData();
-            Unsafe.As<byte, T>(ref item) = NinoUnsafe.ReadChecked<T>(ref source, 0);
-            return Unsafe.SizeOf<T>();
+            Unsafe.As<byte, T>(ref item) = NinoLayout<T>.Read(ref source);
+            return NinoLayout<T>.Size;
         }
     }
 

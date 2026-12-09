@@ -56,7 +56,7 @@ namespace Nino.Codegen.Inspect
                     byte flag = data[at + v.FlagOffset];
                     if (flag > 1)
                         throw WireReader.Fail(at + v.FlagOffset, $"invalid presence byte {flag}");
-                    // Both slot layouts require zero padding and zero bytes for an absent value.
+                    // The packed form has no padding before the value. Both layouts require zero bytes for an absent value.
                     int from = at + v.FlagOffset + 1, to = at + (flag == 0 ? v.Size : v.ValueOffset);
                     int set = data.Slice(from, to - from).IndexOfAnyExcept((byte)0);
                     if (set >= 0)

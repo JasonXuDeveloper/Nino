@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Numerics;
-using Nino.Core.CompilerServices;
 #endif
 
 namespace Nino.Core.Internal
@@ -23,12 +23,11 @@ namespace Nino.Core.Internal
         // to 23, at most 28), nothing else; DateOnly: day numbers up to DateOnly.MaxValue's; TimeOnly: ticks below one day;
         // DateTimeOffset (its fields where ValueViews found them): an offset of at most 14 hours, and a UTC and a local
         // time that are both valid dates, as its constructor requires.
-        // NinoNullable<T> (Presence, with T's size in the bits above KindBits): a presence of 0 or 1 in its first byte
-        // and zeros in its others, and a value of zeros where the presence is 0 (GetValueOrDefault returns it).
+        // A slot checks the flag and the bytes that must be zero, using the layout's offsets and value size.
         public const int Bool = 1, DateTime = 2, Decimal = 3, DateOnly = 4, TimeOnly = 5, DateTimeOffset = 6,
-            Presence = 7, Slot = 8;
+            Slot = 7;
 
-        /// <summary>The bits of a kind; a <see cref="Presence"/> keeps T's size above them.</summary>
+        /// <summary>The bits of a kind. A <see cref="Slot"/> keeps its index above them.</summary>
         public const int KindBits = 8;
         private const int MaxOffsetMinutes = 14 * 60;
 
@@ -95,9 +94,6 @@ namespace Nino.Core.Internal
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
                         bad |= at;
                     return (bad & 0xFE) == 0;
-                case Presence:
-                    int size = kind >> KindBits;
-                    return NinoChecks.ValidSlots(ref field, count, stride, size, size);
                 case Slot:
                     int slot = kind >> KindBits;
                     return NinoChecks.ValidSlots(ref field, count, stride, _slots[slot + 1] - _slots[slot],
@@ -105,7 +101,7 @@ namespace Nino.Core.Internal
                 case DateTime:
                     // Both sides below 2^62: the difference wraps past 2^63 exactly when the ticks are past the maximum.
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
-                        bad |= MaxDateTimeTicks - (Unsafe.ReadUnaligned<ulong>(ref at) & DateTimeTicksMask);
+                        bad |= MaxDateTimeTicks - (NinoUnsafe.Read<ulong>(ref at) & DateTimeTicksMask);
                     return bad >> 63 == 0;
                 case Decimal:
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
@@ -123,7 +119,7 @@ namespace Nino.Core.Internal
                     // Rare (a DateTimeOffset inside a raw struct): one value at a time.
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
                     {
-                        ulong utc = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref at, ValueViews.DateTimeOffsetUtc));
+                        ulong utc = NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref at, ValueViews.DateTimeOffsetUtc));
                         ref byte offset = ref Unsafe.Add(ref at, ValueViews.DateTimeOffsetMinutes);
                         long minutes = ValueViews.DateTimeOffsetMinutesSize == 4
                             ? Unsafe.ReadUnaligned<int>(ref offset)
@@ -138,7 +134,7 @@ namespace Nino.Core.Internal
                     // Ticks of 2^63 and more fail as well: unsigned, any carry out is caught by the second term.
                     for (int n = count; n > 0; n--, at = ref Unsafe.Add(ref at, stride))
                     {
-                        ulong ticks = Unsafe.ReadUnaligned<ulong>(ref at);
+                        ulong ticks = NinoUnsafe.Read<ulong>(ref at);
                         bad |= (MaxTimeTicks - ticks) | ticks;
                     }
 
@@ -205,7 +201,6 @@ namespace Nino.Core.Internal
                     {
                         case Bool:
                             break;
-                        case Presence:
                         case Slot:
                             passes.Add(null); // the value's bytes depend on its presence: the scalar loop
                             break;

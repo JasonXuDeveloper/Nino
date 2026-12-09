@@ -262,6 +262,9 @@ namespace Nino.Core.Internal
             /// </summary>
             public int[] Absent;
 
+            /// <summary>Wire slots to validate, including packed NinoNullable slots that need no clearing.</summary>
+            public int[] CheckedSlots;
+
             /// <summary>
             /// Whether the type is or holds <c>Vector&lt;T&gt;</c> (<see cref="NinoReflection.HostSizedVectorIn"/>): not
             /// canonical and of no size, and <see cref="NinoLayout{T}"/> refuses to write or read it.
@@ -344,8 +347,21 @@ namespace Nino.Core.Internal
                 info.Canonical = wire[i].Offset == memory[i].Offset && wire[i].Size == memory[i].Size;
             // Where the fields cannot be measured, the values are copied as they are (as without a layout).
             var absent = new List<int>();
-            if (AbsentValues(type, 0, absent) && absent.Count != 0)
-                info.Absent = absent.ToArray();
+            List<int> packed = null;
+            if (CollectSlots(type, 0, absent, ref packed))
+            {
+                if (absent.Count != 0)
+                    info.Absent = absent.ToArray();
+                if (packed != null)
+                {
+                    packed.AddRange(absent);
+                    info.CheckedSlots = packed.ToArray();
+                }
+                else
+                {
+                    info.CheckedSlots = info.Absent;
+                }
+            }
             if (!info.Canonical)
                 MapLeaves(wire, memory, info);
             return info;
@@ -379,7 +395,7 @@ namespace Nino.Core.Internal
         /// Adds <see cref="Info.Absent"/>'s triples of <paramref name="type"/> at <paramref name="baseOffset"/> of the
         /// wire layout, from the canonical offsets of each struct's own fields; false where they cannot be measured.
         /// </summary>
-        private static bool AbsentValues(Type type, int baseOffset, List<int> absent)
+        private static bool CollectSlots(Type type, int baseOffset, List<int> absent, ref List<int> packed)
         {
             var view = new RuntimeView { Canonical = true };
             if (view.Leaf(type) != NinoLeaf.None)
@@ -390,18 +406,21 @@ namespace Nino.Core.Internal
                 !NinoLayoutCore.Measure(view, type, NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
                     out _, out _, offsets) || offsets.Count != fields.Count)
                 return false;
-            if (Nullable.GetUnderlyingType(type) is { } underlying)
+            bool isPacked = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(NinoNullable<>);
+            var underlying = isPacked ? type.GetGenericArguments()[0] : Nullable.GetUnderlyingType(type);
+            if (underlying != null)
             {
                 if (fields.Count != 2 || !NinoLayoutCore.Measure(view, underlying, NinoLayoutModel.Canonical, 0,
                         new List<NinoLayoutCore.Leaf>(), out int size, out _))
                     return false;
-                absent.Add(baseOffset + offsets[0]);
-                absent.Add(baseOffset + offsets[1]);
-                absent.Add(size);
+                var slots = isPacked ? packed ??= new List<int>() : absent;
+                slots.Add(baseOffset + offsets[0]);
+                slots.Add(baseOffset + offsets[1]);
+                slots.Add(size);
             }
 
             for (int i = 0; i < fields.Count; i++)
-                if (!AbsentValues(fields[i].Key, baseOffset + offsets[i], absent))
+                if (!CollectSlots(fields[i].Key, baseOffset + offsets[i], absent, ref packed))
                     return false;
             return true;
         }
@@ -603,12 +622,12 @@ namespace Nino.Core.Internal
         /// </summary>
         internal static readonly NinoValueChecks Checks = NinoLimits.Untrusted && typeof(T) != typeof(bool) &&
                                                 !RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-            ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null)
+            ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.CheckedSlots : null)
             : null;
 
         // Conversion can discard the wire padding, so check nullable fields before moving their bytes.
-        private static readonly NinoValueChecks WireSlotChecks = NinoLimits.Untrusted && !Info.Canonical && Info.Absent != null
-            ? NinoLayout.WithSlots(new List<int>(), Info.Absent)
+        private static readonly NinoValueChecks WireSlotChecks = NinoLimits.Untrusted && !Info.Canonical && Info.CheckedSlots != null
+            ? NinoLayout.WithSlots(new List<int>(), Info.CheckedSlots)
             : null;
 
         /// <summary>

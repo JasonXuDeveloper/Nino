@@ -31,6 +31,7 @@ var (
 	nullableSequencesClass nino.Class[NullableSequences]
 	ninoNullablesClass     nino.Class[NinoNullables]
 	ninoNullableRunsClass  nino.Class[NinoNullableRuns]
+	nullableTwinsClass     nino.Class[NullableTwins]
 	rawOptionalsClass      nino.Class[RawOptionals]
 	emptyClass             nino.Class[Empty]
 	emptiesClass           nino.Class[Empties]
@@ -56,6 +57,7 @@ func init() {
 	nullableSequencesClass = nino.Class[NullableSequences]{Read: readNullableSequencesBody, Write: writeNullableSequencesBody, Deferrable: true}
 	ninoNullablesClass = nino.Class[NinoNullables]{Read: readNinoNullablesBody, Write: writeNinoNullablesBody, Deferrable: true}
 	ninoNullableRunsClass = nino.Class[NinoNullableRuns]{Read: readNinoNullableRunsBody, Write: writeNinoNullableRunsBody, Deferrable: true}
+	nullableTwinsClass = nino.Class[NullableTwins]{Read: readNullableTwinsBody, Write: writeNullableTwinsBody, Deferrable: true}
 	rawOptionalsClass = nino.Class[RawOptionals]{Read: readRawOptionalsBody, Write: writeRawOptionalsBody, Deferrable: true}
 	emptyClass = nino.Class[Empty]{Read: func(*nino.Reader, *Empty) {}, Write: func(*nino.Writer, *Empty) {}, Deferrable: true}
 	emptiesClass = nino.Class[Empties]{Read: readEmptiesBody, Write: writeEmptiesBody, Deferrable: true}
@@ -952,116 +954,119 @@ func writeNullableSequencesBody(w *nino.Writer, v *NullableSequences) {
 
 // ---------------------------------------------------------------- NinoNullable<T>: its memory, a raw struct
 
-// A NinoNullable<T> is 2 x size(T) bytes wherever it is: the presence (a whole T: 0 or 1 in its first byte, zeros
-// above), then the value (zeros when absent). nino.Reader.NinoNullableAt checks both halves; a run of a number is
-// one block (nino.ReadNinoNullables).
+// Packed nullables have one presence byte followed by the canonical value.
 
 func decodeNinoNullableInt32(r *nino.Reader, b []byte) nino.NinoNullable[int32] {
-	_ = b[7]
-	if !r.NinoNullableAt(b[0:4], b[4:8]) {
+	_ = b[4]
+	if !r.NinoNullableAt(b[:1], b[1:5]) {
 		return nino.NinoNullable[int32]{}
 	}
-	x := int32(le.Uint32(b[4:]))
+	x := int32(le.Uint32(b[1:]))
 	return nino.NinoNullableOf(x)
 }
 
 func encodeNinoNullableInt32(b []byte, v nino.NinoNullable[int32]) {
-	_ = b[7]
+	_ = b[4]
 	if v.HasValue {
 		b[0] = 1
-		le.PutUint32(b[4:], uint32(v.Value))
+		le.PutUint32(b[1:], uint32(v.Value))
 	}
 }
 
 func decodeNinoNullableInt64(r *nino.Reader, b []byte) nino.NinoNullable[int64] {
-	_ = b[15]
-	if !r.NinoNullableAt(b[0:8], b[8:16]) {
+	_ = b[8]
+	if !r.NinoNullableAt(b[:1], b[1:9]) {
 		return nino.NinoNullable[int64]{}
 	}
-	x := int64(le.Uint64(b[8:]))
+	x := int64(le.Uint64(b[1:]))
 	return nino.NinoNullableOf(x)
 }
 
 func encodeNinoNullableInt64(b []byte, v nino.NinoNullable[int64]) {
-	_ = b[15]
+	_ = b[8]
 	if v.HasValue {
 		b[0] = 1
-		le.PutUint64(b[8:], uint64(v.Value))
+		le.PutUint64(b[1:], uint64(v.Value))
 	}
 }
 
 func decodeNinoNullableGuid(r *nino.Reader, b []byte) nino.NinoNullable[nino.Guid] {
-	_ = b[31]
-	if !r.NinoNullableAt(b[0:16], b[16:32]) {
+	_ = b[16]
+	if !r.NinoNullableAt(b[:1], b[1:17]) {
 		return nino.NinoNullable[nino.Guid]{}
 	}
-	x := nino.Guid(b[16:32])
+	x := nino.Guid(b[1:17])
 	return nino.NinoNullableOf(x)
 }
 
 func encodeNinoNullableGuid(b []byte, v nino.NinoNullable[nino.Guid]) {
-	_ = b[31]
+	_ = b[16]
 	if v.HasValue {
 		b[0] = 1
-		copy(b[16:], v.Value[:])
+		copy(b[1:], v.Value[:])
 	}
 }
 
 func decodeNinoNullablePadded(r *nino.Reader, b []byte) nino.NinoNullable[Padded] {
-	_ = b[31]
-	if !r.NinoNullableAt(b[0:16], b[16:32]) {
+	_ = b[16]
+	if !r.NinoNullableAt(b[:1], b[1:17]) {
 		return nino.NinoNullable[Padded]{}
 	}
-	x := decodePadded(r, b[16:32])
+	x := decodePadded(r, b[1:17])
 	return nino.NinoNullableOf(x)
 }
 
 func encodeNinoNullablePadded(b []byte, v nino.NinoNullable[Padded]) {
-	_ = b[31]
+	_ = b[16]
 	if v.HasValue {
 		b[0] = 1
-		encodePadded(b[16:32], v.Value)
+		encodePadded(b[1:17], v.Value)
 	}
 }
 
 func decodeNinoNullableDecimal(r *nino.Reader, b []byte) nino.NinoNullable[nino.Decimal] {
-	_ = b[31]
-	if !r.NinoNullableAt(b[0:16], b[16:32]) {
+	_ = b[16]
+	if !r.NinoNullableAt(b[:1], b[1:17]) {
 		return nino.NinoNullable[nino.Decimal]{}
 	}
-	return nino.NinoNullableOf(decimalAt(r, b[16:]))
+	return nino.NinoNullableOf(decimalAt(r, b[1:]))
 }
 
 func encodeNinoNullableDecimal(b []byte, v nino.NinoNullable[nino.Decimal]) {
-	_ = b[31]
+	_ = b[16]
 	if v.HasValue {
 		b[0] = 1
-		v.Value.Put(b[16:])
+		v.Value.Put(b[1:])
 	}
 }
 
-// NinoNullableFields: Tag, 3 bytes of padding, Count at 4 (8 bytes), 4 bytes of padding, Price at 16 (32 bytes).
+// NinoNullableFields packs its fields consecutively after Tag.
 func decodeNinoNullableFields(r *nino.Reader, b []byte) NinoNullableFields {
-	_ = b[47]
-	return NinoNullableFields{Tag: b[0], Count: decodeNinoNullableInt32(r, b[4:12]), Price: decodeNinoNullableDecimal(r, b[16:48])}
+	_ = b[48]
+	return NinoNullableFields{
+		Tag: b[0], Count: decodeNinoNullableInt32(r, b[1:6]),
+		Price: decodeNinoNullableDecimal(r, b[6:23]), Number: decodeNinoNullableInt64(r, b[23:32]),
+		Pair: decodeNinoNullablePadded(r, b[32:49]),
+	}
 }
-
 func encodeNinoNullableFields(b []byte, v NinoNullableFields) {
-	_ = b[47]
+	_ = b[48]
 	b[0] = v.Tag
-	encodeNinoNullableInt32(b[4:12], v.Count)
-	encodeNinoNullableDecimal(b[16:48], v.Price)
+	encodeNinoNullableInt32(b[1:6], v.Count)
+	encodeNinoNullableDecimal(b[6:23], v.Price)
+	encodeNinoNullableInt64(b[23:32], v.Number)
+	encodeNinoNullablePadded(b[32:49], v.Pair)
 }
 
 // RawOptional: a raw struct's nullables are the slots they are in a sequence, at the offsets .NET's memory gives
-// them: Id, 4 bytes of padding, Total at 8 (16 bytes), Price at 24 (24 bytes), Count at 48 (8 bytes).
+// them: Id, 4 bytes of padding, Total at 8 (16 bytes), Price at 24 (24 bytes), Count at 48 (5 bytes).
 func decodeRawOptional(r *nino.Reader, b []byte) RawOptional {
 	_ = b[55]
 	return RawOptional{
 		Id:    int32(le.Uint32(b)),
 		Total: decodeStrideInt64(r, b[8:24]),
 		Price: decodeStrideDecimal(r, b[24:48]),
-		Count: decodeNinoNullableInt32(r, b[48:56]),
+		Count: decodeNinoNullableInt32(r, b[48:53]),
 	}
 }
 
@@ -1070,7 +1075,7 @@ func encodeRawOptional(b []byte, v RawOptional) {
 	le.PutUint32(b, uint32(v.Id))
 	encodeStrideInt64(b[8:24], v.Total)
 	encodeStrideDecimal(b[24:48], v.Price)
-	encodeNinoNullableInt32(b[48:56], v.Count)
+	encodeNinoNullableInt32(b[48:53], v.Count)
 }
 
 func readRawOptionalsBody(r *nino.Reader, v *RawOptionals) {
@@ -1107,6 +1112,11 @@ func readNinoNullablesBody(r *nino.Reader, v *NinoNullables) {
 	v.PaddedList = readNinoNullablePaddeds(r)
 	v.GuidQueue = readNinoNullableGuids(r)
 	v.DecimalMap = readI32NinoNullableDecimalEntries(r)
+	if b := r.Take(5); len(b) == 5 {
+		v.Int = decodeNinoNullableInt32(r, b)
+	}
+	v.IntArray = nino.ReadNinoNullables[int32](r)
+	v.IntList = nino.ReadNinoNullables[int32](r)
 	v.Fields = readNinoNullableFields(r)
 	v.FieldsArray = readNinoNullableFieldsSlice(r)
 }
@@ -1126,6 +1136,11 @@ func writeNinoNullablesBody(w *nino.Writer, v *NinoNullables) {
 	writeNinoNullablePaddeds(w, v.PaddedList)
 	writeNinoNullableGuids(w, v.GuidQueue)
 	writeI32NinoNullableDecimalEntries(w, v.DecimalMap)
+	if b := w.ExtendZero(5); len(b) == 5 {
+		encodeNinoNullableInt32(b, v.Int)
+	}
+	nino.WriteNinoNullables(w, v.IntArray)
+	nino.WriteNinoNullables(w, v.IntList)
 	writeNinoNullableFields(w, v.Fields)
 	writeNinoNullableFieldsSlice(w, v.FieldsArray)
 }
@@ -1182,3 +1197,20 @@ func ReadLabel(r *nino.Reader) Label                 { return readLabel(r) }
 func WriteLabel(w *nino.Writer, v Label)             { writeLabel(w, v) }
 func ReadEmptyStruct(r *nino.Reader) EmptyStruct     { return readEmptyStruct(r) }
 func WriteEmptyStruct(w *nino.Writer, v EmptyStruct) { writeEmptyStruct(w, v) }
+
+func ReadNullableTwins(r *nino.Reader) *NullableTwins { return nino.ReadSealed(r, &nullableTwinsClass) }
+func WriteNullableTwins(w *nino.Writer, v *NullableTwins) {
+	nino.WriteSealed(w, v, &nullableTwinsClass)
+}
+func readNullableTwinsBody(r *nino.Reader, v *NullableTwins) {
+	v.LongArray = nino.ReadNullableSlots[int64](r)
+	v.LongList = nino.ReadNullableSlots[int64](r)
+	v.IntArray = nino.ReadNullableSlots[int32](r)
+	v.ByteList = nino.ReadNullableSlots[uint8](r)
+}
+func writeNullableTwinsBody(w *nino.Writer, v *NullableTwins) {
+	nino.WriteNullableSlots(w, v.LongArray)
+	nino.WriteNullableSlots(w, v.LongList)
+	nino.WriteNullableSlots(w, v.IntArray)
+	nino.WriteNullableSlots(w, v.ByteList)
+}

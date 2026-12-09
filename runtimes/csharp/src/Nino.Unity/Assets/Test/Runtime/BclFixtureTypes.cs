@@ -238,6 +238,17 @@ public class SplitHolder
     public List<PackedPair1<long>> PairList;
 }
 
+/// <summary>A raw struct with packed nullable fields, including BCL types IL2CPP may align differently.</summary>
+[NinoType]
+public struct PackedNullableFields
+{
+    public byte Tag;
+    public NinoNullable<double> Float;
+    public NinoNullable<long> Number;
+    public NinoNullable<decimal> Price;
+    public NinoNullable<DateTime> Date;
+}
+
 /// <summary>Takes one case: its name (the key of its bytes in BclFixtures) and its value.</summary>
 public interface ILayoutCaseVisitor
 {
@@ -288,6 +299,14 @@ public static class LayoutShapes
         Each(v, "PackedFixed1", Fixed(1), Fixed(-7));
         Each(v, "PackedPair1<long>", new PackedPair1<long> { A = 1, B = 0x0102030405060708 }, new PackedPair1<long> { A = 2, B = -3 });
         Each(v, "PackedPair1<DateTime>", new PackedPair1<DateTime> { A = 1, B = At1 }, new PackedPair1<DateTime> { A = 2, B = At2 });
+        EachPacked(v, "NinoNullable<double>", 1.5, -2.25);
+        EachPacked(v, "NinoNullable<long>", 0x0102030405060708L, long.MinValue);
+        EachPacked(v, "NinoNullable<decimal>", 1.5m, decimal.MinValue);
+        EachPacked(v, "NinoNullable<DateTime>", At1, At2);
+        v.Case("PackedNullableFields", new PackedNullableFields
+        {
+            Tag = 7, Float = -2.25, Number = -9, Price = 0.01m, Date = At1,
+        });
         Each(v, "PackedMix4", Mix(1), Mix(-2));
         Each(v, "HoldsKinds", Kinds(1), Kinds(-2));
         Each(v, "AnsiCharInt", new AnsiCharInt { A = 'x', B = true, C = 0x01020304 }, new AnsiCharInt { A = '\u4E2D', B = false, C = -5 });
@@ -393,6 +412,18 @@ public static class LayoutShapes
         finally
         {
             handle.Free();
+        }
+    }
+
+    private static void EachPacked<T>(ILayoutCaseVisitor v, string name, T first, T second) where T : unmanaged
+    {
+        v.Sizes<NinoNullable<T>>(name);
+        v.Case(name, new NinoNullable<T>(first));
+        v.Case(name + " absent", default(NinoNullable<T>));
+        if (ElementsFit<NinoNullable<T>>())
+        {
+            v.Case(name + "[]", new NinoNullable<T>[] { first, default, second });
+            v.Case("List<" + name + ">", new List<NinoNullable<T>> { second, default, first });
         }
     }
 

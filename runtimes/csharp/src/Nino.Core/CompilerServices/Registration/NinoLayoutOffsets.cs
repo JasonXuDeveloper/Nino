@@ -52,6 +52,19 @@ namespace Nino.Core.CompilerServices
         public static void RegisterNullable<T>() where T : struct =>
             Tables[typeof(T?)] = new Table(Unsafe.SizeOf<T?>(), new[] { 0, Unsafe.SizeOf<T?>() - Unsafe.SizeOf<T>() });
 
+        /// <summary>Registers the compiled offsets of a packed <see cref="NinoNullable{T}"/>.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static void RegisterNinoNullable<T>() where T : unmanaged
+        {
+            // A compiled IL2CPP decimal or DateTime field can keep its natural alignment. Preserve its measured
+            // offset here so the converter can move the value to wire offset 1.
+            if (NinoReflection.IsIl2Cpp)
+            {
+                NinoNullable<T>.GetFieldOffsets(out int presence, out int value);
+                Register<NinoNullable<T>>(presence, value);
+            }
+        }
+
         /// <summary>The offset of <paramref name="field"/> in <paramref name="value"/>.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

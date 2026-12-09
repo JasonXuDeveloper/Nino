@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
+pub const CORPUS_VERSION: u64 = 3;
+
 // ---------------------------------------------------------------------------------------------- allocation tracking
 
 struct Counting;

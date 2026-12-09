@@ -1,7 +1,7 @@
 {
   "rule": "For each case, every strict prefix of valid/<case>.bin (lengths 0 to size - 1) read as <type> must be an error.",
   "expected": "error",
-  "prefixCount": 12076,
+  "prefixCount": 11727,
   "cases": [
     {
       "case": "integers-mixed",
@@ -270,11 +270,11 @@
     {
       "case": "ninonullables-values",
       "type": "Conformance.NinoNullables",
-      "prefixes": 1077,
+      "prefixes": 728,
       "dotnet": {
         "outcome": "error",
         "exceptions": {
-          "NinoDataException": 1077
+          "NinoDataException": 728
         }
       }
     },

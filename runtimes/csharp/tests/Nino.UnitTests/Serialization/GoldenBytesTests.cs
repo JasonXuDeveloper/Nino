@@ -53,6 +53,8 @@ public sealed class GoldenData
     public GoldenKind Kind;
     public int? NullableSet;
     public int? NullableNull;
+    public NinoNullable<int> PackedSet;
+    public NinoNullable<int> PackedNull;
     public string Ascii;
     public string Latin1;
     public string Utf16;
@@ -89,6 +91,8 @@ public class GoldenBytesTests
         Kind = GoldenKind.Second,
         NullableSet = 7,
         NullableNull = null,
+        PackedSet = 5,
+        PackedNull = default,
         Ascii = "Nino",
         Latin1 = "Café",
         Utf16 = "中文",
@@ -118,7 +122,7 @@ public class GoldenBytesTests
     // whole body instead of one per inheritance level; GoldenCircle and GoldenRect are
     // tolerant).
     private const string Expected =
-        "01ED00000001ABFEFF785634120000000000000080000000000000F83F0000020000000000D2040000000000002D4E02010700000000094E696E6F09436166E9042D4E8765050AE3838BE3838EF09F988000030000000100000002000000030000000300000003610001020000000100000003780200000003790200000003000000010000000200000003000000040000000500000006000000090000000374036B050000000300000099034A68060000000363000000409B0A31BF1A000000037208000000010000000200000008000000030000000400000000000000000000001F0A15F5080000000500000006000000";
+        "01F700000001ABFEFF785634120000000000000080000000000000F83F0000020000000000D2040000000000002D4E0201070000000001050000000000000000094E696E6F09436166E9042D4E8765050AE3838BE3838EF09F988000030000000100000002000000030000000300000003610001020000000100000003780200000003790200000003000000010000000200000003000000040000000500000006000000090000000374036B050000000300000099034A68060000000363000000409B0A31BF1A000000037208000000010000000200000008000000030000000400000000000000000000001F0A15F5080000000500000006000000";
 
 #if NET8_0_OR_GREATER
     private static string Hex(byte[] bytes) => Convert.ToHexString(bytes);
@@ -154,6 +158,8 @@ public class GoldenBytesTests
         Assert.AreEqual(expected.Kind, value.Kind);
         Assert.AreEqual(expected.NullableSet, value.NullableSet);
         Assert.IsNull(value.NullableNull);
+        Assert.AreEqual(expected.PackedSet, value.PackedSet);
+        Assert.AreEqual(expected.PackedNull, value.PackedNull);
         Assert.AreEqual(expected.Ascii, value.Ascii);
         Assert.AreEqual(expected.Latin1, value.Latin1);
         Assert.AreEqual(expected.Utf16, value.Utf16);

@@ -631,12 +631,12 @@ type tagRawOptionalLaidOut tagRawOptional
 func (tagRawOptionalLaidOut) NinoLayout() string {
 	return "header=None; raw=true; members=raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)}," +
 		"Inner:System.Nullable<Test.Raw>@24:raw(24){hasValue:bool@0:raw(1),value:Test.Raw@8:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}}," +
-		"Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}}"
+		"Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}}"
 }
 
 func TestTagRawOptional(t *testing.T) {
 	const present = "07000000 00000000 0100000000000000 0500000000000000" +
-		" 0100000000000000 0100000000000000 0200000000000000 01000000 03000000"
+		" 0100000000000000 0100000000000000 0200000000000000 01 03000000 000000"
 	bothModes(t, func(t *testing.T) {
 		five := int64(5)
 		full := tagRawOptional{Id: 7, Total: &five, Inner: &tagRawStruct{1, 2}, Count: NinoNullableOf[int32](3)}
@@ -665,7 +665,7 @@ func TestTagRawOptional(t *testing.T) {
 			}
 		}
 		// Held through a pointer the type is a class, written member by member: each T? a presence byte and its value.
-		const class = "01 07000000 01 0500000000000000 01 0100000000000000 0200000000000000 01000000 03000000"
+		const class = "01 07000000 01 0500000000000000 01 0100000000000000 0200000000000000 01 03000000"
 		if got, err := Marshal(&full); err != nil || !bytes.Equal(got, mustHex(t, class)) {
 			t.Fatalf("as a class: got %X, %v\nwant %s", got, err, class)
 		}
@@ -681,7 +681,7 @@ func TestTagRawOptional(t *testing.T) {
 	})
 }
 
-// .NET's NinoNullable<T> is a nino.NinoNullable[T]: its memory wherever it is (a presence and a value of a T each),
+// .NET's NinoNullable<T> is a nino.NinoNullable[T]: a flag byte followed by the canonical value,
 // where a *T is a T?, a presence byte and the value (Plain). The type says so by itself; a layout, when there is
 // one, has to agree.
 type tagNinoNullableFields struct {
@@ -702,7 +702,7 @@ type tagNinoNullables struct {
 type tagNinoNullableFieldsLaidOut tagNinoNullableFields
 
 func (tagNinoNullableFieldsLaidOut) NinoLayout() string {
-	return "header=None; raw=true; members=raw(12){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}}"
+	return "header=None; raw=true; members=raw(6){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}}"
 }
 
 type tagNinoNullablesLaidOut struct {
@@ -716,18 +716,18 @@ type tagNinoNullablesLaidOut struct {
 
 func (tagNinoNullablesLaidOut) NinoLayout() string {
 	return "format=Positional; header=Presence; members=" +
-		"One:Nino.Core.NinoNullable<int>:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)};" +
-		"Wide:Nino.Core.NinoNullable<decimal>:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)};" +
-		"Run:Nino.Core.NinoNullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});" +
-		"Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<long>>:map(raw(4),raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});" +
-		"Fields:Test.Fields:raw(12){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}};" +
+		"One:Nino.Core.NinoNullable<int>:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)};" +
+		"Wide:Nino.Core.NinoNullable<decimal>:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)};" +
+		"Run:Nino.Core.NinoNullable<int>[]:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});" +
+		"Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<long>>:map(raw(4),raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});" +
+		"Fields:Test.Fields:raw(6){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}};" +
 		"Plain:System.Nullable<int>:nullable(raw(4))"
 }
 
 func TestTagNinoNullable(t *testing.T) {
-	const want = "01 0100000007000000 0000000000000000000000000000000000000000000000000000000000000000" +
-		" 02000000 0100000005000000 0000000000000000 01000000 01000000 00000000000000000000000000000000" +
-		" 02000000 0100000003000000 01 09000000"
+	const want = "01 0107000000 0000000000000000000000000000000000" +
+		" 02000000 0105000000 0000000000 01000000 01000000 000000000000000000" +
+		" 02 0103000000 01 09000000"
 	check := func(t *testing.T, v any, read func([]byte) (any, error)) {
 		got, err := Marshal(v)
 		if err != nil {
@@ -739,9 +739,8 @@ func TestTagNinoNullable(t *testing.T) {
 		if back, err := read(got); err != nil || !reflect.DeepEqual(back, v) {
 			t.Fatalf("read back: %v, %+v", err, back)
 		}
-		// What .NET's untrusted mode rejects: a presence other than 0 or 1, a byte above its first, and a byte in a
-		// value that is absent (One, One, Wide, the second of Run, Map's value, Fields.Count).
-		for _, at := range []int{1, 2, 9 + 20, 45 + 8 + 4, 65 + 9, 77 + 5} {
+		// Invalid flags and nonzero absent values in singles, a sequence, a map and a raw field.
+		for _, at := range []int{1, 7, 33, 46, 55} {
 			bad := bytes.Clone(got)
 			bad[at] |= 2
 			if _, err := read(bad); err == nil {
@@ -755,7 +754,7 @@ func TestTagNinoNullable(t *testing.T) {
 		absent := map[int32]NinoNullable[int64]{1: {}}
 		// An absent value is zeros on the wire whatever Value holds.
 		stale := []NinoNullable[int32]{NinoNullableOf[int32](5), {Value: 8}}
-		if got, err := Marshal(stale); err != nil || !bytes.Equal(got, mustHex(t, "02000000 0100000005000000 0000000000000000")) {
+		if got, err := Marshal(stale); err != nil || !bytes.Equal(got, mustHex(t, "02000000 0105000000 0000000000")) {
 			t.Fatalf("an absent element with a value: %X, %v", got, err)
 		}
 		t.Run("no layout", func(t *testing.T) {
@@ -813,7 +812,7 @@ type (
 )
 
 func (badNinoNullablePointer) NinoLayout() string {
-	return "members=Run:Nino.Core.NinoNullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})"
+	return "members=Run:Nino.Core.NinoNullable<int>[]:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)})"
 }
 
 func (badPointerRun) NinoLayout() string {

@@ -40,7 +40,7 @@ namespace Nino.UnitTests
         {
             // Raw: values whose memory is their wire layout on this runtime; NinoNullable<T> is a raw struct.
             Kind<int, UnmanagedFormatter<int>>(NinoElementKind.Raw, 4);
-            Kind<NinoNullable<long>, UnmanagedFormatter<NinoNullable<long>>>(NinoElementKind.Raw, 16);
+            Kind<NinoNullable<long>, UnmanagedFormatter<NinoNullable<long>>>(NinoElementKind.Raw, 9);
             // Slot: a raw T? as the element of a collection.
             Kind<int?, UnmanagedNullableFormatter<int>>(NinoElementKind.Slot, 8);
             // Block: a tuple of raw items (auto layout on CoreCLR: never raw), a user's block formatter,

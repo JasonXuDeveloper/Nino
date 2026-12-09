@@ -19,8 +19,9 @@ https://nino.xgamedev.net/en/docs/v4/pooling.md
 - Several values in one buffer: `var w = new Writer(ninoArrayBufferWriter);` (a `NinoArrayBufferWriter` only),
   `NinoSerializer.Serialize(a, ref w)`..., `w.Flush(); w.ReleaseReferences();`; read with `var r = new Reader(span);`,
   `NinoDeserializer.Deserialize<T>(ref r)`..., `r.ReleaseReferences()`. Release once per logical message.
-- Arrays and lists of nullable values written often: `NinoNullable<T>[]` in place of `T?[]` (one block
-  copy; a format of its own, larger for a `T` wider than its alignment: references/types.md).
+- Arrays and lists of nullable values written often can use `NinoNullable<T>`. Each element is
+  `1 + size(T)` bytes, and Nino copies the run as one block when the layout matches and needs no padding cleared.
+  Check the wire encoding before changing an existing collection type. [Nullable types](types.md#ninonullablet-nullable-values-in-hot-collections)
 - `NinoSerializer.GetFixedSize<T>()` gives the size of a fixed-size type; `NinoSerializer.IsSupported(type)` whether
   Nino can write a type.
 

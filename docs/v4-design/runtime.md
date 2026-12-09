@@ -712,8 +712,9 @@ folds, so trusted reads keep their code:
   of each `bool`, `DateTime`, `decimal`, `DateOnly` and `TimeOnly` in `T`'s memory, and the raw paths
   (`NinoLayout<T>.CopiesAsIs` is false for such types) check them in the data (`NinoChecks`), out of line.
   The same mode rejects nonzero padding and absent values in fixed-stride `T?` slots, including raw struct
-  fields, and validates the presence and absent value of `NinoNullable<T>`. Sequence slot flags are checked in
-  both modes. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
+  fields, and validates the single presence byte and absent payload of packed `NinoNullable<T>`. The value
+  starts at offset 1. The raw slot checks run before conversion where the memory layout differs. Sequence
+  flags of `T?` are checked in both modes. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
   Generated members of the checked types read through `ReadChecked`. Enums are not checked (flags combine; a newer
   version may add members), and `TimeSpan`, `Guid`, `char` and the numbers have no invalid values.
 * **Trailing bytes**: the span APIs (`NinoDeserializer.Deserialize`, `NinoDirect`, the interceptors) read through

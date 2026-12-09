@@ -46,20 +46,17 @@ A generic `[NinoType]` closed over such a type (`Box<Action>`) compiles, but wri
 
 ### `NinoNullable<T>`: nullable values in hot collections
 
-`NinoNullable<T>` (Nino.Core, `T : unmanaged`) is a nullable value in a format of its own, not `T?`'s: Nino writes it
-as a raw value wherever it stands. The presence and value each occupy `size(T)` bytes. The first presence byte is
-0 or 1, the remaining presence bytes are zero, and an absent value is all zero. Nino can copy directly when memory
-matches the wire layout. Runs of `T?` also need to clear padding and absent values. It converts implicitly from `T` and `T?` and to `T?`, and has
-`HasValue`, `Value`, `GetValueOrDefault`, `ToNullable()`.
+`NinoNullable<T>` (Nino.Core, `T : unmanaged`) uses `1 + size(T)` bytes in every context. The presence byte is
+0 or 1 and the canonical payload starts at offset 1. An absent value is all zeros. For example,
+`NinoNullable<int>` of 5 is `01 05 00 00 00` and each `NinoNullable<decimal>` occupies 17 bytes.
 
-- It is larger where `T` is wider than its alignment (`decimal` 32 bytes against 24 as a `T?` element, `Guid` 32
-  against 20), and a single one is always two `T` where a single `T?` is one byte when null.
-- Changing a member between `T?` and `NinoNullable<T>` changes the format: old data does not read. Convert the
-  values (`ToNullable()`, the constructor) when both must be read. With a layout baseline NINO034 reports the change;
-  it reports nothing for the one case that keeps the bytes, a collection of a `T` as large as its alignment
-  (`long?[]` to `NinoNullable<long>[]`).
-- Use it for collections and raw structs of nullable values written often. Its values are checked only in
-  `NinoSettings.Untrusted` mode, as a raw struct's are.
+- Nino copies runs directly when the runtime layout matches the wire and `T` has no padding to clear.
+- Convert between nullable types with the implicit conversions from `T` and `T?` and to `T?`, or use
+  `HasValue`, `Value`, `GetValueOrDefault` and `ToNullable()`. Check the encoding before migrating stored data.
+  For example, `long?[]` uses 16-byte elements and `NinoNullable<long>[]` uses 9-byte elements. A layout
+  baseline reports encoding changes with NINO034.
+- In .NET, use `NinoSettings.Untrusted` to reject an invalid presence byte or nonzero absent payload.
+  Go, Rust and TypeScript enforce both checks on every read.
 
 ### One canonical layout on every runtime
 

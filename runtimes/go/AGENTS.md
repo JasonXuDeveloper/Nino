@@ -25,8 +25,8 @@ block.go                     ReadBlock / WriteBlock: lists of dates, Decimal, Gu
                              each value checked as when read alone
 nullable.go                  NullableSlot[T] (a T? as the element of a sequence) and NinoNullable[T] (.NET's
                              NinoNullable<T>), values of one shape (HasValue, Value), and their blocks of numbers
-                             (ReadNullableSlots, ReadNinoNullables and their writers, one implementation: one copy
-                             where Go's layout is the wire's)
+                             (ReadNullableSlots, ReadNinoNullables and their writers). NinoNullable uses one
+                             presence byte followed by T. NullableSlot keeps the alignment padding of T?.
 endian_little.go             littleEndian = true on little-endian architectures (blocks copied as memory)
 endian_other.go              littleEndian = false elsewhere (blocks converted element by element)
 unique.go                    duplicate keys of sets and maps read in data order: numbers, strings, NullableSlots of

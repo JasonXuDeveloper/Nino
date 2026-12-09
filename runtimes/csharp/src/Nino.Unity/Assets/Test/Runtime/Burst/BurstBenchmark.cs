@@ -63,9 +63,10 @@ namespace Test.Runtime.Burst
         {
             var cases = new List<Case>();
             AddCases(cases);
-            // long? and NinoNullable<long> have the same 16-byte wire slot. The .NET export includes
-            // NullableLongs and NullableDecimals, but only exports the primary Nino form of each case.
-            cases.Add(Load<NinoNullable<long>[]>("NinoNullableLongs", false, payload: "NullableLongs"));
+            // The .NET export contains long?[] with 16-byte slots. Prepare the packed 9-byte slots once.
+            cases.Add(Load<NinoNullable<long>[]>("NinoNullableLongs", false, payload: "NullableLongs",
+                convert: bytes => NinoSerializer.Serialize(
+                    Array.ConvertAll(NinoDeserializer.Deserialize<long?[]>(bytes), value => (NinoNullable<long>)value))));
             return cases;
         }
 
@@ -74,7 +75,7 @@ namespace Test.Runtime.Burst
         /// <paramref name="old"/> case's bytes are an earlier version of its type (version tolerance), so they are read
         /// but not what the value writes.
         /// </summary>
-        private static Case Load<T>(string name, bool old, string payload = null)
+        private static Case Load<T>(string name, bool old, string payload = null, Func<byte[], byte[]> convert = null)
         {
             var c = new Case { Name = name, Old = old };
             c.Prepare = () =>
@@ -83,6 +84,8 @@ namespace Test.Runtime.Burst
                     return;
                 byte[] bytes = File.ReadAllBytes(
                     Path.Combine(Application.streamingAssetsPath, "NinoBench", (payload ?? name) + ".nino.bin"));
+                if (convert != null)
+                    bytes = convert(bytes);
                 T value = NinoDeserializer.Deserialize<T>(bytes);
                 c.Serialize = () => NinoSerializer.Serialize(value);
                 c.Deserialize = () => NinoDeserializer.Deserialize<T>(bytes);

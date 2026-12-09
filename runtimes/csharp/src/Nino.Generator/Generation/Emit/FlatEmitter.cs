@@ -44,7 +44,12 @@ internal static class FlatEmitter
                     PropertyAccessor(w, m, names, item, member, item.Kind == FlatItemKind.Slot ? SlotSize(member) : "0", key);
                 else
                     Accessor(w, m, names, member, MemberName(member),
-                        item.Kind == FlatItemKind.Slot ? SlotSize(member) : member.Raw?.Expression ?? "0", key);
+                        item.Kind switch
+                        {
+                            FlatItemKind.Slot => SlotSize(member),
+                            FlatItemKind.Block => FieldSize(member),
+                            _ => member.Raw?.Expression ?? "0",
+                        }, key);
             }
         }
 
@@ -422,8 +427,8 @@ internal static class FlatEmitter
                 var member = m.Members[i];
                 // A block's members one by one: each by its own kind.
                 var kind = item.Kind != FlatItemKind.Block ? item.Kind
-                    : member.Raw!.Read == RawRead.Bool ? FlatItemKind.Bool
-                    : member.Raw.IsConstant && member.Raw.Read == RawRead.Plain ? FlatItemKind.Value
+                    : member.Raw?.Read == RawRead.Bool ? FlatItemKind.Bool
+                    : member.Raw is { IsConstant: true, Read: RawRead.Plain } ? FlatItemKind.Value
                     : FlatItemKind.Struct;
                 string bottom = kind switch
                 {

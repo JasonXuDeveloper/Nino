@@ -35,6 +35,7 @@ var tagRoots = map[string]reflect.Type{
 	"Conformance.NullableSequences": nil, // int?[,]: grid encodings are not supported by struct tags
 	"Conformance.NinoNullables":     reflect.TypeFor[*NinoNullables](),
 	"Conformance.NinoNullableRuns":  reflect.TypeFor[*NinoNullableRuns](),
+	"Conformance.NullableTwins":     reflect.TypeFor[*NullableTwins](),
 	"Conformance.Empties":           reflect.TypeFor[*Empties](),
 	"Conformance.TolerantV1":        reflect.TypeFor[*TolerantV1](),
 	"Conformance.TolerantV2":        reflect.TypeFor[*TolerantV2](),

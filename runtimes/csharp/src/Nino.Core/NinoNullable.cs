@@ -2,20 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Nino.Core.CompilerServices;
 
 namespace Nino.Core
 {
     /// <summary>
-    /// A nullable value whose memory is always what Nino writes: its presence is a whole <typeparamref name="T"/>
-    /// (1 in its first byte when it has a value, zero otherwise) and its value is zero when it has none, so it holds no
-    /// padding and no stale bytes. Nino writes that memory everywhere, as it writes any raw struct: a member, an
-    /// element of any collection and a field of a raw struct are one copy, with nothing to clear on the way (a
-    /// <c>T?</c> run clears the padding and the absent value of each element). It takes two <typeparamref name="T"/>
-    /// a value: the bytes of a <c>T?</c> run where <typeparamref name="T"/> is as large as its alignment (the
-    /// primitives, enums, <see cref="DateTime"/>, <see cref="TimeSpan"/>), more where it is wider (a
-    /// <see cref="decimal"/> takes 32 bytes, a <c>decimal?</c> element 24), and never the bytes of a single
-    /// <c>T?</c> (a presence byte, then the value when present): convert between the two with
-    /// <see cref="ToNullable"/> and the constructor.
+    /// A packed nullable value: one byte of presence (0 or 1), followed by the value.
+    /// Nino uses this encoding for single values, members, collection elements and raw struct fields.
+    /// Values without a value contain zeros. When the runtime and wire layouts agree and
+    /// <typeparamref name="T"/> has no padding, Nino can copy a run of these values as one block.
     /// </summary>
     /// <remarks>
     /// A value is clean when it is made by this type's constructors, conversions or <c>default</c>. Memory it was never
@@ -23,37 +18,39 @@ namespace Nino.Core
     /// it is. <typeparamref name="T"/> is written as its bytes (a primitive, an enum or a raw struct). Data read in
     /// <see cref="NinoSettings.Untrusted"/> mode is checked: a presence of 0 or 1, an absent value of zeros.
     /// </remarks>
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public readonly struct NinoNullable<T> : IEquatable<NinoNullable<T>> where T : unmanaged
     {
-        // A whole T, so the value starts at T's size, a multiple of its alignment: no padding between them.
-        private readonly T _hasValue;
+        private readonly byte _hasValue;
         private readonly T _value;
 
         /// <summary>A value that has <paramref name="value"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoNullable(T value)
         {
-            _hasValue = Present;
-            _value = value;
+            this = default;
+            _hasValue = 1;
+            NinoUnsafe.WriteIn(ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in _value)), in value);
         }
 
-        // The presence of a value: a T whose first byte is 1. Made once per T: written per value (a zero, then the
-        // byte, then the whole T read back) it stalled every construction on a store the load does not cover.
-        private static readonly T Present = MakePresent();
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private T ReadValue() => NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in _value)));
 
-        private static T MakePresent()
+        // IL2CPP can give the value its natural alignment in compiled code.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void GetFieldOffsets(out int presence, out int value)
         {
-            T present = default;
-            Unsafe.As<T, byte>(ref present) = 1;
-            return present;
+            var sample = default(NinoNullable<T>);
+            ref byte start = ref Unsafe.As<NinoNullable<T>, byte>(ref sample);
+            presence = (int)Unsafe.ByteOffset(ref start, ref Unsafe.AsRef(in sample._hasValue));
+            value = (int)Unsafe.ByteOffset(ref start, ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in sample._value)));
         }
 
         /// <summary>Whether it has a value.</summary>
         public bool HasValue
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Unsafe.As<T, byte>(ref Unsafe.AsRef(in _hasValue)) != 0;
+            get => _hasValue != 0;
         }
 
         /// <summary>The value; throws <see cref="InvalidOperationException"/> when there is none.</summary>
@@ -64,21 +61,21 @@ namespace Nino.Core
             {
                 if (!HasValue)
                     ThrowNoValue();
-                return _value;
+                return ReadValue();
             }
         }
 
         /// <summary>The value, or the default of <typeparamref name="T"/> when there is none.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public T GetValueOrDefault() => _value;
+        public T GetValueOrDefault() => ReadValue();
 
         /// <summary>The value, or <paramref name="defaultValue"/> when there is none.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public T GetValueOrDefault(T defaultValue) => HasValue ? _value : defaultValue;
+        public T GetValueOrDefault(T defaultValue) => HasValue ? ReadValue() : defaultValue;
 
         /// <summary>The same value as a <c>T?</c>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public T? ToNullable() => HasValue ? _value : null;
+        public T? ToNullable() => HasValue ? ReadValue() : null;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static implicit operator NinoNullable<T>(T value) => new(value);
@@ -94,22 +91,22 @@ namespace Nino.Core
         public static explicit operator T(NinoNullable<T> value) => value.Value;
 
         public bool Equals(NinoNullable<T> other) => HasValue
-            ? other.HasValue && EqualityComparer<T>.Default.Equals(_value, other._value)
+            ? other.HasValue && EqualityComparer<T>.Default.Equals(ReadValue(), other.ReadValue())
             : !other.HasValue;
 
         public override bool Equals(object obj) => obj switch
         {
             NinoNullable<T> other => Equals(other),
-            T value => HasValue && EqualityComparer<T>.Default.Equals(_value, value),
+            T value => HasValue && EqualityComparer<T>.Default.Equals(ReadValue(), value),
             null => !HasValue,
             _ => false,
         };
 
         // The comparer Equals uses: a T that does not override GetHashCode is boxed by a constrained call to
         // ValueType.GetHashCode, which EqualityComparer<T>.Default avoids for an IEquatable<T>.
-        public override int GetHashCode() => HasValue ? EqualityComparer<T>.Default.GetHashCode(_value) : 0;
+        public override int GetHashCode() => HasValue ? EqualityComparer<T>.Default.GetHashCode(ReadValue()) : 0;
 
-        public override string ToString() => HasValue ? _value.ToString() : "";
+        public override string ToString() => HasValue ? ReadValue().ToString() : "";
 
         public static bool operator ==(NinoNullable<T> left, NinoNullable<T> right) => left.Equals(right);
 

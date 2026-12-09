@@ -345,17 +345,15 @@ namespace Game
     }
 }";
 
-    /// <summary>
-    /// A run of <c>T?</c> changed to <c>NinoNullable&lt;T&gt;</c>, and back, where T is as large as its alignment:
-    /// the same bytes and the same published encoding, so the baseline reports nothing. A single value (one presence
-    /// byte and the value against two T) and a run of a wider T (its alignment and a T against two T) change.
-    /// </summary>
+    /// <summary>Packed nullable members and runs have their own encoding.</summary>
     [TestMethod]
     public async Task NinoNullableInPlaceOfNullable()
     {
         string run = Edit(Nullables, "public long?[] Scores;", "public NinoNullable<long>[] Scores;");
-        await Test(run, await Baseline(Nullables)).RunAsync();
-        await Test(Nullables, await Baseline(run)).RunAsync();
+        string markedRun = Edit(run, "[] Scores;", "[] {|#0:Scores|};");
+        string markedOriginal = Edit(Nullables, "[] Scores;", "[] {|#0:Scores|};");
+        await Test(markedRun, await Baseline(Nullables), D("NINO034").WithLocation(0)).RunAsync();
+        await Test(markedOriginal, await Baseline(run), D("NINO034").WithLocation(0)).RunAsync();
         await Test(Edit(Nullables, "public long? Gold;", "public NinoNullable<long> {|#0:Gold|};"),
             await Baseline(Nullables), D("NINO034").WithLocation(0)).RunAsync();
         await Test(Edit(Nullables, "public Guid?[] Ids;", "public NinoNullable<Guid>[] {|#0:Ids|};"),

@@ -127,6 +127,10 @@ v3 3.3.13 n/a where it has no port of the case; every number is in the tables be
 <details open>
 <summary><b>Nullable values</b></summary>
 
+The current `NinoNullable<T>` variant uses a presence byte followed by the canonical value at offset 1.
+Published results describe the build named in their report. A result from before spec 4.8 measures the
+historical layout and cannot establish the throughput of the packed variant.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/JasonXuDeveloper/Nino/main/docs/assets/benchmark-nullable.svg">

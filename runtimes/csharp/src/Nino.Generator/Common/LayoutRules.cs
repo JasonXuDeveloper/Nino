@@ -467,7 +467,7 @@ internal static class LayoutRules
         bool between = old.Type.Contains(Nullable) && now.Type.Contains(NinoNullable) ||
                        old.Type.Contains(NinoNullable) && now.Type.Contains(Nullable);
         return between
-            ? " (T? and NinoNullable<T> are two formats: a NinoNullable<T> is two T, its presence and its value; a " +
+            ? " (T? and NinoNullable<T> are two formats: a NinoNullable<T> is a presence byte followed by the fixed-width value; a " +
               "T? is a presence byte and the value when there is one, or in a collection T's alignment and a T. " +
               "Only a collection of a T as large as its alignment, such as long, is the same bytes; convert the " +
               "values where old data must be read)"

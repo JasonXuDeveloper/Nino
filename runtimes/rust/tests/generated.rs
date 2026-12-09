@@ -65,7 +65,7 @@ const NOT_GENERATED: &[&str] = &[
 fn run() {
     let Some(dir) = corpus_or_skip("generated") else { return };
     let index = read_json(&dir.join("index.json"));
-    assert_eq!(index["corpusVersion"], 2, "corpus version");
+    assert_eq!(index["corpusVersion"], harness::CORPUS_VERSION, "corpus version");
     let mut failures = Vec::new();
     let (mut passed, mut skipped) = (0, Vec::new());
 
@@ -423,8 +423,7 @@ fn unhex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
-/// `NinoNullable<T>` inside a raw struct, its memory there as everywhere: the presence a whole `T` (1 in its first
-/// byte), then the value, at 4 for an int and at 16 for a decimal. The bytes .NET writes for the values of
+/// Packed nullable fields match the .NET bytes pinned in
 /// runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs (NinoNullableRawHex, NinoNullableRawWideHex).
 #[test]
 fn nino_nullable_inside_raw_structs_as_dotnet_writes_it() {
@@ -433,40 +432,31 @@ fn nino_nullable_inside_raw_structs_as_dotnet_writes_it() {
         one: HoldsNinoNullable { a: 1, b: Some(7).into() },
         many: Some(vec![HoldsNinoNullable { a: 2, b: None.into() }, HoldsNinoNullable { a: 3, b: Some(-1).into() }]),
     };
-    let mut expected = unhex("01010000000100000007000000020000000200000000000000000000000300000001000000ffffffff");
+    let mut expected = unhex("01010107000000020000000200000000000301ffffffff");
     assert_eq!(nino::serialize(&Some(Box::new(value.clone()))).unwrap(), expected);
     assert_eq!(nino::deserialize_exact::<Option<Box<NinoNullableRaw>>>(&expected).unwrap(), Some(Box::new(value)));
     // A presence byte other than 0 or 1 is rejected there too.
-    expected[1 + 4] = 2;
+    expected[2] = 2;
     assert!(nino::deserialize_exact::<Option<Box<NinoNullableRaw>>>(&expected).is_err());
 
     let wide = NinoNullableRawWide {
         one: HoldsWideNinoNullable { a: 1, b: Some(nino::Decimal { flags: 1 << 16, hi: 0, lo: 15 }).into() },
         many: Some(vec![HoldsWideNinoNullable { a: 2, b: None.into() }]),
     };
-    let expected = unhex(
-        "0101000000000000000100000000000000000000000000000000000100000000000f000000000000000100 \
-         000002000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    );
+    let expected = unhex("01010100000100000000000f0000000000000001000000020000000000000000000000000000000000");
     assert_eq!(nino::serialize(&Some(Box::new(wide.clone()))).unwrap(), expected);
     assert_eq!(nino::deserialize_exact::<Option<Box<NinoNullableRawWide>>>(&expected).unwrap(), Some(Box::new(wide)));
-    // What .NET's untrusted mode rejects: a byte above the presence's first, and a byte in a value that is absent
-    // (One.B's presence at 9, the value of Many[0].B at 45 + 8 + 16).
-    for at in [9 + 15, 45 + 8 + 16 + 4] {
+    // Reject an invalid flag and a nonzero absent payload.
+    for at in [2, 25] {
         let mut bad = expected.clone();
-        bad[at] = 1;
+        bad[at] = 0x80;
         assert!(nino::deserialize_exact::<Option<Box<NinoNullableRawWide>>>(&bad).is_err(), "byte {at}");
     }
 }
 
 /// The bytes .NET writes for the NinoNullableArgs of runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs, NinoNullableArgsHex:
-/// `NinoNullable<T>` is its memory wherever it is (a presence and a value of a `T` each), inside type arguments too.
-const NINO_NULLABLE_ARGS: &str = "0101000000000000000000000000010000020000000100000000000000010000000000000000000000000000000000000000000000010000000000 \
-    000000000000010000000000000000000000010100000007000000010100000000000000000000000000000000000100000000000f000000000000 \
-    0001020000000000000000000000000000000000000000000000000000000100000000000000000000000100000000000000000000000102000000 \
-    0100000000000000ffffffffffffffff00000000000000000000000000000000020000000100000004000000000000000000000002000000010000 \
-    000100000000000000000000000000e03f020000000000000000000000000000000000000009010000000000000000000000000000003322110055 \
-    4477668899aabbccddeeff";
+/// The same packed layout applies inside type arguments.
+const NINO_NULLABLE_ARGS: &str = "010100000000000100000200000001010000000000000000000000000000000001010000000000000000000000010107000000010100000100000000000f0000000000000001020000000000000000000000000000000001010000000000000000000000010200000001ffffffffffffffff0000000000000000000200000001040000000000000000020000000100000001000000000000e03f02000000000000000000000000090133221100554477668899aabbccddeeff";
 
 #[test]
 fn nino_nullable_as_dotnet_writes_it() {
@@ -493,11 +483,10 @@ fn nino_nullable_as_dotnet_writes_it() {
     let expected = unhex(NINO_NULLABLE_ARGS);
     assert_eq!(nino::serialize(&Some(Box::new(value.clone()))).unwrap(), expected);
     assert_eq!(nino::deserialize_exact::<Option<Box<NinoNullableArgs>>>(&expected).unwrap(), Some(Box::new(value)));
-    // What .NET's untrusted mode rejects: a byte above the presence's first (One, a type argument, at 78), and a
-    // byte in a value that is absent (the second of Enums, at 37).
-    for at in [78 + 3, 37 + 8] {
+    // Invalid flags and nonzero absent payloads in generic arguments and collection elements.
+    for at in [46, 24] {
         let mut bad = expected.clone();
-        bad[at] = 1;
+        bad[at] = 0x80;
         assert!(nino::deserialize_exact::<Option<Box<NinoNullableArgs>>>(&bad).is_err(), "byte {at}");
     }
 }

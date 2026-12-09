@@ -29,18 +29,14 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   arguments, which no layout describes), and so do Rust's `tests/conformance/gen.py` and Go's struct tags
   (`ninoNullableName`), so the same encoding under a new type name has no form there, or the wrong one. Why:
   `NinoNullable<T>` was first published as `T?`, and nino-gen left every type holding one out of all three
-  languages (NINOGEN002) while `nino-gen inspect` failed with "has no decodable form" (#285). Since #297 it is a raw
-  struct wherever it is, published with the text of a `T?` in raw memory, the value at `T`'s size
-  (`raw(2S){hasValue:bool@0:raw(1),value:T@S:...}`): what tells the two apart is the type's name alone where `T` is
-  as large as its alignment, and they differ in what a reader rejects (zeros above the presence's first byte and in
-  an absent value, as .NET's untrusted mode: `ValueModel.Clean`; a `T?`'s padding and absent value come from memory
-  as they are) and in the type each language gives it (Rust `nino::NinoNullable<T>`, whose codecs go by the type;
-  Go `nino.NinoNullable[T]`, a value; TypeScript the alias `NinoNullable<T>` of `T | null`: the bullet on a type for each encoding, below). The proof is the IR (`ModelTests.NinoNullableIsItsMemoryWhereverItIs`), the generated members
-  (`TargetTests.NinoNullableIsGeneratedInEveryLanguage`), .NET's bytes read by `nino-gen inspect`
-  (`ReadsNinoNullableWhereverNinoCoreWritesIt`) and pinned in each runtime's shapes test (`NinoNullableArgsHex`,
-  where no layout describes the type arguments), the corpus's `ninonullables-*` cases with their `untrusted` ones,
-  and a twin for the part that is the same bytes: runs of a narrow `T` declared both ways (`NinoNullableRuns` and
-  `NullableTwins`, `ninonullable-runs-from-nullable`).
+  languages (NINOGEN002) while `nino-gen inspect` failed with "has no decodable form" (#285). Its current raw layout
+  uses one presence byte and the canonical value at offset 1 (`1 + size(T)` bytes). For example,
+  `raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)}` describes `NinoNullable<long>`. Use
+  `ValueModel.Clean` for the packed form and reject an invalid flag or nonzero absent payload in every
+  non-.NET runtime. The IR and generated members are pinned by `ModelTests.NinoNullableIsItsMemoryWhereverItIs`
+  and `TargetTests.NinoNullableIsGeneratedInEveryLanguage`. Check `nino-gen inspect` and each runtime against
+  `NinoNullableArgsHex` (type arguments) and the corpus's `ninonullable-*` and `ninonullables-*` cases.
+  `ninonullable-runs` and `nullable-twins` cover the packed and padded runs of the same values.
 - Give an encoding that depends on where a value sits a form for each place, in the IR and in every runtime, and
   pin each place against bytes .NET writes: a raw `T?` is a slot of a fixed size (`T`'s alignment plus its size) as
   the element of every sequence, grids and nested ones included, and a presence byte with the value when present
@@ -65,10 +61,12 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   way to say it. Why: Go held .NET's `NinoNullable<T>` as the `*T` of a `T?`, and struct tags read it as its memory
   only where a `NinoLayout` named `Nino.Core.NinoNullable<`, so a tagged type without a layout could not hold one at
   all, and a list of them was a pointer and an allocation an element. `nino.NinoNullable[T]` (a value: `HasValue`,
-  `Value`; tags know it with or without a layout, and a layout naming the other nullable is a `TagError`) reads 1000
-  of an `int` as one block (`ReadNinoNullables`) in 4.2 µs against 23.8 µs for the `[]*int32` it replaced and writes
-  them in 1.4 µs against 3.3 µs, no allocation an element (748 to 1; local Xeon, `BenchmarkNinoNullables`, a decision
-  only). TypeScript's types cannot carry a second encoding at run time without a wrapper object, so there it is a
+  `Value`) is recognized by tags with or without a layout. A layout naming the other nullable gives a `TagError`.
+  Historical measurement for the old `2 × size(T)` layout: `ReadNinoNullables` read 1,000 ints as one block in
+  4.2 µs against 23.8 µs for `[]*int32`. Writes took 1.4 µs against 3.3 µs and allocations fell from 748 to 1
+  (local Xeon, `BenchmarkNinoNullables`, decision only). The current packed layout still uses one checked wire
+  block for primitives, with element conversion when Go's memory layout differs. TypeScript's types cannot carry
+  a second encoding at run time without a wrapper object, so there it is a
   name alone (`type NinoNullable<T> = T | null`, the owner's decision), and Rust has `NinoNullable<T>` and
   `NullableSlot<T>`. The element of a `T?` sequence has the same three names everywhere (the owner's rule: the
   languages follow Rust's naming): Go `nino.NullableSlot[T]` (a value; `[]nino.NullableSlot[int32]` read as one

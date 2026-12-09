@@ -228,10 +228,9 @@ NinoSettings.MaxHashCollisions = 100;       // default 100, at least 1
   `bool` or presence byte other than 0 or 1 in members, values and arrays, but it copies a raw struct as one block
   (any plain unmanaged struct, including one with `bool` or `T?` fields, a raw `[NinoType]` struct with `T?` fields,
   and `NinoNullable<T>`), so a `bool` field, a `Nullable` flag or a `NinoNullable<T>`'s presence *inside* it is not
-  checked. A byte other than 0 or 1 there is undefined behavior to the .NET JIT, not only a wrong
-  value (the struct can compare unequal to itself and be lost in a `Dictionary`). Untrusted mode rejects it, and also
-  nonzero padding and absent values in `T?` slots and `NinoNullable<T>`, bytes after the value, and invalid raw
-  `decimal`, `DateTime`, `DateOnly` or `TimeOnly` values. It is one
+  checked. An invalid raw `bool` or `Nullable` flag can cause undefined JIT behavior. Untrusted mode rejects
+  invalid raw flags, nonzero padding or absent values in `T?` slots, nonzero absent values in `NinoNullable<T>`,
+  bytes after the value, and invalid raw `decimal`, `DateTime`, `DateOnly` or `TimeOnly` values. It is one
   process-wide setting: set it once at startup, not per call.
 - Still your job: validate values (a negative health, an unnamed enum value, an array of the wrong length), cap frame
   or request sizes before buffering, and version payloads yourself: the bytes carry no schema, so data for another
@@ -252,9 +251,9 @@ NinoSettings.MaxHashCollisions = 100;       // default 100, at least 1
 - `NinoSettings` changed after the first Nino call throws.
 - Sharing one `NinoArrayBufferWriter` between threads, or using `WrittenSpan` after the next write or reset.
 - `List<int?>` (a fixed slot per element, as every sequence of `int?`) and `Dictionary<int, int?>` values or
-  `(int, int?)` items (a presence byte, then the value) write `int?` differently; so do `T?` and `NinoNullable<T>`
-  (two formats: convert the values, never read one as the other), `[NinoUtf8]` and the default, and a raw struct made
-  `VersionTolerant`.
+  `(int, int?)` items (a presence byte, then the value when present) use different encodings.
+  `NinoNullable<T>` always uses `1 + size(T)` bytes, with the payload at offset 1. Migrate existing bytes
+  through their original codec when changing nullable forms, string encoding or a raw struct's format.
 - v3 code: `Serializer.Serialize` / `Deserializer.Deserialize(data, out v)` are now `NinoSerializer.Serialize` /
   `NinoDeserializer.Deserialize<T>(data)`; `[NinoExplicitOrder]` is gone (`[NinoType(false)]` + `[NinoMember]`). v4
   cannot read v3 data. Beta names: `[NinoRefDeserialization]` is `[NinoFactory]`, `DeserializeRef` is

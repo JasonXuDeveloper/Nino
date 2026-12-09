@@ -6,10 +6,10 @@
     "seq",
     "raw-struct"
   ],
-  "size": 151,
+  "size": 96,
   "roundTrip": true,
   "layouts": {
-    "Conformance.NinoNullableRuns": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x97EFBB53; deferrable=true; members=LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});IntArray:Nino.Core.NinoNullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});ByteList:System.Collections.Generic.List<Nino.Core.NinoNullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})"
+    "Conformance.NinoNullableRuns": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x97EFBB53; deferrable=true; members=LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});IntArray:Nino.Core.NinoNullable<int>[]:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});ByteList:System.Collections.Generic.List<Nino.Core.NinoNullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})"
   },
   "value": {
     "$type": "Conformance.NinoNullableRuns",

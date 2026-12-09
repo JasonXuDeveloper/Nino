@@ -69,6 +69,8 @@ internal static class SplitLayouts
         if (!facts.Visibility.CanName(type))
             return null;
         const string offsets = "global::Nino.Core.CompilerServices.NinoLayoutOffsets";
+        if (TypeNames.HasMetadataName(type.OriginalDefinition, NinoNames.NinoNullable))
+            return $"{offsets}.RegisterNinoNullable<{TypeNames.Global(type.TypeArguments[0])}>();";
         if (IsNullable(type))
             return $"{offsets}.RegisterNullable<{TypeNames.Global(type.TypeArguments[0])}>();";
         var fields = InstanceFields(type).ToList();

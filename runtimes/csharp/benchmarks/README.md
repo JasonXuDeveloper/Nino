@@ -377,15 +377,15 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
   (`NullableForms` in `Cases/Scenarios/NullableTest.NullableForms.cs`; a case declares them with `NullableForms = true`
   and the fields each form writes, see [Cases and adapters](#cases-and-adapters)), each its
   own method prefix and its own bars in the charts (`FORMS` in `reports/readme.py`, with the charts' footnote):
-  `NinoNullable` (the model declares `NinoNullable<T>` instead of `T?`: its memory, always clean, written as it is,
-  so every value and array is one copy; two `T` a value, the bytes of the `T?` array only for `long` and `int`), `MemoryPackUnsafe` (MemoryPack given `T?` as it is, which copies the uninitialized padding:
+  `NinoNullable` (the model declares packed `NinoNullable<T>` values, each of `1 + size(T)` bytes, with one
+  presence byte and the canonical payload at offset 1. Arrays and lists can use one copy when their layout matches
+  and the payload has no padding to clear), `MemoryPackUnsafe` (MemoryPack given `T?` as it is, which copies the uninitialized padding:
   fast, not safe) and `MemoryPackConverted` (the model's `T?` converted to `SafeNullable<T>` and back inside the timed
   region: what MemoryPack's safe form costs a model that holds `T?`). The plain `MemoryPack` rows stay
   `SafeNullable<T>` data the model already holds. Nino's `T?` is always safe; the release's summary of libraries leaves
-  the forms out. For `RawNullable` the forms are structs: `RawNullableNino` (its members `NinoNullable<T>`, so the
-  struct is raw and Nino writes it, and an array of it, as memory, where the `T?` members of `RawNullable` are each a
-  presence byte and a value), `RawNullableMemoryPack` (SafeNullable members) and, as MemoryPack's unsafe form,
-  `RawNullable` as it is (copied with the padding of each `T?`). The `ManagedStruct` cases and the references
+  the forms out. Nino's `RawNullableNino` uses packed `NinoNullable<T>` fields. Nino's `RawNullable` uses canonical
+  `T?` slots in its raw fields. MemoryPack's safe form uses `RawNullableMemoryPack` (SafeNullable members),
+  and its unsafe form copies `RawNullable` with the padding of each `T?`. The `ManagedStruct` cases and the references
   (`NullableObject`, `NullableObjects`, `NullableStrings`) have no other form: `NinoNullable<T>` and `SafeNullable<T>`
   take an unmanaged `T`, and MemoryPack's `ManagedStruct?` is already member by member.
 

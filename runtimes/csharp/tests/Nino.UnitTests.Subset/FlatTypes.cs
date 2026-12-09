@@ -551,8 +551,8 @@ namespace Nino.UnitTests.Subset.Flat
     /// <summary>
     /// A flat class whose blocks hold bools, raw structs and NinoNullable members (#444), declared so that CoreCLR lays
     /// them out as the wire does: the primitives by size (8, 4, 2, 1), then the structs in declaration order. Its
-    /// blocks: Stamp to Count (40 bytes, two bools in it), Big to Price (48 bytes); Name and Padded (a struct with
-    /// padding) are items of their own.
+    /// blocks containing bools and packed nullables wherever the runtime places the fields contiguously.
+    /// Name and Padded (a struct with padding) are items of their own.
     /// </summary>
     [NinoType]
     public sealed class FlatBlocks

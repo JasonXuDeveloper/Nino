@@ -103,70 +103,70 @@ func writeGappy(w *nino.Writer, v Gappy) {
 	}
 }
 
-// HoldsNinoNullable is `Shapes.HoldsNinoNullable`, copied as raw memory (12 bytes).
+// HoldsNinoNullable is `Shapes.HoldsNinoNullable`, copied as raw memory (6 bytes).
 type HoldsNinoNullable struct {
 	A uint8                    `nino:"0" json:"a" yaml:"a"`
 	B nino.NinoNullable[int32] `nino:"1" json:"b" yaml:"b"`
 }
 
 func decodeHoldsNinoNullable(r *nino.Reader, b []byte) HoldsNinoNullable {
-	_ = b[11]
+	_ = b[5]
 	var v HoldsNinoNullable
 	v.A = b[0]
-	v.B = decodeV0(r, b[4:12])
+	v.B = decodeV0(r, b[1:6])
 	return v
 }
 
 func encodeHoldsNinoNullable(b []byte, v HoldsNinoNullable) {
-	_ = b[11]
+	_ = b[5]
 	b[0] = byte(v.A)
-	encodeV0(b[4:12], v.B)
+	encodeV0(b[1:6], v.B)
 }
 
 func readHoldsNinoNullable(r *nino.Reader) HoldsNinoNullable {
 	var v HoldsNinoNullable
-	if b := r.Take(12); len(b) == 12 {
+	if b := r.Take(6); len(b) == 6 {
 		v = decodeHoldsNinoNullable(r, b)
 	}
 	return v
 }
 
 func writeHoldsNinoNullable(w *nino.Writer, v HoldsNinoNullable) {
-	if b := w.ExtendZero(12); len(b) == 12 {
+	if b := w.ExtendZero(6); len(b) == 6 {
 		encodeHoldsNinoNullable(b, v)
 	}
 }
 
-// HoldsWideNinoNullable is `Shapes.HoldsWideNinoNullable`, copied as raw memory (40 bytes).
+// HoldsWideNinoNullable is `Shapes.HoldsWideNinoNullable`, copied as raw memory (18 bytes).
 type HoldsWideNinoNullable struct {
 	A uint8                           `nino:"0" json:"a" yaml:"a"`
 	B nino.NinoNullable[nino.Decimal] `nino:"1" json:"b" yaml:"b"`
 }
 
 func decodeHoldsWideNinoNullable(r *nino.Reader, b []byte) HoldsWideNinoNullable {
-	_ = b[39]
+	_ = b[17]
 	var v HoldsWideNinoNullable
 	v.A = b[0]
-	v.B = decodeV1(r, b[8:40])
+	v.B = decodeV1(r, b[1:18])
 	return v
 }
 
 func encodeHoldsWideNinoNullable(b []byte, v HoldsWideNinoNullable) {
-	_ = b[39]
+	_ = b[17]
 	b[0] = byte(v.A)
-	encodeV1(b[8:40], v.B)
+	encodeV1(b[1:18], v.B)
 }
 
 func readHoldsWideNinoNullable(r *nino.Reader) HoldsWideNinoNullable {
 	var v HoldsWideNinoNullable
-	if b := r.Take(40); len(b) == 40 {
+	if b := r.Take(18); len(b) == 18 {
 		v = decodeHoldsWideNinoNullable(r, b)
 	}
 	return v
 }
 
 func writeHoldsWideNinoNullable(w *nino.Writer, v HoldsWideNinoNullable) {
-	if b := w.ExtendZero(40); len(b) == 40 {
+	if b := w.ExtendZero(18); len(b) == 18 {
 		encodeHoldsWideNinoNullable(b, v)
 	}
 }
@@ -577,8 +577,8 @@ func init() {
 	codecV1 = BoxCodec(NinoArg[[]nino.NullableSlot[int32]]{Read: readV5, Write: nino.WriteNullableSlots[int32], MinSize: 4})
 	codecV2 = BoxCodec(NinoArg[[][]nino.NullableSlot[int64]]{Read: readV6, Write: writeV6, MinSize: 4})
 	codecV3 = BoxCodec(NinoArg[[]nino.Entry[int32, *int64]]{Read: readV7, Write: writeV7, MinSize: 4})
-	codecV4 = BoxCodec(NinoArg[nino.NinoNullable[int32]]{Read: readV0, Write: writeV0, MinSize: 8})
-	codecV5 = BoxCodec(NinoArg[nino.NinoNullable[nino.Decimal]]{Read: readV1, Write: writeV1, MinSize: 32})
+	codecV4 = BoxCodec(NinoArg[nino.NinoNullable[int32]]{Read: readV0, Write: writeV0, MinSize: 5})
+	codecV5 = BoxCodec(NinoArg[nino.NinoNullable[nino.Decimal]]{Read: readV1, Write: writeV1, MinSize: 17})
 	codecV6 = BoxCodec(NinoArg[[]nino.NinoNullable[TupleCell]]{Read: readV8, Write: writeV8, MinSize: 4})
 	codecV7 = BoxCodec(NinoArg[[]nino.NinoNullable[int64]]{Read: nino.ReadNinoNullables[int64], Write: nino.WriteNinoNullables[int64], MinSize: 4})
 	codecV8 = BoxCodec(NinoArg[int64]{Read: (*nino.Reader).I64, Write: (*nino.Writer).I64, MinSize: 8})
@@ -2264,7 +2264,7 @@ type NinoNullableArgsType struct {
 }
 
 func (NinoNullableArgsType) NinoLayout() string {
-	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD997EB1F; deferrable=true; members=Enum:Nino.Core.NinoNullable<Shapes.Flags>:raw(16){hasValue:bool@0:raw(1),value:Shapes.Flags@8:raw(8)};Enums:Nino.Core.NinoNullable<Shapes.Flags>[]:seq(raw(16){hasValue:bool@0:raw(1),value:Shapes.Flags@8:raw(8)});Cell:Nino.Core.NinoNullable<Shapes.TupleCell>:raw(24){hasValue:bool@0:raw(1),value:Shapes.TupleCell@12:raw(12){A:byte@0:raw(1),Inside:Shapes.TupleInside@4:raw(8){A:byte@0:raw(1),T:System.ValueTuple<byte, short>@4:raw(4){Item1:byte@2:raw(1),Item2:short@0:raw(2)}}}};One:Shapes.Generic.Box<Nino.Core.NinoNullable<int>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<int>>);Wide:Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>);Array:Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>);List:Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>:type(Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>);Set:System.Collections.Generic.HashSet<Nino.Core.NinoNullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<double>>:map(raw(4),raw(16){hasValue:bool@0:raw(1),value:double@8:raw(8)});Tuple:System.ValueTuple<byte, Nino.Core.NinoNullable<System.Guid>>:tuple(raw(1),raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)})"
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD997EB1F; deferrable=true; members=Enum:Nino.Core.NinoNullable<Shapes.Flags>:raw(9){hasValue:bool@0:raw(1),value:Shapes.Flags@1:raw(8)};Enums:Nino.Core.NinoNullable<Shapes.Flags>[]:seq(raw(9){hasValue:bool@0:raw(1),value:Shapes.Flags@1:raw(8)});Cell:Nino.Core.NinoNullable<Shapes.TupleCell>:raw(13){hasValue:bool@0:raw(1),value:Shapes.TupleCell@1:raw(12){A:byte@0:raw(1),Inside:Shapes.TupleInside@4:raw(8){A:byte@0:raw(1),T:System.ValueTuple<byte, short>@4:raw(4){Item1:byte@2:raw(1),Item2:short@0:raw(2)}}}};One:Shapes.Generic.Box<Nino.Core.NinoNullable<int>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<int>>);Wide:Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>);Array:Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>);List:Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>:type(Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>);Set:System.Collections.Generic.HashSet<Nino.Core.NinoNullable<int>>:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<double>>:map(raw(4),raw(9){hasValue:bool@0:raw(1),value:double@1:raw(8)});Tuple:System.ValueTuple<byte, Nino.Core.NinoNullable<System.Guid>>:tuple(raw(1),raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)})"
 }
 
 func (NinoNullableArgsType) NinoTypeName() string {
@@ -2375,7 +2375,7 @@ type NinoNullableRawType struct {
 }
 
 func (NinoNullableRawType) NinoLayout() string {
-	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x2572A7CC; deferrable=true; members=One:Shapes.HoldsNinoNullable:raw(12){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}};Many:Shapes.HoldsNinoNullable[]:seq(raw(12){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}})"
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x2572A7CC; deferrable=true; members=One:Shapes.HoldsNinoNullable:raw(6){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}};Many:Shapes.HoldsNinoNullable[]:seq(raw(6){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}})"
 }
 
 func (NinoNullableRawType) NinoTypeName() string {
@@ -2470,7 +2470,7 @@ type NinoNullableRawWideType struct {
 }
 
 func (NinoNullableRawWideType) NinoLayout() string {
-	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD77AFFF3; deferrable=true; members=One:Shapes.HoldsWideNinoNullable:raw(40){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@8:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}};Many:Shapes.HoldsWideNinoNullable[]:seq(raw(40){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@8:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}})"
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD77AFFF3; deferrable=true; members=One:Shapes.HoldsWideNinoNullable:raw(18){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@1:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)}};Many:Shapes.HoldsWideNinoNullable[]:seq(raw(18){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@1:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)}})"
 }
 
 func (NinoNullableRawWideType) NinoTypeName() string {
@@ -5022,36 +5022,36 @@ func writeSlot1(w *nino.Writer, v OpenType[int64]) {
 }
 
 func decodeV0(r *nino.Reader, b []byte) nino.NinoNullable[int32] {
-	_ = b[7]
-	if !r.NinoNullableAt(b[0:4], b[4:8]) {
+	_ = b[4]
+	if !r.NinoNullableAt(b[0:1], b[1:5]) {
 		return nino.NinoNullable[int32]{}
 	}
-	return nino.NinoNullable[int32]{HasValue: true, Value: int32(le.Uint32(b[4:]))}
+	return nino.NinoNullable[int32]{HasValue: true, Value: int32(le.Uint32(b[1:]))}
 }
 
 func encodeV0(b []byte, v nino.NinoNullable[int32]) {
-	_ = b[7]
+	_ = b[4]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		le.PutUint32(b[4:], uint32(x))
+		le.PutUint32(b[1:], uint32(x))
 	}
 }
 
 func decodeV1(r *nino.Reader, b []byte) nino.NinoNullable[nino.Decimal] {
-	_ = b[31]
-	if !r.NinoNullableAt(b[0:16], b[16:32]) {
+	_ = b[16]
+	if !r.NinoNullableAt(b[0:1], b[1:17]) {
 		return nino.NinoNullable[nino.Decimal]{}
 	}
-	return nino.NinoNullable[nino.Decimal]{HasValue: true, Value: decimalAt(r, b[16:])}
+	return nino.NinoNullable[nino.Decimal]{HasValue: true, Value: decimalAt(r, b[1:])}
 }
 
 func encodeV1(b []byte, v nino.NinoNullable[nino.Decimal]) {
-	_ = b[31]
+	_ = b[16]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		x.Put(b[16:])
+		x.Put(b[1:])
 	}
 }
 
@@ -5176,50 +5176,50 @@ func writeV7(w *nino.Writer, v []nino.Entry[int32, *int64]) {
 
 func readV0(r *nino.Reader) nino.NinoNullable[int32] {
 	var v nino.NinoNullable[int32]
-	if b := r.Take(8); len(b) == 8 {
+	if b := r.Take(5); len(b) == 5 {
 		v = decodeV0(r, b)
 	}
 	return v
 }
 
 func writeV0(w *nino.Writer, v nino.NinoNullable[int32]) {
-	if b := w.ExtendZero(8); len(b) == 8 {
+	if b := w.ExtendZero(5); len(b) == 5 {
 		encodeV0(b, v)
 	}
 }
 
 func readV1(r *nino.Reader) nino.NinoNullable[nino.Decimal] {
 	var v nino.NinoNullable[nino.Decimal]
-	if b := r.Take(32); len(b) == 32 {
+	if b := r.Take(17); len(b) == 17 {
 		v = decodeV1(r, b)
 	}
 	return v
 }
 
 func writeV1(w *nino.Writer, v nino.NinoNullable[nino.Decimal]) {
-	if b := w.ExtendZero(32); len(b) == 32 {
+	if b := w.ExtendZero(17); len(b) == 17 {
 		encodeV1(b, v)
 	}
 }
 
 func readV8(r *nino.Reader) []nino.NinoNullable[TupleCell] {
-	n := r.Length(24)
+	n := r.Length(13)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 24)
+	b := r.Take(n * 13)
 	if r.Failed() {
 		return nil
 	}
 	var e nino.NinoNullable[TupleCell]
 	v := make([]nino.NinoNullable[TupleCell], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 24 {
-		e = decodeV26(r, b[0:24])
+	for len(b) >= 13 {
+		e = decodeV26(r, b[0:13])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[24:]
+		b = b[13:]
 	}
 	return v
 }
@@ -5230,14 +5230,14 @@ func writeV8(w *nino.Writer, v []nino.NinoNullable[TupleCell]) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendFixed(len(v), 24, true)
+	b := w.ExtendFixed(len(v), 13, true)
 	if b == nil {
 		return
 	}
 	for _, e := range v {
-		_ = b[23]
-		encodeV26(b[0:24], e)
-		b = b[24:]
+		_ = b[12]
+		encodeV26(b[0:13], e)
+		b = b[13:]
 	}
 }
 
@@ -5651,7 +5651,7 @@ func writeV24(w *nino.Writer, v []*string) {
 
 func readV25(r *nino.Reader) nino.NinoNullable[Flags] {
 	var v nino.NinoNullable[Flags]
-	if b := r.Take(16); len(b) == 16 {
+	if b := r.Take(9); len(b) == 9 {
 		v = decodeV25(r, b)
 	}
 	return v
@@ -5659,30 +5659,30 @@ func readV25(r *nino.Reader) nino.NinoNullable[Flags] {
 
 func readV26(r *nino.Reader) nino.NinoNullable[TupleCell] {
 	var v nino.NinoNullable[TupleCell]
-	if b := r.Take(24); len(b) == 24 {
+	if b := r.Take(13); len(b) == 13 {
 		v = decodeV26(r, b)
 	}
 	return v
 }
 
 func readV27(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[float64]] {
-	n := r.Length(20)
+	n := r.Length(13)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 20)
+	b := r.Take(n * 13)
 	if r.Failed() {
 		return nil
 	}
 	var e nino.Entry[int32, nino.NinoNullable[float64]]
 	v := make([]nino.Entry[int32, nino.NinoNullable[float64]], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 20 {
-		e = nino.Entry[int32, nino.NinoNullable[float64]]{Key: int32(le.Uint32(b)), Value: decodeV46(r, b[4:20])}
+	for len(b) >= 13 {
+		e = nino.Entry[int32, nino.NinoNullable[float64]]{Key: int32(le.Uint32(b)), Value: decodeV46(r, b[4:13])}
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[20:]
+		b = b[13:]
 	}
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck2)
 }
@@ -5695,13 +5695,13 @@ func readV28(r *nino.Reader) NinoTuple2[uint8, nino.NinoNullable[nino.Guid]] {
 }
 
 func writeV25(w *nino.Writer, v nino.NinoNullable[Flags]) {
-	if b := w.ExtendZero(16); len(b) == 16 {
+	if b := w.ExtendZero(9); len(b) == 9 {
 		encodeV25(b, v)
 	}
 }
 
 func writeV26(w *nino.Writer, v nino.NinoNullable[TupleCell]) {
-	if b := w.ExtendZero(24); len(b) == 24 {
+	if b := w.ExtendZero(13); len(b) == 13 {
 		encodeV26(b, v)
 	}
 }
@@ -5712,16 +5712,16 @@ func writeV27(w *nino.Writer, v []nino.Entry[int32, nino.NinoNullable[float64]])
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendFixed(len(v), 20, true)
+	b := w.ExtendFixed(len(v), 13, true)
 	if b == nil {
 		return
 	}
 	for i := range v {
 		e := &v[i]
-		_ = b[19]
+		_ = b[12]
 		le.PutUint32(b, uint32(e.Key))
-		encodeV46(b[4:20], e.Value)
-		b = b[20:]
+		encodeV46(b[4:13], e.Value)
+		b = b[13:]
 	}
 }
 
@@ -5731,23 +5731,23 @@ func writeV28(w *nino.Writer, v NinoTuple2[uint8, nino.NinoNullable[nino.Guid]])
 }
 
 func readV29(r *nino.Reader) []HoldsNinoNullable {
-	n := r.Length(12)
+	n := r.Length(6)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 12)
+	b := r.Take(n * 6)
 	if r.Failed() {
 		return nil
 	}
 	var e HoldsNinoNullable
 	v := make([]HoldsNinoNullable, 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 12 {
-		e = decodeHoldsNinoNullable(r, b[0:12])
+	for len(b) >= 6 {
+		e = decodeHoldsNinoNullable(r, b[0:6])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[12:]
+		b = b[6:]
 	}
 	return v
 }
@@ -5758,35 +5758,35 @@ func writeV29(w *nino.Writer, v []HoldsNinoNullable) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendFixed(len(v), 12, true)
+	b := w.ExtendFixed(len(v), 6, true)
 	if b == nil {
 		return
 	}
 	for _, e := range v {
-		_ = b[11]
-		encodeHoldsNinoNullable(b[0:12], e)
-		b = b[12:]
+		_ = b[5]
+		encodeHoldsNinoNullable(b[0:6], e)
+		b = b[6:]
 	}
 }
 
 func readV30(r *nino.Reader) []HoldsWideNinoNullable {
-	n := r.Length(40)
+	n := r.Length(18)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 40)
+	b := r.Take(n * 18)
 	if r.Failed() {
 		return nil
 	}
 	var e HoldsWideNinoNullable
 	v := make([]HoldsWideNinoNullable, 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 40 {
-		e = decodeHoldsWideNinoNullable(r, b[0:40])
+	for len(b) >= 18 {
+		e = decodeHoldsWideNinoNullable(r, b[0:18])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[40:]
+		b = b[18:]
 	}
 	return v
 }
@@ -5797,14 +5797,14 @@ func writeV30(w *nino.Writer, v []HoldsWideNinoNullable) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendFixed(len(v), 40, true)
+	b := w.ExtendFixed(len(v), 18, true)
 	if b == nil {
 		return
 	}
 	for _, e := range v {
-		_ = b[39]
-		encodeHoldsWideNinoNullable(b[0:40], e)
-		b = b[40:]
+		_ = b[17]
+		encodeHoldsWideNinoNullable(b[0:18], e)
+		b = b[18:]
 	}
 }
 
@@ -6279,19 +6279,19 @@ func writeV44(w *nino.Writer, v *int64) {
 }
 
 func decodeV26(r *nino.Reader, b []byte) nino.NinoNullable[TupleCell] {
-	_ = b[23]
-	if !r.NinoNullableAt(b[0:12], b[12:24]) {
+	_ = b[12]
+	if !r.NinoNullableAt(b[0:1], b[1:13]) {
 		return nino.NinoNullable[TupleCell]{}
 	}
-	return nino.NinoNullable[TupleCell]{HasValue: true, Value: decodeTupleCell(r, b[12:24])}
+	return nino.NinoNullable[TupleCell]{HasValue: true, Value: decodeTupleCell(r, b[1:13])}
 }
 
 func encodeV26(b []byte, v nino.NinoNullable[TupleCell]) {
-	_ = b[23]
+	_ = b[12]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		encodeTupleCell(b[12:24], x)
+		encodeTupleCell(b[1:13], x)
 	}
 }
 
@@ -6338,49 +6338,49 @@ func readintoV24(r *nino.Reader, p *[]*string) {
 }
 
 func decodeV25(r *nino.Reader, b []byte) nino.NinoNullable[Flags] {
-	_ = b[15]
-	if !r.NinoNullableAt(b[0:8], b[8:16]) {
+	_ = b[8]
+	if !r.NinoNullableAt(b[0:1], b[1:9]) {
 		return nino.NinoNullable[Flags]{}
 	}
-	return nino.NinoNullable[Flags]{HasValue: true, Value: Flags(int64(le.Uint64(b[8:])))}
+	return nino.NinoNullable[Flags]{HasValue: true, Value: Flags(int64(le.Uint64(b[1:])))}
 }
 
 func decodeV46(r *nino.Reader, b []byte) nino.NinoNullable[float64] {
-	_ = b[15]
-	if !r.NinoNullableAt(b[0:8], b[8:16]) {
+	_ = b[8]
+	if !r.NinoNullableAt(b[0:1], b[1:9]) {
 		return nino.NinoNullable[float64]{}
 	}
-	return nino.NinoNullable[float64]{HasValue: true, Value: math.Float64frombits(le.Uint64(b[8:]))}
+	return nino.NinoNullable[float64]{HasValue: true, Value: math.Float64frombits(le.Uint64(b[1:]))}
 }
 
 func readV47(r *nino.Reader) nino.NinoNullable[nino.Guid] {
 	var v nino.NinoNullable[nino.Guid]
-	if b := r.Take(32); len(b) == 32 {
+	if b := r.Take(17); len(b) == 17 {
 		v = decodeV47(r, b)
 	}
 	return v
 }
 
 func encodeV25(b []byte, v nino.NinoNullable[Flags]) {
-	_ = b[15]
+	_ = b[8]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		le.PutUint64(b[8:], uint64(x))
+		le.PutUint64(b[1:], uint64(x))
 	}
 }
 
 func encodeV46(b []byte, v nino.NinoNullable[float64]) {
-	_ = b[15]
+	_ = b[8]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		le.PutUint64(b[8:], math.Float64bits(x))
+		le.PutUint64(b[1:], math.Float64bits(x))
 	}
 }
 
 func writeV47(w *nino.Writer, v nino.NinoNullable[nino.Guid]) {
-	if b := w.ExtendZero(32); len(b) == 32 {
+	if b := w.ExtendZero(17); len(b) == 17 {
 		encodeV47(b, v)
 	}
 }
@@ -6436,19 +6436,19 @@ func readV51(r *nino.Reader) []nino.NullableSlot[int64] {
 }
 
 func decodeV47(r *nino.Reader, b []byte) nino.NinoNullable[nino.Guid] {
-	_ = b[31]
-	if !r.NinoNullableAt(b[0:16], b[16:32]) {
+	_ = b[16]
+	if !r.NinoNullableAt(b[0:1], b[1:17]) {
 		return nino.NinoNullable[nino.Guid]{}
 	}
-	return nino.NinoNullable[nino.Guid]{HasValue: true, Value: nino.Guid(b[16:32])}
+	return nino.NinoNullable[nino.Guid]{HasValue: true, Value: nino.Guid(b[1:17])}
 }
 
 func encodeV47(b []byte, v nino.NinoNullable[nino.Guid]) {
-	_ = b[31]
+	_ = b[16]
 	if v.HasValue {
 		b[0] = 1
 		x := v.Value
-		copy(b[16:], x[:])
+		copy(b[1:], x[:])
 	}
 }
 

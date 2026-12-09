@@ -410,15 +410,13 @@ func TestNullableGridsAsDotNetWritesThem(t *testing.T) {
 	}
 }
 
-// NinoNullable<T> is its memory wherever it is (a presence and a value of a T each), inside type arguments too: the
+// NinoNullable<T> uses a presence byte followed by T even inside type arguments. These are the
 // bytes .NET writes for the NinoNullableArgs of runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs, NinoNullableArgsHex.
 func TestNinoNullableAsDotNetWritesIt(t *testing.T) {
-	const want = "0101000000000000000000000000010000020000000100000000000000010000000000000000000000000000000000000000000000010000000000" +
-		"000000000000010000000000000000000000010100000007000000010100000000000000000000000000000000000100000000000f000000000000" +
-		"0001020000000000000000000000000000000000000000000000000000000100000000000000000000000100000000000000000000000102000000" +
-		"0100000000000000ffffffffffffffff00000000000000000000000000000000020000000100000004000000000000000000000002000000010000" +
-		"000100000000000000000000000000e03f020000000000000000000000000000000000000009010000000000000000000000000000003322110055" +
-		"4477668899aabbccddeeff"
+	const want = "0101000000000001000002000000010100000000000000000000000000000000010100000000000000000000000101070000" +
+		"00010100000100000000000f0000000000000001020000000000000000000000000000000001010000000000000000000000" +
+		"010200000001ffffffffffffffff000000000000000000020000000104000000000000000002000000010000000100000000" +
+		"0000e03f02000000000000000000000000090133221100554477668899aabbccddeeff"
 	guid := nino.Guid{0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
 	value := &NinoNullableArgsType{
 		Enum:  nino.NinoNullableOf(FlagsB),
@@ -443,19 +441,17 @@ func TestNinoNullableAsDotNetWritesIt(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(back, value) {
 		t.Fatalf("read back: %v, %+v", err, back)
 	}
-	// What .NET's untrusted mode rejects: a byte above the presence's first (One, a type argument, at 78), and a
-	// byte in a value that is absent (the second of Enums, at 37).
-	for _, at := range []int{78 + 3, 37 + 8} {
+	// Invalid flags and nonzero absent payloads in generic arguments and collection elements.
+	for _, at := range []int{46, 24} {
 		bad := append([]byte(nil), data...)
-		bad[at] = 1
+		bad[at] = 0x80
 		if _, err := nino.DeserializeExact(bad, ReadNinoNullableArgsType); err == nil {
 			t.Fatalf("a byte set at %d was read", at)
 		}
 	}
 }
 
-// NinoNullable<T> inside a raw struct, its memory there as everywhere: the presence a whole T (1 in its first byte),
-// then the value, at 4 for an int and at 16 for a decimal. The bytes .NET writes for the values of
+// NinoNullable<T> inside raw structs uses the same packed layout. The bytes match
 // runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs (NinoNullableRawHex, NinoNullableRawWideHex).
 func TestNinoNullableInsideRawStructsAsDotNetWritesIt(t *testing.T) {
 	narrow := &NinoNullableRawType{
@@ -466,7 +462,7 @@ func TestNinoNullableInsideRawStructsAsDotNetWritesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := hex.EncodeToString(data), "01010000000100000007000000020000000200000000000000000000000300000001000000ffffffff"; got != want {
+	if got, want := hex.EncodeToString(data), "01010107000000020000000200000000000301ffffffff"; got != want {
 		t.Fatalf("wrote\n %s\nwant %s", got, want)
 	}
 	if back, err := nino.DeserializeExact(data, ReadNinoNullableRawType); err != nil || !reflect.DeepEqual(back, narrow) {
@@ -481,8 +477,7 @@ func TestNinoNullableInsideRawStructsAsDotNetWritesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "0101000000000000000100000000000000000000000000000000000100000000000f000000000000000100" +
-		"000002000000000000000000000000000000000000000000000000000000000000000000000000000000"
+	const want = "01010100000100000000000f0000000000000001000000020000000000000000000000000000000000"
 	if got := hex.EncodeToString(data); got != want {
 		t.Fatalf("wrote\n %s\nwant %s", got, want)
 	}
@@ -490,7 +485,7 @@ func TestNinoNullableInsideRawStructsAsDotNetWritesIt(t *testing.T) {
 		t.Fatalf("read back: %v, %+v", err, back)
 	}
 	// A presence byte other than 0 or 1 is rejected there too.
-	data[1+8] = 2
+	data[2] = 2
 	if _, err := nino.DeserializeExact(data, ReadNinoNullableRawWideType); err == nil {
 		t.Fatal("a presence byte of 2 was read")
 	}

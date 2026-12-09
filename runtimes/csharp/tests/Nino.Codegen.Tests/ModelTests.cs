@@ -210,11 +210,10 @@ namespace Nino.Codegen.Tests
         /// <summary>
         /// A <c>NinoNullable&lt;T&gt;</c> is its memory wherever it is declared: a member, an element of a collection and
         /// a field of a raw struct (the corpus's types), and inside type arguments, a set and a tuple (Shapes.cs),
-        /// where no layout says so and nino-gen works the encoding out. The flag, then the value at <c>T</c>'s size,
-        /// twice that in all, and marked as checked on read (<see cref="ValueModel.Clean"/>).
+        /// where nino-gen works the encoding out. The presence byte precedes the canonical value at offset 1.
         /// </summary>
         [TestMethod]
-        [DataRow("Conformance.NinoNullables", 18)]
+        [DataRow("Conformance.NinoNullables", 25)]
         [DataRow("Shapes.NinoNullableArgs", 10)]
         public void NinoNullableIsItsMemoryWhereverItIs(string type, int count)
         {
@@ -232,25 +231,25 @@ namespace Nino.Codegen.Tests
                     continue;
                 Assert.AreEqual(ValueKind.RawNullable, value.Kind, value.ToString());
                 int size = value.Element!.Size;
-                Assert.AreEqual((0, size, 2 * size), (value.FlagOffset, value.ValueOffset, value.Size), value.ToString());
+                Assert.AreEqual((0, 1, 1 + size), (value.FlagOffset, value.ValueOffset, value.Size), value.ToString());
             }
 
             Assert.AreEqual(count, values.Count(v => v.Clean));
         }
 
-        /// <summary>
-        /// A run of <c>NinoNullable&lt;T&gt;</c> of a <c>T</c> as large as its alignment is the run of <c>T?</c>: the same
-        /// encodings in the two declarations (the corpus writes one and reads it as the other).
-        /// </summary>
+        /// <summary>Only the byte case here has the same stride for both nullable forms.</summary>
         [TestMethod]
-        public void NinoNullableRunsOfNarrowValuesAreTheRunsOfNullable()
+        public void PackedAndPaddedNullableRunsHaveTheirOwnStrides()
         {
             using var model = Load(GeneratedFilesTests.Conformance);
             var (actual, expected) = (Type(model, "Conformance.NinoNullableRuns"), Type(model, "Conformance.NullableTwins"));
             Assert.AreSequenceEqual(expected.Members.Select(m => m.Name).ToList(),
                 actual.Members.Select(m => m.Name).ToList());
             foreach (var (a, e) in actual.Members.Zip(expected.Members))
-                Assert.AreEqual(Shape(e.Value), Shape(a.Value), a.Name);
+                if (a.Name == "ByteList")
+                    Assert.AreEqual(Shape(e.Value), Shape(a.Value), a.Name);
+                else
+                    Assert.AreNotEqual(Shape(e.Value), Shape(a.Value), a.Name);
         }
 
         /// <summary>What a value is on the wire, without the .NET types it was declared with.</summary>
@@ -294,18 +293,14 @@ namespace Nino.Codegen.Tests
             var bytes = NinoSerializer.Serialize(NinoNullableArgsValue());
             Assert.AreEqual(NinoNullableArgsHex, Convert.ToHexString(bytes).ToLowerInvariant());
             Assert.AreSequenceEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<Shapes.NinoNullableArgs>(bytes)));
-            // Box<NinoNullable<int>> { 7 }: the box's null flag, then eight bytes, where a Box<int?> is a flag and four.
+            // The box presence precedes a five-byte value in both present cases.
             var one = NinoSerializer.Serialize(new Shapes.Generic.Box<NinoNullable<int>> { Value = 7 });
-            Assert.AreEqual("010100000007000000", Convert.ToHexString(one).ToLowerInvariant());
+            Assert.AreEqual("010107000000", Convert.ToHexString(one).ToLowerInvariant());
             Assert.AreEqual("010107000000", Convert.ToHexString(NinoSerializer.Serialize(
                 new Shapes.Generic.Box<int?> { Value = 7 })).ToLowerInvariant());
         }
 
-        /// <summary>
-        /// Inside a plain struct a <c>NinoNullable&lt;T&gt;</c> is its memory: a presence byte at the start of a whole
-        /// <c>T</c>, then the value. The model has the flag and the value where Nino.Core writes them, for a
-        /// <c>T</c> as large as its alignment (the bytes of <c>T?</c> there) and for a larger one (not those bytes).
-        /// </summary>
+        /// <summary>The packed layouts of int and decimal fields match the bytes Nino.Core writes.</summary>
         [TestMethod]
         public void NinoNullableInsideRawStructsIsWhereNinoCoreWritesIt()
         {
@@ -315,48 +310,45 @@ namespace Nino.Codegen.Tests
 
             var narrow = Field("Shapes.NinoNullableRaw");
             Assert.AreEqual(ValueKind.RawNullable, narrow.Kind);
-            Assert.AreEqual((0, 4, 8), (narrow.FlagOffset, narrow.ValueOffset, narrow.Size));
+            Assert.AreEqual((0, 1, 5), (narrow.FlagOffset, narrow.ValueOffset, narrow.Size));
             var bytes = NinoSerializer.Serialize(new Shapes.NinoNullableRaw
             {
                 One = new Shapes.HoldsNinoNullable { A = 1, B = 7 },
                 Many = new[] { new Shapes.HoldsNinoNullable { A = 2 }, new Shapes.HoldsNinoNullable { A = 3, B = -1 } },
             });
             Assert.AreEqual(NinoNullableRawHex, Convert.ToHexString(bytes).ToLowerInvariant());
-            // The flag of One.B at 4 of the struct (after the null flag), its value at 8.
-            Assert.AreEqual(1, bytes[1 + 4 + narrow.FlagOffset]);
-            Assert.AreEqual(7, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1 + 4 + narrow.ValueOffset)));
+            // One.B starts after the object presence and the struct's A byte.
+            Assert.AreEqual(1, bytes[2 + narrow.FlagOffset]);
+            Assert.AreEqual(7, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(2 + narrow.ValueOffset)));
 
             var wide = Field("Shapes.NinoNullableRawWide");
             Assert.AreEqual(ValueKind.RawNullable, wide.Kind);
-            Assert.AreEqual((0, 16, 32), (wide.FlagOffset, wide.ValueOffset, wide.Size));
+            Assert.AreEqual((0, 1, 17), (wide.FlagOffset, wide.ValueOffset, wide.Size));
             bytes = NinoSerializer.Serialize(new Shapes.NinoNullableRawWide
             {
                 One = new Shapes.HoldsWideNinoNullable { A = 1, B = 1.5m },
                 Many = new[] { new Shapes.HoldsWideNinoNullable { A = 2 } },
             });
             Assert.AreEqual(NinoNullableRawWideHex, Convert.ToHexString(bytes).ToLowerInvariant());
-            Assert.AreEqual(1, bytes[1 + 8 + wide.FlagOffset]);
-            Assert.AreEqual(15, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1 + 8 + wide.ValueOffset + 8)));
+            Assert.AreEqual(1, bytes[2 + wide.FlagOffset]);
+            Assert.AreEqual(15, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(2 + wide.ValueOffset + 8)));
         }
 
         /// <summary>What .NET writes for the values above, which the runtimes' tests of the generated shapes hold too.</summary>
-        internal const string NinoNullableRawHex = "01010000000100000007000000020000000200000000000000000000000300000001000000ffffffff";
+        internal const string NinoNullableRawHex = "01010107000000020000000200000000000301ffffffff";
 
         internal const string NinoNullableRawWideHex =
-            "0101000000000000000100000000000000000000000000000000000100000000000f000000000000000100" +
-            "000002000000000000000000000000000000000000000000000000000000000000000000000000000000";
+            "01010100000100000000000f0000000000000001000000020000000000000000000000000000000000";
 
         /// <summary>
         /// What .NET writes for <see cref="NinoNullableArgsValue"/>, which runtimes/typescript/test/shapes.test.ts,
         /// runtimes/go/internal/generated/shapes/shapes_test.go and runtimes/rust/tests/generated.rs hold too.
         /// </summary>
         internal const string NinoNullableArgsHex =
-            "0101000000000000000000000000010000020000000100000000000000010000000000000000000000000000000000000000000000010000000000" +
-            "000000000000010000000000000000000000010100000007000000010100000000000000000000000000000000000100000000000f000000000000" +
-            "0001020000000000000000000000000000000000000000000000000000000100000000000000000000000100000000000000000000000102000000" +
-            "0100000000000000ffffffffffffffff00000000000000000000000000000000020000000100000004000000000000000000000002000000010000" +
-            "000100000000000000000000000000e03f020000000000000000000000000000000000000009010000000000000000000000000000003322110055" +
-            "4477668899aabbccddeeff";
+            "0101000000000001000002000000010100000000000000000000000000000000010100000000000000000000000101070000" +
+        "00010100000100000000000f0000000000000001020000000000000000000000000000000001010000000000000000000000" +
+        "010200000001ffffffffffffffff000000000000000000020000000104000000000000000002000000010000000100000000" +
+        "0000e03f02000000000000000000000000090133221100554477668899aabbccddeeff";
 
         /// <summary>
         /// The leaves whose layout differs by runtime (Int128, nint, nuint, pointers, delegate*, DateTimeOffset) are where

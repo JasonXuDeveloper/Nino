@@ -183,15 +183,17 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   period. Faster in the emulated x64 `decimal?[1000]` benchmark with AVX-512 and GFNI disabled. Array and list
   wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Runner A/B 47032325512 on
   EPYC 7763: SerializeNullableDecimals 1.20x faster (now ahead of MemoryPack there, 1.43x LuminPack's time), the
-  reads and the `NinoNullable<decimal>` write on par.
+  reads and the `NinoNullable<decimal>` write on par. That comparison used the historical
+  `2 × size(T)` NinoNullable layout.
 
-- Read a `NinoNullable<T>` collection's gap to MemoryPack's `T?` against the bytes and the L1 cache before tuning its
-  copy: it is a plain copy of 2 x sizeof(T) an element, and once source and buffer pass the core's L1 the copy runs at
-  L2 speed. 1,000 `NinoNullable<decimal>` (32 KB) wrote in 822 ns against MemoryPack's 262 on the Xeon 8573C (48 KB
-  L1) and on par on Neoverse-N2 (64 KB L1: 377 against 375, run 43681837258); locally a plain `decimal[2000]` (32 KB)
-  wrote in 870 ns, 24 KB in 232, 16 KB in 114. The cost is the format's, for the docs, not a kernel to fix. Since
-  a7c326c9 such a run is its memory on every ISA, so it needs no pack or unpack kernel: wip/simd-coverage's (vpermd,
-  pshufb and tbl packs, windows of a vector for longer slots, #279) were dropped, not ported.
+- Account for both the source and destination footprint before tuning a `NinoNullable<T>` copy across L1 and L2.
+  The current wire stride is `1 + size(T)`, with the payload at offset 1. Matching layouts can use the raw copy
+  when the payload has no padding to clear. Use layout conversion where offsets differ.
+  Historical measurement for the old `2 × size(T)` layout: 1,000 `NinoNullable<decimal>` (32 KB) wrote in
+  822 ns against MemoryPack's 262 on the Xeon 8573C (48 KB L1) and on par on Neoverse-N2 (64 KB L1:
+  377 against 375, run 43681837258). A local plain `decimal[2000]` copy (32 KB) took 870 ns, 24 KB took 232
+  and 16 KB took 114. Under that layout a7c326c9 used raw copies on every ISA, so the vpermd, pshufb and tbl
+  kernels from wip/simd-coverage (#279) were dropped. The footprint changed with the packed layout.
 - Clear the absent values of raw `T?` runs in the copy's one pass, at the masked copy's widths, and read the listing
   for the uops a vector costs. Why: the first form (a751e6c2, bb63a255) made `NinoSerializeNullableInts`, `...Longs`
   and `...Decimals` about 2x slower on every runner CPU (A/B 43264755384: 0.29-0.65 of the base's speed) though it
@@ -412,14 +414,15 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
     SafeNullable at 268 ns). Words in general-purpose registers with a conditional select model at 1.9 cycles, but
     the JIT compiles a ternary in a loop to a branch per element, and its branchless form (cmp, cset, zero-extend,
     neg, and) models at 4.5 cycles on Neoverse-N2 and 9.0 on Apple M1 against the vector kernel's 4.0 and 2.5.
-  A run that must clear each element cannot reach a block copy; `NinoNullable<T>` (memory that is already the
-  wire) is the form that does: its `long` and `int` arrays wrote 1.1 to 1.8 times as fast as MemoryPack's
-  SafeNullable on all four runner CPUs.
+  A matching run of `NinoNullable<T>` can use a block copy where the payload has no padding to clear.
+  Historical measurements with the old `2 × size(T)` layout put its `long` and `int` arrays at 1.1 to 1.8 times
+  MemoryPack's SafeNullable write speed on the four runner CPUs.
 - Never build a value by writing part of a local and reading the whole back (`T present = default;
   Unsafe.As<T, byte>(ref present) = 1; field = present;`): the load is not covered by one store, so it waits for
-  both to retire (a store-forwarding stall for every value). `NinoNullable<T>`'s constructor did, and its single
-  values and non-block arrays took 1.3 to 10 times as long as `T?` on the runners; keep such a constant in a
-  `static readonly` field per `T`, and fill arrays with stores into the destination, never through a local.
+  both to retire (a store-forwarding stall for every value). The constructor of the old `2 × size(T)`
+  `NinoNullable<T>` layout did this. Its single values and non-block arrays took 1.3 to 10 times as long as `T?`
+  on the runners. Caching the old presence word in a `static readonly` field per `T` avoided that stall.
+  The packed layout stores the presence as a byte.
 - Align the stores of a slot kernel to the destination, never the loads: write the first step as it lies and go on
   from the first slot that starts a vector of the destination, where whole slots lead to one
   (`NinoUnsafe.BytesToAligned`, `CopyLanes`; for 24 bytes a step is three vectors and one or two slots may lead

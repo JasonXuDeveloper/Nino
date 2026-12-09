@@ -100,7 +100,7 @@ namespace Nino.Core.Internal
             NinoThrow.InvalidSlot();
         }
 
-        // The offset and size are independent for T?, and equal for NinoNullable<T>.
+        // Packed NinoNullable<T> passes offset 1 and has no header padding to check.
         internal static bool ValidSlots(ref byte first, int count, int stride, int offset, int size)
         {
 #if NET8_0_OR_GREATER

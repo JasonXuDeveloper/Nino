@@ -98,7 +98,7 @@ impl Gappy {
     nino::type_consts!(0x82B9FBC0u32 as i32, "Shapes.Gappy", "format=Positional; header=None; trackReferences=false; raw=true; id=0x82B9FBC0; deferrable=false; members=raw(8){Small:byte@0:raw(1),Large:int@4:raw(4)}");
 }
 
-/// `Shapes.HoldsNinoNullable`: raw, 12 bytes.
+/// `Shapes.HoldsNinoNullable`: raw, 6 bytes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HoldsNinoNullable {
@@ -107,17 +107,14 @@ pub struct HoldsNinoNullable {
 }
 
 impl nino::Raw for HoldsNinoNullable {
-    const SIZE: usize = 12;
-    const ALIGN: usize = 4;
+    const SIZE: usize = 6;
+    const ALIGN: usize = 1;
 
     fn decode_raw(b: &[u8]) -> nino::Result<Self> {
-        let b = b.get(..12).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
-        if [1, 2, 3].iter().any(|&i| b.get(i) != Some(&0)) {
-            return Err(nino::Error::of(nino::ErrorKind::InvalidBits));
-        }
+        let b = b.get(..6).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
         Ok(Self {
             a: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
-            b: <nino::NinoNullable<i32> as nino::Raw>::decode_raw(b.get(4..).unwrap_or_default())?,
+            b: <nino::NinoNullable<i32> as nino::Raw>::decode_raw(b.get(1..).unwrap_or_default())?,
         })
     }
 
@@ -125,7 +122,7 @@ impl nino::Raw for HoldsNinoNullable {
         if let Some(o) = out.get_mut(0..) {
             nino::Raw::encode_raw(&self.a, o);
         }
-        if let Some(o) = out.get_mut(4..) {
+        if let Some(o) = out.get_mut(1..) {
             nino::Raw::encode_raw(&self.b, o);
         }
     }
@@ -139,7 +136,7 @@ impl NinoWrite for HoldsNinoNullable {
     nino::raw_write!();
 }
 
-/// `Shapes.HoldsWideNinoNullable`: raw, 40 bytes.
+/// `Shapes.HoldsWideNinoNullable`: raw, 18 bytes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HoldsWideNinoNullable {
@@ -148,17 +145,14 @@ pub struct HoldsWideNinoNullable {
 }
 
 impl nino::Raw for HoldsWideNinoNullable {
-    const SIZE: usize = 40;
-    const ALIGN: usize = 8;
+    const SIZE: usize = 18;
+    const ALIGN: usize = 1;
 
     fn decode_raw(b: &[u8]) -> nino::Result<Self> {
-        let b = b.get(..40).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
-        if [1, 2, 3, 4, 5, 6, 7].iter().any(|&i| b.get(i) != Some(&0)) {
-            return Err(nino::Error::of(nino::ErrorKind::InvalidBits));
-        }
+        let b = b.get(..18).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
         Ok(Self {
             a: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
-            b: <nino::NinoNullable<nino::Decimal> as nino::Raw>::decode_raw(b.get(8..).unwrap_or_default())?,
+            b: <nino::NinoNullable<nino::Decimal> as nino::Raw>::decode_raw(b.get(1..).unwrap_or_default())?,
         })
     }
 
@@ -166,7 +160,7 @@ impl nino::Raw for HoldsWideNinoNullable {
         if let Some(o) = out.get_mut(0..) {
             nino::Raw::encode_raw(&self.a, o);
         }
-        if let Some(o) = out.get_mut(8..) {
+        if let Some(o) = out.get_mut(1..) {
             nino::Raw::encode_raw(&self.b, o);
         }
     }
@@ -1425,7 +1419,7 @@ impl NinoWrite for NinoNullableArgs {
 }
 
 impl NinoNullableArgs {
-    nino::type_consts!(0xD997EB1Fu32 as i32, "Shapes.NinoNullableArgs", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD997EB1F; deferrable=true; members=Enum:Nino.Core.NinoNullable<Shapes.Flags>:raw(16){hasValue:bool@0:raw(1),value:Shapes.Flags@8:raw(8)};Enums:Nino.Core.NinoNullable<Shapes.Flags>[]:seq(raw(16){hasValue:bool@0:raw(1),value:Shapes.Flags@8:raw(8)});Cell:Nino.Core.NinoNullable<Shapes.TupleCell>:raw(24){hasValue:bool@0:raw(1),value:Shapes.TupleCell@12:raw(12){A:byte@0:raw(1),Inside:Shapes.TupleInside@4:raw(8){A:byte@0:raw(1),T:System.ValueTuple<byte, short>@4:raw(4){Item1:byte@2:raw(1),Item2:short@0:raw(2)}}}};One:Shapes.Generic.Box<Nino.Core.NinoNullable<int>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<int>>);Wide:Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>);Array:Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>);List:Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>:type(Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>);Set:System.Collections.Generic.HashSet<Nino.Core.NinoNullable<int>>:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<double>>:map(raw(4),raw(16){hasValue:bool@0:raw(1),value:double@8:raw(8)});Tuple:System.ValueTuple<byte, Nino.Core.NinoNullable<System.Guid>>:tuple(raw(1),raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)})");
+    nino::type_consts!(0xD997EB1Fu32 as i32, "Shapes.NinoNullableArgs", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD997EB1F; deferrable=true; members=Enum:Nino.Core.NinoNullable<Shapes.Flags>:raw(9){hasValue:bool@0:raw(1),value:Shapes.Flags@1:raw(8)};Enums:Nino.Core.NinoNullable<Shapes.Flags>[]:seq(raw(9){hasValue:bool@0:raw(1),value:Shapes.Flags@1:raw(8)});Cell:Nino.Core.NinoNullable<Shapes.TupleCell>:raw(13){hasValue:bool@0:raw(1),value:Shapes.TupleCell@1:raw(12){A:byte@0:raw(1),Inside:Shapes.TupleInside@4:raw(8){A:byte@0:raw(1),T:System.ValueTuple<byte, short>@4:raw(4){Item1:byte@2:raw(1),Item2:short@0:raw(2)}}}};One:Shapes.Generic.Box<Nino.Core.NinoNullable<int>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<int>>);Wide:Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<decimal>>);Array:Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>:type(Shapes.Generic.Box<Nino.Core.NinoNullable<Shapes.TupleCell>[]>);List:Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>:type(Shapes.Generic.Box<System.Collections.Generic.List<Nino.Core.NinoNullable<long>>>);Set:System.Collections.Generic.HashSet<Nino.Core.NinoNullable<int>>:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});Map:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<double>>:map(raw(4),raw(9){hasValue:bool@0:raw(1),value:double@1:raw(8)});Tuple:System.ValueTuple<byte, Nino.Core.NinoNullable<System.Guid>>:tuple(raw(1),raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)})");
 }
 
 /// `Shapes.NinoNullableRaw`: Positional, header Presence.
@@ -1477,7 +1471,7 @@ impl NinoWrite for NinoNullableRaw {
 }
 
 impl NinoNullableRaw {
-    nino::type_consts!(0x2572A7CCu32 as i32, "Shapes.NinoNullableRaw", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x2572A7CC; deferrable=true; members=One:Shapes.HoldsNinoNullable:raw(12){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}};Many:Shapes.HoldsNinoNullable[]:seq(raw(12){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}})");
+    nino::type_consts!(0x2572A7CCu32 as i32, "Shapes.NinoNullableRaw", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x2572A7CC; deferrable=true; members=One:Shapes.HoldsNinoNullable:raw(6){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}};Many:Shapes.HoldsNinoNullable[]:seq(raw(6){A:byte@0:raw(1),B:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}})");
 }
 
 /// `Shapes.NinoNullableRawWide`: Positional, header Presence.
@@ -1529,7 +1523,7 @@ impl NinoWrite for NinoNullableRawWide {
 }
 
 impl NinoNullableRawWide {
-    nino::type_consts!(0xD77AFFF3u32 as i32, "Shapes.NinoNullableRawWide", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD77AFFF3; deferrable=true; members=One:Shapes.HoldsWideNinoNullable:raw(40){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@8:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}};Many:Shapes.HoldsWideNinoNullable[]:seq(raw(40){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@8:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}})");
+    nino::type_consts!(0xD77AFFF3u32 as i32, "Shapes.NinoNullableRawWide", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD77AFFF3; deferrable=true; members=One:Shapes.HoldsWideNinoNullable:raw(18){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@1:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)}};Many:Shapes.HoldsWideNinoNullable[]:seq(raw(18){A:byte@0:raw(1),B:Nino.Core.NinoNullable<decimal>@1:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)}})");
 }
 
 /// `Shapes.Generic.Node<T>`: Keyed, header Presence.

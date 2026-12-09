@@ -470,11 +470,11 @@ namespace Conformance
 
             // ---------------------------------------------------------- NinoNullable<T>: its memory, a raw struct
 
-            Add("ninonullables-null", "Every NinoNullable<T> without a value (2 x size(T) zero bytes each), every " +
+            Add("ninonullables-null", "Every NinoNullable<T> without a value (1 + size(T) zero bytes each), every " +
                                       "collection of them null.",
                 new NinoNullables(), "raw-struct");
             Add("ninonullables-values", "NinoNullable<T> with values, alone, in arrays, lists, a queue, a dictionary " +
-                                        "and a raw struct, each 2 x size(T) bytes (the presence, then the value): " +
+                                        "and a raw struct, each 1 + size(T) bytes (the presence, then the value): " +
                                         "long, decimal, Guid and a struct with padding, values present and absent.",
                 new NinoNullables
             {
@@ -490,7 +490,12 @@ namespace Conformance
                 PaddedList = new List<NinoNullable<Padded>> { default, new Padded { A = 255, B = long.MinValue }, default },
                 GuidQueue = new Queue<NinoNullable<Guid>>(new NinoNullable<Guid>[] { new Guid("0f0e0d0c-0b0a-0908-0706-050403020100"), default }),
                 DecimalMap = new Dictionary<int, NinoNullable<decimal>> { [1] = 79.99m, [-2] = default },
-                Fields = new NinoNullableFields { Tag = 7, Count = 5, Price = 0.01m },
+                Int = 5, IntArray = new NinoNullable<int>[] { default, 5 },
+                IntList = new List<NinoNullable<int>> { 5, default },
+                Fields = new NinoNullableFields
+                {
+                    Tag = 7, Count = 5, Price = 0.01m, Number = 7, Pair = new Padded { A = 3, B = -9 },
+                },
                 FieldsArray = new[]
                 {
                     new NinoNullableFields { Tag = 1, Price = -1m }, default,
@@ -504,6 +509,7 @@ namespace Conformance
                 GuidArray = Array.Empty<NinoNullable<Guid>>(), GuidList = new List<NinoNullable<Guid>>(),
                 PaddedArray = Array.Empty<NinoNullable<Padded>>(), PaddedList = new List<NinoNullable<Padded>>(),
                 GuidQueue = new Queue<NinoNullable<Guid>>(), DecimalMap = new Dictionary<int, NinoNullable<decimal>>(),
+                IntArray = Array.Empty<NinoNullable<int>>(), IntList = new List<NinoNullable<int>>(),
                 FieldsArray = Array.Empty<NinoNullableFields>(),
             }, "seq", "map", "raw-struct");
             Add("ninonullable-runs", "Runs of NinoNullable<T> of a T as large as its alignment (long, int, byte): " +
@@ -515,11 +521,7 @@ namespace Conformance
                 IntArray = new NinoNullable<int>[] { 5, default },
                 ByteList = new List<NinoNullable<byte>> { 255, default, 0 },
             }, "seq", "raw-struct");
-            // The values of ninonullable-runs declared with T? (NullableTwins): the same bytes, so the two .bin files
-            // are equal and it round-trips through NinoNullable<T>.
-            Across<NullableTwins, NinoNullableRuns>("ninonullable-runs-from-nullable",
-                "The values of ninonullable-runs written from T?[] and List<T?> members: the same bytes, read as " +
-                "NinoNullable<T>.",
+            Add("nullable-twins", "The values of ninonullable-runs in the fixed-stride T? format.",
                 new NullableTwins
             {
                 LongArray = new long?[] { 1, default, long.MaxValue, 0 },

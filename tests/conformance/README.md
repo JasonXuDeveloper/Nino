@@ -14,7 +14,7 @@ One set of inputs, written by .NET Nino, that every Nino runtime (.NET, TypeScri
 
 ```
 corpus/
-  index.json                 {"corpusVersion": 2, "valid": [names], "malicious": [names]}
+  index.json                 {"corpusVersion": 3, "valid": [names], "malicious": [names]}
   valid/<case>.bin           the bytes
   valid/<case>.json          what they are (below)
   malicious/<case>.bin       the bytes
@@ -48,7 +48,7 @@ Lossless: every value is encoded so that no JSON parser rounds or rewrites it.
 | .NET value | JSON |
 | --- | --- |
 | `null` (a class, string, collection or nullable) | `null` |
-| `NinoNullable<T>` | as `T?`: `null` without a value, else the value (on the wire it is its memory: a presence and a value of a `T` each) |
+| `NinoNullable<T>` | as `T?`: `null` without a value, else the value (on the wire one presence byte followed by canonical `T` at offset 1) |
 | `bool` | `true` / `false` |
 | integers of any width, enums (their underlying value) | a number when \|n\| <= 2^53, else a decimal string (`"-9223372036854775808"`) |
 | `char` | its UTF-16 code unit as a number (lone surrogates included) |
@@ -93,10 +93,8 @@ is known to fall short of `expected` (see "Known .NET gaps").
 The `untrusted` cases today: bytes after the top-level value (`trailing-byte`); values outside their type's range
 (`decimal-bad-scale`, `datetime-ticks-past-max`, `dateonly-day-past-max`); and a `bool` or a `Nullable` flag other
 than 0 or 1 inside a raw struct, alone or in a block of them (`presence-raw-*`), and so the memory of a
-`NinoNullable<T>`, a raw struct wherever it is: its presence (0 or 1, zeros above its first byte), a value of zeros
-where it is absent, and the value's own range where it is present (`presence-ninonullable-*`,
-`decimal-ninonullable-bad-scale`). In .NET's default mode such a flag is
-undefined behavior to the JIT, not only a wrong value: a struct whose `long?` has a flag of 2 can compare unequal to
+`NinoNullable<T>`: a presence byte of 0 or 1, an all-zero absent payload, and the value's own range where present (`presence-ninonullable-*`,
+`decimal-ninonullable-bad-scale`). In .NET's default mode an invalid raw `bool` or `Nullable` flag can lead to undefined behavior to the JIT, not only a wrong value: a struct whose `long?` has a flag of 2 can compare unequal to
 itself once its code is recompiled, and be lost in a `Dictionary`. Data from an untrusted source is read with
 `NinoSettings.Untrusted`.
 
@@ -144,6 +142,8 @@ layout, or how .NET handles a malicious input fails CI until the corpus is regen
 test checks it. Changes to the bytes follow Nino's wire format: the corpus always holds what the Nino of the same
 commit writes, and a commit that changes the wire format regenerates it (with a `Wire-Format:` trailer: AGENTS.md and the `wire-format` skill).
 Cases are added freely; a case is renamed or removed only with a reason in the commit.
+
+Version 3 publishes the packed `NinoNullable<T>` layouts and their matching payloads (wire-format §5.1 and §8).
 
 ## Known .NET gaps
 

@@ -284,7 +284,7 @@ namespace Nino.Codegen.Model
 
         /// <summary>
         /// Nino.Core's <c>NinoNullable&lt;T&gt;</c>, which Nino writes as its memory everywhere (a raw struct) and
-        /// publishes as a <c>T?</c> in raw memory is: a flag and the value, here at <c>T</c>'s size.
+        /// publishes as a flag and the canonical value at offset 1.
         /// </summary>
         private const string NinoNullable = "Nino.Core.NinoNullable`1";
 
@@ -319,7 +319,7 @@ namespace Nino.Codegen.Model
         /// <summary>
         /// The raw encoding of a type argument the runtime copies as raw memory (<c>NinoReflection.IsRawUnmanaged</c>):
         /// a primitive other than a pointer-sized integer, an enum, a <c>[NinoType]</c> struct written raw, or a
-        /// <c>NinoNullable&lt;T&gt;</c> of one (its memory: a presence and a value of a <c>T</c> each).
+        /// <c>NinoNullable&lt;T&gt;</c> of one (a presence byte and a canonical value).
         /// </summary>
         private WireEncoding? RawArgument(Type type)
         {
@@ -334,7 +334,7 @@ namespace Nino.Codegen.Model
             if (Generic(type) == NinoNullable)
             {
                 var value = type.GetGenericArguments()[0];
-                return RawArgument(value) is { } raw ? WireEncoding.Parse(RawNullableText(value, raw, raw.Size)) : null;
+                return RawArgument(value) is { } raw ? WireEncoding.Parse(RawNullableText(value, raw, 1)) : null;
             }
 
             return Find(type) is { Layout: { Raw: true, RawEncoding: { Size: > 0 } encoding } } ? encoding : null;
@@ -392,10 +392,15 @@ namespace Nino.Codegen.Model
             }
 
             string definition = Generic(clr) ?? "";
+            if (definition == NinoNullable &&
+                (e.Fields.Count != 2 || e.Fields[0].Offset != 0 || e.Fields[1].Offset != 1 ||
+                 e.Fields[1].Encoding.Size < 0 || e.Size != 1 + e.Fields[1].Encoding.Size))
+                return Unsupported(clr, e.Source, $"{clr.FullName} requires a presence byte followed by its fixed-width value");
+
             if (definition is Nullable or NinoNullable && e.Fields.Count == 2)
             {
                 // T? in the canonical Nullable<T> layout, or a NinoNullable<T> (its memory): the flag, then the value
-                // at its offset (T's alignment, or T's size), zeroed when absent.
+                // at its offset (T's alignment, or 1), zeroed when absent.
                 var (flag, field) = (e.Fields[0], e.Fields[1]);
                 return new ValueModel(ValueKind.RawNullable, clr, e.Source)
                 {

@@ -342,25 +342,25 @@ namespace Nino.Codegen.Tests
         }
 
         /// <summary>
-        /// A run of <c>NinoNullable&lt;T&gt;</c> of a <c>T</c> as large as its alignment is printed as the run of
-        /// <c>T?</c> it is: the same tree for the same bytes read as either declaration, but for the types' names.
+        /// Both nullable sequences print the same values using their respective strides.
         /// </summary>
         [TestMethod]
-        public void PrintsANinoNullableRunAsARunOfNullables()
+        public void PrintsPackedAndPaddedNullableRuns()
         {
-            string Tree(string type)
+            string Tree(string type, string file)
             {
                 var (exit, output) = Run("--assembly", GeneratedFilesTests.Conformance, "--type", type,
-                    Corpus("valid", "ninonullable-runs.bin"));
+                    Corpus("valid", file));
                 Assert.AreEqual(0, exit, output);
                 return output;
             }
 
-            string ninoNullable = Tree("Conformance.NinoNullableRuns");
-            StringAssert.Contains(ninoNullable, "IntArray: Nino.Core.NinoNullable<int>[] [seq(raw(8){...}]  (2 elements)");
-            Assert.AreEqual(Tree("Conformance.NullableTwins"),
-                ninoNullable.Replace("Conformance.NinoNullableRuns", "Conformance.NullableTwins")
-                    .Replace("Nino.Core.NinoNullable<", "System.Nullable<"));
+            var packed = Tree("Conformance.NinoNullableRuns", "ninonullable-runs.bin");
+            var padded = Tree("Conformance.NullableTwins", "nullable-twins.bin");
+            StringAssert.Contains(packed, "IntArray: Nino.Core.NinoNullable<int>[] [seq(raw(5){...}]  (2 elements)");
+            StringAssert.Contains(padded, "IntArray: System.Nullable<int>[] [seq(raw(8){...}]  (2 elements)");
+            StringAssert.Contains(packed, "[0] = 5");
+            StringAssert.Contains(padded, "[0] = 5");
         }
 
         /// <summary>

@@ -873,27 +873,27 @@ func writeVec2(w *nino.Writer, v Vec2) {
 	}
 }
 
-// The loops and single values of NinoNullable<T> of a T that is no number: fixed-size elements, 2 x size(T) bytes
+// The loops and single values of NinoNullable<T> of a T that is no number: fixed-size elements of 1 + size(T) bytes
 // each.
 
 func readNinoNullableDecimals(r *nino.Reader) []nino.NinoNullable[nino.Decimal] {
-	n := r.Length(32)
+	n := r.Length(17)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 32)
-	if len(b) != n*32 {
+	b := r.Take(n * 17)
+	if len(b) != n*17 {
 		return nil
 	}
 	var e nino.NinoNullable[nino.Decimal]
 	v := make([]nino.NinoNullable[nino.Decimal], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 32 {
-		e = decodeNinoNullableDecimal(r, b[:32:32])
+	for len(b) >= 17 {
+		e = decodeNinoNullableDecimal(r, b[:17:17])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[32:]
+		b = b[17:]
 	}
 	return v
 }
@@ -904,34 +904,34 @@ func writeNinoNullableDecimals(w *nino.Writer, v []nino.NinoNullable[nino.Decima
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 32)
-	if len(b) != len(v)*32 {
+	b := w.ExtendZero(len(v) * 17)
+	if len(b) != len(v)*17 {
 		return
 	}
 	for _, e := range v {
-		encodeNinoNullableDecimal(b[:32:32], e)
-		b = b[32:]
+		encodeNinoNullableDecimal(b[:17:17], e)
+		b = b[17:]
 	}
 }
 
 func readNinoNullableGuids(r *nino.Reader) []nino.NinoNullable[nino.Guid] {
-	n := r.Length(32)
+	n := r.Length(17)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 32)
-	if len(b) != n*32 {
+	b := r.Take(n * 17)
+	if len(b) != n*17 {
 		return nil
 	}
 	var e nino.NinoNullable[nino.Guid]
 	v := make([]nino.NinoNullable[nino.Guid], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 32 {
-		e = decodeNinoNullableGuid(r, b[:32:32])
+	for len(b) >= 17 {
+		e = decodeNinoNullableGuid(r, b[:17:17])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[32:]
+		b = b[17:]
 	}
 	return v
 }
@@ -942,34 +942,34 @@ func writeNinoNullableGuids(w *nino.Writer, v []nino.NinoNullable[nino.Guid]) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 32)
-	if len(b) != len(v)*32 {
+	b := w.ExtendZero(len(v) * 17)
+	if len(b) != len(v)*17 {
 		return
 	}
 	for _, e := range v {
-		encodeNinoNullableGuid(b[:32:32], e)
-		b = b[32:]
+		encodeNinoNullableGuid(b[:17:17], e)
+		b = b[17:]
 	}
 }
 
 func readNinoNullablePaddeds(r *nino.Reader) []nino.NinoNullable[Padded] {
-	n := r.Length(32)
+	n := r.Length(17)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 32)
-	if len(b) != n*32 {
+	b := r.Take(n * 17)
+	if len(b) != n*17 {
 		return nil
 	}
 	var e nino.NinoNullable[Padded]
 	v := make([]nino.NinoNullable[Padded], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 32 {
-		e = decodeNinoNullablePadded(r, b[:32:32])
+	for len(b) >= 17 {
+		e = decodeNinoNullablePadded(r, b[:17:17])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[32:]
+		b = b[17:]
 	}
 	return v
 }
@@ -980,34 +980,34 @@ func writeNinoNullablePaddeds(w *nino.Writer, v []nino.NinoNullable[Padded]) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 32)
-	if len(b) != len(v)*32 {
+	b := w.ExtendZero(len(v) * 17)
+	if len(b) != len(v)*17 {
 		return
 	}
 	for _, e := range v {
-		encodeNinoNullablePadded(b[:32:32], e)
-		b = b[32:]
+		encodeNinoNullablePadded(b[:17:17], e)
+		b = b[17:]
 	}
 }
 
 func readNinoNullableFieldsSlice(r *nino.Reader) []NinoNullableFields {
-	n := r.Length(48)
+	n := r.Length(49)
 	if n < 0 {
 		return nil
 	}
-	b := r.Take(n * 48)
-	if len(b) != n*48 {
+	b := r.Take(n * 49)
+	if len(b) != n*49 {
 		return nil
 	}
 	var e NinoNullableFields
 	v := make([]NinoNullableFields, 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
-	for len(b) >= 48 {
-		e = decodeNinoNullableFields(r, b[:48:48])
+	for len(b) >= 49 {
+		e = decodeNinoNullableFields(r, b[:49:49])
 		if r.Failed() {
 			return nil
 		}
 		v = append(v, e)
-		b = b[48:]
+		b = b[49:]
 	}
 	return v
 }
@@ -1018,13 +1018,13 @@ func writeNinoNullableFieldsSlice(w *nino.Writer, v []NinoNullableFields) {
 		return
 	}
 	w.Length(len(v))
-	b := w.ExtendZero(len(v) * 48)
-	if len(b) != len(v)*48 {
+	b := w.ExtendZero(len(v) * 49)
+	if len(b) != len(v)*49 {
 		return
 	}
 	for _, e := range v {
-		encodeNinoNullableFields(b[:48:48], e)
-		b = b[48:]
+		encodeNinoNullableFields(b[:49:49], e)
+		b = b[49:]
 	}
 }
 
@@ -1067,66 +1067,66 @@ func writeRawOptionalSlice(w *nino.Writer, v []RawOptional) {
 }
 
 func readNinoNullableInt64(r *nino.Reader) (v nino.NinoNullable[int64]) {
-	if b := r.Take(16); len(b) == 16 {
+	if b := r.Take(9); len(b) == 9 {
 		v = decodeNinoNullableInt64(r, b)
 	}
 	return v
 }
 
 func writeNinoNullableInt64(w *nino.Writer, v nino.NinoNullable[int64]) {
-	if b := w.ExtendZero(16); len(b) == 16 {
+	if b := w.ExtendZero(9); len(b) == 9 {
 		encodeNinoNullableInt64(b, v)
 	}
 }
 
 func readNinoNullableDecimal(r *nino.Reader) (v nino.NinoNullable[nino.Decimal]) {
-	if b := r.Take(32); len(b) == 32 {
+	if b := r.Take(17); len(b) == 17 {
 		v = decodeNinoNullableDecimal(r, b)
 	}
 	return v
 }
 
 func writeNinoNullableDecimal(w *nino.Writer, v nino.NinoNullable[nino.Decimal]) {
-	if b := w.ExtendZero(32); len(b) == 32 {
+	if b := w.ExtendZero(17); len(b) == 17 {
 		encodeNinoNullableDecimal(b, v)
 	}
 }
 
 func readNinoNullableGuid(r *nino.Reader) (v nino.NinoNullable[nino.Guid]) {
-	if b := r.Take(32); len(b) == 32 {
+	if b := r.Take(17); len(b) == 17 {
 		v = decodeNinoNullableGuid(r, b)
 	}
 	return v
 }
 
 func writeNinoNullableGuid(w *nino.Writer, v nino.NinoNullable[nino.Guid]) {
-	if b := w.ExtendZero(32); len(b) == 32 {
+	if b := w.ExtendZero(17); len(b) == 17 {
 		encodeNinoNullableGuid(b, v)
 	}
 }
 
 func readNinoNullablePadded(r *nino.Reader) (v nino.NinoNullable[Padded]) {
-	if b := r.Take(32); len(b) == 32 {
+	if b := r.Take(17); len(b) == 17 {
 		v = decodeNinoNullablePadded(r, b)
 	}
 	return v
 }
 
 func writeNinoNullablePadded(w *nino.Writer, v nino.NinoNullable[Padded]) {
-	if b := w.ExtendZero(32); len(b) == 32 {
+	if b := w.ExtendZero(17); len(b) == 17 {
 		encodeNinoNullablePadded(b, v)
 	}
 }
 
 func readNinoNullableFields(r *nino.Reader) (v NinoNullableFields) {
-	if b := r.Take(48); len(b) == 48 {
+	if b := r.Take(49); len(b) == 49 {
 		v = decodeNinoNullableFields(r, b)
 	}
 	return v
 }
 
 func writeNinoNullableFields(w *nino.Writer, v NinoNullableFields) {
-	if b := w.ExtendZero(48); len(b) == 48 {
+	if b := w.ExtendZero(49); len(b) == 49 {
 		encodeNinoNullableFields(b, v)
 	}
 }
@@ -1146,7 +1146,7 @@ func writeRawOptional(w *nino.Writer, v RawOptional) {
 }
 
 func readI32NinoNullableDecimalEntries(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[nino.Decimal]] {
-	n := r.Length(36)
+	n := r.Length(21)
 	if n < 0 {
 		return nil
 	}

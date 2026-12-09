@@ -336,7 +336,7 @@ namespace Nino.Codegen.Tests
             // A run of a number is one block; any other element is decoded at its offsets into the value type.
             StringAssert.Contains(go, "v.Set = nino.ReadNinoNullables[int32](r)");
             StringAssert.Contains(go, "return nino.NinoNullable[nino.Decimal]{HasValue: true, Value: ");
-            StringAssert.Contains(go, "r.NinoNullableAt(b[0:16], b[16:32])");
+            StringAssert.Contains(go, "r.NinoNullableAt(b[0:1], b[1:17])");
             foreach (string output in new[] { rustOutput, tsOutput, goOutput })
             foreach (string name in names)
                 Assert.IsFalse(output.Contains(name, StringComparison.Ordinal), output);

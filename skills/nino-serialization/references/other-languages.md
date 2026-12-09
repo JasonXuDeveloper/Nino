@@ -101,7 +101,8 @@ mod protocol;
   element of a sequence (`int?[]`, `List<int?>`, `HashSet<int?>`, `int?[,]`) is a `NullableSlot`: TypeScript
   `NullableSlot<number>[]` (an alias of `T | null`, plain values), Go `[]nino.NullableSlot[int32]` (a value,
   `HasValue` and `Value`, `nino.NullableSlotOf(v)`), Rust `Vec<nino::NullableSlot<i32>>`; a `NinoNullable<T>` is
-  `NinoNullable<T>`, `nino.NinoNullable[T]`, `nino::NinoNullable<T>`.
+  `NinoNullable<T>`, `nino.NinoNullable[T]`, `nino::NinoNullable<T>`. Its packed wire form is one presence
+  byte and the canonical payload at offset 1. Each runtime rejects invalid flags and nonzero absent payloads.
 - `deserialize` leaves trailing bytes unread; the `Exact` variants reject them.
 - Caller-owned buffers, as `NinoSerializer.Serialize(value, bufferWriter)` with a reused `NinoArrayBufferWriter`:
   TypeScript `serializeInto` into a `NinoWriter` reset per value (in Node, a new `ArrayBuffer` per value adds up to

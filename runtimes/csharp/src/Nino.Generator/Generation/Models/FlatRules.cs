@@ -100,7 +100,7 @@ internal static class FlatRules
                 continue;
             }
 
-            if (member.Raw != null)
+            if (member.Raw != null || IsPackedNullable(member))
                 continue;
             if ((nested[i] = Nested(member, symbols[i], facts)) is not { } inner)
                 return null;
@@ -157,7 +157,7 @@ internal static class FlatRules
                 continue;
             }
 
-            var raw = member.Raw!;
+            var raw = member.Raw;
             // A positional class's field whose memory is its bytes on the wire (a primitive, a bool, a raw struct
             // without padding: #444) starts a block, which takes every next member that lies right after it in the
             // object; the startup check proves the offsets, a read checks the bools in the block's bytes (NinoBlockAt's
@@ -168,15 +168,15 @@ internal static class FlatRules
                 while (end < members.Count && nested[end] == null && Continues(members, offsets, joinable, sizes, end))
                     end++;
                 // A block of one: a struct copied as its bytes (proven at startup); a primitive's or a bool's own item.
-                var single = raw.Read == RawRead.Bool ? FlatItemKind.Bool
-                    : raw.IsConstant && raw.Read == RawRead.Plain ? FlatItemKind.Value
+                var single = raw?.Read == RawRead.Bool ? FlatItemKind.Bool
+                    : raw is { IsConstant: true, Read: RawRead.Plain } ? FlatItemKind.Value
                     : FlatItemKind.Block;
                 items.Add(new FlatItem(end - i > 1 ? FlatItemKind.Block : single, i, end - i));
                 i = end;
                 continue;
             }
 
-            if (raw.Read == RawRead.Bool)
+            if (raw?.Read == RawRead.Bool)
             {
                 items.Add(new FlatItem(FlatItemKind.Bool, i++, 1, property));
                 continue;
@@ -184,7 +184,7 @@ internal static class FlatRules
 
             // A struct with padding, or a value Untrusted mode checks (DateTime, decimal) where nothing proves its
             // memory (a property's, a struct's, a region's): its own item, padding cleared and values checked.
-            items.Add(new FlatItem(!raw.IsConstant || raw.Read != RawRead.Plain ? FlatItemKind.Struct : FlatItemKind.Value,
+            items.Add(new FlatItem(raw is { IsConstant: true, Read: RawRead.Plain } ? FlatItemKind.Value : FlatItemKind.Struct,
                 i++, 1, property));
         }
 
@@ -367,6 +367,12 @@ internal static class FlatRules
             : 0;
     }
 
+    // A packed nullable can join the run even when its memory layout needs conversion. Using it in a block still
+    // requires the runtime's separate proof that its bytes and position match the wire.
+    private static bool IsPackedNullable(MemberModel member) =>
+        member.Formatter.Name == TypeNames.Core + "UnmanagedFormatter" &&
+        member.TypeName.StartsWith("global::Nino.Core.NinoNullable<", System.StringComparison.Ordinal);
+
     /// <summary>
     /// Whether <paramref name="member"/> may lie in a block (#444): a field of raw memory that is its bytes on the wire
     /// (<paramref name="bytes"/>, the canonical size): a primitive or enum, a bool (checked in the block's bytes on
@@ -376,16 +382,17 @@ internal static class FlatRules
     private static bool Joinable(MemberModel member, ISymbol symbol, out int bytes)
     {
         bytes = 0;
-        if (member.IsProperty || member.Raw is not { } raw || symbol is not IFieldSymbol field)
+        var raw = member.Raw;
+        if (member.IsProperty || symbol is not IFieldSymbol field || raw == null && !IsPackedNullable(member))
             return false;
-        if (raw.IsConstant && raw.Read != RawRead.Checked)
+        if (raw is { IsConstant: true } && raw.Read != RawRead.Checked)
         {
             bytes = raw.Bytes;
             return true;
         }
 
         return RawLayout.Canonical(field.Type, out bytes, out _, out bool padded) && !padded && bytes > 0 &&
-               (!raw.IsConstant || raw.Bytes == bytes);
+               (raw is not { IsConstant: true } || raw.Bytes == bytes);
     }
 
     /// <summary>
@@ -411,7 +418,7 @@ internal static class FlatRules
         for (int i = 0; i < members.Count; i++)
         {
             offsets[i] = -1;
-            if (members[i].Raw == null || symbols[i] is not IFieldSymbol field)
+            if (symbols[i] is not IFieldSymbol field || members[i].Raw == null && !IsPackedNullable(members[i]))
                 continue;
             if (done.Add(field.ContainingType))
                 Place(field.ContainingType, placed);

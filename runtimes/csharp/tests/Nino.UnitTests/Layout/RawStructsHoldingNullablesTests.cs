@@ -35,7 +35,7 @@ namespace Nino.UnitTests
             StringAssert.Contains(Layout(typeof(RawHoldsNullables)), "raw=true");
 
             var nino = new RawHoldsNinoNullables { Id = 1, Total = 7, Price = default };
-            Assert.AreEqual(8 + 16 + 32, NinoSerializer.Serialize(nino).Length);
+            Assert.AreEqual(32, NinoSerializer.Serialize(nino).Length);
             Assert.AreEqual(nino, NinoDeserializer.Deserialize<RawHoldsNinoNullables>(NinoSerializer.Serialize(nino)));
             StringAssert.Contains(Layout(typeof(RawHoldsNinoNullables)), "raw=true");
 

@@ -352,7 +352,7 @@ namespace Nino.Core.CompilerServices
         /// 8,000 bytes with 64-byte vectors, CopyGapProbe, run 43823366011): on the EPYC 9V45 (Zen 5) a forward copy
         /// took 46 to 52 ns at distances of 132 to 1,028 bytes against 32 to 38 elsewhere, and the downward copy 32 to
         /// 36 at every distance below 4 KB but the last (4,036: 40 against 33 forward); on the 9V74 (Zen 4) the
-        /// downward copy took 70 to 79 ns at every distance, the forward one 76 to 81. NinoNullable writes of 8 and
+        /// downward copy took 70 to 79 ns at every distance, the forward one 76 to 81. Earlier nullable benchmark writes of 8 and
         /// 24 KB moved by 17 to 31 % between builds on the 9V45 with where the arrays fell.
         /// </summary>
         private const nuint AliasWindow = 2048;

@@ -19,6 +19,13 @@ public struct UntrustedRaw
     public DateTime When;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct PackedNullableField
+{
+    public byte Tag;
+    public NinoNullable<long> Value;
+}
+
 /// <summary>
 /// Every kind of checked field, at offsets of each lane size (bools on byte lanes, the decimal's flags and the
 /// DateOnly on 4-byte lanes, the times on 8-byte lanes): 48 bytes, so runs of it cover vector periods and tails. Not a
@@ -242,12 +249,26 @@ public static partial class SettingsProbes
         var blocks = new Nino.UnitTests.Subset.Flat.FlatBlocks { Count = new NinoNullable<int>(7), Name = "b" };
         byte[] block = NinoSerializer.Serialize(blocks);
         const int countAt = 1 + 8 + 4 + 2 + 1 + 1 + 8; // presence byte, Stamp, Id, Level, Flag, Done, At
-        byte[] badPresence = With(block, countAt, BitConverter.GetBytes(2));
-        byte[] badAbsent = With(block, countAt, BitConverter.GetBytes(0));
+        byte[] badPresence = With(block, countAt, new byte[] { 2 });
+        byte[] badAbsent = With(block, countAt, new byte[] { 0 });
         byte[] BlockRun(byte[] last) => BitConverter.GetBytes(count)
             .Concat(Enumerable.Repeat(block, count - 1).SelectMany(x => x)).Concat(last).ToArray();
         if (NinoDeserializer.Deserialize<Nino.UnitTests.Subset.Flat.FlatBlocks[]>(BlockRun(block))[count - 1].Count.Value != 7)
             return "valid block run";
+        foreach (byte flag in new byte[] { 2, 0x80, 0 })
+        {
+            byte[] packed = NinoSerializer.Serialize(new NinoNullable<long>(7));
+            byte[] sequence = NinoSerializer.Serialize(new NinoNullable<long>[] { 7 });
+            packed[0] = flag;
+            sequence[4] = flag;
+            string failure = Fails<NinoNullable<long>>(packed, "packed nullable") ??
+                Fails<NinoNullable<long>[]>(sequence, "packed nullable array") ??
+                Fails<List<NinoNullable<long>>>(sequence, "packed nullable list") ??
+                Fails<PackedNullableField>(new byte[] { 1 }.Concat(packed).ToArray(), "packed raw field");
+            if (failure != null)
+                return failure;
+        }
+
         return Fails<Nino.UnitTests.Subset.Flat.FlatMany>(badWhen, "one DateTime") ??
                Fails<Nino.UnitTests.Subset.Flat.FlatMany>(badPrice, "one decimal") ??
                Fails<Nino.UnitTests.Subset.Flat.FlatMany[]>(Run(badWhen), "run DateTime") ??

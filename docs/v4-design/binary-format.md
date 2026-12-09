@@ -17,15 +17,16 @@ hosts are not supported: `Writer`/`Reader` throw `PlatformNotSupportedException`
 | `string` with `[NinoUtf8]` | char count plus one as a header (`0` = null, `1` = empty; nothing follows either), then the byte count as a header and the UTF-8 bytes (see below) |
 | Array / list of unmanaged `T` | length, then one block copy of the elements |
 | Every collection of `T?` of raw `T` (arrays, lists, queues, sets, memory, interfaces, ...) | length, then each element in the canonical `Nullable<T>` layout (fixed stride: flag, zero padding, value zeroed when absent) |
-| `NinoNullable<T>`, anywhere | its memory, a raw struct: a presence of `T`'s size (first byte 0 or 1, the rest zero), then the value (zero when absent). The bytes of a `T?` sequence's element only where `T` is as large as its alignment |
+| `NinoNullable<T>`, anywhere | packed raw value of `1 + size(T)` bytes: one presence byte (0 or 1), then the canonical value at offset 1, all zeros when absent |
 | Other collections | length, then each element |
 | Dictionary | length, then key/value pairs |
 | Multi-dimensional array `T[,..]` | `int32` rank-lengths (`-1` for null in the first slot), then elements in row-major order |
 
 A `T?` field of a raw struct uses the same slot as a collection element with raw `T`. A member written individually,
 a dictionary key or value, or a pair or tuple item uses the single-value encoding. .NET checks sequence slot
-flags in both modes. With `NinoSettings.Untrusted` it also checks raw field flags and rejects nonzero slot padding
-or absent values, including in `NinoNullable<T>`. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
+flags for `T?` slots in both modes. With `NinoSettings.Untrusted` it also checks raw field flags and rejects
+nonzero padding or absent payloads in `T?` slots. Packed `NinoNullable<T>` has its presence byte and absent
+payload checked in that mode. [Wire format §9.3](../spec/wire-format.md#93-presence-bytes-and-bool)
 
 A default string is written in one byte a char when it can be: English, digits, identifiers, JSON keys and Western
 European text are all Latin-1, and take half the bytes of UTF-16, while any other text keeps UTF-16 (never UTF-8,

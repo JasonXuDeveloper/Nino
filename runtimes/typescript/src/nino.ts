@@ -756,12 +756,11 @@ export class NinoReader {
     return b === 1;
   }
   /**
-   * The presence of a .NET `NinoNullable<T>` at `at`, its memory: `size` bytes of presence (0 or 1 in the first, zeros
-   * above), then `size` bytes of value, zeros when absent. True when it has a value; any other presence, and a value
-   * that is not zeros where it has none, is invalid data (as .NET's untrusted mode has it).
+   * The presence byte of a packed .NET `NinoNullable<T>` at `at`, followed by `size` bytes of value.
+   * Rejects flags other than 0 and 1 and nonzero bytes in an absent value.
    */
   ninoNullableAt(at: number, size: number): boolean {
-    return this.nullablePresentAt(at, size, 2 * size, "NinoNullable");
+    return this.nullablePresentAt(at, 1, 1 + size, "NinoNullable");
   }
   /** The presence of a raw nullable slot with a fixed value offset and total size. */
   nullableSlotAt(at: number, valueOffset: number, size: number): boolean {
@@ -2063,10 +2062,8 @@ export function deserializeInto<T>(codec: NinoCodec<T>, data: Uint8Array, value:
 }
 
 /**
- * A member that is .NET's `NinoNullable<T>` (`Nino.Core`): the value or `null`, as a `T?` member is (`T | null`), under
- * the name that says which bytes it has: its memory wherever it is, a presence and a value of a `T` each
- * (`NinoReader.ninoNullableAt`), where a `T?` is a presence byte and the value, or a slot in a sequence
- * (`NullableSlot`). An alias only: no wrapper object and nothing at run time.
+ * The value or `null` for a packed .NET `NinoNullable<T>`. Generated codecs use one presence byte
+ * followed by the fixed-width canonical bytes of `T`.
  */
 export type NinoNullable<T> = T | null;
 

@@ -190,7 +190,7 @@ namespace Shapes
     /// <summary>
     /// <c>NinoNullable&lt;T&gt;</c> where the corpus lacks it: of an enum and of a struct of several fields, inside
     /// type arguments (which no layout describes: nino-gen works them out as the raw struct it is everywhere, a
-    /// presence and a value of a <c>T</c> each), in a set and in a tuple.
+    /// presence byte and the canonical value), in a set and in a tuple.
     /// </summary>
     [NinoType]
     public sealed class NinoNullableArgs
@@ -207,21 +207,14 @@ namespace Shapes
         public (byte, NinoNullable<System.Guid>) Tuple;
     }
 
-    /// <summary>
-    /// <c>NinoNullable&lt;T&gt;</c> inside a plain struct: its memory there too, a presence of a whole <c>T</c> (1 in
-    /// its first byte) and then the value, 8 bytes for an int (which a <c>T?</c> is there as well, for a <c>T</c> as
-    /// large as its alignment).
-    /// </summary>
+    /// <summary>A packed nullable field after a tag byte.</summary>
     public struct HoldsNinoNullable
     {
         public byte A;
         public NinoNullable<int> B;
     }
 
-    /// <summary>
-    /// A <c>T</c> larger than its alignment (a decimal: 16 bytes aligned to 8) is 32 bytes, the value at 16, where a
-    /// <c>decimal?</c> is 24 there, the value at 8.
-    /// </summary>
+    /// <summary>A packed decimal nullable field takes 17 bytes.</summary>
     public struct HoldsWideNinoNullable
     {
         public byte A;

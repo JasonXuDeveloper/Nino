@@ -11,6 +11,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 
 namespace Conformance
 {
@@ -121,8 +122,13 @@ namespace Conformance
         public static Type MemberType(MemberInfo member) =>
             member is FieldInfo f ? f.FieldType : ((PropertyInfo)member).PropertyType;
 
-        public static object Get(MemberInfo member, object target) =>
-            member is FieldInfo f ? f.GetValue(target) : ((PropertyInfo)member).GetValue(target);
+        public static object Get(MemberInfo member, object target)
+        {
+            // FieldInfo.GetValue can issue an aligned load for Packed.B at offset 1 on Arm64.
+            if (target is Packed packed && member.Name == nameof(Packed.B))
+                return NinoUnsafe.Read<long>(ref Unsafe.As<long, byte>(ref packed.B));
+            return member is FieldInfo f ? f.GetValue(target) : ((PropertyInfo)member).GetValue(target);
+        }
 
         /// <summary>
         /// The <c>[NinoType]</c>s a value of <paramref name="type"/> may hold: the type, the types of its members and

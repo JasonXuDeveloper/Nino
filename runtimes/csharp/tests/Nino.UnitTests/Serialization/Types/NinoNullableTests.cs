@@ -9,11 +9,7 @@ using Nino.Core;
 
 namespace Nino.UnitTests
 {
-    /// <summary>
-    /// <see cref="NinoNullable{T}"/>: its memory everywhere (single values, arrays, lists, members, the published
-    /// layout), a presence and a value of a T each. Where T is as large as its alignment those are the bytes of a
-    /// <c>T?</c> run, either reading the other's data; a wider T (Guid, decimal, a struct) takes two T a value.
-    /// </summary>
+    /// <summary>Checks packed nullable values, collections, members and layout metadata.</summary>
     [TestClass]
     public class NinoNullableTests
     {
@@ -26,7 +22,7 @@ namespace Nino.UnitTests
             public long Mark;
         }
 
-        // Two words with padding after the first field: three words a slot on the wire, four in memory.
+        // Four padding bytes follow Row.
         public struct Pair
         {
             public int Row;
@@ -80,20 +76,16 @@ namespace Nino.UnitTests
 
         private static T? Nth<T>(int i, Func<int, T> make) where T : unmanaged => i % 5 == 0 ? null : make(i);
 
-        /// <summary>The bytes an array is expected to be: its length, then each value's presence and value, a T each.</summary>
+        /// <summary>The bytes an array is expected to be: its length, then each presence byte and value.</summary>
         private static byte[] Memory<T>(NinoNullable<T>[] values) where T : unmanaged
         {
-            var bytes = new byte[4 + values.Length * 2 * Unsafe.SizeOf<T>()];
+            var bytes = new byte[4 + values.Length * (1 + Unsafe.SizeOf<T>())];
             BitConverter.TryWriteBytes(bytes, values.Length);
             MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(bytes.AsSpan(4));
             return bytes;
         }
 
-        /// <summary>
-        /// <typeparamref name="T"/> without padding. <paramref name="asNullable"/>: T as large as its alignment, so
-        /// a run is the bytes of the <c>T?</c> run.
-        /// </summary>
-        private static void WritesItsMemory<T>(Func<int, T> make, bool asNullable) where T : unmanaged
+        private static void WritesItsMemory<T>(Func<int, T> make) where T : unmanaged
         {
             foreach (int length in Lengths)
             {
@@ -104,12 +96,6 @@ namespace Nino.UnitTests
                 byte[] bytes = NinoSerializer.Serialize(ninos);
                 CollectionAssert.AreEqual(Memory(ninos), bytes, what);
                 CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(new List<NinoNullable<T>>(ninos)), "List " + what);
-                if (asNullable)
-                {
-                    CollectionAssert.AreEqual(NinoSerializer.Serialize(nullables), bytes, "as T? " + what);
-                    CollectionAssert.AreEqual(nullables, NinoDeserializer.Deserialize<T?[]>(bytes), "as T? " + what);
-                }
-
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<NinoNullable<T>[]>(bytes), what);
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<List<NinoNullable<T>>>(bytes), "List " + what);
                 CollectionAssert.AreEqual(ninos, NinoDeserializer.Deserialize<Queue<NinoNullable<T>>>(
@@ -135,32 +121,30 @@ namespace Nino.UnitTests
         [TestMethod]
         public void WritesItsMemoryAndReadsIt()
         {
-            // As large as their alignment: the bytes of T? runs.
-            WritesItsMemory(i => i * 10_000_000_000L - 3, true);
-            WritesItsMemory(i => i * 7 + 1, true);
-            WritesItsMemory(i => i + 0.5, true);
-            WritesItsMemory(i => new DateTime(2024, 1, 1).AddMinutes(i), true);
-            WritesItsMemory(i => i % 2 == 0 ? Tone.Low : Tone.High, true);
-            WritesItsMemory(i => (byte)(i + 1), true);
-            WritesItsMemory(i => i % 3 == 0, true);
-            // Wider than their alignment: two T a value, where a T? takes T's alignment and a T.
-            WritesItsMemory(i => new Guid(i + 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), false);
-            WritesItsMemory(i => i + 0.25m, false);
-            WritesItsMemory(i => new Cell { Row = i, Mark = -i }, false);
-            Assert.AreEqual(4 + 3 * 32, NinoSerializer.Serialize(new NinoNullable<decimal>[3]).Length);
+            WritesItsMemory(i => i * 10_000_000_000L - 3);
+            WritesItsMemory(i => i * 7 + 1);
+            WritesItsMemory(i => i + 0.5);
+            WritesItsMemory(i => new DateTime(2024, 1, 1).AddMinutes(i));
+            WritesItsMemory(i => i % 2 == 0 ? Tone.Low : Tone.High);
+            WritesItsMemory(i => (byte)(i + 1));
+            WritesItsMemory(i => i % 3 == 0);
+            WritesItsMemory(i => new Guid(i + 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
+            WritesItsMemory(i => i + 0.25m);
+            WritesItsMemory(i => new Cell { Row = i, Mark = -i });
+            Assert.AreEqual(4 + 3 * 17, NinoSerializer.Serialize(new NinoNullable<decimal>[3]).Length);
             Assert.AreEqual(4 + 3 * 24, NinoSerializer.Serialize(new decimal?[3]).Length);
         }
 
         [TestMethod]
         public void PaddingInsideTheValueIsCleared()
         {
-            // Pair has four bytes of padding after Row: the wire clears them, in the presence and in the value.
+            // Pair has four bytes of padding after Row: the wire clears them, within the value.
             var values = Enumerable.Range(0, 9).Select(i => (NinoNullable<Pair>)Nth(i, n => new Pair { Row = n, Mark = -n }))
                 .ToArray();
-            MemoryMarshal.AsBytes(values.AsSpan()).Slice(16 + 4, 4).Fill(0xAB); // the first value's padding
+            MemoryMarshal.AsBytes(values.AsSpan()).Slice(1 + 4, 4).Fill(0xAB); // the first value's padding
             byte[] bytes = NinoSerializer.Serialize(values);
-            Assert.AreEqual(4 + 9 * 32, bytes.Length);
-            CollectionAssert.AreEqual(new byte[4], bytes.AsSpan(4 + 16 + 4, 4).ToArray());
+            Assert.AreEqual(4 + 9 * 17, bytes.Length);
+            CollectionAssert.AreEqual(new byte[4], bytes.AsSpan(4 + 1 + 4, 4).ToArray());
             CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<NinoNullable<Pair>[]>(bytes));
         }
 
@@ -178,9 +162,8 @@ namespace Nino.UnitTests
                 Prices = new decimal?[] { 1.5m, null },
             };
             byte[] bytes = NinoSerializer.Serialize(nino);
-            // Total 16 bytes instead of 9, Owner 32 instead of 1, each price 32 instead of 24; the runs of long and
-            // int are the same bytes.
-            Assert.AreEqual(NinoSerializer.Serialize(nullable).Length + 7 + 31 + 2 * 8, bytes.Length);
+            // Total has the same size. Owner takes 16 more bytes, and each long, int and decimal slot is smaller.
+            Assert.AreEqual(NinoSerializer.Serialize(nullable).Length + 16 - 3 * 7 - 2 * 3 - 2 * 7, bytes.Length);
             var read = NinoDeserializer.Deserialize<WithNinoNullable>(bytes);
             Assert.AreEqual(nino.Total, read.Total);
             Assert.IsFalse(read.Owner.HasValue);
@@ -197,13 +180,11 @@ namespace Nino.UnitTests
                 .Select(m => m.Substring(m.IndexOf(':', m.IndexOf(':') + 1) + 1)).ToArray();
 
             var nino = Encodings(typeof(WithNinoNullable));
-            var nullable = Encodings(typeof(WithNullable));
-            Assert.AreEqual("raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)}", nino[0]);
-            Assert.AreEqual("raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)}", nino[1]);
-            // Runs of a T as large as its alignment are published as the T? runs they are.
-            Assert.AreEqual(nullable[2], nino[2]);
-            Assert.AreEqual(nullable[3], nino[3]);
-            Assert.AreEqual("seq(raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)})", nino[4]);
+            Assert.AreEqual("raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)}", nino[0]);
+            Assert.AreEqual("raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)}", nino[1]);
+            Assert.AreEqual("seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)})", nino[2]);
+            Assert.AreEqual("seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)})", nino[3]);
+            Assert.AreEqual("seq(raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)})", nino[4]);
         }
 
         [TestMethod]
@@ -226,9 +207,54 @@ namespace Nino.UnitTests
             Assert.AreEqual(7.GetHashCode(), seven.GetHashCode());
             Assert.AreEqual("7", seven.ToString());
             Assert.AreEqual("", none.ToString());
-            // No padding: its presence is a whole T.
-            Assert.AreEqual(16, Unsafe.SizeOf<NinoNullable<long>>());
-            Assert.AreEqual(8, Unsafe.SizeOf<NinoNullable<int>>());
+            Assert.AreEqual(9, Unsafe.SizeOf<NinoNullable<long>>());
+            Assert.AreEqual(5, Unsafe.SizeOf<NinoNullable<int>>());
+        }
+
+        [TestMethod]
+        public void AccessorsReadPackedValues()
+        {
+            CheckAccessors(123456789012345L);
+            CheckAccessors(123.25);
+            CheckAccessors(123.25m);
+            CheckAccessors(new DateTime(638000000000000000, DateTimeKind.Utc));
+        }
+
+        private static void CheckAccessors<T>(T expected) where T : unmanaged
+        {
+            int size = Unsafe.SizeOf<NinoNullable<T>>();
+            Span<long> aligned = stackalloc long[4];
+            var bytes = MemoryMarshal.AsBytes(aligned);
+            ref byte first = ref MemoryMarshal.GetReference(bytes);
+            ref var packed = ref Unsafe.As<byte, NinoNullable<T>>(ref first);
+
+            bytes.Fill(0xAB);
+            packed = new NinoNullable<T>(expected);
+            Assert.AreEqual(size, 1 + Unsafe.SizeOf<T>());
+            Assert.IsTrue(packed.HasValue);
+            Assert.AreEqual(expected, packed.Value);
+            Assert.AreEqual(expected, (T)packed);
+            Assert.AreEqual(expected, packed.GetValueOrDefault());
+            Assert.AreEqual(expected, packed.GetValueOrDefault(default));
+            Assert.AreEqual<T?>(expected, packed.ToNullable());
+            Assert.AreEqual<T?>(expected, (T?)packed);
+            Assert.IsTrue(packed.Equals((NinoNullable<T>)(T?)expected));
+            Assert.IsTrue(packed.Equals((object)expected));
+            Assert.AreEqual(expected.GetHashCode(), packed.GetHashCode());
+            Assert.AreEqual(expected.ToString(), packed.ToString());
+            Assert.AreEqual((byte)0xAB, bytes[size]);
+
+            foreach (var absent in new[] { default, new NinoNullable<T>(), (NinoNullable<T>)(T?)null })
+            {
+                bytes.Fill(0xAB);
+                packed = absent;
+                CollectionAssert.AreEqual(new byte[size], bytes[..size].ToArray());
+                Assert.IsFalse(packed.HasValue);
+                Assert.AreEqual(default, packed.GetValueOrDefault());
+                Assert.AreEqual(expected, packed.GetValueOrDefault(expected));
+                Assert.IsNull(packed.ToNullable());
+                Assert.AreEqual((byte)0xAB, bytes[size]);
+            }
         }
 
         [TestMethod]
@@ -240,7 +266,7 @@ namespace Nino.UnitTests
                 NinoDeserializer.Deserialize<NinoNullable<long>[]>(bytes.AsSpan(0, bytes.Length - 1)));
             Assert.ThrowsExactly<NinoDataException>(() =>
                 NinoDeserializer.Deserialize<List<NinoNullable<long>>>(bytes.AsSpan(0, bytes.Length - 1)));
-            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<NinoNullable<long>>(new byte[15]));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<NinoNullable<long>>(new byte[8]));
         }
     }
 }

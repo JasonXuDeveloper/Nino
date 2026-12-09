@@ -367,8 +367,8 @@ func read_at(s, off)
   when "rawstruct"
     ret "read" + name(s.struct) + "(r, " + at(off) + ")"
   when "rawnullable"
-    # Both encodings check padding and absent values.
-    $present = s.clean ? "r.ninoNullableAt(" + at(off + s.flag_offset) + ", " + (s.value_offset - s.flag_offset) + ")" : "r.nullableSlotAt(" + at(off + s.flag_offset) + ", " + (s.value_offset - s.flag_offset) + ", " + (s.size - s.flag_offset) + ")"
+    # Both encodings check presence and absent bytes.
+    $present = s.clean ? "r.ninoNullableAt(" + at(off + s.flag_offset) + ", " + (s.size - s.value_offset) + ")" : "r.nullableSlotAt(" + at(off + s.flag_offset) + ", " + (s.value_offset - s.flag_offset) + ", " + (s.size - s.flag_offset) + ")"
     ret "(" + $present + " ? " + read_at(s.inner, off + s.value_offset) + " : null)"
   when "fixedtuple"
     $parts = []

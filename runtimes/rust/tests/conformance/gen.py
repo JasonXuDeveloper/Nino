@@ -79,7 +79,7 @@ GENERIC_ARGS = {
 }
 
 NULLABLE = "System.Nullable<"
-# .NET's NinoNullable<T>: its memory wherever it is (a presence and a value of a T each), nino::NinoNullable<T>.
+# .NET's NinoNullable<T>: one presence byte followed by the canonical T, nino::NinoNullable<T>.
 NINO_NULLABLE = "Nino.Core.NinoNullable<"
 
 PRIMS = {
@@ -201,7 +201,7 @@ class Gen:
         # Where a layout publishes a T?[] stride (the specification, 6.2), its value offset is T's alignment: each
         # raw struct's computed alignment is checked against it.
         self.published_aligns = {}
-        # A NinoNullable<T> publishes the same text with the value at T's size: its members say nothing of alignment.
+        # A packed NinoNullable<T> publishes its value at offset 1 regardless of T's alignment.
         for text in layouts.values():
             for member in text.split(";"):
                 if NINO_NULLABLE in member:
@@ -341,7 +341,7 @@ class Gen:
             # A T? slot is aligned as its T, which is where it publishes its value.
             return int(re.search(r"value:[^@]+@(\d+):", fenc[2]).group(1))
         if ftype.startswith(NINO_NULLABLE):
-            return self.leaf_align(ftype[len(NINO_NULLABLE):-1], ("raw", fenc[1] // 2, None))
+            return 1
         return LEAF_ALIGNS.get(ftype, fenc[1])
 
     def struct_align(self, name):

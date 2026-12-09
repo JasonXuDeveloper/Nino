@@ -33,12 +33,14 @@ versions. Nino defines the bytes instead:
   `Dictionary<int, int?>`, `List<(int, int?)>`). The single-value encoding also applies to each element of a sequence
   whose `T` is not raw (`DateTimeOffset?`, a struct holding a reference). Up to 4.0.0-rc.10 only arrays, `List<T?>` and its derived types used the fixed stride: data of other
   sequences written then is not read now.
-- `NinoNullable<T>` uses `2 * size(T)` bytes wherever it stands, with a presence of `size(T)` bytes followed by
-  the value. Its bytes match a fixed-stride `T?` slot when `T` is as large as its alignment. Nino can copy runs
-  directly when their layout matches the wire.
-- A slot's padding and absent value must be zero. .NET enforces this for both encodings with
-  `NinoSettings.Untrusted` enabled. Go, Rust and TypeScript always enforce it.
+- `NinoNullable<T>` uses `1 + size(T)` bytes wherever it stands. The presence byte is 0 or 1 and the canonical
+  value starts at offset 1. The entire value is zero when absent. Nino can copy a run directly when its memory
+  matches the wire and `T` has no padding to clear.
+- Padded `T?` slots require zero padding and zero absent values. Packed `NinoNullable<T>` requires a valid
+  presence byte and an all-zero absent value. .NET enforces these raw value checks with
+  `NinoSettings.Untrusted` enabled. Go, Rust and TypeScript always enforce them.
   [Wire format §9.3](spec/wire-format.md#93-presence-bytes-and-bool)
+
 
 ### `ValueTuple`, `DateTimeOffset`, `decimal` and other BCL structs differ by runtime
 
@@ -108,7 +110,7 @@ call of a raw value holding one registers its formatter, which is then compiled 
 out from those offsets on every runtime. What the generator cannot see is still refused on IL2CPP with a
 `NotSupportedException` naming the type: a formatter reached only through generic code (`Save<T>(T value)` calling
 `NinoSerializer.Serialize(value)`), or a struct with a field generated code cannot name (private, an auto-property's).
-Name the type in code, use `NinoNullable<T>` instead of `T?`, or remove the `Pack`.
+Name the concrete type in code so the generator can register its layout, or remove the `Pack`.
 
 Arrays of these structs are another IL2CPP bug, in its runtime, which no serializer can fix for the arrays users
 create themselves (libil2cpp's source, as HybridCLR's `il2cpp_plus` mirrors it for Unity 2022.3 and 6000.3; #378). Its
@@ -121,10 +123,11 @@ writes) writes past it and corrupts the heap, without Nino, and `Array.Copy`, `A
 other bytes than compiled code reads (Unity 2022.3.62f2 and 6000.6.9f1 measure the same). Nino measures both sizes,
 and the arrays and lists it creates of such a type get enough memory for compiled code (spare elements, then the
 length set back), so reading never writes past them and the values read are those compiled code sees; writing reads
-the user's arrays as their compiled code laid them out. Nothing is refused. In a Unity project, keep `Pack` off generic
-structs and off structs that a generic struct or `T?` holds, use a non-generic struct where a generic one would hold a
-packed struct (its layout comes from il2cpp.exe on both sides), and `NinoNullable<T>` of a non-generic `T` instead of
-`T?` (two `T`s, laid out alike by both). IL2CPP on Unity 6000.6 also refuses to load an `Explicit` struct with a struct field at offset 1.
+the user's arrays as their compiled code laid them out. In a Unity project, prefer a concrete non-generic struct
+when it needs to hold a packed field. `NinoNullable<T>` is itself a packed generic struct. When IL2CPP keeps a
+`decimal` or `DateTime` payload at its natural alignment, Nino uses the registered compiled offsets to move the
+payload to wire offset 1. IL2CPP on Unity 6000.6 also refuses to load an `Explicit` struct with a struct field at
+offset 1.
 `LayoutShapes` (Unity's `Assets/Test/Runtime/BclFixtureTypes.cs`) checks every layout form on every runtime.
 
 ### `Vector<T>` is not serializable
@@ -240,11 +243,10 @@ and stall on store forwarding. Types without padding pay nothing: the check is a
 ### A raw struct's `bool` fields and `Nullable` flags are unchecked by default
 
 Reading a raw struct copies its block, so the default mode does not check a `bool` field or a `Nullable` flag inside
-it, nor a `NinoNullable<T>` (a raw struct itself: its presence and its absent value): the default mode copies raw blocks as they are, at no cost (the owner's decision, round 104). A byte other than 0 or 1 there is undefined
-behavior to the JIT, not only a wrong value: a `long?` with a flag of 2 was boxed as null by one compiled body and as
-a value by another, so the struct compared unequal to itself and was lost in a `Dictionary`. `NinoSettings.Untrusted`
-rejects such bytes (the corpus's `presence-raw-*` cases are `untrusted`), and the docs tell users to read untrusted
-data with it (spec §9.3; the site's security page). The Go, Rust and TypeScript runtimes always reject them.
+it. An invalid raw `bool` or `Nullable` flag can produce undefined JIT behavior. For example, a `long?` with a
+flag of 2 was boxed as null by one compiled body and as a value by another, so it compared unequal to itself.
+`NinoSettings.Untrusted` rejects these flags and checks each packed `NinoNullable<T>` for a valid presence byte
+and an all-zero absent value. Go, Rust and TypeScript always apply these checks (spec §9.3).
 
 ### Reordering fields of a raw struct changes the format
 

@@ -9,14 +9,8 @@ import (
 // single T? (a presence byte, then the value when present; in a raw struct's memory, a slot at its offset), a
 // NullableSlot[T] a T? as the element of a sequence, and a NinoNullable[T] a NinoNullable<T> wherever it is.
 
-// NinoNullable is .NET's Nino.Core.NinoNullable<T>: a nullable raw T (a number, a date, a raw struct) that is written
-// as its memory wherever it is (a member, an element of any collection, a field of a raw struct), 2 * size(T)
-// bytes: the presence, as wide as T (0 or 1 in its first byte, zeros above), then the value, zeros when absent.
-// The zero value is absent. A .NET T? is not these bytes: it is a *T alone and a [NullableSlot] in a sequence.
-//
-// Value is written only when HasValue is set: an absent value is zeros on the wire whatever Value holds. Reading
-// rejects a presence other than 0 or 1, a byte set above it and an absent value that is not zeros, as .NET's
-// untrusted mode does ([Reader.NinoNullableAt]).
+// NinoNullable is .NET's packed NinoNullable<T>: a presence byte followed by the canonical bytes of T.
+// An absent value is written as zeros regardless of Value. Reading checks both the flag and absent bytes.
 type NinoNullable[T any] struct {
 	HasValue bool
 	Value    T
@@ -44,8 +38,7 @@ func (n NinoNullable[T]) Get() (T, bool) {
 // not this type: it is a *T. Nor is a NinoNullable<T>, a [NinoNullable].
 //
 // Value is written only when HasValue is set: an absent value is zeros on the wire whatever Value holds. Reading
-// rejects a presence other than 0 or 1 and leaves Value zero when absent, whatever the data holds there, as .NET
-// does.
+// rejects invalid flags, nonzero slot padding and nonzero absent values.
 type NullableSlot[T any] struct {
 	HasValue bool
 	Value    T
@@ -62,7 +55,7 @@ func (n NullableSlot[T]) Get() (T, bool) {
 }
 
 // A NullableSlot[T] and a NinoNullable[T] have the same fields, so a slice of one is the memory of a slice of the
-// other (nil for nil): the blocks of both are one implementation.
+// other (nil for nil). The reader shares decoding while selecting the wire stride.
 
 func asNinoNullables[T any](v []NullableSlot[T]) []NinoNullable[T] {
 	return unsafe.Slice((*NinoNullable[T])(unsafe.Pointer(unsafe.SliceData(v))), len(v))
@@ -77,29 +70,28 @@ func asNullableSlots[T any](v []NinoNullable[T]) []NullableSlot[T] {
 // Where the memory of a NullableSlot[T] is its bytes (little-endian hosts that align T to its size) the block is
 // checked, then copied as memory.
 func ReadNullableSlots[T Primitive](r *Reader) []NullableSlot[T] {
-	return asNullableSlots(readNullables[T](r))
+	return asNullableSlots(readNullables[T](r, false))
 }
 
 // WriteNullableSlots writes a sequence of T? of a primitive T: length, then the slots as one block (nil is null),
 // an absent element as zeros.
 func WriteNullableSlots[T Primitive](w *Writer, v []NullableSlot[T]) {
-	// The bytes of a NinoNullable<T> of a primitive: its presence is as wide as the slot's byte and padding.
-	WriteNinoNullables(w, asNinoNullables(v))
+	writeNullableSlots(w, asNinoNullables(v))
 }
 
-// ReadNinoNullables reads an array or list of NinoNullable<T> of a primitive T: length, then the elements as one
-// block (nil for null), checked as [Reader.NinoNullableAt] checks each. Where the memory of a NinoNullable[T] is
-// its bytes (little-endian hosts that align T to its size) the block is copied as memory.
+// ReadNinoNullables reads a length followed by packed nullable elements.
 func ReadNinoNullables[T Primitive](r *Reader) []NinoNullable[T] {
-	return readNullables[T](r)
+	return readNullables[T](r, true)
 }
 
-// readNullables reads a block of presence and value pairs of a primitive T, size(T) bytes each: NinoNullable<T>s
-// or the slots of T?. Both use the same canonical presence and absent-value checks.
-func readNullables[T Primitive](r *Reader) []NinoNullable[T] {
+func readNullables[T Primitive](r *Reader, packed bool) []NinoNullable[T] {
 	var zero NinoNullable[T]
 	size := int(unsafe.Sizeof(zero.Value))
-	wire := 2 * size
+	offset := size
+	if packed {
+		offset = 1
+	}
+	wire := offset + size
 	n := r.Length(wire)
 	if n < 0 {
 		return nil
@@ -108,16 +100,24 @@ func readNullables[T Primitive](r *Reader) []NinoNullable[T] {
 	if len(b) != n*wire {
 		return nil
 	}
-	if !ninoNullablesValid(b, size) {
-		failNinoNullables(r, b, size)
-		return nil
+	if offset == size {
+		if !nullableSlotsValid(b, size) {
+			failNullableSlots(r, b, size)
+			return nil
+		}
+	} else {
+		for slots := b; len(slots) != 0; slots = slots[wire:] {
+			r.NinoNullableAt(slots[:1], slots[1:wire])
+			if r.err != nil {
+				return nil
+			}
+		}
 	}
-	// As many bytes of memory as of data, or fewer.
 	v := make([]NinoNullable[T], n)
 	if n == 0 {
 		return v
 	}
-	if littleEndian && int(unsafe.Sizeof(zero)) == wire && int(unsafe.Offsetof(zero.Value)) == size {
+	if littleEndian && int(unsafe.Sizeof(zero)) == wire && int(unsafe.Offsetof(zero.Value)) == offset {
 		// The presence's first byte (0 or 1, checked) is HasValue, the bytes above it padding.
 		m := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(v))), n*wire)
 		copy(m, b)
@@ -127,15 +127,39 @@ func readNullables[T Primitive](r *Reader) []NinoNullable[T] {
 		e := b[i*wire : (i+1)*wire : (i+1)*wire]
 		if e[0] == 1 {
 			v[i].HasValue = true
-			decodePrimitives(unsafe.Slice(&v[i].Value, 1), e[size:])
+			decodePrimitives(unsafe.Slice(&v[i].Value, 1), e[offset:])
 		}
 	}
 	return v
 }
 
-// WriteNinoNullables writes an array or list of NinoNullable<T> of a primitive T: length, then the elements as one
-// block (nil is null), an absent element as zeros.
+// WriteNinoNullables writes a length followed by packed nullable elements. Nil writes a null length.
 func WriteNinoNullables[T Primitive](w *Writer, v []NinoNullable[T]) {
+	if v == nil {
+		w.NullLength()
+		return
+	}
+	w.Length(len(v))
+	var zero T
+	stride := 1 + int(unsafe.Sizeof(zero))
+	b := w.Extend(len(v) * stride)
+	if len(b) != len(v)*stride {
+		return
+	}
+	for i := range v {
+		slot := b[:stride:stride]
+		if v[i].HasValue {
+			slot[0] = 1
+			encodePrimitives(slot[1:], unsafe.Slice(&v[i].Value, 1))
+		} else {
+			clear(slot)
+		}
+		b = b[stride:]
+	}
+}
+
+// T? sequences use padded slots for primitives wider than a byte.
+func writeNullableSlots[T Primitive](w *Writer, v []NinoNullable[T]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -186,13 +210,13 @@ func WriteNinoNullables[T Primitive](w *Writer, v []NinoNullable[T]) {
 	}
 }
 
-// ninoNullablesValid reports whether every element of b (a presence and a value of size bytes each) is what
+// nullableSlotsValid reports whether every element of b (a presence and a value of size bytes each) is what
 // [Reader.NinoNullableAt] accepts: the presence 0 or 1 as a whole number of size bytes, and the value zeros where
 // it is 0. One pass with no branch an element: p>>1 is set for a presence above 1, and p-1 is all ones for 0, so
 // (p-1)&value is the value an absent element must not have.
 //
 //go:noinline
-func ninoNullablesValid(b []byte, size int) bool {
+func nullableSlotsValid(b []byte, size int) bool {
 	var bad uint64
 	switch size {
 	case 1:
@@ -221,10 +245,10 @@ func ninoNullablesValid(b []byte, size int) bool {
 	return bad == 0
 }
 
-// failNinoNullables fails r with the error of the first element of b that [Reader.NinoNullableAt] rejects.
+// failNullableSlots fails r with the error of the first element of b that [Reader.NinoNullableAt] rejects.
 //
 //go:noinline
-func failNinoNullables(r *Reader, b []byte, size int) {
+func failNullableSlots(r *Reader, b []byte, size int) {
 	for ; len(b) >= 2*size && r.err == nil; b = b[2*size:] {
 		r.NinoNullableAt(b[:size], b[size:2*size])
 	}

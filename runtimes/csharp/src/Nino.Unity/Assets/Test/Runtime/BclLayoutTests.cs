@@ -124,7 +124,7 @@ namespace Test.Runtime
                          "Around<PackedIntDateTime4>", "Around<HoldsPacked>", "Around<PackedLeaves1>",
                          "Around<PackedMix4>", "Around<ExplicitHoldsPacked>", "HoldsPacked?", "PackedLeaves1?",
                          "PackedMix4?", "ExplicitHoldsPacked?", "PackedPair1<long>?", "PackedPair1<long>[]",
-                         "List<PackedPair1<long>>",
+                         "List<PackedPair1<long>>", "PackedNullableFields",
                      })
             {
                 if (cases.Refused.Contains("layout " + named))
@@ -318,14 +318,12 @@ namespace Test.Runtime
             Probe("PackedPair1<long>?", i => (PackedPair1<long>?)new PackedPair1<long> { A = (byte)i, B = -i * 0x0102030405L });
             Probe("Around<PackedPair1<long>>", i => new Around<PackedPair1<long>> { A = (byte)i, B = new PackedPair1<long> { A = (byte)(i + 1), B = i }, C = -i });
             Probe("PackedMix4?", i => (PackedMix4?)LayoutShapes.Mix(i));
-            // NinoNullable<T> holds two T: laid out alike by both where T is not generic (the workaround for T?).
             Probe("NinoNullable<HoldsPacked>", i => new NinoNullable<HoldsPacked>(H(i)));
             Probe("NinoNullable<PackedIntDateTime4>", i => new NinoNullable<PackedIntDateTime4>(P(i)));
             Debug.Log("NINO_ARRAYS|" + string.Join(" | ", lines));
-            // Non-generic structs take their layout from il2cpp.exe on both sides, and NinoNullable<T> of one holds two
-            // of them: laid out alike everywhere, IL2CPP included (the workarounds docs/pitfalls.md gives).
-            var alike = new[] { "PackedIntDateTime4", "HoldsPacked", "NinoNullable<HoldsPacked>", "NinoNullable<PackedIntDateTime4>" };
 #if ENABLE_IL2CPP
+            // Non-generic structs use il2cpp.exe's layout on both sides. Packed generic structs may differ.
+            var alike = new[] { "PackedIntDateTime4", "HoldsPacked" };
             var unexpected = wrong.Where(alike.Contains).ToList();
 #else
             var unexpected = wrong;

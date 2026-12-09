@@ -1396,6 +1396,9 @@ pub struct NinoNullables {
     pub padded_list: Option<Vec<nino::NinoNullable<Padded>>>,
     pub guid_queue: Option<Vec<nino::NinoNullable<nino::Guid>>>,
     pub decimal_map: Option<indexmap::IndexMap<i32, nino::NinoNullable<nino::Decimal>>>,
+    pub int: nino::NinoNullable<i32>,
+    pub int_array: Option<Vec<nino::NinoNullable<i32>>>,
+    pub int_list: Option<Vec<nino::NinoNullable<i32>>>,
     pub fields: NinoNullableFields,
     pub fields_array: Option<Vec<NinoNullableFields>>,
 }
@@ -1416,6 +1419,9 @@ impl NinoReadBody for NinoNullables {
         r.read_into(&mut self.padded_list)?;
         r.read_into(&mut self.guid_queue)?;
         r.read_into(&mut self.decimal_map)?;
+        r.read_into(&mut self.int)?;
+        r.read_into(&mut self.int_array)?;
+        r.read_into(&mut self.int_list)?;
         r.read_into(&mut self.fields)?;
         r.read_into(&mut self.fields_array)?;
         Ok(())
@@ -1438,6 +1444,9 @@ impl NinoWriteBody for NinoNullables {
         w.write(&self.padded_list)?;
         w.write(&self.guid_queue)?;
         w.write(&self.decimal_map)?;
+        w.write(&self.int)?;
+        w.write(&self.int_array)?;
+        w.write(&self.int_list)?;
         w.write(&self.fields)?;
         w.write(&self.fields_array)?;
         Ok(())
@@ -1475,6 +1484,9 @@ impl J for NinoNullables {
         m.insert("PaddedList".into(), self.padded_list.j());
         m.insert("GuidQueue".into(), self.guid_queue.j());
         m.insert("DecimalMap".into(), self.decimal_map.j());
+        m.insert("Int".into(), self.int.j());
+        m.insert("IntArray".into(), self.int_array.j());
+        m.insert("IntList".into(), self.int_list.j());
         m.insert("Fields".into(), self.fields.j());
         m.insert("FieldsArray".into(), self.fields_array.j());
         Value::Object(m)
@@ -1595,6 +1607,61 @@ impl J for NullableSlotRuns {
         m.insert("LongArray".into(), self.long_array.j());
         m.insert("DecimalArray".into(), self.decimal_array.j());
         m.insert("IntList".into(), self.int_list.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.NullableTwins`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct NullableTwins {
+    pub long_array: Option<Vec<nino::NullableSlot<i64>>>,
+    pub long_list: Option<Vec<nino::NullableSlot<i64>>>,
+    pub int_array: Option<Vec<nino::NullableSlot<i32>>>,
+    pub byte_list: Option<Vec<nino::NullableSlot<u8>>>,
+}
+
+impl NinoReadBody for NullableTwins {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.long_array)?;
+        r.read_into(&mut self.long_list)?;
+        r.read_into(&mut self.int_array)?;
+        r.read_into(&mut self.byte_list)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for NullableTwins {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.long_array)?;
+        w.write(&self.long_list)?;
+        w.write(&self.int_array)?;
+        w.write(&self.byte_list)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for NullableTwins {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for NullableTwins {
+    nino::sealed_write!();
+}
+
+impl NullableTwins {
+    pub const NINO_TYPE_ID: i32 = 0x62FEF080u32 as i32;
+}
+
+impl J for NullableTwins {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.NullableTwins"));
+        m.insert("LongArray".into(), self.long_array.j());
+        m.insert("LongList".into(), self.long_list.j());
+        m.insert("IntArray".into(), self.int_array.j());
+        m.insert("ByteList".into(), self.byte_list.j());
         Value::Object(m)
     }
 }
@@ -4975,6 +5042,7 @@ pub enum AnyObject {
     NinoNullables(Box<NinoNullables>),
     NullableSequences(Box<NullableSequences>),
     NullableSlotRuns(Box<NullableSlotRuns>),
+    NullableTwins(Box<NullableTwins>),
     Nullables(Box<Nullables>),
     Outer(Box<Outer>),
     Plain(Box<Plain>),
@@ -5058,6 +5126,7 @@ impl AnyObject {
             Self::NinoNullables(v) => &mut **v,
             Self::NullableSequences(v) => &mut **v,
             Self::NullableSlotRuns(v) => &mut **v,
+            Self::NullableTwins(v) => &mut **v,
             Self::Nullables(v) => &mut **v,
             Self::Outer(v) => &mut **v,
             Self::Plain(v) => &mut **v,
@@ -5231,6 +5300,10 @@ impl NinoRead for AnyObject {
                 true
             }
             Some(Self::NullableSlotRuns(v)) if id == NullableSlotRuns::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::NullableTwins(v)) if id == NullableTwins::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
@@ -5478,6 +5551,7 @@ impl NinoRead for AnyObject {
                 NinoNullables::NINO_TYPE_ID => Self::NinoNullables(Box::new(r.read_class()?)),
                 NullableSequences::NINO_TYPE_ID => Self::NullableSequences(Box::new(r.read_class()?)),
                 NullableSlotRuns::NINO_TYPE_ID => Self::NullableSlotRuns(Box::new(r.read_class()?)),
+                NullableTwins::NINO_TYPE_ID => Self::NullableTwins(Box::new(r.read_class()?)),
                 Nullables::NINO_TYPE_ID => Self::Nullables(Box::new(r.read_class()?)),
                 Outer::NINO_TYPE_ID => Self::Outer(Box::new(r.read_class()?)),
                 Plain::NINO_TYPE_ID => Self::Plain(Box::new(r.read_class()?)),
@@ -5637,6 +5711,10 @@ impl NinoWrite for AnyObject {
             }
             Self::NullableSlotRuns(v) => {
                 w.i32(NullableSlotRuns::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::NullableTwins(v) => {
+                w.i32(NullableTwins::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::Nullables(v) => {
@@ -5896,6 +5974,7 @@ impl J for AnyObject {
             Self::NinoNullables(v) => v.j(),
             Self::NullableSequences(v) => v.j(),
             Self::NullableSlotRuns(v) => v.j(),
+            Self::NullableTwins(v) => v.j(),
             Self::Nullables(v) => v.j(),
             Self::Outer(v) => v.j(),
             Self::Plain(v) => v.j(),
@@ -6109,28 +6188,29 @@ impl J for Padded {
     }
 }
 
-/// `Conformance.NinoNullableFields`: raw, 48 bytes.
+/// `Conformance.NinoNullableFields`: raw, 49 bytes.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct NinoNullableFields {
     pub tag: u8,
     pub count: nino::NinoNullable<i32>,
     pub price: nino::NinoNullable<nino::Decimal>,
+    pub number: nino::NinoNullable<i64>,
+    pub pair: nino::NinoNullable<Padded>,
 }
 
 impl nino::Raw for NinoNullableFields {
-    const SIZE: usize = 48;
-    const ALIGN: usize = 8;
+    const SIZE: usize = 49;
+    const ALIGN: usize = 1;
 
     fn decode_raw(b: &[u8]) -> Result<Self> {
-        let b = b.get(..48).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
-        if [1, 2, 3, 12, 13, 14, 15].iter().any(|&i| b.get(i) != Some(&0)) {
-            return Err(Error::of(ErrorKind::InvalidBits));
-        }
+        let b = b.get(..49).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
         Ok(Self {
             tag: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
-            count: <nino::NinoNullable<i32> as nino::Raw>::decode_raw(b.get(4..).unwrap_or_default())?,
-            price: <nino::NinoNullable<nino::Decimal> as nino::Raw>::decode_raw(b.get(16..).unwrap_or_default())?,
+            count: <nino::NinoNullable<i32> as nino::Raw>::decode_raw(b.get(1..).unwrap_or_default())?,
+            price: <nino::NinoNullable<nino::Decimal> as nino::Raw>::decode_raw(b.get(6..).unwrap_or_default())?,
+            number: <nino::NinoNullable<i64> as nino::Raw>::decode_raw(b.get(23..).unwrap_or_default())?,
+            pair: <nino::NinoNullable<Padded> as nino::Raw>::decode_raw(b.get(32..).unwrap_or_default())?,
         })
     }
 
@@ -6138,11 +6218,17 @@ impl nino::Raw for NinoNullableFields {
         if let Some(o) = out.get_mut(0..) {
             nino::Raw::encode_raw(&self.tag, o);
         }
-        if let Some(o) = out.get_mut(4..) {
+        if let Some(o) = out.get_mut(1..) {
             nino::Raw::encode_raw(&self.count, o);
         }
-        if let Some(o) = out.get_mut(16..) {
+        if let Some(o) = out.get_mut(6..) {
             nino::Raw::encode_raw(&self.price, o);
+        }
+        if let Some(o) = out.get_mut(23..) {
+            nino::Raw::encode_raw(&self.number, o);
+        }
+        if let Some(o) = out.get_mut(32..) {
+            nino::Raw::encode_raw(&self.pair, o);
         }
     }
 }
@@ -6162,6 +6248,8 @@ impl J for NinoNullableFields {
         m.insert("Tag".into(), self.tag.j());
         m.insert("Count".into(), self.count.j());
         m.insert("Price".into(), self.price.j());
+        m.insert("Number".into(), self.number.j());
+        m.insert("Pair".into(), self.pair.j());
         Value::Object(m)
     }
 }
@@ -6230,7 +6318,7 @@ impl nino::Raw for RawOptional {
 
     fn decode_raw(b: &[u8]) -> Result<Self> {
         let b = b.get(..56).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
-        if [4, 5, 6, 7].iter().any(|&i| b.get(i) != Some(&0)) {
+        if [4, 5, 6, 7, 53, 54, 55].iter().any(|&i| b.get(i) != Some(&0)) {
             return Err(Error::of(ErrorKind::InvalidBits));
         }
         Ok(Self {
@@ -6540,6 +6628,7 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
         "Conformance.NinoNullables" => f.visit::<Option<Box<NinoNullables>>>(),
         "Conformance.NullableSequences" => f.visit::<Option<Box<NullableSequences>>>(),
         "Conformance.NullableSlotRuns" => f.visit::<Option<Box<NullableSlotRuns>>>(),
+        "Conformance.NullableTwins" => f.visit::<Option<Box<NullableTwins>>>(),
         "Conformance.Nullables" => f.visit::<Option<Box<Nullables>>>(),
         "Conformance.Outer" => f.visit::<Option<Box<Outer>>>(),
         "Conformance.Padded" => f.visit::<Padded>(),

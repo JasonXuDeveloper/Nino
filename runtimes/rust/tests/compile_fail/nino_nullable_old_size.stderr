@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: layout: the raw size differs
+ --> tests/compile_fail/nino_nullable_old_size.rs:1:10
+  |
+1 | #[derive(nino::NinoRead, nino::NinoWrite)]
+  |          ^^^^^^^^^^^^^^ evaluation of `_` failed here

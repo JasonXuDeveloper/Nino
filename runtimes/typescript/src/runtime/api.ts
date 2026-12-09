@@ -106,10 +106,8 @@ export function deserializeInto<T>(codec: NinoCodec<T>, data: Uint8Array, value:
 }
 
 /**
- * A member that is .NET's `NinoNullable<T>` (`Nino.Core`): the value or `null`, as a `T?` member is (`T | null`), under
- * the name that says which bytes it has: its memory wherever it is, a presence and a value of a `T` each
- * (`NinoReader.ninoNullableAt`), where a `T?` is a presence byte and the value, or a slot in a sequence
- * (`NullableSlot`). An alias only: no wrapper object and nothing at run time.
+ * The value or `null` for a packed .NET `NinoNullable<T>`. Generated codecs use one presence byte
+ * followed by the fixed-width canonical bytes of `T`.
  */
 export type NinoNullable<T> = T | null;
 

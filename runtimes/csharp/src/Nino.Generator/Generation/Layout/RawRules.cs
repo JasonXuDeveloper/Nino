@@ -42,7 +42,7 @@ internal sealed class RawRules
             if (named.IsTupleType && named.Arity != 0)
                 return false;
             var definition = named.OriginalDefinition;
-            // Nullable has a format of its own. NinoNullable is raw: its memory, a presence and a value of a T each.
+            // Nullable has a format of its own. NinoNullable is raw: a packed presence byte and a value.
             if (definition.SpecialType == SpecialType.System_Nullable_T)
                 return false;
             if (TypeNames.HasMetadataName(definition, "System.Collections.Generic.KeyValuePair`2") ||

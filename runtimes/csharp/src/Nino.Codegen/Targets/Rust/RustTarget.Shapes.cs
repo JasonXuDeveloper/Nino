@@ -280,14 +280,11 @@ namespace Nino.Codegen.Targets
                 }
                 case ValueKind.RawNullable when value.Clean:
                 {
-                    // nino::NinoNullable<T>: the flag, then T at T's size.
+                    // nino::NinoNullable<T>: a presence byte followed by T.
                     var inner = Raw(value.Element!);
-                    if (value.FlagOffset != 0 || value.ValueOffset != inner.Size || value.Size != 2 * inner.Size)
-                        throw new UnsupportedException(
-                            $"{value.ClrName} ({value.Encoding}) is not the flag then the value at its size");
                     return new RustShape("ninonullable")
                     {
-                        Inner = inner, Size = value.Size, Align = inner.Align, Hashable = inner.Hashable,
+                        Inner = inner, Size = value.Size, Align = 1, Hashable = inner.Hashable,
                     };
                 }
                 case ValueKind.RawNullable:

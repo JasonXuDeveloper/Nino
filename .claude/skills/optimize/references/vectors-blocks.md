@@ -90,8 +90,10 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   there is bimodal by alignment (117 or 250 ns in the probe, 112 in the case).
 - Judge a group-write case that is bimodal across processes by the source array's alignment before suspecting the
   code: `WriteGroups` aligns the destination and loads the source wherever the array lies, so a 1,000-entry
-  `HashSet<NinoNullable<int>>` or `Dictionary<int, int>` (16-byte entries, 8-byte blocks) took 85-93 ns with the
-  entries' data on a 64-byte boundary and 106-121 ns elsewhere, the same in base and head (the 1.2 times of #426 and
+  `HashSet<NinoNullable<int>>` with the old `2 × size(T)` layout, or a `Dictionary<int, int>`, took
+  85-93 ns with the
+  entries' data on a 64-byte boundary and 106-121 ns elsewhere. Both had 16-byte entries and 8-byte blocks
+  in that run, the same in base and head (the 1.2 times of #426 and
   #429; local, Emerald Rapids, pinned arrays bucketed by `address % 64`). Aligning the source first where it can be
   (address a multiple of 16) took those to 69-77 ns and `(byte, int)[]` 106-125 to 83-86, but `(int, long)[]`
   (12-byte blocks) 74-100 to 136-146: which side to align depends on block against value size, open in #430.

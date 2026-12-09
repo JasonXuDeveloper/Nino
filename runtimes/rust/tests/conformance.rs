@@ -113,7 +113,7 @@ fn diff(path: &str, a: &Value, b: &Value) -> Option<String> {
 fn run() {
     let Some(dir) = corpus_or_skip("conformance") else { return };
     let index = read_json(&dir.join("index.json"));
-    assert_eq!(index["corpusVersion"], 2, "corpus version");
+    assert_eq!(index["corpusVersion"], harness::CORPUS_VERSION, "corpus version");
     let mut failures = Vec::new();
     let (mut passed, mut skipped) = (0, Vec::new());
 

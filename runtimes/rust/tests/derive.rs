@@ -261,17 +261,18 @@ pub struct NullableSequences {
 
 /// A raw struct holding .NET's `NinoNullable<T>`: each field its memory at its offset.
 #[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
-#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0xFEE5EE68; deferrable=false; members=raw(48){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)},Price:Nino.Core.NinoNullable<decimal>@16:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}}")]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0xFEE5EE68; deferrable=false; members=raw(49){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)},Price:Nino.Core.NinoNullable<decimal>@6:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)},Number:Nino.Core.NinoNullable<long>@23:raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)},Pair:Nino.Core.NinoNullable<Conformance.Padded>@32:raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}}}")]
 pub struct NinoNullableFields {
     pub tag: u8,
     pub count: NinoNullable<i32>,
     pub price: NinoNullable<Decimal>,
+    pub number: NinoNullable<i64>,
+    pub pair: NinoNullable<Padded>,
 }
 
-/// .NET's `NinoNullable<T>` members: its memory wherever it is (a presence and a value of a `T` each), which is not
-/// the bytes of a `T?`: `nino::NinoNullable<T>`, where a `T?` is an `Option<T>` or a `Vec<NullableSlot<T>>`.
+/// Packed nullable members use a presence byte followed by the canonical value.
 #[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
-#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x66E9615A; deferrable=true; members=Long:Nino.Core.NinoNullable<long>:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)};Decimal:Nino.Core.NinoNullable<decimal>:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)};Guid:Nino.Core.NinoNullable<System.Guid>:raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)};Padded:Nino.Core.NinoNullable<Conformance.Padded>:raw(32){hasValue:bool@0:raw(1),value:Conformance.Padded@16:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}};LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});DecimalArray:Nino.Core.NinoNullable<decimal>[]:seq(raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)});DecimalList:System.Collections.Generic.List<Nino.Core.NinoNullable<decimal>>:seq(raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)});GuidArray:Nino.Core.NinoNullable<System.Guid>[]:seq(raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)});GuidList:System.Collections.Generic.List<Nino.Core.NinoNullable<System.Guid>>:seq(raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)});PaddedArray:Nino.Core.NinoNullable<Conformance.Padded>[]:seq(raw(32){hasValue:bool@0:raw(1),value:Conformance.Padded@16:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}});PaddedList:System.Collections.Generic.List<Nino.Core.NinoNullable<Conformance.Padded>>:seq(raw(32){hasValue:bool@0:raw(1),value:Conformance.Padded@16:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}});GuidQueue:System.Collections.Generic.Queue<Nino.Core.NinoNullable<System.Guid>>:seq(raw(32){hasValue:bool@0:raw(1),value:System.Guid@16:raw(16)});DecimalMap:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<decimal>>:map(raw(4),raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)});Fields:Conformance.NinoNullableFields:raw(48){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)},Price:Nino.Core.NinoNullable<decimal>@16:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}};FieldsArray:Conformance.NinoNullableFields[]:seq(raw(48){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@4:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)},Price:Nino.Core.NinoNullable<decimal>@16:raw(32){hasValue:bool@0:raw(1),value:decimal@16:raw(16)}})")]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x66E9615A; deferrable=true; members=Long:Nino.Core.NinoNullable<long>:raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)};Decimal:Nino.Core.NinoNullable<decimal>:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)};Guid:Nino.Core.NinoNullable<System.Guid>:raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)};Padded:Nino.Core.NinoNullable<Conformance.Padded>:raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}};LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});DecimalArray:Nino.Core.NinoNullable<decimal>[]:seq(raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)});DecimalList:System.Collections.Generic.List<Nino.Core.NinoNullable<decimal>>:seq(raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)});GuidArray:Nino.Core.NinoNullable<System.Guid>[]:seq(raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)});GuidList:System.Collections.Generic.List<Nino.Core.NinoNullable<System.Guid>>:seq(raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)});PaddedArray:Nino.Core.NinoNullable<Conformance.Padded>[]:seq(raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}});PaddedList:System.Collections.Generic.List<Nino.Core.NinoNullable<Conformance.Padded>>:seq(raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}});GuidQueue:System.Collections.Generic.Queue<Nino.Core.NinoNullable<System.Guid>>:seq(raw(17){hasValue:bool@0:raw(1),value:System.Guid@1:raw(16)});DecimalMap:System.Collections.Generic.Dictionary<int, Nino.Core.NinoNullable<decimal>>:map(raw(4),raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)});Int:Nino.Core.NinoNullable<int>:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)};IntArray:Nino.Core.NinoNullable<int>[]:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});IntList:System.Collections.Generic.List<Nino.Core.NinoNullable<int>>:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});Fields:Conformance.NinoNullableFields:raw(49){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)},Price:Nino.Core.NinoNullable<decimal>@6:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)},Number:Nino.Core.NinoNullable<long>@23:raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)},Pair:Nino.Core.NinoNullable<Conformance.Padded>@32:raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}}};FieldsArray:Conformance.NinoNullableFields[]:seq(raw(49){Tag:byte@0:raw(1),Count:Nino.Core.NinoNullable<int>@1:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)},Price:Nino.Core.NinoNullable<decimal>@6:raw(17){hasValue:bool@0:raw(1),value:decimal@1:raw(16)},Number:Nino.Core.NinoNullable<long>@23:raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)},Pair:Nino.Core.NinoNullable<Conformance.Padded>@32:raw(17){hasValue:bool@0:raw(1),value:Conformance.Padded@1:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}}})")]
 pub struct NinoNullables {
     pub long: NinoNullable<i64>,
     pub decimal: NinoNullable<Decimal>,
@@ -287,6 +288,9 @@ pub struct NinoNullables {
     pub padded_list: Option<Vec<NinoNullable<Padded>>>,
     pub guid_queue: Option<Vec<NinoNullable<Guid>>>,
     pub decimal_map: Option<IndexMap<i32, NinoNullable<Decimal>>>,
+    pub int: NinoNullable<i32>,
+    pub int_array: Option<Vec<NinoNullable<i32>>>,
+    pub int_list: Option<Vec<NinoNullable<i32>>>,
     pub fields: NinoNullableFields,
     pub fields_array: Option<Vec<NinoNullableFields>>,
 }
@@ -302,7 +306,7 @@ pub struct NullableSlotRuns {
 /// A raw struct holding nullables: a `T?` field is its slot there (`Option<T>`: the presence, zeros up to `T`'s
 /// alignment, then `T`), a `NinoNullable<T>` its memory.
 #[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
-#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x1C1AA5B4; deferrable=false; members=raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}}")]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x1C1AA5B4; deferrable=false; members=raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}}")]
 pub struct RawOptional {
     pub id: i32,
     pub total: Option<i64>,
@@ -311,7 +315,7 @@ pub struct RawOptional {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
-#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x0F7CD49F; deferrable=true; members=One:Conformance.RawOptional:raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}};Array:Conformance.RawOptional[]:seq(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}});List:System.Collections.Generic.List<Conformance.RawOptional>:seq(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}});Maybe:System.Nullable<Conformance.RawOptional>:nullable(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}})")]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x0F7CD49F; deferrable=true; members=One:Conformance.RawOptional:raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}};Array:Conformance.RawOptional[]:seq(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}});List:System.Collections.Generic.List<Conformance.RawOptional>:seq(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}});Maybe:System.Nullable<Conformance.RawOptional>:nullable(raw(56){Id:int@0:raw(4),Total:System.Nullable<long>@8:raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)},Price:System.Nullable<decimal>@24:raw(24){hasValue:bool@0:raw(1),value:decimal@8:raw(16)},Count:Nino.Core.NinoNullable<int>@48:raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)}})")]
 pub struct RawOptionals {
     pub one: RawOptional,
     pub array: Option<Vec<RawOptional>>,
@@ -319,15 +323,25 @@ pub struct RawOptionals {
     pub maybe: Option<RawOptional>,
 }
 
-/// Runs of `NinoNullable<T>` of a `T` as large as its alignment: the bytes of the `T?` runs (`Vec<NullableSlot<T>>`).
+/// Runs of packed nullable values.
 #[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
-#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x97EFBB53; deferrable=true; members=LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});IntArray:Nino.Core.NinoNullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});ByteList:System.Collections.Generic.List<Nino.Core.NinoNullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})")]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x97EFBB53; deferrable=true; members=LongArray:Nino.Core.NinoNullable<long>[]:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});LongList:System.Collections.Generic.List<Nino.Core.NinoNullable<long>>:seq(raw(9){hasValue:bool@0:raw(1),value:long@1:raw(8)});IntArray:Nino.Core.NinoNullable<int>[]:seq(raw(5){hasValue:bool@0:raw(1),value:int@1:raw(4)});ByteList:System.Collections.Generic.List<Nino.Core.NinoNullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})")]
 pub struct NinoNullableRuns {
     pub long_array: Option<Vec<NinoNullable<i64>>>,
     pub long_list: Option<Vec<NinoNullable<i64>>>,
     pub int_array: Option<Vec<NinoNullable<i32>>>,
     pub byte_list: Option<Vec<NinoNullable<u8>>>,
 }
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x62FEF080; deferrable=true; members=LongArray:System.Nullable<long>[]:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});LongList:System.Collections.Generic.List<System.Nullable<long>>:seq(raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)});IntArray:System.Nullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)});ByteList:System.Collections.Generic.List<System.Nullable<byte>>:seq(raw(2){hasValue:bool@0:raw(1),value:byte@1:raw(1)})")]
+pub struct NullableTwins {
+    pub long_array: Option<Vec<nino::NullableSlot<i64>>>,
+    pub long_list: Option<Vec<nino::NullableSlot<i64>>>,
+    pub int_array: Option<Vec<nino::NullableSlot<i32>>>,
+    pub byte_list: Option<Vec<nino::NullableSlot<u8>>>,
+}
+
 
 #[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
 #[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xFECE6DDB; deferrable=true; members=Ints:int[]:seq(raw(4));IntList:System.Collections.Generic.List<int>:seq(raw(4));IntSet:System.Collections.Generic.HashSet<int>:seq(raw(4));Longs:long[]:seq(raw(8));Doubles:double[]:seq(raw(8));Bools:bool[]:seq(raw(1));Chars:char[]:seq(raw(2));Strings:System.Collections.Generic.List<string>:seq(string);StringSet:System.Collections.Generic.HashSet<string>:seq(string);Points:Conformance.Point[]:seq(type(Conformance.Point));PointList:System.Collections.Generic.List<Conformance.Point>:seq(type(Conformance.Point));IntMap:System.Collections.Generic.Dictionary<int, int>:map(raw(4),raw(4));StringMap:System.Collections.Generic.Dictionary<string, string>:map(string,string);PointMap:System.Collections.Generic.Dictionary<string, Conformance.Point>:map(string,type(Conformance.Point));ListMap:System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<string>>:map(raw(4),seq(string));SortedInts:System.Collections.Generic.SortedDictionary<int, string>:map(raw(4),string);SortedStrings:System.Collections.Generic.SortedDictionary<string, int>:map(string,raw(4));Nested:System.Collections.Generic.List<System.Collections.Generic.List<int>>:seq(seq(raw(4)));Jagged:int[][]:seq(seq(raw(4)));Grid:int[,]:grid(2,raw(4));StringGrid:string[,]:grid(2,string)")]
@@ -699,6 +713,7 @@ fn case_type(name: &str) -> Option<Box<dyn Case>> {
         "Conformance.NullableSequences" => of::<Option<Box<NullableSequences>>>(),
         "Conformance.NinoNullables" => of::<Option<Box<NinoNullables>>>(),
         "Conformance.NinoNullableRuns" => of::<Option<Box<NinoNullableRuns>>>(),
+        "Conformance.NullableTwins" => of::<Option<Box<NullableTwins>>>(),
         "Conformance.RawOptional" => of::<RawOptional>(),
         "Conformance.RawOptionals" => of::<Option<Box<RawOptionals>>>(),
         "Conformance.Collections" => of::<Option<Box<Collections>>>(),
