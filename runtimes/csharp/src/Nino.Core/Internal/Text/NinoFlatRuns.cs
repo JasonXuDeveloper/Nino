@@ -102,19 +102,15 @@ namespace Nino.Core.Internal
         /// per run).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<T, TFormatter, TItem>(in NinoRun run, ref Writer writer, int depth,
-            bool shortRuns = false)
+        public static void WriteRun<T, TFormatter, TItem>(in NinoRun run, ref Writer writer, int depth)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoItem
         {
             // Bodies too deep are deferred by the formatter: the whole run goes that way. Depth: the class bodies an
             // element opens (its own and its nested members', a generator literal), the last at Depth + depth - 1.
-            // Typed short runs use the same fallback, so there is one out-of-line formatter loop.
-            if (writer.Depth + depth > NinoDepth.Inline ||
-                shortRuns && run.Count <= NinoRuns.ShortRunLimit && run.InUse == NinoRun.AllInUse &&
-                run.Key == NinoRun.NoKey)
+            if (writer.Depth + depth > NinoDepth.Inline)
             {
-                writer = NinoRuns.WriteEach<T, TFormatter>(run, NinoRuns.NoLength, writer);
+                NinoRuns.WriteEach<T, TFormatter>(run, NinoRuns.NoLength, ref writer);
                 return;
             }
 
@@ -158,8 +154,8 @@ namespace Nino.Core.Internal
             default(TFormatter).Serialize(Unsafe.As<byte, T>(ref element), ref writer);
             if (++next < count && ++left * MixedRun > next + MixedGrace)
             {
-                writer = WriteRest<T, TFormatter>(ref Unsafe.Add(ref element, stride), count - next, stride, run.InUse,
-                    writer);
+                WriteRest<T, TFormatter>(ref Unsafe.Add(ref element, stride), count - next, stride, run.InUse,
+                    ref writer);
                 next = count;
             }
 
@@ -170,12 +166,14 @@ namespace Nino.Core.Internal
         /// The rest of a run whose elements leave often (<see cref="WriteLeaving{T,TFormatter}"/>), element by element.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteRest<T, TFormatter>(scoped ref byte first, int count, int stride, int inUse,
-            Writer writer)
+        private static void WriteRest<T, TFormatter>(scoped ref byte first, int count, int stride, int inUse,
+            ref Writer targetWriter)
             where TFormatter : struct, INinoFormatter<T>
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -231,7 +229,7 @@ namespace Nino.Core.Internal
             int count = run.Count, stride = run.Stride;
             if (reader.Depth + depth > NinoDepth.Inline || shortRuns && count <= NinoRuns.ShortRunLimit)
             {
-                reader = ReadEach<T, TFormatter>(ref run.First, count, stride, reader);
+                ReadEach<T, TFormatter>(ref run.First, count, stride, ref reader);
                 return;
             }
 
@@ -241,7 +239,7 @@ namespace Nino.Core.Internal
                 reader.UnsafeAdvance(Read<TItem>(run, ref next, ref reader.Peek(), reader.Remaining));
                 if (next >= count)
                     return;
-                reader = ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), reader);
+                ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), ref reader);
                 if (++next == count)
                     return;
             }
@@ -277,19 +275,23 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadOne<T, TFormatter>(scoped ref byte element, Reader reader)
+        private static void ReadOne<T, TFormatter>(scoped ref byte element, ref Reader targetReader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             default(TFormatter).Deserialize(ref reader, ref Unsafe.As<byte, T>(ref element));
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, Reader reader)
+        private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader targetReader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref reader);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
     }
 }

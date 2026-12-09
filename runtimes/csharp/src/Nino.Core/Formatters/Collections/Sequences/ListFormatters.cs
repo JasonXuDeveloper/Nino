@@ -46,18 +46,18 @@ namespace Nino.Core
             // could not fill as many (see ArrayFormatter). A constant false for the others, and nothing compiled.
             if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
             {
-                reader = NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, reader);
+                NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, ref reader);
                 return;
             }
 
-            // Strings: the whole read out of line, the reader by value and returned (ReadEach's way). Inlined into a
+            // Strings: the whole read out of line, using a local reader (ReadEach's way). Inlined into a
             // generated body, the list's steps took that body's locals: a version-tolerant class with two lists of
             // strings left its keyed loop's member reads as calls (ProfileCache read in 1.34 times main's time). The
             // formatters tested here, not through NinoCursor.Own: the importer folds only a test it sees, and with the
             // test in a call it imported the inline read as well, which spent the same locals.
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                ReadStrings(ref value, length, ref reader);
                 return;
             }
 
@@ -65,10 +65,12 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadStrings(scoped ref TList value, int length, Reader reader)
+        private static void ReadStrings(scoped ref TList value, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             Fill(ref value, length, ref reader);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>

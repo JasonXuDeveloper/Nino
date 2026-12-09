@@ -51,17 +51,19 @@ namespace Nino.Core
 
             writer.WriteLength(count);
             if (count != 0)
-                writer = WriteReversed(value, count, writer);
+                WriteReversed(value, count, ref writer);
         }
 
         /// <summary>
         /// Enumeration is top to bottom; written bottom to top so reading is a sequence of pushes: the snapshot
         /// reversed, then written as a span (a block for elements of a fixed size). Out of line, where the stack's
-        /// fields are not known, the writer by value and returned.
+        /// fields are not known, using a local writer.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteReversed(TStack value, int count, Writer writer)
+        private static void WriteReversed(TStack value, int count, ref Writer targetWriter)
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             var buffer = ArrayPool<T>.Shared.Rent(count);
             try
             {
@@ -75,7 +77,7 @@ namespace Nino.Core
                 NinoCollections.ReturnRented(buffer);
             }
 
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -107,7 +109,7 @@ namespace Nino.Core
                 return;
             }
 
-            reader = NinoCollections.AddAllWithSlots<TStack, T, TFormatter, Adder>(stack, length, reader);
+            NinoCollections.AddAllWithSlots<TStack, T, TFormatter, Adder>(stack, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TStack, T>

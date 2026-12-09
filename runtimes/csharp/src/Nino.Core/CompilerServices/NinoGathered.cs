@@ -47,7 +47,7 @@ namespace Nino.Core.CompilerServices
         public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T> =>
-            writer = NinoGather.Write<T, TFormatter, TSource>(source, count, writer);
+            NinoGather.Write<T, TFormatter, TSource>(source, count, ref writer);
 
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
@@ -57,7 +57,7 @@ namespace Nino.Core.CompilerServices
         public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T> =>
-            writer = NinoGather.WriteReversed<T, TFormatter, TSource>(source, writer);
+            NinoGather.WriteReversed<T, TFormatter, TSource>(source, ref writer);
 
         /// <summary>
         /// The elements of an enumerator, the collection's own struct one where it has one (direct calls; through

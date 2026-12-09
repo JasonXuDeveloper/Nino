@@ -60,15 +60,21 @@ namespace Nino.Core
                 }
             }
 
-            writer = WriteSet(value, count, writer);
+            WriteSet(value, count, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteSet(TSet value, int count, Writer writer)
+        private static void WriteSet(TSet value, int count, ref Writer targetWriter)
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             if (!CollectionFields.Run(value, count, out var run))
-                return NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
-                    new(((HashSet<T>)value).GetEnumerator()), count, writer);
+            {
+                NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
+                new(((HashSet<T>)value).GetEnumerator()), count, ref writer);
+                writer.CopyTo(ref targetWriter);
+                return;
+            }
 
             // The one write of a run, the count first. Values with references are moved as the values at their offset
             // in the entries (SetTable's item view): in code shared over a class the entry formatter's accessor is a
@@ -77,7 +83,7 @@ namespace Nino.Core
                 NinoRuns.Write<T, TFormatter>(run.Items(CollectionFields.SetEntry<T>.ValueOffset), count, ref writer);
             else
                 NinoRuns.Write<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(run, count, ref writer);
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -91,7 +97,7 @@ namespace Nino.Core
         {
             if (CollectionFields.DenseEntries(value, count) is not { } entries)
             {
-                writer = WriteSet(value, count, writer);
+                WriteSet(value, count, ref writer);
                 return;
             }
 
@@ -132,7 +138,7 @@ namespace Nino.Core
                 {
                     var table = new SetTable<T>(set);
                     var adds = new NinoTableAdds<T, SetTable<T>>(table, table.CanInsert(length), table.Walks);
-                    reader = NinoGather.ReadAll<T, TFormatter, NinoTableAdds<T, SetTable<T>>>(ref adds, length, reader);
+                    NinoGather.ReadAll<T, TFormatter, NinoTableAdds<T, SetTable<T>>>(ref adds, length, ref reader);
                     return;
                 }
 
@@ -156,7 +162,7 @@ namespace Nino.Core
                     return;
                 }
 
-                reader = ReadValues(set, length, reader);
+                ReadValues(set, length, ref reader);
             }
             else
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Read(
@@ -165,15 +171,17 @@ namespace Nino.Core
 
         /// <summary>
         /// The values of a set of values with references other than strings,
-        /// through <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: out of line, the reader by value and returned,
+        /// through <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: out of line, using a local reader,
         /// so that the caller keeps its reader in registers (asm.py: HashSet&lt;string&gt;'s read in code shared over
         /// a class 44 to 81 stack accesses with it inlined).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadValues(TSet set, int length, Reader reader)
+        private static void ReadValues(TSet set, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             NinoEntries<T, TFormatter, SetTable<T>>.Read(new SetTable<T>(set), length, ref reader);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
     }
 }

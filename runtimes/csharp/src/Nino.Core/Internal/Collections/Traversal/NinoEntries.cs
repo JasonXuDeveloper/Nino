@@ -139,7 +139,7 @@ namespace Nino.Core.Internal
             // Out of line, a copy of the reader to the call; an empty collection skips it.
             if (length == 0)
                 return;
-            reader = ReadEach(table, length, reader);
+            ReadEach(table, length, ref reader);
         }
 
         /// <summary>
@@ -197,16 +197,24 @@ namespace Nino.Core.Internal
         /// by value: a local here, its cursor in registers.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadEach(TTable table, int length, Reader reader)
+        private static void ReadEach(TTable table, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             bool insert = table.CanInsert(length);
             if (NinoEntries.ShouldFill(insert, length))
-                return FillEach(table, length, reader);
+            {
+                FillEach(table, length, ref reader);
+                reader.CopyTo(ref targetReader);
+                return;
+            }
 
             // The one loop that reads values one by one and hands each on (the gather's), the choice made per entry:
             // predicted, and cheaper than a second copy of the loop, which kept more of its state on the stack.
             var adds = new NinoTableAdds<TEntry, TTable>(table, insert, table.Walks);
-            return NinoGather.ReadEach<TEntry, TFormatter, NinoTableAdds<TEntry, TTable>>(ref adds, length, reader);
+            NinoGather.ReadEach<TEntry, NinoGather.Formatted<TEntry, TFormatter>, NinoTableAdds<TEntry, TTable>>(
+                ref adds, length, ref reader);
+            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>
@@ -217,14 +225,17 @@ namespace Nino.Core.Internal
         /// entries too (one int-keyed pair 5 to 7 % slower on Neoverse-N2, #320, run 44246428900).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader FillEach(TTable table, int length, Reader reader)
+        private static void FillEach(TTable table, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             try
             {
                 var run = table.Run(length);
                 NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
                 table.Link(length);
-                return reader;
+                reader.CopyTo(ref targetReader);
+                return;
             }
             catch
             {

@@ -149,7 +149,7 @@ namespace Nino.Core
         private static void WriteEntries(Dictionary<TKey, TValue> value, int count, ref Writer writer)
         {
             if (!CollectionFields.Run(value, count, out var run))
-                writer = WriteEnumerated(value, count, writer);
+                WriteEnumerated(value, count, ref writer);
             else if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>())
                 NinoRuns.Write<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
                     count, ref writer);
@@ -160,8 +160,8 @@ namespace Nino.Core
                 NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
             }
             else if (!CursorPairs)
-                writer = NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
-                    count, writer);
+                NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
+                    count, ref writer);
             else
             {
                 writer.WriteLength(count);
@@ -201,11 +201,12 @@ namespace Nino.Core
             return left >> 32 != 0 ? -1 : available - (int)left;
         }
 
-        /// <summary>The count and standalone pairs through the enumerator, out of line, the writer by value and
-        /// returned.</summary>
+        /// <summary>The count and standalone pairs through the enumerator, out of line, using a local writer.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteEnumerated(Dictionary<TKey, TValue> value, int count, Writer writer)
+        private static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer targetWriter)
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             writer.WriteLength(count);
             int written = 0;
             foreach (var pair in value)
@@ -215,7 +216,7 @@ namespace Nino.Core
                 default(KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Serialize(pair, ref writer);
             }
 
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>

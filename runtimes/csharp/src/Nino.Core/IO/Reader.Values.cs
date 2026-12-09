@@ -335,7 +335,7 @@ namespace Nino.Core
         {
             if (!NinoLayout<T>.CopiesAsIs)
             {
-                this = ReadUnmanagedOther(destination, this, fresh);
+                ReadUnmanagedOther(destination, ref this, fresh);
                 return;
             }
 
@@ -352,11 +352,13 @@ namespace Nino.Core
         /// <see cref="ReadUnmanagedRaw{T}(Span{T})"/> for values not copied as they are (<see cref="NinoLayout{T}.CopiesAsIs"/>):
         /// bools and Untrusted mode's values through the checked copy (<see cref="NinoChecks.CopyValues{T}"/>, a byte
         /// other than 0 or 1 is invalid data), and values of a layout this runtime converts, one by one. Out of line,
-        /// with the reader by value.
+        /// with a local reader.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadUnmanagedOther<T>(Span<T> destination, Reader reader, bool fresh) where T : unmanaged
+        private static void ReadUnmanagedOther<T>(Span<T> destination, ref Reader targetReader, bool fresh) where T : unmanaged
         {
+            Reader reader = default;
+            targetReader.CopyCursorTo(ref reader);
             if (NinoLayout<T>.IsCanonical)
             {
                 int count = destination.Length;
@@ -364,7 +366,8 @@ namespace Nino.Core
                 NinoPayload.ReadRaw<T>(
                     ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)), ref source, count, fresh,
                     mayOverlap: false);
-                return reader;
+                reader.CopyCursorTo(ref targetReader);
+                return;
             }
 
 #if !NET8_0_OR_GREATER
@@ -381,12 +384,13 @@ namespace Nino.Core
                         Unsafe.Add(ref first, i) = NinoLayout<T>.Read(ref Unsafe.Add(ref source, i * stride));
                 }
 
-                return reader;
+                reader.CopyCursorTo(ref targetReader);
+                return;
             }
 #endif
             for (int i = 0; i < destination.Length; i++)
                 destination[i] = reader.ReadValue<T>();
-            return reader;
+            reader.CopyCursorTo(ref targetReader);
         }
 
         /// <summary>Reads a length-prefixed unmanaged array written by <see cref="Writer.Write{T}(T[])"/>.</summary>

@@ -46,7 +46,7 @@ namespace Nino.Core
                 stack.Clear();
 
             // A chunk at a time where the run's read loop moves several, then pushed in order.
-            reader = NinoCollections.AddAll<ConcurrentStack<T>, T, TFormatter, Adder>(stack, length, reader);
+            NinoCollections.AddAll<ConcurrentStack<T>, T, TFormatter, Adder>(stack, length, ref reader);
         }
 
         private struct Adder : INinoAdder<ConcurrentStack<T>, T>

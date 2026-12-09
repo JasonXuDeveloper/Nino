@@ -82,7 +82,7 @@ namespace Nino.Core
                     (stringValue || RawFormatter.Is<TValue, TValueFormatter>()))
                     reader.UnsafeAdvance(ReadStringPayload(ref value, length, ref reader.Peek(), reader.Remaining));
                 else
-                    reader = ReadStrings(ref value, length, reader);
+                    ReadStrings(ref value, length, ref reader);
                 return;
             }
 
@@ -98,10 +98,12 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadStrings(scoped ref TDictionary value, int length, Reader reader)
+        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             Fill(ref value, length, ref reader);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> pairs.</summary>
@@ -119,7 +121,7 @@ namespace Nino.Core
             }
 
             value ??= NinoActivator<TDictionary>.Create();
-            reader = Refill(value, length, reader);
+            Refill(value, length, ref reader);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -134,11 +136,13 @@ namespace Nino.Core
         // A refill can inline the reset and recycle paths into its caller. Keep that work behind a by-value
         // boundary, so neither those paths nor a declined inline can expose the original reader's address.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader Refill(TDictionary value, int length, Reader reader)
+        private static void Refill(TDictionary value, int length, ref Reader targetReader)
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(value, length, ref reader,
                 minPairSizeChecked: true);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
     }
 }

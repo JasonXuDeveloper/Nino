@@ -12,12 +12,14 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes the count and the queue's heap, its nodes as one run of pairs through the run loops (raw pairs and
         /// blocks as one block, others pair by pair through the pair's formatter <typeparamref name="TFormatter"/>),
-        /// whatever the element and the priority are (#350). The writer by value and returned.
+        /// whatever the element and the priority are (#350), using a local writer.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static Writer Write<TElement, TPriority, TFormatter>(PriorityQueue<TElement, TPriority> queue,
-            Writer writer) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
+        internal static void Write<TElement, TPriority, TFormatter>(PriorityQueue<TElement, TPriority> queue,
+            ref Writer targetWriter) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             int version = Fields<TElement, TPriority>.Version(queue);
             var nodes = Fields<TElement, TPriority>.Nodes(queue);
             int count = Fields<TElement, TPriority>.Size(queue);
@@ -27,7 +29,7 @@ namespace Nino.Core.Internal
                 new System.ReadOnlySpan<(TElement, TPriority)>(nodes, 0, count), ref writer);
             if (Fields<TElement, TPriority>.Version(queue) != version)
                 NinoThrow.ModifiedDuringWrite();
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -39,13 +41,18 @@ namespace Nino.Core.Internal
         /// way leaves it empty.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static Reader Adopt<TElement, TPriority, TFormatter>(PriorityQueue<TElement, TPriority> queue,
-            int count, Reader reader, out bool adopted) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
+        internal static void Adopt<TElement, TPriority, TFormatter>(PriorityQueue<TElement, TPriority> queue,
+            int count, ref Reader targetReader, out bool adopted) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             var nodes = Fields<TElement, TPriority>.Nodes(queue);
             adopted = queue.Count == 0 && nodes.Length >= count;
             if (!adopted)
-                return reader;
+            {
+                reader.CopyTo(ref targetReader);
+                return;
+            }
             var heap = new System.Span<(TElement, TPriority)>(nodes, 0, count);
             if (!NinoElements.ReadOverwrites<(TElement, TPriority), TFormatter>())
                 heap.Clear();
@@ -54,7 +61,8 @@ namespace Nino.Core.Internal
             {
                 Fields<TElement, TPriority>.Size(queue) = count;
                 Fields<TElement, TPriority>.Version(queue) += count;
-                return reader;
+                reader.CopyTo(ref targetReader);
+                return;
             }
 
             // Not a heap under this comparer: enqueued one by one from a copy.
@@ -62,7 +70,7 @@ namespace Nino.Core.Internal
             heap.Clear();
             foreach (var (element, priority) in pairs)
                 queue.Enqueue(element, priority);
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>Whether every priority is at least its parent's (a 4-ary heap: the parent of i is (i - 1) / 4).</summary>

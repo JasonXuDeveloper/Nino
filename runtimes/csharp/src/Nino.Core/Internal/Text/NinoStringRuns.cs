@@ -28,7 +28,7 @@ namespace Nino.Core.Internal
     /// or a dictionary's adds). The string items are not generic, and a pair's other item is a value without references,
     /// so these loops are never compiled as code shared over a class: a collection of strings, which is shared code
     /// over its element, calls them once and pays no indirect call and no generic lookup per string. The writer and
-    /// the reader never reach them: they take the writer by value and return it, or the data and its end.
+    /// the reader stay in their drivers: the kernels take the data and the available byte count.
     /// </summary>
     internal static class NinoStringRuns
     {

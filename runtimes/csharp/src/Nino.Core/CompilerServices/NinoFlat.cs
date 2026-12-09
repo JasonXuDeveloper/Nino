@@ -76,8 +76,22 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteTyped<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
             where T : class
-            where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth, shortRuns: true);
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int count = run.Count;
+            if ((uint)(count - 1) < NinoRuns.ShortRunLimit &&
+                run.InUse == NinoRun.AllInUse && run.Key == NinoRun.NoKey)
+            {
+                Writer local = default;
+                writer.CopyTo(ref local);
+                NinoRuns.WriteLoop<T, TFormatter>(ref run.First, count, run.Stride,
+                    NinoRun.NoKey, NinoRun.AllInUse, ref local);
+                local.CopyTo(ref writer);
+                return;
+            }
+
+            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
+        }
 
         /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: an

@@ -51,7 +51,7 @@ namespace Nino.Core
                 if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
                 {
                     T[] grown = null;
-                    reader = NinoElements.ReadGrowing<T, TFormatter>(ref grown, length, reader);
+                    NinoElements.ReadGrowing<T, TFormatter>(ref grown, length, ref reader);
                     value = grown;
                     return;
                 }

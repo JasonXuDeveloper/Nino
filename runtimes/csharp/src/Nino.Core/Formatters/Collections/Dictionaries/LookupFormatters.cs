@@ -31,21 +31,23 @@ namespace Nino.Core
                 return;
 
             // A grouping that holds its elements is written from an array, as an array's elements are, out of line
-            // with the writer by value: enumerating it took two interface calls per element. Nino's own from its
+            // with a local writer: enumerating it took two interface calls per element. Nino's own from its
             // array; others through the gather, as NinoCollections.WriteEnumerable writes a collection.
             if (value is NinoGrouping<TKey, TElement> stored)
-                writer = WriteElements(stored.Key, stored.Elements, writer);
+                WriteElements(stored.Key, stored.Elements, ref writer);
             else
-                writer = WriteGathered(value, writer);
+                WriteGathered(value, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteElements(TKey key, ReadOnlySpan<TElement> elements, Writer writer)
+        private static void WriteElements(TKey key, ReadOnlySpan<TElement> elements, ref Writer targetWriter)
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             writer.WriteLength(elements.Length);
             default(TKeyFormatter).Serialize(key, ref writer);
             NinoRuns.Write<TElement, TElementFormatter>(elements, ref writer);
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         /// <summary>
@@ -55,17 +57,20 @@ namespace Nino.Core
         /// time, the count (patched after them where the grouping does not know it) before the key.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteGathered(IGrouping<TKey, TElement> value, Writer writer)
+        private static void WriteGathered(IGrouping<TKey, TElement> value, ref Writer targetWriter)
         {
+            Writer writer = default;
+            targetWriter.CopyTo(ref writer);
             int count = value is ICollection<TElement> known ? known.Count : -1;
             if (count >= 0 && count <= NinoGather<TElement>.Length &&
                 (NinoKind.Stride<TElement, TElementFormatter>() > 0 || count >= NinoCollections.CopiedFrom))
             {
                 var chunk = NinoGather<TElement>.Take();
                 ((ICollection<TElement>)value).CopyTo(chunk.Array, chunk.Start);
-                writer = WriteElements(value.Key, chunk.Span.Slice(0, count), writer);
+                WriteElements(value.Key, chunk.Span.Slice(0, count), ref writer);
                 NinoGather<TElement>.Return(chunk, count);
-                return writer;
+                writer.CopyTo(ref targetWriter);
+                return;
             }
 
             int patch = -1;
@@ -79,7 +84,7 @@ namespace Nino.Core
                 NinoGathered.Enumerated<TElement, IEnumerator<TElement>>>(ref source, count, ref writer);
             if (patch >= 0)
                 writer.PatchInt32(patch, total);
-            return writer;
+            writer.CopyTo(ref targetWriter);
         }
 
         public void Deserialize(ref Reader reader, ref IGrouping<TKey, TElement> value)
@@ -111,7 +116,7 @@ namespace Nino.Core
             {
                 // Out of line, grown as they are read where the data could not fill as many (see ArrayFormatter).
                 elements = null;
-                reader = NinoElements.ReadGrowing<TElement, TElementFormatter>(ref elements, count, reader);
+                NinoElements.ReadGrowing<TElement, TElementFormatter>(ref elements, count, ref reader);
             }
 
             return new NinoGrouping<TKey, TElement>(key, elements);

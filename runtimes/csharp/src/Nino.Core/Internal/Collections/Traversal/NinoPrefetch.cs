@@ -158,7 +158,7 @@ namespace Nino.Core.Internal
             var reader = new Reader(data);
             // The length (checked against the bytes left, as the formatter does): the array is kept.
             reader.TryReadLength(NinoElements.MinWireSize<T, TFormatter>(), out _);
-            reader = Read<T, TFormatter>(values, reader);
+            Read<T, TFormatter>(values, ref reader);
             reader.ReleaseReferences();
             return true;
         }
@@ -177,7 +177,7 @@ namespace Nino.Core.Internal
             var reader = new Reader(data);
             reader.TryReadLength(NinoElements.MinWireSize<T, TFormatter>(), out int length);
             var span = ListAccess.Open(values, length, NinoElements.ReadOverwrites<T, TFormatter>(), out var buffer);
-            reader = Read<T, TFormatter>(span, reader);
+            Read<T, TFormatter>(span, ref reader);
             ListAccess.Close(values, length, buffer);
             reader.ReleaseReferences();
             return true;
@@ -190,13 +190,15 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads into the existing objects <paramref name="values"/> in runs, as
-        /// <see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> reads them one by one. The reader by value
+        /// <see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> reads them one by one. The reader state is copied locally
         /// and returned, as there.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Reader Read<T, TFormatter>(Span<T> values, Reader reader)
+        private static void Read<T, TFormatter>(Span<T> values, ref Reader targetReader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            Reader reader = default;
+            targetReader.CopyTo(ref reader);
             ref T item = ref MemoryMarshal.GetReference(values);
             int ahead = values.Length;
             for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
@@ -210,7 +212,7 @@ namespace Nino.Core.Internal
                 default(TFormatter).Deserialize(ref reader, ref item);
             }
 
-            return reader;
+            reader.CopyTo(ref targetReader);
         }
 
         /// <summary>
