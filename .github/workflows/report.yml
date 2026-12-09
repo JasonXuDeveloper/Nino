@@ -182,9 +182,7 @@ jobs:
         id: shards
         run: |
           set -euo pipefail
-          MATRIX=$(jq -c '[.report[] as $s | ("x64", "arm64") as $a
-            | {arch: $a, shard: $s.id, filters: $s.filters} + (if $a == "x64" and $s.v3 then {v3: $s.v3} else {} end)]' \
-            "$WF_SHARDS")
+          MATRIX=$(jq -cf "$WF_BENCH_REPORTS/report_shards.jq" "$WF_SHARDS")
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
       # What the release has: the assets its manifest lists, or, for a release from before the manifest (v4.0.0-rc.9 and
@@ -464,12 +462,14 @@ jobs:
           path: ${{ runner.temp }}/reports
 
       - name: Merge the reports
+        env:
+          BENCH_MATRIX: ${{ needs.target.outputs.matrix }}
         run: |
           set -euo pipefail
           DIR="$RUNNER_TEMP/reports"
           ls -laR "$DIR"
           SHARDS=$(jq '.report | length' "$SHARDS_JSON")
-          V3_SHARDS=$(jq '[.report[] | select(.v3)] | length' "$SHARDS_JSON")
+          V3_SHARDS=$(jq '[.[] | select(.v3)] | length' <<< "$BENCH_MATRIX")
           BENCH_CLASSES=$(jq -r '.classes | join(" ")' "$SHARDS_JSON")
           shopt -s nullglob
           # One report per shard directory (v4-<shard>/, arm64-<shard>/, v3-<shard>/), in shard order.
