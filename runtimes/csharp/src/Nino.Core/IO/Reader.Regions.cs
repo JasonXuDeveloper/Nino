@@ -68,6 +68,47 @@ namespace Nino.Core
 #endif
         }
 
+        /// <summary>Generated code: bounds this reader to a version-tolerant body and saves the continuation.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public long OpenCursorRegion()
+        {
+            int length = UnsafeRead<int>();
+            int available = Avail;
+            int members = (uint)length <= (uint)available
+                ? length
+                : SectionedRegion(ref Cur, available, length, _regions);
+            int pos = Pos;
+            int next = pos + (length & int.MaxValue);
+            _regions++;
+#if NET8_0_OR_GREATER
+            _avail = members;
+#else
+            _data = Prefix(_data, pos + members);
+#endif
+            return ((long)next << 32) | (uint)(pos + available);
+        }
+
+        /// <summary>Generated code: restores the reader after <see cref="OpenCursorRegion"/>.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void CloseCursorRegion(long continuation, bool readDeferred)
+        {
+            int next = (int)(continuation >> 32);
+            int end = (int)continuation;
+            int regionEnd = Pos + Avail;
+            _regions--;
+#if NET8_0_OR_GREATER
+            _cur = ref Unsafe.Add(ref _origin, (nuint)(uint)next);
+            _avail = end - next;
+#else
+            _data = Prefix(_data, end);
+            _pos = next;
+#endif
+            if (readDeferred && _regions == 0 && _context?.Deferrals != null)
+                EndDeferredRegion(Data, next, regionEnd, _context, Depth);
+        }
+
         /// <summary>
         /// The length of the members of a region whose length has <see cref="NinoDepth.SectionFlag"/> set (a section of
         /// deferred bodies follows them, then the section's offset); throws on any other invalid length, and on a

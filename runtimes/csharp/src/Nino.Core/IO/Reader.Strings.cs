@@ -29,6 +29,26 @@ namespace Nino.Core
             return read.Value;
         }
 
+        /// <summary>Generated code: decodes the next string and returns its value and consumed bytes.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static (string Value, int Size) ReadCursorString(ref byte source, int available, string current)
+        {
+            SizedString read = current == null
+                ? NinoStrings.Read(ref source, available, null)
+                : ReadStringOver(ref source, available, current);
+            return (read.Value, read.Size);
+        }
+
+        /// <summary>Generated code: decodes the next UTF-8 string and returns its value and consumed bytes.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static (string Value, int Size) ReadCursorUtf8(ref byte source, int available, string current)
+        {
+            SizedString read = ReadUtf8At(ref source, available, current);
+            return (read.Value, read.Size);
+        }
+
         /// <summary>
         /// <see cref="ReadString()"/> without the shared strings of one char: for a formatter that never reads one, so
         /// its inlined read has no branch for them.

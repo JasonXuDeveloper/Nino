@@ -46,7 +46,7 @@ namespace Nino.Core
             // could not fill as many (see ArrayFormatter). A constant false for the others, and nothing compiled.
             if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
             {
-                reader = NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, reader);
+                NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, ref reader);
                 return;
             }
 

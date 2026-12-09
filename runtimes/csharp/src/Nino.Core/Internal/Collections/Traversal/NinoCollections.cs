@@ -31,7 +31,7 @@ namespace Nino.Core.Internal
         /// <see cref="NinoElements.ReadGrowing{T,TFormatter}"/> does for an array. Elements it has are reused.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Reader ReadGrowing<TList, T, TFormatter>(scoped ref TList value, int length, Reader reader)
+        public static void ReadGrowing<TList, T, TFormatter>(scoped ref TList value, int length, ref Reader reader)
             where TList : List<T>
             where TFormatter : struct, INinoFormatter<T>
         {
@@ -48,7 +48,7 @@ namespace Nino.Core.Internal
                 NinoRuns.Read<T, TFormatter>(span.Slice(done), ref reader);
                 ListAccess.Close(list, count, buffer);
                 if (count == length)
-                    return reader;
+                    return;
                 done = count;
                 count = (int)Math.Min(length, 2L * count);
             }
@@ -221,7 +221,7 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             T[] grown = null;
-            reader = NinoElements.ReadGrowing<T, TFormatter>(ref grown, length, reader);
+            NinoElements.ReadGrowing<T, TFormatter>(ref grown, length, ref reader);
             rented = ArrayPool<T>.Shared.Rent(length);
             Array.Copy(grown, rented, length);
             return reader;
