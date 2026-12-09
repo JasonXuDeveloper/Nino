@@ -205,6 +205,92 @@ namespace Nino.Core.Internal
             return value;
         }
 
+#if NET8_0_OR_GREATER
+        // Feed the same widened words to the string and to CoreCLR's ordinal hash.
+        internal static string NewHashedLatin1(ref byte source, int length, out int hash)
+        {
+            string value = length == 1 ? OneChar(source) : Allocate(length);
+            ref byte destination = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan()));
+            hash = length == 1
+                ? FinishHash(HashSeed, HashStep(HashSeed, source))
+                : HashWords(ref source, length, ref destination, widen: true);
+            return value;
+        }
+
+        private const uint HashSeed = (5381u << 16) + 5381;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int OrdinalStringHash(string value)
+        {
+            if (value == null)
+                return 0;
+            ref byte chars = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan()));
+            return HashWords(ref chars, value.Length, ref chars, widen: false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int HashWords(ref byte source, int length, ref byte destination, bool widen)
+        {
+            uint even = HashSeed, odd = HashSeed;
+            while (length >= 4)
+            {
+                ulong words;
+                if (widen)
+                {
+                    words = Spread4(NinoUnsafe.Read<uint>(ref source));
+                    NinoUnsafe.Write(ref destination, words);
+                    destination = ref Unsafe.Add(ref destination, 8);
+                }
+                else
+                    words = NinoUnsafe.Read<ulong>(ref source);
+
+                even = HashStep(even, (uint)words);
+                odd = HashStep(odd, (uint)(words >> 32));
+                source = ref Unsafe.Add(ref source, widen ? 4 : 8);
+                length -= 4;
+            }
+
+            if (length == 3)
+            {
+                even = HashStep(even, HashWord(ref source, ref destination, widen, twoChars: true));
+                source = ref Unsafe.Add(ref source, widen ? 2 : 4);
+                if (widen)
+                    destination = ref Unsafe.Add(ref destination, 4);
+                length = 1;
+            }
+
+            // CoreCLR assigns a trailing word of one or two chars to the odd accumulator.
+            if (length > 0)
+                odd = HashStep(odd, HashWord(ref source, ref destination, widen, twoChars: length == 2));
+            return FinishHash(even, odd);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint HashWord(ref byte source, ref byte destination, bool widen, bool twoChars)
+        {
+            if (!widen)
+                return twoChars ? NinoUnsafe.Read<uint>(ref source) : NinoUnsafe.Read<ushort>(ref source);
+
+            // An odd tail hashes as if followed by the string's zero terminator. Do not read past the input.
+            if (!twoChars)
+            {
+                NinoUnsafe.Write(ref destination, (ushort)source);
+                return source;
+            }
+            uint bytes = NinoUnsafe.Read<ushort>(ref source);
+            uint word = (bytes & 255) | ((bytes & 0xff00) << 8);
+            NinoUnsafe.Write(ref destination, word);
+            return word;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint HashStep(uint hash, uint word) =>
+            unchecked((System.Numerics.BitOperations.RotateLeft(hash, 5) + hash) ^ word);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FinishHash(uint even, uint odd) => unchecked((int)(even + odd * 1566083941u));
+#endif
+
         /// <summary>
         /// Fills the empty <paramref name="builder"/> with the <paramref name="length"/> Latin-1 chars at
         /// <paramref name="source"/>.

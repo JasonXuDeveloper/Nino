@@ -582,8 +582,33 @@ namespace Nino.Core
             int available)
         {
             dictionary = Create(length, available);
+#if NET8_0_OR_GREATER
+            if (NinoKind<TKeyFormatter>.Strings && length >= HashTables.FillFrom &&
+                HashTables.CanFillPrehashedStrings(dictionary, length))
+                return FillPrehashedStrings(dictionary, length, ref data, available);
+#endif
             return length == 0 ? 0 : ReadStringEntries(dictionary, length, ref data, available);
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int FillPrehashedStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
+        {
+            try
+            {
+                var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
+                int read = NinoItems.ReadHashedPairs<TValue, TKeyFormatter, TValueFormatter>(
+                    run, KeyOffset, ValueOffset, ref data, end);
+                HashTables.LinkPrehashedStrings(dictionary, length);
+                return read;
+            }
+            catch
+            {
+                HashTables.Unlink(dictionary);
+                throw;
+            }
+        }
+#endif
 
         /// <summary>
         /// Reads <paramref name="length"/> pairs holding strings (not 0, <see cref="CursorPairs"/>) into

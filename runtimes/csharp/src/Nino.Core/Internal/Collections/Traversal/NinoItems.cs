@@ -198,6 +198,37 @@ namespace Nino.Core.Internal
             return ReadPair<TB, TItemA, NinoStructItem<TB>, TStore>(run, a, b, ref data, end, store);
         }
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadHashedPairs<TValue, TKeyFormatter, TValueFormatter>(scoped NinoRun run, int key,
+            int value, ref byte data, int end)
+            where TValueFormatter : struct, INinoFormatter<TValue> =>
+            ReadSecond<HashedStringKey<TValue, TKeyFormatter>, TValue, TValueFormatter, NinoStringRuns.FreshEntries>(
+                run, key, value, ref data, end, default);
+
+        // The run is rebased to each key. Its hash field is in the same entry at a JIT-known displacement.
+        private readonly struct HashedStringKey<TValue, TFormatter> : INinoItem
+        {
+            public bool Leaves => false;
+            public int RequiredWriteSpace => throw new System.NotSupportedException();
+            public long MaxSize(ref byte item) => throw new System.NotSupportedException();
+            public int WriteAt(ref byte destination, int available, ref byte item) =>
+                throw new System.NotSupportedException();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                ref int hash = ref Unsafe.As<byte, int>(ref Unsafe.Add(ref item,
+                    CollectionFields.MapEntry<string, TValue>.HashFromKey));
+                SizedString read = typeof(TFormatter) == typeof(Utf8StringFormatter)
+                    ? Reader.ReadHashedUtf8At(ref source, available, out hash)
+                    : NinoStrings.ReadHashed(ref source, available, out hash);
+                Unsafe.As<byte, string>(ref item) = read.Value;
+                return read.Size;
+            }
+        }
+#endif
+
         /// <summary>
         /// The read of a pair's run, <typeparamref name="TItemA"/> at <paramref name="a"/> and
         /// <typeparamref name="TItemB"/> at <paramref name="b"/>: in place over the run rebased to the first item, as

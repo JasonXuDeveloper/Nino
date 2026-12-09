@@ -62,6 +62,18 @@ public class SettingsTests
     [TestMethod]
     public void HashCollisionLimit() => Run(nameof(SettingsProbes.HashCollisions));
 
+#if !NINO_CORE_NETSTANDARD
+    [TestMethod]
+    public void FreshStringMapCollisionLimit()
+    {
+        if (!Nino.Core.Internal.HashTables.MapPrehashedStrings)
+            return;
+
+        var pairs = HashTableFillTests.SameBucketKeys(8).Select((key, index) => KeyValuePair.Create(key, index)).ToArray();
+        Run(nameof(SettingsProbes.FreshStringMapCollisions), NinoSerializer.Serialize(pairs));
+    }
+#endif
+
     [TestMethod]
     public void CollidingRawSetUnderARaisedLimit() => Run(nameof(SettingsProbes.CollidingRawSet));
 
@@ -164,6 +176,16 @@ public static partial class SettingsProbes
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<UntrustedStructNode>(holder), "member") ??
                "ok";
     }
+
+#if !NINO_CORE_NETSTANDARD
+    public static string FreshStringMapCollisions(byte[] data)
+    {
+        NinoSettings.MaxHashCollisions = 3;
+        Dictionary<string, int> map = null;
+        return Throws<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref map), "string hash collisions") ??
+               (map?.Count == 0 ? "ok" : "rejected read left linked entries");
+    }
+#endif
 
     public static string HashCollisions(byte[] _)
     {

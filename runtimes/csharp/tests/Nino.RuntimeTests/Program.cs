@@ -240,6 +240,9 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "MapReferences"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "SetStrings"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "MapStrings"),
+#if NET8_0_OR_GREATER
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "MapPrehashedStrings"),
+#endif
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Chains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
@@ -260,6 +263,9 @@ public static class Program
     {
         string runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
         bool core = runtime.StartsWith(".NET ", StringComparison.Ordinal);
+        if (field == "MapPrehashedStrings")
+            return core && BitConverter.IsLittleEndian && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+                && Type.GetType("Mono.RuntimeStructs") == null;
         return !(field.EndsWith("Strings", StringComparison.Ordinal) && core);
     }
 
@@ -662,6 +668,15 @@ public static class Program
         Built("HashSet<str> built", new HashSet<string>(Enumerable.Range(0, 3000).Select(i => "h" + i)), set =>
             set.Remove("h3") && set.Add("x") && !set.Add("h4") && set.Count == 3000 && set.Contains("h2999") &&
             !set.Contains("h3"));
+        Built("Dictionary<str,str> built", Enumerable.Range(0, 300).ToDictionary(
+            i => (i % 2 == 0 ? "é" : "键") + i, i => "v" + i),
+            map =>
+            {
+                bool valid = map["é0"] == "v0" && map["键1"] == "v1" && map.Remove("é0") &&
+                             !map.ContainsKey("é0");
+                map.Add("new", "value");
+                return valid && map["new"] == "value";
+            });
         Built("Dictionary built", Enumerable.Range(0, 3000).ToDictionary(i => (long)i * 31, i => "v" + i), map =>
         {
             for (long i = 0; i < 3000; i += 2)

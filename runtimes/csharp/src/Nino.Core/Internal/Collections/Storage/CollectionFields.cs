@@ -49,6 +49,19 @@ namespace Nino.Core.Internal
             public TValue Value;
 #pragma warning restore CS0649
 
+#if NET8_0_OR_GREATER
+            public static int HashFromKey
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get
+                {
+                    MapEntry<TKey, TValue> entry = default;
+                    return Distance(ref Unsafe.As<TKey, byte>(ref entry.Key),
+                        ref Unsafe.As<int, byte>(ref entry.HashCode));
+                }
+            }
+#endif
+
             /// <summary>Where an entry keeps its key, as <see cref="SetEntry{T}.ValueOffset"/>.</summary>
             public static int KeyOffset
             {

@@ -382,6 +382,48 @@ namespace Nino.Core.Internal
             return ReadRest(ref source, available, current);
         }
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static SizedString ReadHashed(ref byte source, int available, out int hash)
+        {
+            if (available <= 0)
+                NinoThrow.EndOfData();
+            uint latin1 = Half((uint)source - 3);
+            if (latin1 < 63)
+                return ReadHashedLatin1(ref source, available, 1, (int)latin1 + 1, out hash);
+
+            if (source >= Header16)
+                return ReadHashedLong(ref source, available, out hash);
+
+            SizedString read = Read(ref source, available, null);
+            hash = OrdinalStringHash(read.Value);
+            return read;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static SizedString ReadHashedLong(ref byte source, int available, out int hash)
+        {
+            ulong read = ReadLongHeader(ref source, available);
+            int start = (int)(read >> 32);
+            uint header = (uint)read;
+            if ((header & 1) != 0)
+                return ReadHashedLatin1(ref source, available, start, (int)(header >> 1), out hash);
+
+            string value = Body(ref Unsafe.Add(ref source, start), available - start, header, start, null,
+                out int size);
+            hash = OrdinalStringHash(value);
+            return new SizedString(value, size);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static SizedString ReadHashedLatin1(ref byte source, int available, int start, int length, out int hash)
+        {
+            if (length > available - start)
+                NinoThrow.EndOfData();
+            return new SizedString(NewHashedLatin1(ref Unsafe.Add(ref source, start), length, out hash), start + length);
+        }
+#endif
+
         /// <summary>
         /// Whether the string at <paramref name="source"/> (<paramref name="available"/> bytes) is a Latin-1 string of
         /// up to 63 chars holding the chars of <paramref name="current"/> (not null), setting <paramref name="size"/>

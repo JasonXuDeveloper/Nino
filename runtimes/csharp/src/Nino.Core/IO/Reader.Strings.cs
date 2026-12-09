@@ -125,6 +125,30 @@ namespace Nino.Core
         internal static SizedString ReadUtf8At(ref byte source, int available, string current) =>
             current == null ? ReadUtf8At(ref source, available) : ReadUtf8Over(ref source, available, current);
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static SizedString ReadHashedUtf8At(ref byte source, int available, out int hash)
+        {
+            if (available >= 2)
+            {
+                uint length = (uint)source - 1;
+                if (length - 1 < NinoStrings.ShortAsciiChars && Unsafe.Add(ref source, 1) == length)
+                {
+                    if (length > (uint)(available - 2))
+                        NinoThrow.EndOfData();
+                    ref byte chars = ref Unsafe.Add(ref source, 2);
+                    if (!NinoStrings.IsShortAscii(ref chars, length))
+                        NinoThrow.InvalidData("invalid UTF-8 string.");
+                    return new SizedString(NinoStrings.NewHashedLatin1(ref chars, (int)length, out hash), 2 + (int)length);
+                }
+            }
+
+            SizedString read = ReadUtf8At(ref source, available);
+            hash = NinoStrings.OrdinalStringHash(read.Value);
+            return read;
+        }
+#endif
+
         /// <summary>
         /// A UTF-8 string at <paramref name="source"/> (<paramref name="available"/> bytes) of any size, null or
         /// empty: its char count plus one (0 null, 1 empty), then for a string of chars its byte count and the bytes,

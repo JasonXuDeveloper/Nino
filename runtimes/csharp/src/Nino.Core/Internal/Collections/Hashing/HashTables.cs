@@ -86,6 +86,25 @@ namespace Nino.Core.Internal
         private static readonly bool MapReferences =
             Map && MapReferenceChains && ObjectTypes.Passes(CheckMapReferences);
         private static readonly bool MapStrings = MapReferences && ObjectTypes.Passes(CheckMapStrings);
+#if NET8_0_OR_GREATER
+        internal static readonly bool MapPrehashedStrings = MapReferenceChains && BitConverter.IsLittleEndian &&
+            RuntimeFeature.IsDynamicCodeSupported && Environment.Version.Major >= 8 &&
+            Type.GetType("Mono.RuntimeStructs") == null &&
+            ObjectTypes.Passes(CheckMapPrehashedStrings);
+
+        // CoreCLR's TryInsert switches comparers when it traverses more than this many entries.
+        private const int StringHashCollisionThreshold = 100;
+
+        // Only called for a dictionary just constructed by Nino, with no custom comparer or prior rehash.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CanFillPrehashedStrings<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count) =>
+            MapPrehashedStrings && !NinoLimits.Untrusted && Empty(dictionary, count, MapFields);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LinkPrehashedStrings<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count) =>
+            Link<TKey, TValue, byte, UnmanagedFormatter<byte>>(dictionary, MapFields, false, count, -1, 1,
+                ref Unsafe.NullRef<byte>(), 0, 0, decode: false, prehashedStrings: true);
+#endif
         private static readonly bool SetReferences =
             Set && SetReferenceChains && ObjectTypes.Passes(CheckSetReferences);
         private static readonly bool SetStrings = SetReferences && ObjectTypes.Passes(CheckSetStrings);
@@ -366,7 +385,7 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
-            int mask, int bias, scoped ref byte source, int size, int offset, bool decode)
+            int mask, int bias, scoped ref byte source, int size, int offset, bool decode, bool prehashedStrings = false)
             where TFormatter : struct, INinoFormatter<TEntry>
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
@@ -387,15 +406,35 @@ namespace Nino.Core.Internal
                     source = ref Unsafe.Add(ref source, size);
                 }
                 TKey key = Key<TKey, TValue>(ref entry, set);
-                int hash = Hash(table, key, mask, set);
+                int hash;
+#if NET8_0_OR_GREATER
+                if (prehashedStrings)
+                {
+                    if (Unsafe.As<TKey, string>(ref key) == null)
+                        NinoThrow.NullKey(table);
+                    hash = HashCode<TKey, TValue>(ref entry, set);
+                }
+                else
+#endif
+                    hash = Hash(table, key, mask, set);
                 ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
                 int other = bucket - bias;
                 if (other >= 0)
                 {
                     int left = NinoLimits.MaxHashCollisions;
+#if NET8_0_OR_GREATER
+                    int collisions = 0;
+#endif
                     do
                     {
+#if NET8_0_OR_GREATER
+                        if (prehashedStrings && ++collisions > StringHashCollisionThreshold)
+                        {
+                            AddRemainingStrings(Unsafe.As<Dictionary<TKey, TValue>>(table), i, count);
+                            return;
+                        }
+#endif
                         if (--left < 0)
                             NinoThrow.HashFlood(table.GetType());
                         ref byte linked = ref Unsafe.AddByteOffset(ref entry, (nint)(other - i) * stride);
@@ -406,7 +445,8 @@ namespace Nino.Core.Internal
                     } while (other >= 0);
                 }
 
-                HashCode<TKey, TValue>(ref entry, set) = hash;
+                if (!prehashedStrings)
+                    HashCode<TKey, TValue>(ref entry, set) = hash;
                 Next<TKey, TValue>(ref entry, set) = bucket - bias;
                 bucket = i + bias;
                 entry = ref Unsafe.Add(ref entry, stride);
@@ -415,6 +455,34 @@ namespace Nino.Core.Internal
             ObjectFields.At<int>(table, at.Bound) = count;
             ObjectFields.At<int>(table, at.Count) = count;
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AddRemainingStrings<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int start, int count)
+        {
+            // The first public insertion can rehash into a new array. The unlinked suffix stays in the old array.
+            var entries = Entries(dictionary);
+            ObjectFields.At<int>(dictionary, MapFields.Bound) = start;
+            ObjectFields.At<int>(dictionary, MapFields.Count) = start;
+            try
+            {
+                for (int i = start; i < count; i++)
+                {
+                    TKey key = entries[i].Key;
+                    if (NinoUnsafe.IsNull(key))
+                        NinoThrow.NullKey(dictionary);
+                    NinoCollections.AddUnique(dictionary, key, entries[i].Value);
+                    // The public comparer can hide the runtime's seed. Walk from the entry just appended.
+                    Walk<TKey, TValue>(dictionary, MapFields, false, key, null, i + 1, MapMask, MapBias, hashed: false);
+                }
+            }
+            catch
+            {
+                dictionary.Clear();
+                throw;
+            }
+        }
+#endif
 
         /// <summary>
         /// Leaves a dictionary whose entries a read filled (<see cref="Entries{TKey,TValue}"/>) empty, as it was before:

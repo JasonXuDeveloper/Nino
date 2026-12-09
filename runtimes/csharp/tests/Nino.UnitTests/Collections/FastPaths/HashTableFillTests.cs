@@ -82,6 +82,97 @@ public class HashTableFillTests
             g => (double)g.GetHashCode(), Guid.Empty);
     }
 
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+    private static TField MapField<TValue, TField>(Dictionary<string, TValue> map, string name) =>
+        (TField)typeof(Dictionary<string, TValue>).GetField(name,
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(map);
+
+    [TestMethod]
+    public void StringKeyStartupCheckAndBucketOrderMatchPublicAdds()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported ||
+            Type.GetType("Mono.RuntimeStructs") != null || !BitConverter.IsLittleEndian)
+            return;
+        Assert.IsTrue(HashTables.MapPrehashedStrings);
+
+        int[] lengths = { 0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 32767, 32768 };
+        var keys = lengths.Select(n => new string('é', n))
+            .Concat(new[] { "a\0b", "\ud800", "😀abc", "汉字", "abc\0" });
+        AssertStringMapLayout(keys, i => i);
+        AssertStringMapLayout(keys, i => i.ToString());
+        AssertStringMapLayout(SameBucketKeys(12), i => i);
+    }
+
+    private static void AssertStringMapLayout<TValue>(IEnumerable<string> keys, Func<int, TValue> value)
+    {
+        string[] all = keys.ToArray();
+        var expected = new Dictionary<string, TValue>(all.Length);
+        for (int i = 0; i < all.Length; i++)
+            Assert.IsTrue(expected.TryAdd(all[i], value(i)));
+
+        byte[] bytes = NinoSerializer.Serialize(expected);
+        var actual = NinoDeserializer.Deserialize<Dictionary<string, TValue>>(bytes);
+        CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray());
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(actual));
+        CollectionAssert.AreEqual(MapField<TValue, int[]>(expected, "_buckets"),
+            MapField<TValue, int[]>(actual, "_buckets"));
+        var expectedEntries = HashTables.Entries(expected);
+        var actualEntries = HashTables.Entries(actual);
+        for (int i = 0; i < all.Length; i++)
+        {
+            Assert.AreEqual(expectedEntries[i].HashCode, actualEntries[i].HashCode);
+            Assert.AreEqual(expectedEntries[i].Next, actualEntries[i].Next);
+            Assert.AreEqual(value(i), actual[all[i]]);
+        }
+    }
+
+    internal static string[] SameBucketKeys(int count)
+    {
+        var map = new Dictionary<string, int>(count);
+        int capacity = map.EnsureCapacity(count);
+        var comparer = MapField<int, IEqualityComparer<string>>(map, "_comparer");
+        var keys = new string[count];
+        for (int candidate = 0, found = 0; found < count; candidate++)
+        {
+            string key = "key" + candidate;
+            if ((uint)comparer.GetHashCode(key) % (uint)capacity == 0)
+                keys[found++] = key;
+        }
+        return keys;
+    }
+
+    [TestMethod]
+    public void StringKeyCollisionThresholdHandsOffToRuntime()
+    {
+        if (!HashTables.MapPrehashedStrings)
+            return;
+
+        AssertStringMapLayout(SameBucketKeys(101), i => i);
+        string[] keys = SameBucketKeys(120);
+        var expected = new Dictionary<string, int>(keys.Length);
+        var initialComparer = MapField<int, IEqualityComparer<string>>(expected, "_comparer");
+        for (int i = 0; i < keys.Length; i++)
+            Assert.IsTrue(expected.TryAdd(keys[i], i));
+        Assert.AreNotSame(initialComparer, MapField<int, IEqualityComparer<string>>(expected, "_comparer"));
+
+        var actual = NinoDeserializer.Deserialize<Dictionary<string, int>>(NinoSerializer.Serialize(expected));
+        Assert.AreNotSame(initialComparer, MapField<int, IEqualityComparer<string>>(actual, "_comparer"));
+        CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray());
+        for (int i = 0; i < keys.Length; i++)
+            Assert.AreEqual(i, actual[keys[i]]);
+        Assert.IsTrue(actual.Remove(keys[102]));
+        Assert.IsTrue(actual.TryAdd("new", -1));
+
+        var pairs = keys.Select((key, i) => KeyValuePair.Create(key, i)).ToArray();
+        pairs[^1] = pairs[0];
+        Dictionary<string, int> rejected = null;
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(pairs), ref rejected));
+        Assert.AreEqual(0, rejected.Count);
+        Assert.IsTrue(rejected.TryAdd(keys[0], 0));
+    }
+#endif
+
     [TestMethod]
     public void RejectedShortRawRefillLeavesNoLinkedEntries()
     {

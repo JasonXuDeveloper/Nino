@@ -109,6 +109,50 @@ namespace Nino.Core.Internal
 
         private static bool CheckMapStrings() => CheckMapOf(StringKeys(), "x", "y");
 
+#if NET8_0_OR_GREATER
+        private static bool CheckMapPrehashedStrings()
+        {
+            string[] keys = { "", "é", "a\0", "a\0ÿ", "abcd", "abcde", "汉\0字", "😀abc",
+                new string('ÿ', 63), new string('é', 64), new string('æ', 65) };
+            return CheckMapPrehashedStrings(keys, 42) && CheckMapPrehashedStrings(keys, "value");
+        }
+
+        private static bool CheckMapPrehashedStrings<TValue>(string[] keys, TValue value)
+        {
+            var dictionary = new Dictionary<string, TValue>(keys.Length);
+            foreach (string key in keys)
+                if (!dictionary.TryAdd(key, value))
+                    return false;
+
+            var entries = Entries(dictionary);
+            var buckets = ObjectFields.At<int[]>(dictionary, MapFields.Buckets);
+            ulong multiplier = MapFields.FastMod >= 0 ? ObjectFields.At<ulong>(dictionary, MapFields.FastMod) : 0;
+            var heads = new int[buckets.Length];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                int hash = NinoStrings.OrdinalStringHash(key);
+                if (!ReferenceEquals(entries[i].Key, key) ||
+                    !EqualityComparer<TValue>.Default.Equals(entries[i].Value, value) || entries[i].HashCode != hash)
+                    return false;
+
+                if (key.Length > 0 && !Array.Exists(key.ToCharArray(), c => c > byte.MaxValue))
+                {
+                    byte[] bytes = System.Text.Encoding.Latin1.GetBytes(key);
+                    if (NinoStrings.NewHashedLatin1(ref bytes[0], bytes.Length, out int widenedHash) != key ||
+                        widenedHash != hash)
+                        return false;
+                }
+
+                int bucket = (int)Bucket((uint)hash, (uint)buckets.Length, multiplier);
+                if (entries[i].Next != heads[bucket] - 1)
+                    return false;
+                heads[bucket] = i + 1;
+            }
+            return heads.AsSpan().SequenceEqual(buckets);
+        }
+#endif
+
         private static bool CheckMapOf<TKey>(TKey[] keys, TKey absent, TKey added)
         {
             var dictionary = new Dictionary<TKey, string>(keys.Length);
