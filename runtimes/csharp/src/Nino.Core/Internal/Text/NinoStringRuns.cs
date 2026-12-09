@@ -36,11 +36,28 @@ namespace Nino.Core.Internal
         /// in place from the data at <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes
         /// read.</summary>
         public static int ReadUtf16(scoped NinoRun run, ref byte data, int end) =>
-            Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
+            ReadInPlace(run, default(NinoUtf16Item), ref data, end);
 
         /// <summary>As <see cref="ReadUtf16"/>, UTF-8.</summary>
         public static int ReadUtf8(scoped NinoRun run, ref byte data, int end) =>
-            Read(run, default(NinoUtf8Item), ref data, end, default(InPlace));
+            ReadInPlace(run, default(NinoUtf8Item), ref data, end);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadInPlace<TItem>(scoped in NinoRun run, TItem item, ref byte data, int end)
+            where TItem : struct, INinoItem
+        {
+            // Keep the one- and two-slot reads in the cursor kernel, behind the caller's out-of-line entry.
+            int count = run.Count;
+            if ((uint)(count - 1) >= NinoRuns.ShortRunLimit)
+                return Read(run, item, ref data, end, default(InPlace));
+
+            ref byte first = ref run.First;
+            int size = item.ReadAt(ref data, end, ref first, fresh: false);
+            if (count == 2)
+                size += item.ReadAt(ref Unsafe.Add(ref data, size), end - size,
+                    ref NinoRun.Next(ref first, run.Stride), fresh: false);
+            return size;
+        }
 
         /// <summary>
         /// <see cref="WriteFree{TItem}"/> of the strings of <paramref name="run"/> (not empty) in
@@ -51,15 +68,41 @@ namespace Nino.Core.Internal
         public static ulong WriteFree<TFormatter>(scoped in NinoRun run, ref byte destination, int available)
         {
             if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                return WriteFree(run, default(NinoUtf8Item), ref destination, available);
-            return WriteFree(run, default(NinoUtf16Item), ref destination, available);
+                return WriteStringFree(run, default(NinoUtf8Item), ref destination, available);
+            return WriteStringFree(run, default(NinoUtf16Item), ref destination, available);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong WriteStringFree<TItem>(scoped in NinoRun run, TItem item, ref byte destination, int available)
+            where TItem : struct, INinoItem
+        {
+            int remaining = run.Count;
+            if (remaining > NinoRuns.ShortRunLimit || run.InUse != NinoRun.AllInUse)
+                return WriteFree(run, item, ref destination, available);
+
+            // The short loop keeps the remaining count directly. A string that needs growth can use the
+            // usual continuation without calculating the distance between two byrefs.
+            ref byte value = ref run.First;
+            ref byte cursor = ref destination;
+            int stride = run.Stride;
+            for (; remaining > 0; remaining--, value = ref NinoRun.Next(ref value, stride))
+            {
+                long capacity = item.MaxSize(ref value);
+                if ((ulong)capacity > (uint)available)
+                    break;
+                int written = item.WriteAt(ref cursor, (int)capacity, ref value);
+                cursor = ref Unsafe.Add(ref cursor, written);
+                available -= written;
+            }
+
+            return ((ulong)(uint)remaining << 32) | (uint)available;
         }
 
         /// <summary>
         /// The strings of <paramref name="run"/> from the one at <paramref name="next"/> (which did not fit the free
         /// space, <see cref="WriteFree{TFormatter}"/>) on, the buffer grown for each that does not fit.
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteFrom<TFormatter>(scoped in NinoRun run, int next, ref Writer writer)
         {
             if (typeof(TFormatter) == typeof(Utf8StringFormatter))

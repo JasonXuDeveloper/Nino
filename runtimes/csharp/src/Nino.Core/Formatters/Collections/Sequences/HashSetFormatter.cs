@@ -37,31 +37,34 @@ namespace Nino.Core
                 return;
             }
 
+            // Only fixed-width entries can use the shared block kernels without a storage run.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot && default(TFormatter).SlotsWriteInPlace)
+                {
+                    WriteSlots(value, count, ref writer);
+                    return;
+                }
+
+                int stride = NinoKind<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Stride;
+                if (stride > 0 && CollectionFields.DenseEntries(value, count) is { } entries)
+                {
+                    ref var first = ref NinoUnsafe.GetArrayDataReference(entries);
+                    NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
+                        ref writer.ReserveCounted(count, stride), ref first, count, stride);
+                    return;
+                }
+            }
+
             writer = WriteSet(value, count, writer);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Writer WriteSet(TSet value, int count, Writer writer)
         {
-            // The set's own entries as a run: a loop over an array, without the enumerator's version check and reloads
-            // of the set's fields on each element. The enumerator out of line, so that its state does not take
-            // registers or inlining budget here.
             if (!CollectionFields.Run(value, count, out var run))
                 return NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
                     new(((HashSet<T>)value).GetEnumerator()), count, writer);
-
-            // The entries' kind, asked before the return below so that the run's write further down folds it at
-            // Tier1 (a no-op there): slots whose sets have no free entry never reach that write, which then compiled
-            // the slot branch it never takes, a boxed call to the entry formatter's WriteSlots (asm.py --boxes).
-            _ = NinoKind.Of<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>();
-
-            // Slots whose memory is their wire form after a pass over them: out of line.
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && run.InUse == NinoRun.AllInUse &&
-                default(TFormatter).SlotsWriteInPlace)
-            {
-                WriteSlots(run, count, ref writer);
-                return writer;
-            }
 
             // The one write of a run, the count first. Values with references are moved as the values at their offset
             // in the entries (SetTable's item view): in code shared over a class the entry formatter's accessor is a
@@ -79,13 +82,19 @@ namespace Nino.Core
         /// (<see cref="INinoFormatter{T}.SlotsWriteInPlace"/>), which clears their padding and absent values (1,000
         /// <c>int?</c>: 227 ns against 1,140 from a rented copy, local).
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteSlots(NinoRun run, int count, ref Writer writer)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteSlots(TSet value, int count, ref Writer writer)
         {
+            if (CollectionFields.DenseEntries(value, count) is not { } entries)
+            {
+                writer = WriteSet(value, count, writer);
+                return;
+            }
+
             int size = Unsafe.SizeOf<T>();
             ref byte elements = ref writer.ReserveCounted(count, size);
-            NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, NinoMemoryItem<T>>>(ref elements,
-                ref Unsafe.As<byte, CollectionFields.SetEntry<T>>(ref run.First), count, size);
+            NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, NinoMemoryItem<T>>>(
+                ref elements, ref NinoUnsafe.GetArrayDataReference(entries), count, size);
             default(TFormatter).WriteSlots(ref elements,
                 MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref elements), count));
         }

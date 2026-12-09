@@ -77,7 +77,7 @@ namespace Nino.Core.CompilerServices
         public static void WriteTyped<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
+            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth, shortRuns: true);
 
         /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: an
@@ -95,7 +95,7 @@ namespace Nino.Core.CompilerServices
         public static void ReadTyped<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, Typed>(in run, ref reader, depth);
+            NinoFlatRuns.ReadRun<T, TFormatter, Typed>(in run, ref reader, depth, shortRuns: true);
 
         /// <summary>
         /// Writes the body of <paramref name="value"/> (not null), out of line on a local copy of the writer's cursor

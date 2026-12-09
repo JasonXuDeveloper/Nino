@@ -170,6 +170,20 @@ namespace Nino.Core.Internal
             _ => NinoRun.AllInUse,
         };
 
+        // Called only after the layout probe. Both views use the same entry array and upper bound.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static SetEntry<T>[] SetEntries<T>(HashSet<T> set) =>
+            Unsafe.As<SetEntry<T>[]>(ObjectFields.At<object>(set, CollectionViews.HashSetEntries));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static SetEntry<T>[] DenseEntries<T>(HashSet<T> set, int count)
+        {
+            if (!CollectionViews.HashSet || ObjectFields.At<int>(set, CollectionViews.HashSetBound) != count)
+                return null;
+            var entries = SetEntries(set);
+            return entries != null && count <= entries.Length ? entries : null;
+        }
+
         /// <summary>
         /// The run of <paramref name="set"/>'s entries (<paramref name="count"/> of them in use, not 0), each the element
         /// (<see cref="NinoSetEntryFormatter{T,TFormatter}"/>), in enumeration order, the free ones skipped; false where the runtime's layout,
@@ -183,7 +197,7 @@ namespace Nino.Core.Internal
             if (!CollectionViews.HashSet)
                 return false;
             int bound = ObjectFields.At<int>(set, CollectionViews.HashSetBound);
-            var entries = Unsafe.As<SetEntry<T>[]>(ObjectFields.At<object>(set, CollectionViews.HashSetEntries));
+            var entries = SetEntries(set);
             if (entries == null || bound > entries.Length || bound < count ||
                 bound != count && CollectionViews.SetFree == CollectionViews.FreeEntries.Unknown)
                 return false;

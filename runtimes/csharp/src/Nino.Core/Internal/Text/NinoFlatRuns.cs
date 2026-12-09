@@ -102,13 +102,17 @@ namespace Nino.Core.Internal
         /// per run).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<T, TFormatter, TItem>(in NinoRun run, ref Writer writer, int depth)
+        public static void WriteRun<T, TFormatter, TItem>(in NinoRun run, ref Writer writer, int depth,
+            bool shortRuns = false)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoItem
         {
             // Bodies too deep are deferred by the formatter: the whole run goes that way. Depth: the class bodies an
             // element opens (its own and its nested members', a generator literal), the last at Depth + depth - 1.
-            if (writer.Depth + depth > NinoDepth.Inline)
+            // Typed short runs use the same fallback, so there is one out-of-line formatter loop.
+            if (writer.Depth + depth > NinoDepth.Inline ||
+                shortRuns && run.Count <= NinoRuns.ShortRunLimit && run.InUse == NinoRun.AllInUse &&
+                run.Key == NinoRun.NoKey)
             {
                 writer = NinoRuns.WriteEach<T, TFormatter>(run, NinoRuns.NoLength, writer);
                 return;
@@ -219,12 +223,13 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteRun{T,TFormatter,TItem}"/>, the read in place (values in a row).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth)
+        public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth,
+            bool shortRuns = false)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoItem
         {
             int count = run.Count, stride = run.Stride;
-            if (reader.Depth + depth > NinoDepth.Inline)
+            if (reader.Depth + depth > NinoDepth.Inline || shortRuns && count <= NinoRuns.ShortRunLimit)
             {
                 reader = ReadEach<T, TFormatter>(ref run.First, count, stride, reader);
                 return;

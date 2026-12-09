@@ -42,6 +42,10 @@ namespace Nino.Core.Internal
         /// </summary>
         public const int NoLength = -1;
 
+        // At one or two elements the formatter loop avoids opening a separate run kernel.
+        internal const int ShortRunLimit = 2;
+
+
         /// <summary>Writes the elements of <paramref name="values"/> (the count is the caller's).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter>(ReadOnlySpan<T> values, ref Writer writer)
@@ -152,6 +156,20 @@ namespace Nino.Core.Internal
                 return;
             }
 
+            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
+            {
+                if (counted)
+                    writer.WriteLength(length);
+                if (count == 0)
+                    return;
+                ulong left = WriteStringsFree<TFormatter>(run, ref writer.FreeSpace(out int available), available);
+                writer.Commit(available - (int)left);
+                int remaining = (int)(left >> 32);
+                if (remaining != 0)
+                    NinoStringRuns.WriteFrom<TFormatter>(run, count - remaining, ref writer);
+                return;
+            }
+
             // A polymorphic base: its generated loop over the run, with the dispatch inline, a constrained call on the
             // formatter on every target; a pair of them, its value's loop (KeyValuePairFormatter). The intrinsic
             // itself, not NinoUnsafe's: one inlinee more in this method, inlined into every collection's write, left
@@ -165,38 +183,16 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Strings and pairs holding them: the string run kernels, one call not generic over the element (a pair's
-            // through its formatter, once per run), free entries skipped.
-            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
-                typeof(T).IsValueType && NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
+            // Pairs holding strings and flat structs use the formatter's run hook.
+            if (typeof(T).IsValueType && NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
             {
                 if (counted)
                     writer.WriteLength(length);
                 if (!row || count != 0)
                 {
-                    // Strings: the free space to one call and the bytes written back, in registers. Through a copy of
-                    // the writer each step of the cursor went through memory (the caller's stores loaded back in the
-                    // call, the call's loaded back here: a store-forwarding round trip each, as a dictionary's pairs
-                    // had, NinoDictionary.WriteFree). The strings that did not fit through the copy (below), from the
-                    // first of them.
-                    int next = 0;
-                    if (!typeof(T).IsValueType)
-                    {
-                        ulong left = WriteStringsFree<TFormatter>(run, ref writer.FreeSpace(out int available),
-                            available);
-                        writer.Commit(available - (int)left);
-                        if (left >> 32 == 0)
-                            return;
-                        next = run.Count - (int)(left >> 32);
-                    }
-
-                    // Out of line on a copy of the cursor alone, field by field: strings and the items beside them
-                    // open no class body, defer nothing and track no reference. A writer passed and returned by value
-                    // is copied with loads wider than the stores that built it (store forwarding fails), and the
-                    // whole writer copied each way cost the caller twice the stack accesses.
                     Writer copy = default;
                     writer.CopyCursorTo(ref copy);
-                    WriteStrings<T, TFormatter>(run, next, ref copy);
+                    WriteStrings<T, TFormatter>(run, ref copy);
                     copy.CopyCursorTo(ref writer);
                 }
 
@@ -466,23 +462,16 @@ namespace Nino.Core.Internal
             typeof(T).IsValueType && count < NinoFlatRuns.MinRun && NinoKind<TFormatter>.Flat;
 
         /// <summary>
-        /// Writes the strings, or the pairs holding them, of <paramref name="run"/> (not empty; the count is the
-        /// caller's) through the string run kernels (<see cref="NinoStringRuns"/>): a run of strings by the kernel of
-        /// its encoding, a run of pairs through its formatter (<see cref="INinoFormatter.WriteStrings"/>, once per run).
+        /// Writes a run of flat values or pairs containing strings through its formatter. The count is already written.
         /// Out of line, one call in the loops inlined into every collection: the kernels' dispatch inline there spent
         /// their callers' inlining budgets (asm.py: KeyValuePairs, NullableGridInts and BlockingCollection
         /// serialized with their writers in memory).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteStrings<T, TFormatter>(scoped in NinoRun run, int next, ref Writer writer)
+        private static void WriteStrings<T, TFormatter>(scoped in NinoRun run, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // Strings: those WriteStringsFree left, from the element at next, the first that did not fit.
-            if (!typeof(T).IsValueType)
-                NinoStringRuns.WriteFrom<TFormatter>(run, next, ref writer);
-            // A generated struct whose body is flat (#355): its chain of items, in place (from NinoFlatRuns.MinRun
-            // elements on: ShortFlatValues).
-            else if (NinoKind<TFormatter>.Flat)
+            if (NinoKind<TFormatter>.Flat)
                 default(TFormatter).WriteFlat(NinoRun.Unscoped(run), ref writer);
             else
                 default(TFormatter).WriteStrings(run, ref writer);
