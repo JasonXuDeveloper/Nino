@@ -63,6 +63,8 @@ namespace Nino.Core
 #else
             _data = data;
 #endif
+            // Slices use the private constructors and keep the current string-cache stamp.
+            NinoStringCache.Begin();
         }
 
         // ---- Cursor: the data and the position, per target. Nothing else reads the fields above.

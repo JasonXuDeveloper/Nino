@@ -258,18 +258,24 @@ namespace Nino.Core
             // transcoder reports (DestinationTooSmall).
             if (size < length)
                 NinoThrow.InvalidData("invalid UTF-8 string.");
-#if NET8_0_OR_GREATER
             // A short string of a byte per char is ASCII if it is UTF-8 at all: read as Latin-1, not by the runtime's
             // transcoder, whose precompiled code pays a vector state transition after Nino's own vector code where
             // tiering has not replaced it (NinoStrings.NarrowShortAscii; #436). Any other byte is invalid, as the
             // transcoder says.
-            if (size == length && (uint)(length - 1) < NinoStrings.ShortAsciiChars)
-            {
-                if (!NinoStrings.IsShortAscii(ref src, (uint)length))
-                    NinoThrow.InvalidData("invalid UTF-8 string.");
-                return NinoStrings.NewLatin1(ref src, length);
-            }
+#if NET8_0_OR_GREATER
+            const int minAsciiLength = 1;
+#else
+            // The platform decoder has always allocated single characters on this build.
+            const int minAsciiLength = 2;
 #endif
+            if (size == length && (uint)(length - minAsciiLength) <= NinoStringCache.MaxLength - minAsciiLength)
+                return NinoStringCache.Read(ref src, length, utf8: true);
+            return DecodeUtf8Body(ref src, size, length);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe string DecodeUtf8Body(ref byte src, int size, int length)
+        {
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.

@@ -105,7 +105,7 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Longest string <see cref="NarrowShortAscii"/> and <see cref="IsShortAscii"/> take.</summary>
+        /// <summary>Longest string <see cref="NarrowShortAscii"/> takes.</summary>
         public const int ShortAsciiChars = 32;
 
         /// <summary>
@@ -159,16 +159,19 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Whether the <paramref name="n"/> bytes at <paramref name="source"/> (1 to <see cref="ShortAsciiChars"/>)
-        /// are all ASCII, by overlapping loads: a UTF-8 string of a byte per char is then read as Latin-1
-        /// (<see cref="NewLatin1"/>), not by the runtime's transcoder (<see cref="NarrowShortAscii"/>).
+        /// Whether the <paramref name="n"/> bytes at <paramref name="source"/> (1 to
+        /// <see cref="NinoStringCache.MaxLength"/>) are all ASCII, by overlapping loads.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsShortAscii(ref byte source, nuint n)
         {
             if (n >= 16 && Vector128.IsHardwareAccelerated)
-                return ((Vector128.LoadUnsafe(ref source) | Vector128.LoadUnsafe(ref source, n - 16)) &
-                        Vector128.Create((byte)0x80)) == Vector128<byte>.Zero;
+            {
+                var bytes = Vector128.LoadUnsafe(ref source) | Vector128.LoadUnsafe(ref source, n - 16);
+                if (n > 32)
+                    bytes |= Vector128.LoadUnsafe(ref source, 16);
+                return (bytes & Vector128.Create((byte)0x80)) == Vector128<byte>.Zero;
+            }
             if (n >= 8)
             {
                 ulong high = NinoUnsafe.Read<ulong>(ref source) | NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref source, (nint)(n - 8)));
@@ -195,6 +198,14 @@ namespace Nino.Core.Internal
             // ASCII chars on .NET 8 and later: no allocation. A constant share: false leaves the branch out.
             if (share && length == 1)
                 return OneChar(source);
+            if (!longHeader && length <= NinoStringCache.MaxLength)
+                return NinoStringCache.Read(ref source, length);
+            return AllocateLatin1(ref source, length, longHeader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static string AllocateLatin1(ref byte source, int length, bool longHeader = false)
+        {
             string value = Allocate(length);
             ref ushort destination = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
 #if NET8_0_OR_GREATER

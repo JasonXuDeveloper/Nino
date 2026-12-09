@@ -451,6 +451,7 @@ NinoUnload.cs                hooks that forget an unloaded assembly's types (Nin
 ```
 NinoStrings.cs               the default string encoding (header, then Latin-1 or UTF-16 chars), FastAllocateString;
                              UTF-8 ([NinoUtf8]) is in Reader / Writer
+NinoStringCache.cs           stamped per-call cache of short Latin-1 and checked ASCII strings, sampled for hit rate
 NinoStringRuns.cs            the string run kernels (#355): a run of strings, or of composites holding one, each element
                              an INinoItem (a bottom item, or a composite's chain), written into the free space with one
                              check per element and read with each string's lengths checked before it is allocated;

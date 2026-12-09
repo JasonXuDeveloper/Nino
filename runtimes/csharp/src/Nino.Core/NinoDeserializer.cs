@@ -19,6 +19,10 @@ namespace Nino.Core
         /// base reads back as the subtype that was written. <typeparamref name="T"/> = <see cref="object"/> reads
         /// only <c>[NinoType]</c> values and dispatches through the global registry, which is slower than a common
         /// base.
+        /// <para>
+        /// Repeated short Latin-1 or UTF-8 ASCII strings may share an instance within one call. Compare strings by
+        /// value because reference identity can vary. A reentrant read starts a fresh cache generation.
+        /// </para>
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T Deserialize<T>(ReadOnlySpan<byte> data)
