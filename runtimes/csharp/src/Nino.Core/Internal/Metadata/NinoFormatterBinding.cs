@@ -80,6 +80,10 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoFormatterBinding
     {
+        // Specialize only after choosing a registration, so an open user formatter keeps its priority.
+        internal static bool HasPlainListVariant(string metadataName) =>
+            metadataName is "ListFormatter`3" or "UnmanagedListFormatter`2" or "NullableListFormatter`2";
+
         /// <summary>
         /// Binds the formatter's type parameters for <paramref name="target"/>: match the pattern, infer from type
         /// constraints, resolve element formatters, then check every constraint. On success each parameter is in

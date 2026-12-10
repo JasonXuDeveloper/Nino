@@ -20,8 +20,7 @@ namespace Nino.Core
         public void ReadUtf8(out string value) => value = ReadUtf8();
 
         /// <summary>Reads a string written by <see cref="Writer.Write(string)"/>.</summary>
-        // The header and the chars with the position and the data loaded once and stored once. Not inlined: a
-        // formatter reading several strings stays small.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string ReadString()
         {
             SizedString read = NinoStrings.Read(ref Cur, Avail, null);
@@ -276,6 +275,12 @@ namespace Nino.Core
             if (size == length && (uint)(length - 1) < NinoStrings.ShortAsciiChars)
                 return DecodeShortAscii(ref src, length);
 #endif
+            return DecodeLongOrNonAscii(ref src, size, length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe string DecodeLongOrNonAscii(ref byte src, int size, int length)
+        {
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.

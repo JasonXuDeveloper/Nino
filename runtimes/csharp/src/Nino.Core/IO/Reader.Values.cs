@@ -278,11 +278,11 @@ namespace Nino.Core
         /// returned.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool TryReadLengthOrDiscard<T>(ref T value, int minElementSize, out int length)
+        internal bool TryReadLengthOrDiscard<T>(ref T value, int minElementSize, out int length) where T : class
         {
             if (TryReadLength(minElementSize, out length))
                 return true;
-            NinoRecycler.Discard(ref value);
+            NinoRecycler.DiscardReference(ref value);
             return false;
         }
 

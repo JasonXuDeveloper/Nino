@@ -36,6 +36,12 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
+            if (!typeof(T).IsValueType && !NinoKind<TFormatter>.Strings)
+            {
+                ReadClassArray(ref value, length, ref reader);
+                return;
+            }
+
             // Elements far larger in memory than on the wire: out of line, grown as they are read where the data
             // could not fill as many. A constant false for the others, and nothing compiled.
             if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
@@ -47,6 +53,17 @@ namespace Nino.Core
             NinoRuns.Read<T, TFormatter>(
                 NinoElements.EnsureLength<T, TFormatter>(ref value, length, NinoElements.CopiedWhole<T, TFormatter>(),
                     NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true);
+        }
+
+        // Keep allocation and reuse in the same outlined entry as the read. Inlining array preparation into the
+        // caller duplicates the run call across the null, same-length and resize paths.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadClassArray(ref T[] value, int length, ref Reader reader)
+        {
+            var array = NinoElements.EnsureLength<T, TFormatter>(ref value, length);
+            if (length != 0)
+                NinoRuns.ReadClassElements<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length,
+                    ref reader);
         }
     }
 }

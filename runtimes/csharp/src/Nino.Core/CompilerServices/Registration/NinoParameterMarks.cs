@@ -66,6 +66,10 @@ namespace Nino.Core.CompilerServices
             marks[typeof(UnmanagedNullableFormatter<>)] = new[] { RawParameter };
             marks[typeof(UnmanagedListFormatter<,>)] = new[] { CreatedParameter, RawParameter };
             marks[typeof(NullableListFormatter<,>)] = new[] { CreatedParameter, RawParameter };
+#if NET8_0_OR_GREATER
+            marks[typeof(UnmanagedListFormatter<>)] = new[] { RawParameter };
+            marks[typeof(NullableListFormatter<>)] = new[] { RawParameter };
+#endif
             marks[typeof(ListFormatter<,,>)] = new[] { CreatedParameter };
             marks[typeof(CollectionFormatter<,,>)] = new[] { CreatedParameter };
             marks[typeof(HashSetFormatter<,,>)] = new[] { CreatedParameter };

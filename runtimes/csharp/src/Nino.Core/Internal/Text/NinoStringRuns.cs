@@ -99,6 +99,13 @@ namespace Nino.Core.Internal
         public static int Read<TFormatter>(scoped in NinoRun run, ref byte data, int end) =>
             typeof(TFormatter) == typeof(Utf8StringFormatter) ? ReadUtf8(run, ref data, end) : ReadUtf16(run, ref data, end);
 
+        /// <summary>Reads a dense list through the shared decoder loop without a second call boundary.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadInline<TFormatter>(scoped in NinoRun run, ref byte data, int end) =>
+            typeof(TFormatter) == typeof(Utf8StringFormatter)
+                ? ReadCore(run, default(NinoUtf8Item), ref data, end, default(InPlace), default(byte))
+                : ReadCore(run, default(NinoUtf16Item), ref data, end, default(InPlace), default(byte));
+
         /// <summary>
         /// The write: <paramref name="run"/>'s elements in use (not none), each <paramref name="item"/>, written into
         /// the free part of the buffer by the write loop until one's longest form does not fit, then the buffer grown
@@ -261,6 +268,13 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int Read<TItem, TStore, TSlot>(scoped in NinoRun run, TItem item, ref byte data, int end,
+            TStore store, TSlot slot)
+            where TItem : struct, INinoItem
+            where TStore : struct, INinoRunStore =>
+            ReadCore(run, item, ref data, end, store, slot);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, TItem item, ref byte data, int end,
             TStore store, TSlot slot)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore

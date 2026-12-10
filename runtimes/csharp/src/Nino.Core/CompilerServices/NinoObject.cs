@@ -306,15 +306,7 @@ namespace Nino.Core.CompilerServices
                     reader.DeferBody<T, TFormatter>(instance);
                 }
                 else
-                {
-                    // The value and the reader through copies: their addresses reaching a call that is not
-                    // inlined would keep the JIT from holding them in registers.
-                    var instance = value;
-                    var deep = reader;
-                    ReadTooDeep<T, TFormatter>(ref deep, ref instance);
-                    reader = deep;
-                    value = instance;
-                }
+                    ReadTooDeep<T, TFormatter>(ref reader, ref value);
 
                 return;
             }
@@ -342,9 +334,14 @@ namespace Nino.Core.CompilerServices
             // many bodies of a large type take more than a small stack has.
             if (depth + reader.OpenStructs >= NinoLimits.MaxDepth || !NinoDepth.StackLeft())
                 NinoThrow.TooDeep(typeof(T));
-            reader.Depth = depth + 1;
-            default(TFormatter).ReadBody(ref reader, ref value);
-            reader.ExitBody(depth);
+            // Keep the copies in this outlined path. A rejected deep read does not publish either copy.
+            Reader deep = reader;
+            var instance = value;
+            deep.Depth = depth + 1;
+            default(TFormatter).ReadBody(ref deep, ref instance);
+            deep.ExitBody(depth);
+            reader = deep;
+            value = instance;
         }
 
         /// <summary>
@@ -399,7 +396,8 @@ namespace Nino.Core.CompilerServices
             if (id != default(TFormatter).TypeId)
                 return false;
             // ReadBody takes null or exactly T: an instance of a subtype is recycled here.
-            NinoRecycler.ReuseExact(ref value, typeof(T));
+            if (value != null)
+                NinoRecycler.ReuseExact(ref value, typeof(T));
             ReadBody<T, TFormatter>(ref reader, ref value);
             return true;
         }

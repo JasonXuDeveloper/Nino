@@ -125,6 +125,16 @@ namespace Nino.Core
             NinoRecycler<T>.RecycleCore(old);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void DiscardReference<T>(ref T value) where T : class
+        {
+            var old = value;
+            if (old == null)
+                return;
+            value = null;
+            NinoRecycler<T>.RecycleCore(old);
+        }
+
         /// <summary>
         /// <see cref="Discard{T}"/> of a nullable value, for the raw nullable reads (Reader.ReadNullableRaw): set to
         /// null as a whole, the value held passed to a recycler of <c>T?</c> (a value type's only one) when one is set,

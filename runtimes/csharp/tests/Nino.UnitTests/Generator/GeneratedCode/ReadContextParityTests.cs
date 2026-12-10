@@ -102,11 +102,17 @@ public class ReadContextParityTests
 
         yield return P<int[], UnmanagedArrayFormatter<int>>(new[] { 1, 2, 3 });
         yield return P<List<int>, UnmanagedListFormatter<List<int>, int>>(new List<int> { 1, 2, 3 });
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        yield return P<List<int>, UnmanagedListFormatter<int>>(new List<int> { 1, 2, 3 });
+#endif
         yield return P<int?, NullableFormatter<int, UnmanagedFormatter<int>>>(5);
         yield return P<int?, NullableFormatter<int, UnmanagedFormatter<int>>>(null);
         yield return P<DateTimeOffset?, NullableFormatter<DateTimeOffset, DateTimeOffsetFormatter>>(DateTimeOffset.UnixEpoch);
         yield return P<int?[], NullableArrayFormatter<int>>(new int?[] { 1, null, 3 });
         yield return P<List<int?>, NullableListFormatter<List<int?>, int>>(new List<int?> { null, 2 });
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        yield return P<List<int?>, NullableListFormatter<int>>(new List<int?> { null, 2 });
+#endif
 
         yield return P<Uri[], ArrayFormatter<Uri, UriFormatter>>(uris);
         yield return P<string[], ArrayFormatter<string, StringFormatter>>(strings);
@@ -118,6 +124,9 @@ public class ReadContextParityTests
         yield return P<ReadOnlySequence<string>, ReadOnlySequenceFormatter<string, StringFormatter>>(
             new ReadOnlySequence<string>(strings));
         yield return P<List<Uri>, ListFormatter<List<Uri>, Uri, UriFormatter>>(uris.ToList());
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        yield return P<List<Uri>, ListFormatter<Uri, UriFormatter>>(uris.ToList());
+#endif
         yield return P<HashSet<string>, HashSetFormatter<HashSet<string>, string, StringFormatter>>(
             new HashSet<string>(strings));
         yield return P<Queue<int>, QueueFormatter<int, UnmanagedFormatter<int>>>(new Queue<int>(new[] { 1, 2, 3 }));
@@ -229,9 +238,15 @@ public class ReadContextParityTests
             (typeof(BitArrayFormatter), preserves),
             (typeof(UnmanagedArrayFormatter<int>), flat),
             (typeof(UnmanagedListFormatter<List<int>, int>), flat),
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+            (typeof(UnmanagedListFormatter<int>), flat),
+#endif
             (typeof(UnmanagedNullableFormatter<int>), flat),
             (typeof(NullableArrayFormatter<int>), preserves),
             (typeof(NullableListFormatter<List<int?>, int>), preserves),
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+            (typeof(NullableListFormatter<int>), preserves),
+#endif
             (typeof(NullableFormatter<int, UnmanagedFormatter<int>>), flat),
             (typeof(NullableFormatter<DateTimeOffset, DateTimeOffsetFormatter>), preserves),
             (typeof(NullableFormatter<int, CachedFormatter<int>>), FormatterTraits.None),

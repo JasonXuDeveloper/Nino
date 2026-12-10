@@ -504,12 +504,16 @@ internal sealed partial class BodyEmitter
 
     private static bool HasCursorBatch(MemberRange members)
     {
-        // A single direct read already loads and advances the Reader once. A second consecutive read can
-        // reuse the detached cursor without another load from the Reader.
+        // Positional string reads update the caller's reader from the decoder's result. Keeping a second
+        // cursor live across those calls increases register pressure on SysV x64.
+        for (int i = 0; i < members.Count; i++)
+            if (members[i].IsString)
+                return false;
+
         bool previous = false;
         foreach (var group in RawBlock.Groups(members))
         {
-            bool direct = group[0].Raw != null || group[0].IsString;
+            bool direct = group[0].Raw != null;
             if (previous && direct)
                 return true;
             previous = direct;
@@ -681,7 +685,15 @@ internal sealed partial class BodyEmitter
     {
         if (cursor)
             GiveReadCursor(reader);
-        _w.Line($"default({formatter}).Deserialize(ref {reader}, ref {value});");
+        if (reader == "__r")
+        {
+            // An outlined member must take the caller's ref, not the hot struct body's local reader.
+            _w.Line("__r.CopyCursorTo(ref reader);");
+            _w.Line($"default({formatter}).Deserialize(ref reader, ref {value});");
+            _w.Line("reader.CopyCursorTo(ref __r);");
+        }
+        else
+            _w.Line($"default({formatter}).Deserialize(ref {reader}, ref {value});");
         if (cursor)
             TakeReadCursor(reader, declare: false);
     }

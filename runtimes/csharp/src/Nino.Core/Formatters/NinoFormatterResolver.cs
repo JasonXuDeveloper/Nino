@@ -258,6 +258,18 @@ namespace Nino.Core
                     types[i] ??= formatters[i];
                 try
                 {
+#if NET8_0_OR_GREATER
+                    if (_formatter.Assembly == typeof(NinoFormatterResolver).Assembly &&
+                        NinoFormatterBinding.HasPlainListVariant(_formatter.Name) && target.IsGenericType &&
+                        target.GetGenericTypeDefinition() == typeof(List<>))
+                    {
+                        if (_formatter == typeof(UnmanagedListFormatter<,>))
+                            return typeof(UnmanagedListFormatter<>).MakeGenericType(types[1]);
+                        if (_formatter == typeof(NullableListFormatter<,>))
+                            return typeof(NullableListFormatter<>).MakeGenericType(types[1]);
+                        return typeof(ListFormatter<,>).MakeGenericType(types[1], types[2]);
+                    }
+#endif
                     return _formatter.MakeGenericType(types);
                 }
                 catch (ArgumentException)

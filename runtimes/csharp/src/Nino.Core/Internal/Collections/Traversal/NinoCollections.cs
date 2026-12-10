@@ -31,11 +31,11 @@ namespace Nino.Core.Internal
         /// <see cref="NinoElements.ReadGrowing{T,TFormatter}"/> does for an array. Elements it has are reused.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadGrowing<TList, T, TFormatter>(scoped ref TList value, int length, ref Reader reader)
+        public static void ReadGrowing<TList, T, TFormatter>(scoped ref TList value, int length, ref Reader reader, bool plain)
             where TList : List<T>
             where TFormatter : struct, INinoFormatter<T>
         {
-            var list = value ??= ListAccess.Create<TList, T>(0);
+            var list = value ??= plain ? ListAccess.Create<TList, T>(0, plain: true) : ListAccess.Create<TList, T>(0);
             if (list.Count > length)
                 NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
             int count = NinoElements.Fits(length, Unsafe.SizeOf<T>(), reader.Remaining)

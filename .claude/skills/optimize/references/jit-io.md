@@ -32,9 +32,23 @@ Rules in short:
   Passing this local by reference to an outlined collection helper can expose every field. In Arm64 Tier 1,
   using the ordinary body for `__ReadTop` raised stack accesses from 30 to 102 for SimpleClass and 30 to 114 for
   TolerantClass. Emitting the span body separately and restoring the collection helpers' by-value boundaries
-  returned both to 30 and restored their previous sizes and calls. Use the detached cursor for batches of direct
-  reads in ordinary bodies. EventStream's single raw group followed by a collection needed no handoff and went
+  returned both to 30 and restored their previous sizes and calls. Keep detached batches for raw reads and
+  tolerant regions. In positional string bodies, advance the caller's reader from the decoder's result instead
+  of keeping a detached cursor live across the string calls. On Haswell Tier1, the detached body at `47d641d4`
+  had 33 stack accesses in Image versus 13 on `5eeb4560`, even though Image had no deferred body, tracked
+  references or member collections. Give an outlined member the caller's reader after committing the cursor.
+  EventStream's single raw group followed by a collection needed no handoff and went
   from 26 to 9 stack accesses with those changes.
+- Inline the fresh string decoder and keep the existing-string comparison in its outlined helper. The
+  MediaContent Tier1 path at `af22ff40` called that helper eight times on fresh fields. Main `5eeb4560`
+  allocated and decoded those strings inline. In local Arm64 Quick runs, splitting the fresh path brought
+  116.4 ns to 113.9 ns and inlining it brought 108.6 ns, with MemoryPack at 167.5–168.0 ns. A separate
+  short Latin-1-only entry took 107.7 ns after the list-loop change, against 106.4–106.7 ns for the shared
+  decoder. Keep the checked decoder shared.
+- Keep the fresh instance selection at the existing deferral boundary until a whole-body measurement
+  supports moving it. Outlining creation with the deferred-body call gave MediaContent 107.2 ns (0.642),
+  versus `d1e5a66c` at 106.4 ns (0.632) on the local Arm64 repeat. SimpleClasses reached 21.21 µs
+  (0.586), while the StackOverflowPage ratio stayed near 0.733.
 
 - Advance the parent cursor once for a plain `Reader.ReadRegion` on .NET 8+, share the child constructor across the
   normal and deferred-section paths, and keep the consumed header visible if section validation throws. Why: a split
