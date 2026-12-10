@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Nino.Generator.Common;
 using static Nino.Generator.Generation.TypeNames;
 
@@ -8,6 +9,37 @@ namespace Nino.Generator.Generation.Emit;
 /// <summary>Emits Nino type-id dispatch over the closed set of case formatters of a C# union.</summary>
 internal static class UnionEmitter
 {
+    private const string SharedWrites = "__NinoUnionWrites";
+
+    public static string EmitSharedWrites(EquatableArray<UnionCase> cases, bool fileScoped)
+    {
+        var w = new CodeWriter();
+        w.Line("#if ENABLE_IL2CPP");
+        w.Open($"internal static class {SharedWrites}");
+        foreach (var item in cases.Where(static c => c.TypeId.HasValue).GroupBy(static c => c.TypeName)
+                     .Select(static g => g.First()))
+        {
+            w.Line(GeneratedCode.NoInline);
+            w.Open($"internal static void {SharedWriteName(item)}({item.TypeName} value, ref {Core}Writer writer)");
+            w.Line($"writer.UnsafeWrite({Id(item, 0)});");
+            w.Line($"default({item.Formatter}).Serialize(value, ref writer);");
+            w.Close();
+        }
+        if (cases.Any(static c => !c.TypeId.HasValue))
+        {
+            w.Line(GeneratedCode.NoInline);
+            w.Open($"internal static void Write<T, TFormatter>(int id, T value, ref {Core}Writer writer) where TFormatter : struct, {Core}INinoFormatter<T>");
+            w.Line("writer.UnsafeWrite(id);");
+            w.Line("default(TFormatter).Serialize(value, ref writer);");
+            w.Close();
+        }
+        w.Close();
+        w.Line("#endif");
+        var aliases = new List<string>();
+        var body = GeneratedCode.WithAliases(w, null, aliases);
+        return GeneratedCode.File("", GeneratedCode.InlineAliases.Concat(aliases), body, fileScoped);
+    }
+
     public static void Emit(CodeWriter w, TypeModel model, FormatterNames names)
     {
         string type = model.TypeName;
@@ -160,7 +192,13 @@ internal static class UnionEmitter
             w.Open("if (s_writeCases.TryGetValue(runtimeType, out int index))");
             w.Open("switch (index)");
             for (int i = 0; i < cases.Length; i++)
+            {
+                w.Line("#if ENABLE_IL2CPP");
+                w.Line($"case {i}: {SharedWrite(cases[i], i, $"({cases[i].TypeName})payload")} return;");
+                w.Line("#else");
                 w.Line($"case {i}: __WriteExact{i}(payload, ref writer); return;");
+                w.Line("#endif");
+            }
             w.Close();
             w.Close();
         }
@@ -169,25 +207,33 @@ internal static class UnionEmitter
             for (int i = 0; i < cases.Length; i++)
             {
                 var item = cases[i];
+                w.Line("#if ENABLE_IL2CPP");
+                string match = item.CanMatchSubtype
+                    ? $"payload.GetType() == typeof({item.MatchType})"
+                    : $"payload is {item.MatchType} __exact{i}";
+                string typedValue = item.CanMatchSubtype ? "payload" : $"__exact{i}";
+                if (item.CanMatchSubtype || item.TypeName != item.MatchType)
+                    typedValue = $"({item.TypeName}){typedValue}";
+                w.Line($"if ({match}) {{ {SharedWrite(item, i, typedValue)} return; }}");
+                w.Line("#else");
                 // Keep GetType next to typeof so CoreCLR can fold the comparison to a method-table check.
-                if (!item.CanMatchSubtype)
-                {
-                    w.Line("#if ENABLE_IL2CPP");
-                    w.Line($"if (payload is {item.MatchType})");
-                    w.Line("#else");
-                }
                 w.Line($"if (payload.GetType() == typeof({item.MatchType}))");
-                if (!item.CanMatchSubtype)
-                    w.Line("#endif");
                 // Unbox while the exact type check is still visible to the JIT, even if it outlines the write.
                 string value = item.CanMatchSubtype ? "payload" : ExactPayload(item);
                 w.Line($"{{ __WriteExact{i}({value}, ref writer); return; }}");
+                w.Line("#endif");
             }
         }
         for (int i = 0; i < cases.Length; i++)
         {
             if (cases[i].CanMatchSubtype)
+            {
+                w.Line("#if ENABLE_IL2CPP");
+                w.Line($"if (payload is {cases[i].MatchType} __subtype{i}) {{ {SharedWrite(cases[i], i, $"__subtype{i}")} return; }}");
+                w.Line("#else");
                 w.Line($"if (payload is {cases[i].MatchType}) {{ __WriteExact{i}(payload, ref writer); return; }}");
+                w.Line("#endif");
+            }
         }
         const string invalidCase = "new global::System.InvalidOperationException($\"Nino: {runtimeType} is not a declared union case.\")";
         w.Line(useTable ? $"throw {invalidCase};" : "throw __InvalidPayload(payload);");
@@ -202,6 +248,7 @@ internal static class UnionEmitter
             w.Close();
         }
 
+        w.Line("#if !ENABLE_IL2CPP");
         for (int i = 0; i < cases.Length; i++)
         {
             var item = cases[i];
@@ -213,7 +260,16 @@ internal static class UnionEmitter
             w.Line($"default({item.Formatter}).Serialize({value}, ref writer);");
             w.Close();
         }
+        w.Line("#endif");
     }
+
+    private static string SharedWriteName(UnionCase item) =>
+        "Write_" + ComputeId(item.TypeName).ToString("X8", CultureInfo.InvariantCulture);
+
+    private static string SharedWrite(UnionCase item, int index, string value) =>
+        item.TypeId.HasValue
+            ? $"{SharedWrites}.{SharedWriteName(item)}({value}, ref writer);"
+            : $"{SharedWrites}.Write<{item.TypeName}, {item.Formatter}>({Id(item, index)}, {value}, ref writer);";
 
     private static string ExactPayload(UnionCase item)
     {

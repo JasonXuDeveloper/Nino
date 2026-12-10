@@ -1158,7 +1158,8 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
         driver = driver.RunGenerators(compilation);
         string source = DispatchSource(driver);
         StringAssert.Contains(source, "#if ENABLE_IL2CPP");
-        StringAssert.Contains(source, "if (value is global::Inc.Leaf)");
+        StringAssert.Contains(source, "if (value is global::Inc.Leaf __exact0)");
+        StringAssert.Contains(source, "__NinoSubtypeWrites.Write_Inc_LeafFormatter(__exact0, ref writer)");
         StringAssert.Contains(source, "if (value.GetType() == typeof(global::Inc.Leaf))");
         StringAssert.Contains(source, "!(value is global::Inc.Leaf)");
         StringAssert.Contains(source, "if (__header == __DispatchHeaders.Slot1)");
@@ -1171,7 +1172,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
 
         compilation = Edit(compilation, "Types.cs", "public class Open", "public sealed class Open");
         source = DispatchSource(driver.RunGenerators(compilation));
-        StringAssert.Contains(source, "if (value is global::Inc.Open)");
+        StringAssert.Contains(source, "if (value is global::Inc.Open __exact1)");
         Assert.IsFalse(source.Contains("__DispatchHeaders"));
 
         static string DispatchSource(GeneratorDriver driver) => driver.GetRunResult().Results[0].GeneratedSources

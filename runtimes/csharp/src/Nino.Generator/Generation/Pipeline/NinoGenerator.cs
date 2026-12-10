@@ -52,6 +52,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         RegisterInterceptors(context, models, calls, enabled);
 #endif
         RegisterDispatch(context, models, enabled, fileScoped);
+        RegisterUnionWrites(context, models, enabled, fileScoped);
         RegisterRegistry(context, models, FunctionPointerFieldsOf(context, project), project, enabled, fileScoped);
     }
 
@@ -351,6 +352,22 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
             var ((entries, on), scoped) = x;
             if (on)
                 spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, scoped));
+        });
+    }
+
+    private static void RegisterUnionWrites(IncrementalGeneratorInitializationContext context,
+        IncrementalValuesProvider<TypeModel>[] models, IncrementalValueProvider<bool> enabled,
+        IncrementalValueProvider<bool> fileScoped)
+    {
+        var cases = CollectAll(models, static m => m.Cases)
+            .Select(static (lists, _) => new EquatableArray<UnionCase>(lists.SelectMany(static list => list).Distinct()
+                .OrderBy(static item => item.TypeName, StringComparer.Ordinal)))
+            .WithTrackingName("UnionWrites");
+        context.RegisterImplementationSourceOutput(cases.Combine(enabled).Combine(fileScoped), static (spc, x) =>
+        {
+            var ((entries, on), scoped) = x;
+            if (on && entries.Length != 0)
+                spc.AddSource("NinoGen.UnionWrites.g.cs", UnionEmitter.EmitSharedWrites(entries, scoped));
         });
     }
 
