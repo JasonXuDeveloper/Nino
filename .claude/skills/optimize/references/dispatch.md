@@ -355,6 +355,10 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   NonGenericBase 0.93 to 1.12 (`WriteRun` of PolymorphicFooBase 5,012 to 2,912 bytes); the separate entries loop then
   1.15, 1.23, 1.17 and 1.21, PolymorphicClassArray 0.83 to 1.01, the dictionary member (`ClassPart.map`, 12 pairs) 1.00
   to 1.04 (`WriteRun` 1,684 bytes, no stack access in the loop but the value's spill around the non-raw bodies).
+  Write 4- and 8-byte raw keys that fit at the same cursor as their values. Route a grow and other key shapes
+  through one outlined fallback. Separate grow paths and broader inline key writes added 6–9 stack accesses to
+  the Arm64 `WriteRun` instances with runtime modes. The shared fallback removed those spills and cut the keyed
+  `PolymorphicFooBase.__WriteEntries` from 4396 to 3216 bytes and 11 to 9 stack accesses against 13992c10.
   Mark the loop of a hierarchy of up to eight types to inline (`MaxInlinedRunLoop`): with the cursor's hand-offs the
   JIT no longer inlined small hierarchies' `WriteRun` into the collection's write, which it had for the old loop, and
   collections of one to five values paid a call and the run's copy each (WorkloadTest StateSnapshot 1.44x and

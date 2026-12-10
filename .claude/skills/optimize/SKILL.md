@@ -509,7 +509,8 @@ says which CPUs and cases moved.
   read and write through `NinoReadCall<TItem>` (`FlatItem.Called`), keeping sizing inline for the reservation.
   Comment's read had 30 "too many locals" failures at Tier1 (10 in `NinoFlatRuns.Read`), none after outlining the
   nested reads. Outlining the nested writes brought its Arm64 `NinoStringRuns.WriteFitting` from 83 to 22 stack
-  accesses against 9492b529 and let the adjacent leaf writes inline.
+  accesses against 9492b529 and let the adjacent leaf writes inline. Make the outlined write static behind
+  the inlined item entry so the caller passes no dummy struct receiver (22 to 20 stack accesses against 13992c10).
   (10) Never give a node of the chain an empty struct field: the JIT built such a node as a byte and an int in memory
   and loaded it back whole (a store-forwarding stall: `WriteEntries` 5,942 perf samples with an empty `NinoStart`
   first). Rebase a pair's run to its first item instead (`NinoRun.Items(a)`, `NinoItemFirst`, no offset of its own),

@@ -50,10 +50,10 @@ Rules in short:
   `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
   row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
   #355's row and kind experiments improved Tree in Quick runs but slowed warmed SelfTree and were withdrawn.
-- Keep a short scalar loop at the list entry when the scalar encoding is cheap to inline. Adding it to the shared
-  `WriteSpan` grew Arm64 Tier1 `WriteSpan<Image>` from 256 to 1848 bytes and `WriteSpan<string>` from 236 to 816
-  against 22edfb60. The AVX-512BW+VL list path uses a small scalar loop for up to two strings or non-nested flat
-  objects. Keep the run driver for nested flat bodies, whose scalar entry imports their dispatch and body.
+- Share the short scalar loop through `WriteSpan` for up to two strings or non-nested flat objects on
+  AVX-512BW+VL. With the same loop enabled on Arm64, against 13992c10, `WriteSpan<Image>` grew from 256 to
+  2044 bytes and `WriteSpan<string>` from 236 to 912, and the MediaContent Quick write went from 26.90 to
+  28.82 ns. Keep the run driver for nested flat bodies, whose scalar entry imports their dispatch and body.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
