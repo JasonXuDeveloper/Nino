@@ -57,6 +57,18 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 
 ## Short copies on Arm64
 
+- Call the common copy kernel directly after a raw array or list reader has established its layout and source
+  bounds. The shared checked payload reader repeated the layout decision on those paths. The converted and
+  checked reads still own their own validation before publishing the destination.
+- Keep the raw list's 32- and 64-byte reads in the fixed-width copy helpers. The Arm64 pooled-leaf listing
+  called `CopyToNew` for each short list after #295 moved that copy into the shared payload path. The fixed
+  helpers load the whole source before writing the destination, preserving overlap. A short span copy
+  was inconclusive in the local pooled graph probe. The fixed-width version improved all four alternating pairs.
+- Separate the fixed-class body copy from the raw-list copy when investigating CPU-specific changes.
+  In 9V45 job 145960925660, FixedClass went from 5.51 to 5.35 ns, from 4.74 to 5.49 ns, and from 4.73
+  to 5.35 ns across the three rounds. Its generated read copies a constant 40-byte body with `cpblk`;
+  it reaches neither the raw-list width choice nor the UTF-8 or hash-entry decoders. Use same-CPU
+  ISA comparisons before attributing this pattern to a vector-width policy.
 - Keep the 81–128-byte Arm64 shortcut at the checked raw array reader. An inline branch and a separate helper in the
   shared copy dispatcher both slowed the 1 KiB direct control. Extracting the existing loop's vector group still
   affected that control, even after moving the branch. Leave the shared loop intact and express the short head and

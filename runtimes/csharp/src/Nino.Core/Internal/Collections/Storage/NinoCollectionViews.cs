@@ -33,7 +33,7 @@ namespace Nino.Core
                 {
                     if (!NinoElements.ReadOverwrites<T, TFormatter>() && !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                         Array.Clear(items, 0, items.Length);
-                    reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, length, reader);
+                    NinoElements.ReadGrowing<T, TFormatter>(ref items, length, ref reader);
                     return array = items;
                 }
 

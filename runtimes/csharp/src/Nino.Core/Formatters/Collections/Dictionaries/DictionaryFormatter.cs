@@ -58,12 +58,17 @@ namespace Nino.Core
                     NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.MinPairSize, out int length))
                 return;
 
-            // Pairs holding a string: the whole read out of line, the reader by value and returned (see ListFormatter,
-            // and why the formatters are tested here).
+            // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
             if (typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter) ||
                 typeof(TValueFormatter) == typeof(StringFormatter) || typeof(TValueFormatter) == typeof(Utf8StringFormatter))
             {
-                reader = ReadStrings(ref value, length, reader);
+                if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) &&
+                    NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
+                    reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewStrings(
+                        ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
+                        reader.Remaining));
+                else
+                    reader = ReadStrings(ref value, length, reader);
                 return;
             }
 
@@ -84,22 +89,25 @@ namespace Nino.Core
             if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>))
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
-                int capacity = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, reader.Remaining);
-                // NinoSettings.Untrusted (a constant): seeded comparers, out of line.
-                var created = NinoLimits.Untrusted
-                    ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
-                    : new Dictionary<TKey, TValue>(capacity);
+                var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
+                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader,
+                    unpublished: true);
                 value = Unsafe.As<TDictionary>(created);
-                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader);
                 return;
             }
 
-            value ??= NinoActivator<TDictionary>.Create();
+            // Derived dictionaries may have their own comparer or initial contents. Keep their refill path,
+            // and publish an instance created here only after it succeeds.
+            var dictionary = value;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                dictionary ??= NinoActivator<TDictionary>.Create();
             // Through a copy: the reader's own address must not reach a call that is not inlined (see
             // NinoObject.ReadBody), or none of its fields stay in registers in the caller.
             Reader copy = reader;
-            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(value, length, ref copy);
+            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(dictionary, length, ref copy);
             reader = copy;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                value = dictionary;
         }
     }
 }

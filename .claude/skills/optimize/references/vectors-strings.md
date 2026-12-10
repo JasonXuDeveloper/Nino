@@ -143,6 +143,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Widening (reads)
 
+- Return the decoded string and its consumed byte count together as `SizedString`. The #355 x64 string-pair
+  listings showed out-of-line item-chain calls and stack traffic around the two decoders. A sized return lets the
+  shared decoder return its result without an address-taken size local. Check the pair kernel's inlining and stack
+  slots on x64 and Arm64 before drawing throughput conclusions.
 - Run the 128-bit Latin-1 widening loop over full vectors, then write the final vector once. This removes the
   per-vector tail choice while preserving the overlapping tail and the AVX2 path. The Arm64 builder probe improved at
   256 and 16,384 characters in most rounds. The 31 character recheck was flat within the A/A variation. A separate
@@ -289,6 +293,17 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   mask-based range check.
 
 ## UTF-8 and UTF-16
+
+- Check the decoded path before outlining the short ASCII fast path. In the #355 Arm64 listings,
+  `Reader.Decode` grew from 248 to 784 bytes and `ReadUtf8At` from 604 to 1,136 after the short path was added.
+  SimpleClass's 360-byte description takes the strict transcoder. Outlining the short path did not reliably
+  improve that member, SimpleClass or TolerantClass in alternating local probes, so the experiment was withdrawn.
+- Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
+  counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
+  four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.
+- Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
+  strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
+  TolerantClass probes.
 
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ

@@ -149,7 +149,7 @@ namespace Nino.Core
         {
             T[] items = null;
             if (!NinoElements.Fits(total, Unsafe.SizeOf<T>(), reader.Remaining))
-                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, total, reader);
+                NinoElements.ReadGrowing<T, TFormatter>(ref items, total, ref reader);
             return items;
         }
 
