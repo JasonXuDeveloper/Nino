@@ -48,7 +48,14 @@ namespace Nino.Core
         public void Serialize(TDictionary value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))
-                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Write(value, ref writer);
+            {
+                // Supply the facts separately. The shared dictionary writer need not query the layout of MapEntry.
+                bool raw = RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>();
+                bool useCursor = !RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() &&
+                                 !RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() ||
+                                 NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>();
+                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Write(value, ref writer, raw, useCursor);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

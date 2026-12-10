@@ -171,7 +171,14 @@ namespace Nino.Core.Internal
                 if (counted)
                     writer.WriteLength(length);
                 if (!row || count != 0)
-                    default(TFormatter).WriteRun(run, ref writer);
+                {
+#if NET8_0_OR_GREATER
+                    if (row && NinoKind<TFormatter>.DenseWriteRuns)
+                        default(TFormatter).WriteDenseRun(ref run.First, count, ref writer);
+                    else
+#endif
+                        default(TFormatter).WriteRun(run, ref writer);
+                }
                 return;
             }
 
@@ -494,6 +501,7 @@ namespace Nino.Core.Internal
             if (remaining != 0)
                 NinoStringRuns.WriteFrom<TFormatter>(run, count - remaining, ref writer);
         }
+
 
         /// <summary>
         /// As <see cref="WriteStrings{T,TFormatter}"/>, the read in place. The data and the bytes left go to the call,

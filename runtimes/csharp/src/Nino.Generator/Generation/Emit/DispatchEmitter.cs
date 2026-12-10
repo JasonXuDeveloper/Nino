@@ -708,8 +708,31 @@ internal static class DispatchEmitter
         w.Line();
         EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), services);
         w.Line("#endif");
+        if (WritesDenseBodies(root, subtypes))
+            EmitDenseWriteRun(w, root, services);
         if (flat)
             EmitWriteFlat(w, root, services);
+    }
+
+    private static void EmitDenseWriteRun(CodeWriter w, DispatchEntry root, string services)
+    {
+        string t = root.TypeName;
+        w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
+        w.Line($"bool {Core}INinoFormatter.HasDenseWriteRun => true;");
+        w.Line(GeneratedCode.NoInline);
+        w.Open($"void {Core}INinoFormatter.WriteDenseRun(ref byte first, int count, ref {Core}Writer writer)");
+        w.Open($"if ({services}NinoObject.IsDeep(ref writer))");
+        w.Line($"{services}NinoRun.WriteDeepRow<{t}, {root.Self}>(ref first, count, ref writer);");
+        w.Line("return;");
+        w.Close();
+        w.Line($"ref {t} item = ref {services}NinoRun.Slot<{t}>(ref first);");
+        w.Open("for (; count > 0; count--, item = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref item, 1))");
+        w.Line("var value = item;");
+        w.Line("if (value == null) writer.UnsafeWrite(0);");
+        w.Line($"else if (!default(__Cases).TryWriteBody(value, ref writer)) {WriteOtherCase(services, "ref writer")};");
+        w.Close();
+        w.Close();
+        w.Line("#endif");
     }
 
     // A small dense dispatch with no cursor-native case can keep its run on the writer throughout.

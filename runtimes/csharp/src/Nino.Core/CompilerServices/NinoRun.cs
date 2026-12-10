@@ -158,6 +158,12 @@ namespace Nino.Core.CompilerServices
             Internal.NinoRuns.WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, run.Key, run.InUse,
                 ref writer);
 
+        /// <summary>Writes a dense row through the ordinary formatter when the writer is too deep for shallow dispatch.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void WriteDeepRow<T, TFormatter>(ref byte first, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Internal.NinoRuns.WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NoKey, AllInUse, ref writer);
+
         /// <summary>The run of the elements of <paramref name="values"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static NinoRun Of<T>(ReadOnlySpan<T> values) =>
