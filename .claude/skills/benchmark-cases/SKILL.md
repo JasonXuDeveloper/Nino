@@ -157,7 +157,12 @@ each harness                          -->  reads cases.json, looks the codec up 
   fail. Read the new version's API for a reset or session change before trusting a reused writer: from 2.0 a
   `LuminBufferWriter` keeps its reference and version-tolerant schema tables across `ResetCore`, so each operation
   starts with `ResetForReuse`; with `ResetCore`, `--verify` showed five cases writing fewer bytes than their payload,
-  bytes that did not read back alone (#379).
+  bytes that did not read back alone (#379). A compile error inside LuminPack's generated files fails the whole
+  build, not one case: find the case whose type the failing file serves and mark it `compile`, and say in the reason
+  which generated name collides (2.0.0-rc.3 hid its System.Version formatter's `VersionWriter` alias behind the class
+  it writes for write-only version-tolerant models, CS1501, so `BclTypesTest`'s Version case is broken; rc.3 also
+  moved the layout from `[LuminPackable(GeneratorType.VersionTolerant)]` to
+  `[LuminPackOption(GeneratorType = GeneratorType.Version)]`).
 - Add a competitor as LuminPack was (#304): one adapter in `Nino.Benchmark/Adapters/` with a method prefix no other
   library's starts with, its fastest documented calls into a reused writer sized like the others', its attributes on
   the models (never on MemoryPack's own copies, `SafeNullable<T>`), BenchGen, then the build and `--verify`, and a

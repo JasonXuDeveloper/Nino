@@ -54,7 +54,8 @@ namespace Nino.Benchmark;
 /// </summary>
 [BenchCase("BigInteger", Without = "MemoryPack Protobuf", Builds = "v4")]
 [BenchCase("Uri", Builds = "v4")]
-[BenchCase("Version", Without = "Protobuf", Builds = "v4")]
+[BenchCase("Version", Without = "Protobuf", Builds = "v4",
+    Broken = "LuminPack compile: its generated System.Version formatter calls its writer through the alias VersionWriter, which the class LuminPackSerializer.VersionWriter it writes for the write-only version-tolerant models (IdleSaveV1, ProfileV1) hides (CS1501)")]
 [BenchCase("StringBuilder", Quick = true, Without = "Protobuf", Builds = "v4")]
 [BenchCase("BitArray", Without = "Protobuf", Builds = "v4")]
 [BenchCase("CultureInfo", Without = "MessagePack Protobuf", Builds = "v4")]

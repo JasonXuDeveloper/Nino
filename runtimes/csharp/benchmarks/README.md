@@ -431,8 +431,9 @@ from MemoryPack. It joins every class that declares its cases through one adapte
 fastest documented calls, `LuminPackSerializer.Serialize(in value, LuminBufferWriter)` into a reused writer
 (`ResetForReuse` per operation) and `LuminPackSerializer.Deserialize(ReadOnlySpan<byte>, ref value)` from null, a new
 object as the others read (and `LuminPackSerializer.Serialize(value)`, a new `byte[]`, in `FixedSizeTest`). The models
-carry `[LuminPackable]` beside `[MemoryPackable]` (`GeneratorType.VersionTolerant` with `[LuminPackOrder]` where
-MemoryPack is version tolerant, and with `[LuminPackOption(TrackReferences = true)]` where MemoryPack tracks references)
+carry `[LuminPackable]` beside `[MemoryPackable]` (`[LuminPackOption(GeneratorType = GeneratorType.Version)]` with
+`[LuminPackOrder]` where MemoryPack is version tolerant, and `TrackReferences = true` in it too where MemoryPack tracks
+references)
 and `[LuminPackUnion]` with MemoryPack's tags on each union base; the models MemoryPack reads in its own form (its
 `SafeNullable<T>` copies) do not, so LuminPack reads the model itself, as Nino does.
 
