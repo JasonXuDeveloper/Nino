@@ -265,14 +265,17 @@ namespace Top
         // calls the regular body (skipping only the depth check).
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "struct __Top");
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "=> __WriteBodyInline(value, ref writer);");
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        StringAssert.Contains(sources["NinoGen.Top_DatesFormatter.g.cs"], "UnmanagedListFormatter<global::System.DateTime>");
+#endif
         Assert.IsFalse(sources["NinoGen.Top_IntsFormatter.g.cs"].Contains("reader.GiveCursor("),
             "A single raw group before a collection read does not need a separate cursor.");
         StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"], "struct __Top");
         StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"],
             "=> default(Top_BigFormatter).WriteBody(value, ref writer);");
         string big = sources["NinoGen.Top_BigFormatter.g.cs"];
-        StringAssert.Contains(big, "__cur = ref reader.TakeCursor();");
-        StringAssert.Contains(big, "reader.GiveCursor(ref __cur, __avail);");
+        StringAssert.Contains(big, "reader.ReadString(");
+        Assert.IsFalse(big.Contains("reader.TakeCursor()"), "A positional string body reads on the caller's reader.");
         int spanStart = big.IndexOf("private static void __ReadBodyInline(", StringComparison.Ordinal);
         Assert.IsTrue(spanStart >= 0, big);
         string spanBody = big.Substring(spanStart);

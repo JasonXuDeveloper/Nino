@@ -51,6 +51,7 @@ internal sealed class FormatterResolver
     private const string Core = TypeNames.Core;
     private readonly Compilation _compilation;
     private readonly NinoSymbols _symbols;
+    private readonly INamedTypeSymbol? _listDefinition;
     private readonly RawRules _raw;
     private readonly Visibility _visibility;
     private readonly FormatterRules _rules;
@@ -71,6 +72,8 @@ internal sealed class FormatterResolver
         _compilation = compilation;
         _facts = facts;
         _symbols = facts.Symbols;
+        if (compilation.GetTypeByMetadataName("Nino.Core.ListFormatter`2") != null)
+            _listDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
         _raw = facts.Raw;
         _visibility = facts.Visibility;
         _rules = new FormatterRules(compilation, _symbols);
@@ -353,7 +356,11 @@ internal sealed class FormatterResolver
                 new SymbolTypeSystem(_compilation), parameters, rule.Pattern, target, out var types,
                 out var formatters))
             return null;
-        var code = Code(rule, types, formatters, parameters);
+        bool plainList = target is INamedTypeSymbol named && _listDefinition != null &&
+                         NinoFormatterBinding.HasPlainListVariant(rule.Formatter.MetadataName) &&
+                         _symbols.IsCoreFormatter(rule.Formatter) &&
+                         SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _listDefinition);
+        var code = Code(rule, types, formatters, parameters, plainList);
         var factories = parameters.Created is not { } created
             ? EquatableArray<FactoryRegistration>.Empty
             : new EquatableArray<FactoryRegistration>(created.Distinct());
@@ -407,22 +414,23 @@ internal sealed class FormatterResolver
 
     /// <summary>The bound formatter as C# source; adds the creators of its <c>[NinoCreated]</c> types.</summary>
     private FormatterRef Code(FormatterRule rule, ITypeSymbol[] types, FormatterRef[] formatters,
-        Parameters parameters)
+        Parameters parameters, bool plainList)
     {
         if (types.Length == 0)
             return FormatterRef.Named(rule.Prefix);
-        var args = new FormatterRef[types.Length];
-        for (int i = 0; i < types.Length; i++)
+        int first = plainList ? 1 : 0;
+        var args = new FormatterRef[types.Length - first];
+        for (int i = first; i < types.Length; i++)
         {
             if (types[i] is { } bound)
             {
-                args[i] = FormatterRef.Of(bound);
+                args[i - first] = FormatterRef.Of(bound);
                 if (IsCreated(rule.Formatter.TypeParameters[i]) && Factory(bound) is { } factory)
                     parameters.AddFactory(factory);
             }
             else
             {
-                args[i] = formatters[i];
+                args[i - first] = formatters[i];
             }
         }
 

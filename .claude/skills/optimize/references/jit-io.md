@@ -32,8 +32,12 @@ Rules in short:
   Passing this local by reference to an outlined collection helper can expose every field. In Arm64 Tier 1,
   using the ordinary body for `__ReadTop` raised stack accesses from 30 to 102 for SimpleClass and 30 to 114 for
   TolerantClass. Emitting the span body separately and restoring the collection helpers' by-value boundaries
-  returned both to 30 and restored their previous sizes and calls. Use the detached cursor for batches of direct
-  reads in ordinary bodies. EventStream's single raw group followed by a collection needed no handoff and went
+  returned both to 30 and restored their previous sizes and calls. Keep detached batches for raw reads and
+  tolerant regions. In positional string bodies, advance the caller's reader from the decoder's result instead
+  of keeping a detached cursor live across the string calls. On Haswell Tier1, the detached body at `47d641d4`
+  had 33 stack accesses in Image versus 13 on `5eeb4560`, even though Image had no deferred body, tracked
+  references or member collections. Give an outlined member the caller's reader after committing the cursor.
+  EventStream's single raw group followed by a collection needed no handoff and went
   from 26 to 9 stack accesses with those changes.
 
 - Advance the parent cursor once for a plain `Reader.ReadRegion` on .NET 8+, share the child constructor across the

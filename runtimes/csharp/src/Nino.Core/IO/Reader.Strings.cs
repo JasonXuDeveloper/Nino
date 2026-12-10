@@ -20,14 +20,8 @@ namespace Nino.Core
         public void ReadUtf8(out string value) => value = ReadUtf8();
 
         /// <summary>Reads a string written by <see cref="Writer.Write(string)"/>.</summary>
-        // The header and the chars with the position and the data loaded once and stored once. Not inlined: a
-        // formatter reading several strings stays small.
-        public string ReadString()
-        {
-            SizedString read = NinoStrings.Read(ref Cur, Avail, null);
-            Skip(read.Size);
-            return read.Value;
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public string ReadString() => ReadString(null);
 
         /// <summary>Generated code: decodes the next string and returns its value and consumed bytes.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
@@ -180,8 +174,6 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string ReadString(string current)
         {
-            if (current == null)
-                return ReadString();
             // Out of line taking the data, not the reader: an instance call would take the reader's address, which
             // keeps all its fields in memory in the caller (every generated body reading a string member).
             SizedString read = ReadStringOver(ref Cur, Avail, current);
@@ -196,7 +188,7 @@ namespace Nino.Core
             // NinoStrings.Read it took a second call (SameLatin1), where rc.7 read the header inline and made one, and
             // items read into existing objects took up to 1.14 times rc.7's time on Neoverse-N2 (dotnet-ab run
             // 41413072278). Here, out of line, it costs the callers' inlining budgets nothing.
-            if (NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same))
+            if (current != null && NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same))
                 return new SizedString(current, same);
             return NinoStrings.Read(ref source, available, current);
         }

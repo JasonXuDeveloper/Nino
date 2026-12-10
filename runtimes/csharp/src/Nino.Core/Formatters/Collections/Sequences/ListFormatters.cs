@@ -25,7 +25,10 @@ namespace Nino.Core
             NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter<TList>.WriteSized(TList value, ref byte destination) =>
+        void INinoFormatter<TList>.WriteSized(TList value, ref byte destination) => WriteSized(value, ref destination);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteSized(TList value, ref byte destination) =>
             NinoElements.WriteSized<T, TFormatter>(ref destination,
                 value == null ? default : (ReadOnlySpan<T>)ListAccess.AsSpan<T>(value), value == null);
 
@@ -37,7 +40,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Deserialize(ref Reader reader, ref TList value)
+        public void Deserialize(ref Reader reader, ref TList value) => Read(ref reader, ref value, plain: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read(ref Reader reader, ref TList value, bool plain)
         {
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
@@ -46,7 +52,7 @@ namespace Nino.Core
             // could not fill as many (see ArrayFormatter). A constant false for the others, and nothing compiled.
             if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
             {
-                NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, ref reader);
+                NinoCollections.ReadGrowing<TList, T, TFormatter>(ref value, length, ref reader, plain);
                 return;
             }
 
@@ -54,17 +60,17 @@ namespace Nino.Core
             // formatter types here so the JIT discards the unused path before importing its locals.
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
-                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining));
+                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining, plain));
                 return;
             }
 
-            Fill(ref value, length, ref reader);
+            Fill(ref value, length, ref reader, plain);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings(ref TList value, int length, ref byte data, int available)
+        private static int ReadStrings(ref TList value, int length, ref byte data, int available, bool plain)
         {
-            var list = Prepare(ref value, length, overwritten: false);
+            var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
             int read = length == 0 ? 0 : NinoStringRuns.Read<TFormatter>(NinoRun.Of<T>(span), ref data, available);
             ListAccess.Close(list, length, buffer);
@@ -73,26 +79,32 @@ namespace Nino.Core
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Fill(ref TList value, int length, ref Reader reader)
+        private static void Fill(ref TList value, int length, ref Reader reader, bool plain)
         {
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
-            var list = Prepare(ref value, length, overwritten);
+            var list = Prepare(ref value, length, overwritten, plain);
             var span = ListAccess.Open(list, length, overwritten, out var buffer);
             NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
             ListAccess.Close(list, length, buffer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static TList Prepare(ref TList value, int length, bool overwritten)
+        private static TList Prepare(ref TList value, int length, bool overwritten, bool plain)
         {
             var list = value;
             if (list == null)
             {
-                value = list = overwritten
-                    ? ListAccess.CreateOverwritten<TList, T>(length, NinoElements.CopiedWhole<T, TFormatter>())
-                    : ListAccess.Create<TList, T>(length);
+                if (overwritten)
+                {
+                    bool uninitialized = NinoElements.CopiedWhole<T, TFormatter>();
+                    value = list = plain ? ListAccess.CreateOverwritten<TList, T>(length, uninitialized, plain: true)
+                        : ListAccess.CreateOverwritten<TList, T>(length, uninitialized);
+                }
+                else
+                    value = list = plain ? ListAccess.Create<TList, T>(length, plain: true)
+                        : ListAccess.Create<TList, T>(length);
             }
             // The dropped tail (a factory may hand out a pooled list that is not empty: treated the same way).
             else if (list.Count > length)
@@ -114,7 +126,10 @@ namespace Nino.Core
 
         // The layout of Writer.Write(ReadOnlySpan<T>) where T's memory is its wire layout.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        int INinoFormatter<TList>.Size(TList value) =>
+        int INinoFormatter<TList>.Size(TList value) => Size(value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int Size(TList value) =>
             NinoLayout<T>.IsCanonical ? SizedBytes(value?.Count ?? 0) : -1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -124,7 +139,11 @@ namespace Nino.Core
                 : -1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer)
+        bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer) =>
+            TryWriteExternal(value, buffer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryWriteExternal(TList value, IBufferWriter<byte> buffer)
         {
             if (!BitConverter.IsLittleEndian || !NinoLayout<T>.IsCanonical)
                 return false;
@@ -140,7 +159,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter<TList>.WriteSized(TList value, ref byte destination)
+        void INinoFormatter<TList>.WriteSized(TList value, ref byte destination) => WriteSized(value, ref destination);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteSized(TList value, ref byte destination)
         {
             if (value == null)
                 NinoUnsafe.Write(ref destination, NinoWire.NullLength);
@@ -159,7 +181,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Deserialize(ref Reader reader, ref TList value)
+        public void Deserialize(ref Reader reader, ref TList value) => Read(ref reader, ref value, plain: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read(ref Reader reader, ref TList value, bool plain)
         {
             if (!reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int length))
                 return;
@@ -169,7 +194,8 @@ namespace Nino.Core
             {
                 // The read checks bools and Untrusted mode's values: a new list over an uninitialized array takes the
                 // slot once filled, so its values are checked while they are copied.
-                var list = value ?? ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true);
+                var list = value ?? (plain ? ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true,
+                    plain: true) : ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true));
                 var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
                 reader.ReadUnmanagedRaw(span, fresh: value == null);
                 ListAccess.Close(list, length, buffer);
@@ -177,7 +203,7 @@ namespace Nino.Core
                 return;
             }
 
-            ref T first = ref ListAccess.OverwriteAll<TList, T>(ref value, length);
+            ref T first = ref ListAccess.OverwriteAll<TList, T>(ref value, length, plain);
 
             // The guards above established both the wire bounds and that these values can be copied as is.
             int bytes = length * Unsafe.SizeOf<T>();
@@ -204,18 +230,89 @@ namespace Nino.Core
             NinoNullables<T>.Write(ListAccess.AsSpan<T?>(value), ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref TList value)
+        public void Deserialize(ref Reader reader, ref TList value) => Read(ref reader, ref value, plain: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read(ref Reader reader, ref TList value, bool plain)
         {
             if (!reader.TryReadLengthOrDiscard(ref value, NinoNullables<T>.Stride, out int length))
                 return;
 
             // Uninitialized only for a block copy, after which the presence bytes are checked: a new list takes the
             // slot once filled (see NinoElements.CopiedWhole).
-            var list = value ?? ListAccess.CreateOverwritten<TList, T?>(length, NinoNullables<T>.Raw);
+            var list = value ?? (plain ? ListAccess.CreateOverwritten<TList, T?>(length, NinoNullables<T>.Raw,
+                plain: true) : ListAccess.CreateOverwritten<TList, T?>(length, NinoNullables<T>.Raw));
             var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
             NinoNullables<T>.ReadPrechecked(span, ref reader, value != null);
             ListAccess.Close(list, length, buffer);
             value = list;
         }
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>A plain list, whose allocation does not need a derived-type factory.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
+        argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
+    public struct ListFormatter<T, TFormatter> : INinoFormatter<List<T>>
+        where TFormatter : struct, INinoFormatter<T>
+    {
+        bool INinoFormatter.HasSizedWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoFormatter<List<T>>.Size(List<T> value) =>
+            NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<List<T>>.WriteSized(List<T> value, ref byte destination) =>
+            ListFormatter<List<T>, T, TFormatter>.WriteSized(value, ref destination);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Serialize(List<T> value, ref Writer writer) =>
+            default(ListFormatter<List<T>, T, TFormatter>).Serialize(value, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Deserialize(ref Reader reader, ref List<T> value) =>
+            ListFormatter<List<T>, T, TFormatter>.Read(ref reader, ref value, plain: true);
+    }
+
+    /// <summary>A plain list of raw values.</summary>
+    [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
+    public struct UnmanagedListFormatter<[NinoRaw] T> : INinoFormatter<List<T>> where T : unmanaged
+    {
+        bool INinoFormatter.HasSizedWrite => true;
+        bool INinoFormatter.HasExternalWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoFormatter<List<T>>.Size(List<T> value) => UnmanagedListFormatter<List<T>, T>.Size(value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool INinoFormatter<List<T>>.TryWriteExternal(List<T> value, IBufferWriter<byte> buffer) =>
+            UnmanagedListFormatter<List<T>, T>.TryWriteExternal(value, buffer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<List<T>>.WriteSized(List<T> value, ref byte destination) =>
+            UnmanagedListFormatter<List<T>, T>.WriteSized(value, ref destination);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Serialize(List<T> value, ref Writer writer) =>
+            default(UnmanagedListFormatter<List<T>, T>).Serialize(value, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Deserialize(ref Reader reader, ref List<T> value) =>
+            UnmanagedListFormatter<List<T>, T>.Read(ref reader, ref value, plain: true);
+    }
+
+    /// <summary>A plain list of nullable raw values.</summary>
+    [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
+    public struct NullableListFormatter<[NinoRaw] T> : INinoFormatter<List<T?>> where T : unmanaged
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Serialize(List<T?> value, ref Writer writer) =>
+            default(NullableListFormatter<List<T?>, T>).Serialize(value, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Deserialize(ref Reader reader, ref List<T?> value) =>
+            NullableListFormatter<List<T?>, T>.Read(ref reader, ref value, plain: true);
+    }
+#endif
 }

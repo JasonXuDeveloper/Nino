@@ -244,8 +244,9 @@ internal static class Interceptors
         formatter.Args[formatter.Args.Length - 1] is { Generated: true, Args.Length: 0 } element &&
         prefetch.Contains(element.Name) &&
         (formatter.Name == TypeNames.Core + "ArrayFormatter" ||
-         formatter.Name == TypeNames.Core + "ListFormatter" && formatter.Args.Length == 3 &&
-         formatter.Args[0].ToString() == "global::System.Collections.Generic.List<" + formatter.Args[1] + ">");
+         formatter.Name == TypeNames.Core + "ListFormatter" &&
+         (formatter.Args.Length == 2 || formatter.Args.Length == 3 &&
+          formatter.Args[0].ToString() == "global::System.Collections.Generic.List<" + formatter.Args[1] + ">"));
 
     private static HashSet<string> GeneratedNames(EquatableArray<string> names)
     {

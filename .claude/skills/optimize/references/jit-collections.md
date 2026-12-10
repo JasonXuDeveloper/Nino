@@ -94,6 +94,13 @@ Rules in short:
   `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
   fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
   payload. The old branch exposed the eligibility check and both fill paths in the dictionary formatter.
+- Pass the plain-collection fact from the exact formatter. Shared list allocation and dictionary reads at
+  `47d641d4` still called `CORINFO_HELP_GET_NONGCSTATIC_BASE` on Haswell. Select an exact list formatter
+  after resolving the original registration so an open user formatter keeps its priority. Keep the
+  derived-type lookup on the allocation path.
+- Keep short reference reads on the existing run path. In runner A/B 48580888958 the short-inline experiment
+  `608eaeca` put SimpleClasses at 0.85 of main on 9V74, TolerantClasses at 0.88 on 7763, and MediaContent
+  and StackOverflowPage at 0.90–0.92. The branch reverted it in `09e04768`.
 - Keep dictionary cursor dispatch on the dictionary's closed formatter type. Use the string type supplied by
   the formatter binding in the fill and link kernels; for a value-type key the kernel can then have a fully
   known instantiation. The Linux x64 listing at `34a1357b` showed 53 stack accesses in `ReadNewStrings`
