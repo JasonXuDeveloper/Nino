@@ -110,6 +110,10 @@ Rules in short:
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
   them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
   Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
+  Retesting a limit of two against `d1e5a66c` on Arm64 Quick gave MediaContent 111.6 ns
+  (Nino/MemoryPack 0.663), against a baseline repeat of 106.4 ns (0.632).
+- Keep the signed length test before collection preparation. Folding it into the unsigned payload check for
+  one-byte minima gave MediaContent 106.9 ns (0.638), against 106.4 ns (0.632) on `d1e5a66c`.
 - Give string-list reads the input reference and length. Inline the dense list's existing decoder loop when
   restoring the main read path. At `af22ff40`, MediaContent had a list wrapper and a loop call for Persons.
   Inlining only the wrapper took 116.2 ns versus 116.4 ns in the local Quick run. After inlining the fresh
@@ -305,6 +309,13 @@ Rules in short:
   stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
   47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
   combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
+  Close the fresh, guarded default-string map over `Dictionary<string, string>`. Use the existing single-slot
+  cursor and guarded add. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
+  (0.624), and closing allocation too gave 89.12 µs (0.612), against `d1e5a66c` at 94.03 µs (0.646).
+  The final alternating pair was 93.57 to 91.54 µs; MemoryPack moved from 145.57 to 155.18 µs, so use the
+  direct times to qualify the size of the observed gain.
+  The default-capacity proof for fresh raw block maps did not give a repeatable class-read gain:
+  SimpleClasses was 21.64 µs (0.625), and TolerantClasses 23.45 µs (0.532 with a noisy MemoryPack control).
   Keep reset and recycle work out of the caller's frame, where it contributed 19 stack accesses in
   `PooledNode.__ReadBodyShallow` (main 13).
 

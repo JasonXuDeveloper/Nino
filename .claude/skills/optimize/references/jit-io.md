@@ -45,6 +45,10 @@ Rules in short:
   116.4 ns to 113.9 ns and inlining it brought 108.6 ns, with MemoryPack at 167.5–168.0 ns. A separate
   short Latin-1-only entry took 107.7 ns after the list-loop change, against 106.4–106.7 ns for the shared
   decoder. Keep the checked decoder shared.
+- Keep the fresh instance selection at the existing deferral boundary until a whole-body measurement
+  supports moving it. Outlining creation with the deferred-body call gave MediaContent 107.2 ns (0.642),
+  versus `d1e5a66c` at 106.4 ns (0.632) on the local Arm64 repeat. SimpleClasses reached 21.21 µs
+  (0.586), while the StackOverflowPage ratio stayed near 0.733.
 
 - Advance the parent cursor once for a plain `Reader.ReadRegion` on .NET 8+, share the child constructor across the
   normal and deferred-section paths, and keep the consumed header visible if section validation throws. Why: a split

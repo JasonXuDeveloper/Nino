@@ -309,6 +309,12 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   behind one outlined call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, inlined long widening
   grew `Reader.Decode` from 248 to 636 bytes and `ReadUtf8At` from 604 to 988. Keep the exact-length and
   strict decoding checks in both paths.
+- Keep the runtime's long ASCII conversion on Arm64. A NEON check of four vectors followed by widening the
+  same vectors gave SimpleClasses 22.75 µs and TolerantClasses 23.28 µs, against 21.21 µs and
+  23.10 µs on the preceding candidate without that conversion. An outlined adjacent-field decoder with
+  shared short-header validation gave MediaContent 109.0 ns (0.649), against `d1e5a66c` at 106.4 ns
+  (0.632). A short-header pair specialization in the existing map cursor raised LogBatch from 89.12 µs
+  (0.612) to 101.92 µs (0.701). Keep both string items' checked decoder in the shared pair.
 - Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
   strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
   TolerantClass probes.

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -217,9 +218,7 @@ namespace Nino.Core.Internal
                 if ((typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item)) &&
                     (typeof(TItemB) == typeof(NinoUtf16Item) || typeof(TItemB) == typeof(NinoUtf8Item)))
                 {
-                    var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, TItemA,
-                        NinoItemAt<NinoStringRuns.StringPair.ValueMember, TItemB>>);
-                    return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringPair));
+                    return ReadStringSlot<TItemA, TItemB, TStore>(run, ref data, end, store);
                 }
 
                 if (typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item))
@@ -232,6 +231,28 @@ namespace Nino.Core.Internal
                 return NinoStringRuns.Read(run, Of<TItemA, TItemB>(a, b), ref data, end, store);
             }
             return NinoStringRuns.Read(run.Items(a), From<TItemA, TItemB>(b - a), ref data, end, store);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadGuardedStrings(Dictionary<string, string> dictionary,
+            int count, ref byte data, int end)
+        {
+            // The cursor loop uses its own typed scratch pair. This run only supplies the count.
+            var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
+            return ReadStringSlot<NinoUtf16Item, NinoUtf16Item, NinoStringRuns.GuardedPairAdds>(run,
+                ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadStringSlot<TItemA, TItemB, TStore>(scoped in NinoRun run, ref byte data, int end,
+            TStore store)
+            where TItemA : struct, INinoItem
+            where TItemB : struct, INinoItem
+            where TStore : struct, INinoRunStore
+        {
+            var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, TItemA,
+                NinoItemAt<NinoStringRuns.StringPair.ValueMember, TItemB>>);
+            return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringPair));
         }
 
         /// <summary>The chain of a pair: <typeparamref name="TItemA"/> at <paramref name="a"/>, then
