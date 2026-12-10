@@ -40,7 +40,16 @@ namespace Nino.Core
             if (RawFormatter.Is<T, TFormatter>())
             {
                 int size = Unsafe.SizeOf<T>();
-                WriteRaw(value, count, ref writer.ReserveCounted(count, size), size);
+                ref byte destination = ref writer.ReserveCounted(count, size);
+#if NET8_0_OR_GREATER
+                // The group kernel is already outlined. Give it the dense payload directly, as from a span.
+                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups)
+                {
+                    WriteRawEntries(value, count, ref destination, size, inlinePacked: false);
+                    return;
+                }
+#endif
+                WriteRaw(value, count, ref destination, size);
                 return;
             }
 
@@ -72,12 +81,16 @@ namespace Nino.Core
 
         // Only the reserved payload crosses the call. Keep layout discovery and the packed loop in one frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteRaw(TSet value, int count, ref byte destination, int size)
+        private static void WriteRaw(TSet value, int count, ref byte destination, int size) =>
+            WriteRawEntries(value, count, ref destination, size, inlinePacked: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteRawEntries(TSet value, int count, ref byte destination, int size, bool inlinePacked)
         {
             if (CollectionFields.DenseEntries(value, count) is { } entries)
             {
                 NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
-                    ref destination, ref NinoUnsafe.GetArrayDataReference(entries), count, size, inlinePacked: true);
+                    ref destination, ref NinoUnsafe.GetArrayDataReference(entries), count, size, inlinePacked);
                 return;
             }
 
