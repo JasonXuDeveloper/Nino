@@ -28,7 +28,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(format: NinoFormat.Keyed)]
 #endif
-    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable(GeneratorType.VersionTolerant), MessagePackObject, ProtoContract,
+    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version), MessagePackObject, ProtoContract,
      CompatibilityLevel(CompatibilityLevel.Level300)]
     public sealed partial class ProfileV1
     {
@@ -71,7 +71,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(format: NinoFormat.Keyed)]
 #endif
-    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable(GeneratorType.VersionTolerant), MessagePackObject, ProtoContract,
+    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version), MessagePackObject, ProtoContract,
      CompatibilityLevel(CompatibilityLevel.Level300)]
     public sealed partial class ProfileV2
     {
@@ -135,7 +135,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(format: NinoFormat.VersionTolerant)]
 #endif
-    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable(GeneratorType.VersionTolerant), MessagePackObject, ProtoContract,
+    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version), MessagePackObject, ProtoContract,
      CompatibilityLevel(CompatibilityLevel.Level300)]
     public sealed partial class IdleSaveV1
     {
@@ -176,7 +176,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(format: NinoFormat.VersionTolerant)]
 #endif
-    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable(GeneratorType.VersionTolerant), MessagePackObject, ProtoContract,
+    [MemoryPackable(GenerateType.VersionTolerant), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version), MessagePackObject, ProtoContract,
      CompatibilityLevel(CompatibilityLevel.Level300)]
     public sealed partial class IdleSaveV2
     {
