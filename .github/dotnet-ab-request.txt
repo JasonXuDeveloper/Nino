@@ -542,5 +542,6 @@
 # done (run 48443130580): cpu='EPYC|Xeon|Neoverse' 5eeb4560 22edfb60 3 *SerializeMediaContent* *NullableSerializeNullableHashSetInts* *SerializePolymorphicClassArray* *SerializeStackOverflowPage* *SerializeSimpleClass* *SerializeIntDictionary*
 # done (run 48443130580): cpu='EPYC|Xeon|Neoverse' 1035f4b8 8e862732 3 *DeserializeLogBatch* *DeserializePlayers* *DeserializeStringDictionary* *DeserializeEventStream* *DeserializeRpcCall*
 # done (run 48443130580): cpu='EPYC|Xeon|Neoverse' 1035f4b8 40e604db 3 *SerializeLogBatch* *SerializeStringArray* *SerializeUtf8AsciiString* *SerializeSimpleClass* *SerializeStackOverflowPage*
-cpu='EPYC|Xeon|Neoverse' 5eeb4560 12f8c99e 3 *NullableSerializeNullableHashSetInts* *SerializeHashSetInts* *SerializeMediaContent* *SerializePolymorphicClassArray* *SerializeStackOverflowPage*
-cpu='EPYC|Xeon|Neoverse' 5eeb4560 13992c10 3 *SerializeMediaContent* *SerializeStackOverflowPage* *SerializePolymorphicClassArray* *SerializeSimpleClass* *SerializeLogBatch*
+# done (run 48469758721): cpu='EPYC|Xeon|Neoverse' 5eeb4560 12f8c99e 3 *NullableSerializeNullableHashSetInts* *SerializeHashSetInts* *SerializeMediaContent* *SerializePolymorphicClassArray* *SerializeStackOverflowPage*
+# done (run 48469758721): cpu='EPYC|Xeon|Neoverse' 5eeb4560 13992c10 3 *SerializeMediaContent* *SerializeStackOverflowPage* *SerializePolymorphicClassArray* *SerializeSimpleClass* *SerializeLogBatch*
+cpu='EPYC|Xeon|Neoverse' 5eeb4560 f888d8e6 3 *SerializePolymorphicClassArray* *SerializeStackOverflowPage* *SerializeMediaContent* *SerializeZoos* *SerializeSimpleClass* *SerializeLogBatch* *SerializeIntDictionary*
