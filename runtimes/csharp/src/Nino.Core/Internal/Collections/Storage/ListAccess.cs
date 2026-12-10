@@ -39,11 +39,15 @@ namespace Nino.Core.Internal
         /// <see cref="List{T}"/> gets <paramref name="capacity"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static TList Create<TList, T>(int capacity) where TList : List<T>
+        public static TList Create<TList, T>(int capacity) where TList : List<T> =>
+            Create<TList, T>(capacity, ListType<TList, T>.IsPlainList);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TList Create<TList, T>(int capacity, bool plain) where TList : List<T>
         {
 #if !NET8_0_OR_GREATER
             // IL2CPP runs this build only (NinoElementLayouts).
-            if (ListType<TList, T>.IsPlainList && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+            if (plain && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
                 !RuntimeFeature.IsDynamicCodeSupported && NinoReflection.IsIl2Cpp && NinoElementLayouts<T>.Oversized &&
                 CollectionViews.List && capacity > 0)
             {
@@ -54,7 +58,7 @@ namespace Nino.Core.Internal
             }
 #endif
 
-            return ListType<TList, T>.IsPlainList ? Unsafe.As<TList>(new List<T>(capacity)) : NinoActivator<TList>.Create();
+            return plain ? Unsafe.As<TList>(new List<T>(capacity)) : NinoActivator<TList>.Create();
         }
 
         /// <summary>
@@ -67,7 +71,9 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static TList CreateOverwritten<TList, T>(int count, bool uninitialized) where TList : List<T>
         {
-            if (ListType<TList, T>.IsPlainList && CollectionViews.List)
+            // Shared generic code needs a static-base lookup. Reuse it if the backing-array shortcut is unavailable.
+            bool plain = ListType<TList, T>.IsPlainList;
+            if (plain && CollectionViews.List)
             {
                 var created = new List<T>();
                 CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, uninitialized);
@@ -75,7 +81,7 @@ namespace Nino.Core.Internal
                 return (TList)created;
             }
 
-            var list = Create<TList, T>(count);
+            var list = Create<TList, T>(count, plain);
             if (Direct)
                 Open(list, count, overwritten: true, out _);
             return list;

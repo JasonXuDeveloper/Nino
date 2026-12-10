@@ -267,10 +267,33 @@ namespace Nino.Core
                 return false;
             }
 
-            if ((ulong)(uint)length * (uint)minElementSize > (uint)Avail || NinoLimits.TooLong(length))
-                NinoThrow.InvalidLength(length);
+            CheckLength(length, minElementSize);
             return true;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void CheckLength(int length, int minElementSize)
+        {
+            if ((ulong)(uint)length * (uint)minElementSize > (uint)Avail || NinoLimits.TooLong(length))
+                NinoThrow.InvalidLength(length);
+        }
+
+#if NET10_0_OR_GREATER
+        // Leave the length untouched for the outlined read unless this is a short non-null reference run.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryReadShortReferenceLength(int limit, out int length)
+        {
+            length = 0;
+            if (Avail < NinoWire.LengthSize)
+                return false;
+            length = NinoUnsafe.Read<int>(ref Cur);
+            if ((uint)length > (uint)limit)
+                return false;
+            Skip(NinoWire.LengthSize);
+            CheckLength(length, 1);
+            return true;
+        }
+#endif
 
         /// <summary>
         /// <see cref="TryReadLength(int, out int)"/> in the prologue of a collection formatter: for null, the

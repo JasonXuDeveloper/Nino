@@ -113,7 +113,7 @@ namespace Nino.UnitTests
         /// </summary>
         private static void Each<T>(Func<int, T> make)
         {
-            foreach (int count in new[] { 0, 1, 5, 40 })
+            foreach (int count in new[] { 0, 1, 2, 3, 5, 40 })
             {
                 var items = Enumerable.Range(0, count).Select(make).ToArray();
                 string name = $"{typeof(T).Name} x{count}";
@@ -614,7 +614,34 @@ namespace Nino.UnitTests
             Truncated(NinoSerializer.Serialize(values), d => NinoDeserializer.Deserialize<DispatchRoot[]>(d));
             Truncated(NinoSerializer.Serialize(map), d => NinoDeserializer.Deserialize<Dictionary<string, DispatchRoot>>(d));
             Truncated(NinoSerializer.Serialize(set), d => NinoDeserializer.Deserialize<HashSet<int>>(d));
+
+            byte[] shortStrings = NinoSerializer.Serialize(new[] { "first", "第二" });
+            Truncated(shortStrings, d => NinoDeserializer.Deserialize<string[]>(d));
+            Truncated(shortStrings, d => NinoDeserializer.Deserialize<List<string>>(d));
         }
+
+#if NET10_0_OR_GREATER
+        [TestMethod]
+        public void ShortReferenceLengthLeavesOtherRunsAtTheirHeader()
+        {
+            var shortRead = new Reader(NinoSerializer.Serialize(new[] { "first", "second" }));
+            Assert.IsTrue(shortRead.TryReadShortReferenceLength(NinoRuns.ShortRunLimit, out int count));
+            Assert.AreEqual(2, count);
+            Assert.AreEqual(sizeof(int), shortRead.Position);
+            var strings = new string[count];
+            NinoRuns.ReadShortReferences<string, StringFormatter>(strings, ref shortRead);
+            CollectionAssert.AreEqual(new[] { "first", "second" }, strings);
+            Assert.IsTrue(shortRead.Eof);
+
+            var longRead = new Reader(NinoSerializer.Serialize(new[] { "first", "second", "third" }));
+            Assert.IsFalse(longRead.TryReadShortReferenceLength(NinoRuns.ShortRunLimit, out _));
+            Assert.AreEqual(0, longRead.Position);
+
+            var nullRead = new Reader(NinoSerializer.Serialize<string[]>(null));
+            Assert.IsFalse(nullRead.TryReadShortReferenceLength(NinoRuns.ShortRunLimit, out _));
+            Assert.AreEqual(0, nullRead.Position);
+        }
+#endif
 
         [TestMethod]
         [DataRow(1)]
