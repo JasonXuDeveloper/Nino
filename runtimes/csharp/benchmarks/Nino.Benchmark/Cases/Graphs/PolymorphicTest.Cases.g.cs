@@ -12,7 +12,6 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using BenchmarkDotNet.Configs;
 using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
@@ -505,7 +504,6 @@ partial class PolymorphicTest
 using System;
 using System.Buffers;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

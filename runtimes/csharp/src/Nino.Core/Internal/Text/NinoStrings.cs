@@ -338,12 +338,12 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Reads the string at <paramref name="source"/> (<paramref name="available"/> bytes), setting
-        /// <paramref name="size"/> to the bytes it takes. Returns <paramref name="current"/> when it holds the same
-        /// chars, so reading into an existing object keeps an unchanged string instead of allocating a copy.
+        /// Reads the string at <paramref name="source"/> (<paramref name="available"/> bytes) and returns it with
+        /// the bytes it takes. Keeps <paramref name="current"/> when it holds the same chars.
         /// </summary>
+        // The cursor kernels consume the result without passing the address of a size local down to the decoder.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static string Read(ref byte source, int available, string current, out int size, bool share = true)
+        public static SizedString Read(ref byte source, int available, string current, bool share = true)
         {
             if (available <= 0)
                 NinoThrow.EndOfData();
@@ -359,10 +359,10 @@ namespace Nino.Core.Internal
                 // One bounds check: the string is only allocated after it.
                 if (length >= (uint)available)
                     NinoThrow.EndOfData();
-                size = 1 + (int)length;
-                return current != null && current.Length == (int)length && SameLatin1(ref chars, current)
+                string value = current != null && current.Length == (int)length && SameLatin1(ref chars, current)
                     ? current
                     : NewLatin1(ref chars, (int)length, share);
+                return new SizedString(value, 1 + (int)length);
             }
 
             // UTF-16: an even header of 2 to 126, the same test.
@@ -373,13 +373,13 @@ namespace Nino.Core.Internal
                 uint bytes = length * sizeof(char);
                 if (bytes >= (uint)available)
                     NinoThrow.EndOfData();
-                size = 1 + (int)bytes;
-                return current != null && current.Length == (int)length && SameChars(ref chars, current)
+                string value = current != null && current.Length == (int)length && SameChars(ref chars, current)
                     ? current
                     : New(ref chars, (int)length);
+                return new SizedString(value, 1 + (int)bytes);
             }
 
-            return ReadRest(ref source, available, current, out size);
+            return ReadRest(ref source, available, current);
         }
 
         /// <summary>
@@ -412,24 +412,19 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static uint Half(uint value) => (value >> 1) | (value << 31);
 
-        /// <summary><see cref="Read"/> of null, the empty string and a header of three or five bytes.</summary>
+        /// <summary>Reads null, the empty string or a header of three or five bytes.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static string ReadRest(ref byte source, int available, string current, out int size)
+        private static SizedString ReadRest(ref byte source, int available, string current)
         {
             uint header = source;
             if (header < 2)
-            {
-                size = 1;
-                return header == NullHeader ? null : string.Empty;
-            }
+                return new SizedString(header == NullHeader ? null : string.Empty, 1);
 
             // Returned in registers (no out: its address would keep a local in memory in the caller).
-            SizedString read = ReadLong(ref source, available, current);
-            size = read.Size;
-            return read.Value;
+            return ReadLong(ref source, available, current);
         }
 
-        /// <summary><see cref="Read"/> for a header of three or five bytes.</summary>
+        /// <summary>Reads a string with a header of three or five bytes.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static SizedString ReadLong(ref byte source, int available, string current)
         {
@@ -502,7 +497,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// A new string of the <paramref name="length"/> UTF-16 chars at <paramref name="chars"/> (length &gt; 0). Out
-        /// of line, as when it was too large to inline: inlined into <see cref="Read"/>, this rare path used up the
+        /// of line, as when it was too large to inline: inlined into the decoder, this rare path used up the
         /// inlining budget of the method reading a Latin-1 string, which then called the reader's own helpers
         /// (Reader.Skip) instead of inlining them.
         /// </summary>

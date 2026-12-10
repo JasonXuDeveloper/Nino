@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using System.Globalization;
 using System.Numerics;
@@ -54,7 +53,8 @@ namespace Nino.Benchmark;
 /// </summary>
 [BenchCase("BigInteger", Without = "MemoryPack Protobuf", Builds = "v4")]
 [BenchCase("Uri", Builds = "v4")]
-[BenchCase("Version", Without = "Protobuf", Builds = "v4")]
+[BenchCase("Version", Without = "Protobuf", Builds = "v4",
+    Broken = "LuminPack compile: its generated System.Version formatter calls its writer through the alias VersionWriter, which the class LuminPackSerializer.VersionWriter it writes for the write-only version-tolerant models (IdleSaveV1, ProfileV1) hides (CS1501)")]
 [BenchCase("StringBuilder", Quick = true, Without = "Protobuf", Builds = "v4")]
 [BenchCase("BitArray", Without = "Protobuf", Builds = "v4")]
 [BenchCase("CultureInfo", Without = "MessagePack Protobuf", Builds = "v4")]
@@ -73,14 +73,7 @@ namespace Nino.Benchmark;
 [BenchCase("ImmutableDictionary", MessagePackOptions = "ImmutableOptions")]
 [BenchCase("ImmutableSortedDictionary", MessagePackOptions = "ImmutableOptions")]
 [BenchClass(Buffer = "1 << 16", Value = "{Case}Value", Bytes = "{Library}{Case}Bytes", Returns = "object", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class BclTypesTest
 {
     private const int N = 1000;

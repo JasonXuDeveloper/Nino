@@ -182,7 +182,9 @@ public static partial class SettingsProbes
             NinoDeserializer.Deserialize<HashSet<long>>(set4).Count != 4 ||
             NinoDeserializer.Deserialize<HashSet<int>>(spread).Count != 1000)
             return "keys within the limit were not read";
+        var existing = Keys(5).ToDictionary(k => k, k => -1);
         return Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, int>>(map5), "raw pairs") ??
+               Throws<NinoDataException>(() => NinoDeserializer.Deserialize(map5, ref existing), "raw refill") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<long>>(set5), "raw set") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, string>>(names5),
                    "string values") ??

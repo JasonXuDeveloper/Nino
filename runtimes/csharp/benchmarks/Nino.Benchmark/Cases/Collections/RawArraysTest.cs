@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -34,14 +33,7 @@ namespace Nino.Benchmark;
 [BenchCase("GenericBoxes")]
 [BenchCase("LongBoxes")]
 [BenchClass(Buffer = "4 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class RawArraysTest
 {
     private static readonly Random Random = new(5);

@@ -16,14 +16,14 @@ runtime's `AGENTS.md` for its `bench`.
 ## How a case reaches every platform
 
 ```
-[BenchCase] + its value's field (C#)  --BenchGen-->  <Class>.Cases.g.cs (every .NET library, v4 and v3), bench-cases.json
+[BenchCase] + its value's field (C#)  --BenchGen-->  <Class>.Cases.g.cs (every .NET library, v4 and v3), BenchmarkFormats.g.cs, bench-cases.json
 Nino.Benchmark --write-data DIR       -->  <Case>.nino.bin, <Case>.protobuf.bin, cases.json, roots.txt, generics.txt
 nino-gen on Nino.Benchmark.Schema     -->  each language's types and codecs (roots.txt names the top-level values)
 each harness                          -->  reads cases.json, looks the codec up by the case's .NET type, reads .NET's
                                            bytes, writes them back identically, then times every adapter
 ```
 
-- Declare a case only in C#, then regenerate (BenchGen, then each platform's `generate.sh`). Why: no platform keeps
+- Declare a case only in C#, then regenerate (BenchGen, then each platform's `generate.sh`, which uses `bench-inputs.sh`). Why: no platform keeps
   a case table of its own; Go (`model.NinoCodecOf`, `bench/cases.go`), Rust (`with_nino_type` /
   `with_nino_serde_type`, `benches/compare.rs`) and TypeScript (`ninoCodecOf`, `bench/bench.ts`) find each case's
   codec by the .NET type `cases.json` names, and Unity's `bench/generate.sh` writes `BenchCases.cs` from it. A
@@ -46,11 +46,11 @@ each harness                          -->  reads cases.json, looks the codec up 
 
 - In a class that declares its cases (`[BenchCase]`: `SimpleTest`, `PolymorphicTest`, `WorkloadTest`,
   `GenericPolymorphicTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-  `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the scenario classes, Pooled*, Reference,
-  Untrusted, ExternalBuffer and Scattered, stay hand-written with their `V3/` ports): add the attribute and
+  `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
+  Untrusted, ExternalBuffer and Scattered, keep their hand-written methods and conditional v3 call sites): add the attribute and
   the value's field, run `dotnet run --project runtimes/csharp/tools/BenchGen`, never edit a `.Cases.g.cs` by hand;
   the methods of every library and the v3 part follow from the adapters (`Nino.Benchmark/Adapters/`), and a new
-  library is one adapter. The rest of this list (`Verify.cs`, chart groups, `shards.json`) still applies. Mark a case
+  library is one adapter. The rest of this list (chart groups and `shards.json`) still applies. Mark a case
   `Quick = true` when a labeled pull request's trend run should cover its kind of data (29 cases, about one per kind
   of shape: the subset ci.yml runs, `bench-cases.json`), and write its models in C# 9 in `Fixtures/` (block-scoped
   namespaces, no collection expressions or primary constructors): `Nino.Benchmark.Schema` builds them for nino-gen
@@ -64,15 +64,15 @@ each harness                          -->  reads cases.json, looks the codec up 
   four times larger). Compare IL with the renamed fields mapped back (a script that rewrites the old names), never by
   eye. A migration that moves where values or bytes are allocated is proven by one A/B on runners of the classes it
   touched, not by IL alone: allocation order alone moves timings (4K aliasing).
-- Keep a method no adapter expresses in the class, beside its cases (protobuf-net's `.Items`, a conversion of a model
-  of its own, v3's way through a type it writes no overload for), rather than growing BenchGen into a language: an
-  adapter is for what every case of a library does. A variant every case of a library needs (MessagePack with options)
-  is an adapter `Like` the library's, gated by `When`, with the plain adapter's `Unless`.
+- Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
+  `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
+  (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
+  special call for a type with no overload. Check the IL when moving an existing timed method into an adapter.
 - .NET: a class in `runtimes/csharp/benchmarks/Nino.Benchmark` with Nino and every competitor that can express the case (MemoryPack,
   MessagePack, protobuf-net; Google.Protobuf and System.Text.Json in `SimpleTest`, `PolymorphicTest`, `NullableTest`,
-  `CollectionsTest`'s nullable collections and the workloads), a `Verify.cs` entry, its class in a chart group
+  `CollectionsTest`'s nullable collections and the workloads), and its class in a chart group
   (`readme.py`'s `GROUPS`, the site's `dotnetGroups` in `src/lib/benchmarks.ts`; a class neither names lands in
-  "Others"), its v3 port (`runtimes/csharp/benchmarks/AGENTS.md`, Rules), the class in `shards.json` (the report and A/B shards): a report
+  "Others"), its v3 call site where supported (`runtimes/csharp/benchmarks/AGENTS.md`, Rules), and the class in `shards.json` (the report and A/B shards): a report
   shard picked by the minutes each shard's "Run benchmarks" step took in the last report, and at most about 70 cases
   of v4 and v3 together (`--list flat` of both builds with the shard's globs; about 15 minutes a shard plus half a
   minute a case, under report.yml's 150-minute timeout): a new shard (the next letter) rather than an overfull one
@@ -83,17 +83,23 @@ each harness                          -->  reads cases.json, looks the codec up 
   class by prefix, so their 80 Nino and MemoryPack cases all landed in A/B shard e (187 cases, the others about 50)
   until CollectionsTest was split by verb between a and e. Setup that calls an ISA's API (a probe's `X86Base.CpuId`) checks `IsSupported`:
   ci.yml runs `--verify` on x64 and on Arm64 (`audit-ci`, Scripts only a release runs).
+- Set report filters once in `shards.json`. The release plan and local `run.sh` share `reports/report_shards.jq`.
+  The x64 plan expands method globs starting with `*` to Nino and MemoryPack, keeps explicitly named Nino and
+  MemoryPack globs, and drops other libraries. The merge step counts v3 shards from that plan.
+- Use `Export = false` for a .NET-only case that must stay out of `--write-data`. Keep its model in
+  `Fixtures/DotNet/` when the cross-runtime schema and Unity should also exclude it (`ReferenceTest`).
 - A case that needs a process-wide setting frozen on first use (`NinoSettings.Untrusted`, `UntrustedTest`) sets it in
   its class's static constructor inside `try`/`catch (InvalidOperationException)` and never throws from
   `[GlobalSetup]` when it is already frozen: BenchmarkDotNet times each case in a process of its own, but
   `--verify` and asm.py's jitwarm hook run every class's setup in one process (a throwing guard aborted
   `asm.py compare`).
-- A competitor that reads into types of its own (Google.Protobuf's generated messages) implements `IReadBack`
-  (Verify.cs), which turns its result into the baseline's type outside the timed region. Generate its schema rather
-  than writing it: `Workloads/workloads.proto` is protobuf-net's `GetSchema` of the models at
+- Verify discovers benchmark classes and methods by reflection. It compares nullable wrappers through their
+  instance `ToNullable()`. Google.Protobuf messages are deserialized via a same-named protobuf-net contract
+  or the baseline model. A wrapping contract implements `IProtoWrapper.Content` to expose the value.
+- Generate the protobuf schema: `Workloads/workloads.proto` is protobuf-net's `GetSchema` of the models at
   `CompatibilityLevel.Level300`, `Fixtures/cases.proto` that of SimpleTest's and PolymorphicTest's models at
   protobuf-net's default (importing its `bcl.proto`, vendored in `Fixtures/protobuf-net/`; a top-level array named by a
-  list contract, `Fixtures/CaseFormats.cs`), both through `ProtoFile` (`--write-proto`; the setup fails on a stale file; a case
+  list contract, `Formats/CaseFormats.cs`), both through `ProtoFile` (`--write-proto`; Program.Main checks for stale files before verification and timing; a case
   that names a message the file lacks does not build, and `--write-proto` needs a build: append the new messages to
   the `.proto` by hand, build, run `--write-proto`, build again), Google.Protobuf's data is parsed
   from protobuf-net's bytes, and its result reads back through protobuf-net, so no converter is written by hand. Number
@@ -105,12 +111,15 @@ each harness                          -->  reads cases.json, looks the codec up 
   `ReadSubType` on every PolymorphicTest case). Two versions of one model (a previous release's bytes read by this one) are sealed types:
   Nino writes a type id for a class that is not sealed, and the two types' ids differ (`ProfileCache` threw "not a
   registered subtype"). Write System.Text.Json through a reused `Utf8JsonWriter` with `SkipValidation`, as the
-  serializer's own writers do, its source generator with `IncludeFields` for field-only models.
+  serializer's own writers do. Set `Json`, `JsonContext` and `Proto` on the case so BenchGen writes the JSON
+  registrations and protobuf schema roots, including the old types for a versioned case. Emit one complete
+  declaration per JSON context. In .NET 11 the System.Text.Json generator processes attributed partial
+  declarations separately and fails on duplicate hint names.
 - Write nullable values through each library's own nullable form, never plain `Nullable<T>` for MemoryPack: its
   `SafeNullable<T>` (the owner's choice, 2026-11-13), because MemoryPack writes a `Nullable<T>` of an unmanaged T as
   its memory layout and leaves the padding uninitialized (one value, different bytes, leftover memory in them), while
   SafeNullable writes (hasValue as a T, value) like Nino's canonical bytes; copy the data to SafeNullable outside the
-  timed region and turn results back in `IReadBack` (`SafeNullables`, `Fixtures/NullableBenchmarkData.cs`). Protobuf
+  timed region (`SafeNullables`, `Fixtures/NullableBenchmarkData.cs`). Protobuf
   has no null in a repeated field (protobuf-net throws "An element ... was null"): wrap each element with protobuf-net's
   `[NullWrappedValue]` (a message with an optional value) on a contract around the collection; nullable scalars take
   `[NullWrappedValue]` at `CompatibilityLevel.Level300` (`google.protobuf.Int32Value`, ...: Google.Protobuf's `int?`).
@@ -157,7 +166,12 @@ each harness                          -->  reads cases.json, looks the codec up 
   fail. Read the new version's API for a reset or session change before trusting a reused writer: from 2.0 a
   `LuminBufferWriter` keeps its reference and version-tolerant schema tables across `ResetCore`, so each operation
   starts with `ResetForReuse`; with `ResetCore`, `--verify` showed five cases writing fewer bytes than their payload,
-  bytes that did not read back alone (#379).
+  bytes that did not read back alone (#379). A compile error inside LuminPack's generated files fails the whole
+  build, not one case: find the case whose type the failing file serves and mark it `compile`, and say in the reason
+  which generated name collides (2.0.0-rc.3 hid its System.Version formatter's `VersionWriter` alias behind the class
+  it writes for write-only version-tolerant models, CS1501, so `BclTypesTest`'s Version case is broken; rc.3 also
+  moved the layout from `[LuminPackable(GeneratorType.VersionTolerant)]` to
+  `[LuminPackOption(GeneratorType = GeneratorType.Version)]`).
 - Add a competitor as LuminPack was (#304): one adapter in `Nino.Benchmark/Adapters/` with a method prefix no other
   library's starts with, its fastest documented calls into a reused writer sized like the others', its attributes on
   the models (never on MemoryPack's own copies, `SafeNullable<T>`), BenchGen, then the build and `--verify`, and a

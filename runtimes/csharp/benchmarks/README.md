@@ -2,19 +2,16 @@
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` is the runtime benchmark of this repository (Nino v4 against MemoryPack, MessagePack,
 protobuf-net, Google.Protobuf, System.Text.Json and LuminPack).
-`V3/` is every benchmark class (same data, same models, same method names; a class that declares its cases has its v3
-part in its generated file instead, see [Cases and adapters](#cases-and-adapters)) built against **Nino 3.3.13 from
-nuget.org**, the last v3 release, so v4 can be compared with v3 on the same machine: each class's Nino and MemoryPack
-cases, as far as 3.3.13 can express them. It compiles v4's `NinoJobAttribute.cs`, the shared data and models
-(`Fixtures/*.cs` but the protobuf and JSON ones, and the workloads' `Workloads/*Models.cs`, their v4-only attributes
-behind `#if NINO_BENCH_V3`), so the job, the data and the models cannot drift apart. The version-tolerant types
+The same benchmark project builds against **Nino 3.3.13 from nuget.org**, the last v3 release, so v4 and v3 can run
+on the same machine. The v3 build times the Nino and MemoryPack cases that 3.3.13 can express. It shares the job and
+the models in `Fixtures/` and `Workloads/` with v4, selecting the corresponding API and model attributes
+with `#if NINO_BENCH_V3`. The version-tolerant types
 (`Workloads/VersionedModels.cs` with `Common.cs`, and `Fixtures/TolerantClass.cs`) build in a project of their own,
 `V3/Versioned`, which defines `WEAK_VERSION_TOLERANCE`: v3's version tolerance holds for a whole project and changes the
 bytes of every type in it, so the other v3 cases keep v3's default format. Where v3 has no API for what a case does,
 it takes v3's own way, as MessagePack and protobuf-net take theirs: shared objects as copies, a new object where v4
 reads into an existing one, the removed member's slot kept, a span or an array where v3 writes no overload for the
-type. Each `V3/` file, or the summary of a class that declares its cases, lists what its v3 build does differently and
-what it leaves out, with the reason: pooling (v3 has no pool),
+type. The case classes document v3-specific behavior and omissions, including pooling (v3 has no pool),
 `ReferenceTest` (its graph has cycles, which v3, writing every reference by value, never finishes), `CollectionsTest`'s
 `SelfTree` (v3's generator overflows the compiler's stack on a list that holds itself), and `BclTypesTest`'s
 `BigInteger`, `Uri`, `Version`, `StringBuilder`, `BitArray`, `CultureInfo`, `TimeZoneInfo`, `Lazy<T>` and `ILookup`
@@ -24,7 +21,7 @@ what it leaves out, with the reason: pooling (v3 has no pool),
 runtimes/csharp/benchmarks/run.sh                          # v3, then the full v4 suite; about six hours
 runtimes/csharp/benchmarks/run.sh /path/to/out             # write the results somewhere else
 QUICK=1 runtimes/csharp/benchmarks/run.sh                  # development run, about 30 to 45 minutes (see below)
-FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 always runs all of its cases: shards.json's v3 globs)
+FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 uses the release report's derived filters)
 FILTER='*Vectors* *FixedStruct*' runtimes/csharp/benchmarks/run.sh   # several patterns, separated by spaces
 FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and MemoryPack only (337 of 728 cases)
 ```
@@ -34,12 +31,10 @@ FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and M
 the error is within 2% of the mean. Do not publish its numbers: the README, the docs site
 and the release notes use the full protocol, which is what supports "x× faster" and "on par" (within 5%).
 
-Requires the .NET 11 SDK and Python 3. The script prints `v4 vs v3` per case; the BenchmarkDotNet
+Requires the .NET 11 SDK, Python 3 and jq. The script prints `v4 vs v3` per case; the BenchmarkDotNet
 reports are in `<out>/v3` and `<out>/v4`. Both runs use one project, `runtimes/csharp/benchmarks/Nino.Benchmark`: built with
 `NINO_BENCH_V3=true` (an environment variable, so the builds BenchmarkDotNet makes for its runs take it too), it
-references Nino 3.3.13 from nuget.org instead of the repository's code, compiles `V3/*.cs` (the classes still ported to
-v3's API by hand) and the classes that declare their cases (whose generated part holds the v3 build's methods) with the
-shared data, models, job, columns and checks, references `V3/Versioned`, and goes to `bin/v3` and
+references Nino 3.3.13 from nuget.org instead of the repository's code, compiles the shared cases with their conditional v3 call sites, references `V3/Versioned`, and goes to `bin/v3` and
 `obj/v3`.
 `--verify` (`runtimes/csharp/benchmarks/Nino.Benchmark/Harness/Verify.cs`, run by `run.sh` and `report.yml`, for v3 too, and on every push by
 `ci.yml`'s integrations job on x64 and its Arm64 runtime-internals job) checks every case: each serialize case writes its payload's bytes, and every case of a deserialize category reads back the
@@ -67,11 +62,10 @@ blocks of its own) and writes one collapsed section per result with a one-line s
 assets; README, docs and the documentation site read the assets.
 BenchmarkDotNet writes a report of one class without a Type column: `merge_reports.py` then takes the class
 from the file name (`Nino.Benchmark.SimpleTest-report-github.md`), so keep that name when copying one.
-Every runner builds the v3 project and runs its shard's v3 cases (the `v3` globs of `shards.json`: the Nino and
-MemoryPack cases of its classes that `V3/` has) directly before its v4 cases, with the same settings; the v3
-report, every runner's merged, is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart,
-between v4 and the other libraries (n/a where v3 does not run). The
-documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
+Each x64 shard runs its v3 cases directly before its v4 cases with the same settings. The planner derives Nino and
+MemoryPack globs from the report filters in `shards.json`. Local `run.sh` uses the same derivation. The merged v3
+report is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart between v4 and the other
+libraries (n/a where v3 does not run). The documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
 failure only leaves the v3 results out; re-running the workflow for the tag publishes them all again.
 
 The runtimes outside .NET get a section each: **🌐 TypeScript runtime benchmark** (`runtimes/typescript/bench`,
@@ -171,7 +165,7 @@ the `Payload` column key rows by method name alone.
 A class can declare its cases instead of writing their methods ([#271](https://github.com/JasonXuDeveloper/Nino/issues/271);
 every class that compares libraries case by case: `SimpleTest`, `PolymorphicTest`, `GenericPolymorphicTest`,
 `WorkloadTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-`VersionTolerantTest`, `StringsTest`, `RawArraysTest` and `AppDataTest`): one
+`VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest` and `ReferenceTest`): one
 `[BenchCase("Name", ...)]` per case on the class, and a library per adapter in `Nino.Benchmark/Adapters/`. An adapter
 is a C# class of templates (`Setup`, `ToBytes`, `Serialize`, `Deserialize`, `DeserializeInto` for a read into an
 existing object, and `Prepare` for a value made outside the timed region, as Google.Protobuf's message), not compiled:
@@ -190,6 +184,8 @@ in, and default to the class's `[BenchClass]`:
 |---|---|---|
 | `Value` | the static field of the value | `{Case}` |
 | `<Library>Value` | the field one library writes instead (`MemoryPackValue`: its `SafeNullable<T>` copy, `ProtobufValue`: a contract wrapping the value, `NinoNullableValue`, `MemoryPackUnsafeValue`) | `Value` |
+| `ProtobufMember` | member returned by protobuf-net after it reads the concrete `ProtobufValue` contract | `Items` |
+| `Export` | include the case in the data exported to other runtimes. `ReferenceTest` sets false and keeps its models in `Fixtures/DotNet/` | true |
 | `NullableForms` | also time the other forms of a nullable value: the adapters with `When = "NullableForms"` (`NinoNullable`, `MemoryPackConverted`, `MemoryPackUnsafe`) | false |
 | `Libraries`, `Without` | only these libraries, or not these (adapter names, space separated): a library without the type has no rows | every library that can |
 | `Broken` | the libraries that break on the case, `"<Library> <kind>: <reason>"` separated by `;`, kind `compile`, `throws`, `crash` or `wrong-read`: no rows, listed in `bench-cases.json`, drawn as error with the reason | none |
@@ -246,7 +242,8 @@ are not `[NinoType]`s, and `generics.txt`, the closed generic `[NinoType]`s the 
 never writes them registers them first). The Go, Rust and TypeScript benchmarks read them as their cases and look
 each case's codec up by its .NET type in the code nino-gen writes, and the Unity benchmark compiles the case list from
 them, so a case declared here needs no edit on another platform (`runtimes/go/bench/generate.sh`,
-`runtimes/rust/bench/generate.sh`, `runtimes/csharp/src/Nino.Unity/bench/generate.sh`).
+`runtimes/rust/bench/generate.sh`, `runtimes/typescript/bench/generate.sh`, and Unity's `bench/generate.sh`). The four scripts
+share `bench-inputs.sh` for exporting data, generating codecs or staging protobuf inputs.
 
 The benchmark runs on .NET 11 (net11.0, C# 15 for the union case). The models (`Fixtures/`, `Workloads/*Models.cs`) are
 C# 9 but for the union case's (`Fixtures/UnionBenchmarkData.cs`, behind `NET11_0_OR_GREATER`, which `cases.json` marks
@@ -255,17 +252,18 @@ the same files with the other libraries' attributes as no-op stand-ins (`Competi
 and Unity read for the other platforms' benchmarks, and ci.yml checks that nino-gen writes the same code for its types
 as for `Nino.Benchmark`'s. A model the schema should have goes in `Fixtures/`, never in a `Cases/` file.
 
-The scenario classes are written by hand, each with its own `V3/` port: they time one of Nino's features in the way
-each library has of doing it, not a serialize and a deserialize per library. `PooledTest` and `PooledGraphTest` (new,
-pooled, overwritten in place), `ReferenceTest` (a graph with shared references and cycles, Nino and MemoryPack only),
-`UntrustedTest` (Nino's untrusted mode, in a process of its own), `ExternalBufferTest` (every library writing to the
-caller's one writer and reading a segmented sequence) and `ScatteredTest` (a million objects out of memory order,
+The hand-written scenario classes keep conditional Nino call sites for v3 where supported. They include
+`PooledTest` and `PooledGraphTest` (new, pooled, overwritten in place), `UntrustedTest` (Nino's untrusted mode,
+in a process of its own), `ExternalBufferTest` (each library writes to the caller's writer and reads a segmented sequence)
+and `ScatteredTest` (a million objects out of memory order,
 serialized only, their bytes not kept). Their method names are the ones the charts and the docs site read, and a
-library added there is a method in the class.
+library added there is a method in the class. `[NinoJob]` supplies the job and report config. The pooled pair omit
+Payload and Min/Max, and UntrustedTest omits Payload.
 
 The `benchmark-cases` skill (`.claude/skills/benchmark-cases`) is the checklist for a new case or competitor on every
 platform. A case added to such a class is one attribute and its field; a library added is one adapter (its `Order` places its
-methods, its `Slot` its bytes in an array), then BenchGen, `--verify`, and its globs in `shards.json`.
+methods, its `Slot` its bytes in an array), then BenchGen, `--verify`, and its globs in `shards.json`. Verify discovers
+classes and their benchmark methods by reflection and compares nullable wrappers through their instance `ToNullable()`.
 
 ### MessagePack and protobuf-net
 
@@ -338,7 +336,7 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
   the owner's choice): its plain `Nullable<T>` of an unmanaged `T` is the value's memory layout (bool, padding, value)
   with the padding left uninitialized, so one value can give different bytes with leftover memory in them; SafeNullable
   writes (hasValue as a `T`, value), with no padding, like Nino's canonical bytes. Its data is copied to SafeNullable
-  outside the timed region, and `--verify` turns its results back (`IReadBack`). The `SimpleStruct?` cases are
+  outside the timed region, and `--verify` compares its results through `ToNullable()`. The `SimpleStruct?` cases are
   `SafeNullable<SimpleStruct>`, the `Vec3?[]` case `SafeNullable<Vec3>[]`; a null class reference is MemoryPack's own
   null. `ManagedStruct?` is MemoryPack's own nullable formatter (a flag, then the value's members): SafeNullable takes
   an unmanaged `T` only, and a struct with a reference is never copied as memory, so there is no padding to leak.
@@ -347,7 +345,7 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
 - MessagePack and System.Text.Json write null natively (nil, `null`), at the top level too. System.Text.Json has no
   multi-dimensional array, so `int?[40, 25]` has no JSON case.
 - Protobuf has no null in a repeated field (protobuf-net throws on one), so protobuf-net writes the collections through
-  contracts (`NullableLongList`, `NullableIntList`, `NullableDecimalList` in `Fixtures/CaseFormats.cs`) whose elements
+  contracts (`NullableLongList`, `NullableIntList`, `NullableDecimalList` in `Formats/CaseFormats.cs`) whose elements
   are `[NullWrappedValue]`: a message per element with an optional value, empty for null, protobuf-net's documented way;
   the protobuf-net cases serialize the contract around the same collection and return its `Items`. `NullableFields`'s
   scalars are `[NullWrappedValue]` too, which at `CompatibilityLevel.Level300` is `google.protobuf.Int32Value` and its
@@ -397,18 +395,17 @@ use by default, in every case of those classes, and in `CollectionsTest`'s nulla
 - Google.Protobuf 3 writes and reads its own generated messages, as its users do, compiled at build time by the
   protoc of Grpc.Tools: `Workloads/workloads.proto` for the workloads, `Fixtures/cases.proto` for `SimpleTest`,
   `PolymorphicTest` and the nullable data (Level300, see [Nullable values](#nullable-values)). Each file is what protobuf-net's contracts of the models generate (`RuntimeTypeModel.GetSchema`,
-  proto3; `ProtoFile` in `Fixtures/ProtobufModel.cs`): run `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto`
-  in `runtimes/csharp/benchmarks/Nino.Benchmark` after changing a model, and the setup of a class that uses the file fails while it is
-  stale. So both libraries write the same messages, and Google.Protobuf's data is parsed from protobuf-net's bytes of
+  proto3; `ProtoFile` in `Formats/ProtobufModel.cs`): run `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto`
+  in `runtimes/csharp/benchmarks/Nino.Benchmark` after changing a model, and the program checks for stale files before verification or benchmarking. So both libraries write the same messages, and Google.Protobuf's data is parsed from protobuf-net's bytes of
   the same values outside the timed region. The workload models carry `CompatibilityLevel.Level300` (`DateTime` as
   `google.protobuf.Timestamp`, `decimal` and `Guid` as strings); `SimpleTest`'s and `PolymorphicTest`'s keep
   protobuf-net's default, so `cases.proto` imports protobuf-net's `bcl.proto` (`Fixtures/protobuf-net/`, for
   `bcl.DateTime` and `bcl.Guid`), and an array at the top level is the repeated field 1 of a message
-  (`SimpleClassList`, ...: contracts in `Fixtures/CaseFormats.cs` that only name it). Subtypes are a `oneof` per level
+  (`SimpleClassList`, ...: contracts in `Formats/CaseFormats.cs` that only name it). Subtypes are a `oneof` per level
   of the hierarchy, as protobuf-net's `[ProtoInclude]` nests them. It writes with
   `message.WriteTo(IBufferWriter<byte>)` into a reused `ArrayBufferWriter<byte>` and reads with
   `Parser.ParseFrom(ReadOnlySpan<byte>)`; `--verify` reads its result back through protobuf-net into the model
-  (`IReadBack`, `ProtobufModel.ReadBack`) and compares it with Nino's. protobuf-net reads the subtype's field before
+  (`ProtobufModel.ReadBack` selects the named contract and unwraps `IProtoWrapper.Content`) and compares it with Nino's. protobuf-net reads the subtype's field before
   the base's, and Google.Protobuf writes fields in the order of their numbers: a workload type numbers its subtypes
   from 1 and its own members from 20 (a `oneof` before the base's fields), and the read-back moves every `oneof`
   field first for the older models, which number their subtypes from 100.
@@ -417,6 +414,8 @@ use by default, in every case of those classes, and in `CollectionsTest`'s nulla
   `Utf8JsonWriter` (`SkipValidation`, as the serializer's own writers) over an `ArrayBufferWriter<byte>`, and reads with
   `JsonSerializer.Deserialize(ReadOnlySpan<byte>, JsonTypeInfo<T>)`: the same model types as the others. The
   workloads that share objects go through a second context with `ReferenceHandler.Preserve` (`WorkloadReferenceJson`).
+  BenchGen writes these JSON contexts and the protobuf schema roots from the cases' `Json`, `JsonContext` and `Proto`
+  properties, including the types of any previous versions.
 
 In `WorkloadTest`, unlike the other classes, a library that lacks a feature a workload needs is measured with its
 usual workaround rather than left out (the owner's choice: the workloads are what applications send, whatever the
@@ -431,8 +430,9 @@ from MemoryPack. It joins every class that declares its cases through one adapte
 fastest documented calls, `LuminPackSerializer.Serialize(in value, LuminBufferWriter)` into a reused writer
 (`ResetForReuse` per operation) and `LuminPackSerializer.Deserialize(ReadOnlySpan<byte>, ref value)` from null, a new
 object as the others read (and `LuminPackSerializer.Serialize(value)`, a new `byte[]`, in `FixedSizeTest`). The models
-carry `[LuminPackable]` beside `[MemoryPackable]` (`GeneratorType.VersionTolerant` with `[LuminPackOrder]` where
-MemoryPack is version tolerant, and with `[LuminPackOption(TrackReferences = true)]` where MemoryPack tracks references)
+carry `[LuminPackable]` beside `[MemoryPackable]` (`[LuminPackOption(GeneratorType = GeneratorType.Version)]` with
+`[LuminPackOrder]` where MemoryPack is version tolerant, and `TrackReferences = true` in it too where MemoryPack tracks
+references)
 and `[LuminPackUnion]` with MemoryPack's tags on each union base; the models MemoryPack reads in its own form (its
 `SafeNullable<T>` copies) do not, so LuminPack reads the model itself, as Nino does.
 

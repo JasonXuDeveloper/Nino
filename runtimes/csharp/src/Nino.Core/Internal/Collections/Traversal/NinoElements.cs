@@ -180,9 +180,7 @@ namespace Nino.Core.Internal
                 var items = EnsureLength<T, TFormatter>(ref array, count);
                 NinoRuns.Read<T, TFormatter>(new Span<T>(items, done, count - done), ref reader);
                 if (count == length)
-                {
                     return;
-                }
                 done = count;
                 count = (int)Math.Min(length, 2L * count);
             }

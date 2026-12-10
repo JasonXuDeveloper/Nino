@@ -265,9 +265,19 @@ namespace Top
         // calls the regular body (skipping only the depth check).
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "struct __Top");
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "=> __WriteBodyInline(value, ref writer);");
+        Assert.IsFalse(sources["NinoGen.Top_IntsFormatter.g.cs"].Contains("reader.GiveCursor("),
+            "A single raw group before a collection read does not need a separate cursor.");
         StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"], "struct __Top");
         StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"],
             "=> default(Top_BigFormatter).WriteBody(value, ref writer);");
+        string big = sources["NinoGen.Top_BigFormatter.g.cs"];
+        StringAssert.Contains(big, "__cur = ref reader.TakeCursor();");
+        StringAssert.Contains(big, "reader.GiveCursor(ref __cur, __avail);");
+        int spanStart = big.IndexOf("private static void __ReadBodyInline(", StringComparison.Ordinal);
+        Assert.IsTrue(spanStart >= 0, big);
+        string spanBody = big.Substring(spanStart);
+        StringAssert.Contains(spanBody, "reader.ReadString(");
+        Assert.IsFalse(spanBody.Contains("reader.GiveCursor("), spanBody);
         Assert.IsFalse(sources["NinoGen.Top_PairFormatter.g.cs"].Contains("__Top"));
         // A struct has no twin, but a body that opens no class body is a class's: inlined where it is small (Pair, into
         // the loop over its array or its nullable's), else out of line on a local copy of the reader and the writer
@@ -287,7 +297,7 @@ namespace Top
         string managedHolder = sources["NinoGen.Top_ManagedHolderFormatter.g.cs"];
         StringAssert.Contains(managedHolder, "struct __Top");
         StringAssert.Contains(managedHolder, "writer.CopyCursorTo(ref __w);");
-        StringAssert.Contains(managedHolder, "reader.CopyCursorTo(ref __r);");
+        Assert.IsFalse(managedHolder.Contains("reader.CopyCursorTo(ref __r)"), managedHolder);
         string wideHolder = sources["NinoGen.Top_WideHolderFormatter.g.cs"];
         StringAssert.Contains(wideHolder, "struct __Top");
         Assert.IsFalse(wideHolder.Contains("CopyCursorTo") || wideHolder.Contains("BodyInline"), wideHolder);
@@ -330,8 +340,9 @@ namespace Top
         foreach (var type in new[] { "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
         {
             string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
-            StringAssert.Contains(formatter, ".ReadRegion()");
-            StringAssert.Contains(formatter, ".Eof");
+            StringAssert.Contains(formatter, "reader.OpenCursorRegion()");
+            StringAssert.Contains(formatter, "if (__avail <= 0) goto __commitCursor;");
+            StringAssert.Contains(formatter, "reader.CloseCursorRegion(__region,");
             Assert.IsFalse(formatter.Contains("=> __Flat.ReadInline("), type);
         }
 

@@ -46,11 +46,12 @@ internal sealed partial class BodyEmitter
     /// their formatters, which count and check no depth.
     /// </param>
     /// <param name="Fresh">The reads of a new instance (<see cref="TypeModel.FreshRead"/>).</param>
+    /// <param name="TopRead">A span entry point whose reader can stay in registers.</param>
     /// <param name="Target">
     /// The instance member reads go to: <c>value</c>, or the local a class body caches it in (a store through
     /// <c>ref value</c> would otherwise make the JIT reload the reference after every call).
     /// </param>
-    private readonly record struct BodyMode(bool Shallow, bool Fresh, string Target)
+    private readonly record struct BodyMode(bool Shallow, bool Fresh, string Target, bool TopRead = false)
     {
         /// <summary>The type's own formatter's body, reading into <c>value</c>.</summary>
         public static readonly BodyMode Own = new(false, false, "value");
@@ -150,7 +151,7 @@ internal sealed partial class BodyEmitter
 
     /// <summary>
     /// Writes the methods in front of a body method (an instance forwarder, and the wrapper that calls an inlinable
-    /// body on a local copy of the reader or writer), with the attributes of the body method, and returns the body
+    /// body on a local copy of the writer), with the attributes of the body method, and returns the body
     /// method's signature, for the caller to write its statements under. Where the body goes depends on who calls it:
     /// <list type="bullet">
     /// <item>A body of raw members only (not <see cref="OutOfLine"/>) is the instance <c>WriteBody</c> /
@@ -166,10 +167,8 @@ internal sealed partial class BodyEmitter
     /// <item>A body inlined wherever the formatter is used (<see cref="TypeModel.InlineBody"/>) is an inlinable static
     /// method (<c>__ReadBodyInline</c>, <c>__WriteBodyInline</c>) that the forwarder and the <c>__Top</c> twin call,
     /// with no out-of-line copy.</item>
-    /// <item>A body another method shares stays a static <c>[NoInline]</c> method (<c>__WriteBody</c>,
-    /// <c>__ReadBody</c>) behind an inlined forwarder: a write on a local copy of the writer
-    /// (<see cref="TypeModel.LocalWriter"/>) or a read whose new-instance path the <c>__Top</c> twin shares
-    /// (<see cref="TypeModel.ReadTop"/>) calls an inlinable <c>...Inline</c> twin on that copy.</item>
+    /// <item>An out-of-line write on a local copy of the writer (<see cref="TypeModel.LocalWriter"/>) calls
+    /// an inlinable <c>...Inline</c> twin. An outlined read with a span entry point has a separate top read.</item>
     /// <item>A struct's write stays a static method, to take the struct by reference (<see cref="ValueArgument"/>): an
     /// instance body taking it by value grew its machine code by up to twice and wrote lists of structs 5-13% slower.</item>
     /// </list>
@@ -214,13 +213,13 @@ internal sealed partial class BodyEmitter
         }
 
         _w.Line(_names.NoInline);
-        if (write ? !LocalWriter : !ReadTop)
+        if (!write || !LocalWriter)
             return $"private static void {body}({parameters})";
-        // The members are written or read by the inlinable twin (__Top's, or one made for this), through the local.
+        // The inlinable write twin works on a local cursor.
         _w.Open($"private static void {body}({parameters})");
-        BeginLocalCopy(_w, reader: !write, write || ReaderCursorOnly);
-        _w.Line($"{body}Inline({(write ? $"{value}, ref __w" : "ref __r, ref value")});");
-        EndLocalCopy(_w, reader: !write, write || ReaderCursorOnly);
+        BeginLocalWrite(_w);
+        _w.Line($"{body}Inline({value}, ref __w);");
+        EndLocalWrite(_w);
         _w.Close();
         _w.Line();
         _w.Line(_names.Inline);

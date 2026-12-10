@@ -24,10 +24,12 @@ namespace Nino.Core.Internal
         public const int Left = int.MinValue;
 
         /// <summary>
-        /// The fewest elements a flat struct's run takes the kernels with (<c>NinoRuns.ShortFlatValues</c>); a class's
-        /// runs take them at every length.
+        /// The fewest elements a flat struct's run takes the kernels with (<c>NinoRuns.ShortFlatValues</c>).
         /// </summary>
         public const int MinRun = 16;
+
+        /// <summary>The fewest elements a typed flat class run reads through its kernel.</summary>
+        internal const int MinTypedReadRun = 4;
 
         /// <summary>Writes a sealed class with a proven raw body, reserving space for a chunk's longest form once.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -110,7 +112,7 @@ namespace Nino.Core.Internal
             // element opens (its own and its nested members', a generator literal), the last at Depth + depth - 1.
             if (writer.Depth + depth > NinoDepth.Inline)
             {
-                NinoRuns.WriteEach<T, TFormatter>(run, NinoRuns.NoLength, ref writer);
+                NinoRuns.WriteEach<T, TFormatter>(in run, NinoRuns.NoLength, ref writer);
                 return;
             }
 
@@ -218,13 +220,12 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteRun{T,TFormatter,TItem}"/>, the read in place (values in a row).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth,
-            bool shortRuns = false)
+        public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoItem
         {
             int count = run.Count, stride = run.Stride;
-            if (reader.Depth + depth > NinoDepth.Inline || shortRuns && count <= NinoRuns.ShortRunLimit)
+            if (reader.Depth + depth > NinoDepth.Inline)
             {
                 ReadEach<T, TFormatter>(ref run.First, count, stride, ref reader);
                 return;
@@ -275,14 +276,18 @@ namespace Nino.Core.Internal
         private static void ReadOne<T, TFormatter>(scoped ref byte element, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            default(TFormatter).Deserialize(ref reader, ref Unsafe.As<byte, T>(ref element));
+            Reader copy = reader;
+            default(TFormatter).Deserialize(ref copy, ref Unsafe.As<byte, T>(ref element));
+            reader = copy;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref reader);
+            Reader copy = reader;
+            NinoRuns.ReadLoop<T, TFormatter>(ref first, count, stride, ref copy);
+            reader = copy;
         }
     }
 }

@@ -11,6 +11,11 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoObject
     {
+        /// <summary>The first pointer-sized word of a non-null object on IL2CPP or CoreCLR.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe nint Header(object instance) => *(nint*)Unsafe.As<object, nint>(ref instance);
+
         /// <summary>
         /// Generated subtype dispatch: whether a body opened now is too deep to write in place
         /// (<see cref="NinoDepth.Inline"/> bodies are open). The dispatch checks it once, then writes its subtypes

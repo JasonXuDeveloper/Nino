@@ -219,8 +219,8 @@ internal sealed record RegistrationModel(
 
 // A null id depends on the closed formatter's type arguments. Leaf: a case that cannot hold the union again (raw
 // unmanaged, a string, a nullable of a raw value), so a union of leaves needs no depth count of its own.
-internal sealed record UnionCase(string TypeName, string MatchType, FormatterRef Formatter, bool CanMatchSubtype, int? TypeId,
-    bool Leaf);
+internal sealed record UnionCase(string TypeName, string MatchType, FormatterRef Formatter, bool CanMatchSubtype,
+    bool MatchIsValueType, int? TypeId, bool Leaf);
 
 internal sealed record TypeModel(
     // Fully qualified type, e.g. "global::Ns.Outer.Box<T>".
@@ -409,11 +409,9 @@ internal sealed record TypeModel(
         !x.IsProperty && (x.Access != MemberAccess.Partial || !x.ConstructionOnly));
 
     /// <summary>
-    /// Whether the out-of-line read body works on a local copy of the reader, written back at its end: through the
-    /// <c>ref</c> parameter, the position is stored after every member and loaded again by the next one (a store to
-    /// load forwarding on the critical path of each member, and a load, an operation and a store on ARM64), where
-    /// a local the JIT keeps in registers. Only for bodies that open no class body (<see cref="DepthModel.Nests"/> false): a
-    /// nested body takes the reader's address, which would keep the local in memory too.
+    /// Whether the body can run with a local reader: it opens no class body, has no keyed or reference
+    /// tracking state, and has no out-of-line struct member. Struct bodies use this test for their local copy.
+    /// Class bodies keep a separate cursor, and use this test when selecting top-level and writer fast paths.
     /// </summary>
     public bool LocalReader => OutOfLineBody && !Depth.Nests && !Keyed && !TrackReferences && !HasOutOfLineStructMember;
 
@@ -433,8 +431,7 @@ internal sealed record TypeModel(
     /// Whether the <c>__Top</c> twin reads a new value with a reader of its own (see
     /// <c>INinoTopFormatter.Read</c>), for the reasons of <see cref="LocalWriter"/>'s <c>__WriteTop</c>: the body that
     /// reads a new instance (<c>__ReadBodyInline</c>, or <c>__ReadBodyFreshInline</c> when <see cref="SplitFresh"/>) is
-    /// then an inlinable method that the out-of-line one calls on its local copy. Not for pooled types, whose new
-    /// value comes from the pool first.
+    /// then an inlinable method for the span entry point's reader. Pooled types take new values from the pool first.
     /// </summary>
     public bool ReadTop => HasTop && !ReadTopInline && LocalReader && !Pooled && Flat is not { ReadSingle: true };
 
@@ -674,7 +671,7 @@ internal sealed record InterceptedCall(string Signature, string Method, string T
 internal sealed record DispatchEntry(string TypeName, string FormatterName, string TypeParameterList, int TypeId,
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
-    bool FlatWrite,
+    bool FlatWrite, bool Sealed,
     int DispatchPrefixSize)
 {
     /// <inheritdoc cref="TypeModel.Self"/>

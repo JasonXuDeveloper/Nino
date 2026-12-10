@@ -48,9 +48,7 @@ namespace Nino.Core.Internal
                 NinoRuns.Read<T, TFormatter>(span.Slice(done), ref reader);
                 ListAccess.Close(list, count, buffer);
                 if (count == length)
-                {
                     return;
-                }
                 done = count;
                 count = (int)Math.Min(length, 2L * count);
             }
@@ -100,7 +98,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
-            {
+        {
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(values.GetEnumerator()),
                 count, ref writer);
         }

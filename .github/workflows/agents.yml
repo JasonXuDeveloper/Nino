@@ -93,6 +93,7 @@ jobs:
       # shard checker, no tests). test_layout.py reads the trees of the release tags report.yml must still measure
       # from either side of a move (fetched here, one commit each). The triage folder's tests (the milestone rule and
       # the checks of the model's answer) need no package, the anthropic SDK is imported only for the model call.
+      # The benchmark report tests include the v3 shard regression (jq and the legacy --list flat snapshot).
       - name: Compile and test the release scripts
         env:
           PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache

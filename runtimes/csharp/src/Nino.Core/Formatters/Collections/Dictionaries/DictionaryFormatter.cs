@@ -58,31 +58,17 @@ namespace Nino.Core
                     NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.MinPairSize, out int length))
                 return;
 
-            bool stringKey = typeof(TKeyFormatter) == typeof(StringFormatter) ||
-                             typeof(TKeyFormatter) == typeof(Utf8StringFormatter);
-            bool stringValue = typeof(TValueFormatter) == typeof(StringFormatter) ||
-                               typeof(TValueFormatter) == typeof(Utf8StringFormatter);
-            if (stringKey || stringValue)
+            // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
+            if (typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter) ||
+                typeof(TValueFormatter) == typeof(StringFormatter) || typeof(TValueFormatter) == typeof(Utf8StringFormatter))
             {
-                // The common fresh raw-key case has no dictionary slot or reader to pass by reference.
-                if (typeof(TValueFormatter) == typeof(StringFormatter) && RawFormatter.Is<TKey, TKeyFormatter>() &&
-                    typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) && value == null)
-                {
-                    var created = CreateDictionary(length, reader.Remaining);
-                    value = Unsafe.As<TDictionary>(created);
-                    if (length != 0)
-                        reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadStrings(
-                            created, length, ref reader.Peek(), reader.Remaining));
-                    return;
-                }
-
-                // Keep the fill outlined for bodies with several string collections. When both sides preserve
-                // context, only the current position and available bytes need to cross that boundary.
-                if ((stringKey || RawFormatter.Is<TKey, TKeyFormatter>()) &&
-                    (stringValue || RawFormatter.Is<TValue, TValueFormatter>()))
-                    reader.UnsafeAdvance(ReadStringPayload(ref value, length, ref reader.Peek(), reader.Remaining));
+                if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) &&
+                    NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
+                    reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewStrings(
+                        ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
+                        reader.Remaining));
                 else
-                    ReadStrings(ref value, length, ref reader);
+                    reader = ReadStrings(ref value, length, reader);
                 return;
             }
 
@@ -90,17 +76,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStringPayload(scoped ref TDictionary value, int length, ref byte source, int available)
-        {
-            var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref source, available));
-            Fill(ref value, length, ref reader);
-            return available - reader.Remaining;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader reader)
+        private static Reader ReadStrings(scoped ref TDictionary value, int length, Reader reader)
         {
             Fill(ref value, length, ref reader);
+            return reader;
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> pairs.</summary>
@@ -110,33 +89,25 @@ namespace Nino.Core
             if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>))
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
-                var created = CreateDictionary(length, reader.Remaining);
-                value = Unsafe.As<TDictionary>(created);
+                var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
                 NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader,
-                    minPairSizeChecked: true);
+                    unpublished: true);
+                value = Unsafe.As<TDictionary>(created);
                 return;
             }
 
-            value ??= NinoActivator<TDictionary>.Create();
-            Refill(value, length, ref reader);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Dictionary<TKey, TValue> CreateDictionary(int length, int remaining)
-        {
-            int capacity = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, remaining);
-            return NinoLimits.Untrusted
-                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
-                : new Dictionary<TKey, TValue>(capacity);
-        }
-
-        // A refill can inline the reset and recycle paths into its caller. Keep that work behind a by-value
-        // boundary, so neither those paths nor a declined inline can expose the original reader's address.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Refill(TDictionary value, int length, ref Reader reader)
-        {
-            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(value, length, ref reader,
-                minPairSizeChecked: true);
+            // Derived dictionaries may have their own comparer or initial contents. Keep their refill path,
+            // and publish an instance created here only after it succeeds.
+            var dictionary = value;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                dictionary ??= NinoActivator<TDictionary>.Create();
+            // Through a copy: the reader's own address must not reach a call that is not inlined (see
+            // NinoObject.ReadBody), or none of its fields stay in registers in the caller.
+            Reader copy = reader;
+            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(dictionary, length, ref copy);
+            reader = copy;
+            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+                value = dictionary;
         }
     }
 }

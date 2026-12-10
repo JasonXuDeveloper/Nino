@@ -1146,6 +1146,40 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
     }
 
     [TestMethod]
+    public void DispatchOutputUsesTheSymbolAtCompileTimeAndUpdatesWhenATypeIsSealed()
+    {
+        var compilation = Create(("Types.cs", Usings + """
+            [NinoType] public abstract class Root { public int A; }
+            [NinoType] public class Open : Root { public int B; }
+            [NinoType] public sealed class Leaf : Root { public int C; }
+            }
+            """));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator());
+        driver = driver.RunGenerators(compilation);
+        string source = DispatchSource(driver);
+        StringAssert.Contains(source, "#if ENABLE_IL2CPP");
+        StringAssert.Contains(source, "if (value is global::Inc.Leaf __exact0)");
+        StringAssert.Contains(source, "__NinoSubtypeWrites.Write_Inc_LeafFormatter(__exact0, ref writer)");
+        StringAssert.Contains(source, "if (value.GetType() == typeof(global::Inc.Leaf))");
+        StringAssert.Contains(source, "!(value is global::Inc.Leaf)");
+        StringAssert.Contains(source, "if (__header == __DispatchHeaders.Slot1)");
+        StringAssert.Contains(source, "type == typeof(global::Inc.Open)");
+
+        var tree = compilation.SyntaxTrees.Single();
+        var options = ((CSharpParseOptions)tree.Options).WithPreprocessorSymbols("ENABLE_IL2CPP");
+        var il2cpp = compilation.ReplaceSyntaxTree(tree, CSharpSyntaxTree.ParseText(tree.GetText(), options, tree.FilePath));
+        Assert.AreEqual(source, DispatchSource(driver.RunGenerators(il2cpp)));
+
+        compilation = Edit(compilation, "Types.cs", "public class Open", "public sealed class Open");
+        source = DispatchSource(driver.RunGenerators(compilation));
+        StringAssert.Contains(source, "if (value is global::Inc.Open __exact1)");
+        Assert.IsFalse(source.Contains("__DispatchHeaders"));
+
+        static string DispatchSource(GeneratorDriver driver) => driver.GetRunResult().Results[0].GeneratedSources
+            .Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
+    }
+
+    [TestMethod]
     public void NamesDifferingOnlyByCaseGetTheirOwnFiles()
     {
         // Hint names are compared ignoring case: two of them that differ only by case fail the whole generator run

@@ -1,8 +1,4 @@
 using System;
-#if !NINO_BENCH_V3
-using BenchmarkDotNet.Attributes;
-using ProtoBuf;
-#endif
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -17,7 +13,7 @@ namespace Nino.Benchmark;
 /// </summary>
 [BenchCase("ManagedStruct", Value = "Managed", Proto = "ManagedStruct", Json = "ManagedStruct")]
 [BenchCase("ManagedStructs", Value = "Manageds", Proto = "ManagedStructList", Json = "ManagedStructArray")]
-[BenchCase("NullableManagedStruct", Value = "NullableManaged", ProtobufValue = "NullableManagedProtobuf",
+[BenchCase("NullableManagedStruct", Value = "NullableManaged", ProtobufValue = "NullableManagedProtobuf", ProtobufMember = "Value",
     Proto = "OptionalManagedStruct", Json = "NullableManagedStruct")]
 [BenchCase("NullableManagedStructs", Value = "NullableManageds", ProtobufValue = "NullableManagedsProtobuf",
     Proto = "OptionalManagedStructList", Json = "NullableManagedStructArray")]
@@ -32,13 +28,5 @@ public partial class NullableTest
     private static readonly OptionalManagedStructList NullableManagedsProtobuf =
         new() { Items = OptionalManagedStruct.From(NullableManageds) };
 
-    // protobuf-net reads a nullable value through its contract: the member that holds it.
-    [Benchmark, BenchmarkCategory("NullableManagedStructDeserialize")]
-    public ManagedStruct? ProtobufDeserializeNullableManagedStruct() =>
-        Serializer.Deserialize<OptionalManagedStruct>(new ReadOnlySpan<byte>(ProtobufNullableManagedStructBytes)).Value;
-
-    [Benchmark, BenchmarkCategory("NullableManagedStructsDeserialize")]
-    public OptionalManagedStruct[] ProtobufDeserializeNullableManagedStructs() =>
-        Serializer.Deserialize<OptionalManagedStructList>(new ReadOnlySpan<byte>(ProtobufNullableManagedStructsBytes)).Items;
 #endif
 }

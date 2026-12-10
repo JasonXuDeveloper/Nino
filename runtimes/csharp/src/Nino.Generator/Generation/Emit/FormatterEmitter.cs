@@ -197,6 +197,11 @@ internal static class FormatterEmitter
         if (m.HasTop)
         {
             w.Line();
+            if (m.ReadTop)
+            {
+                body.EmitTopReadBody();
+                w.Line();
+            }
             EmitTop(w, m, names);
         }
 
@@ -281,9 +286,9 @@ internal static class FormatterEmitter
         {
             w.Line(names.NoInline);
             w.Open($"private static void __SerializeTop({Signature.WriteParameters(t)})");
-            BodyEmitter.BeginLocalCopy(w, reader: false, cursorOnly: true);
+            BodyEmitter.BeginLocalWrite(w);
             EmitTopWrite(w, m);
-            BodyEmitter.EndLocalCopy(w, reader: false, cursorOnly: true);
+            BodyEmitter.EndLocalWrite(w);
             w.Close();
             w.Line();
             w.Line(names.NoInline);

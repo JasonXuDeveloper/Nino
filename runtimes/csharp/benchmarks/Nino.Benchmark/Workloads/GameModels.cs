@@ -326,7 +326,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(trackReferences: true)]
 #endif
-    [MemoryPackable(GenerateType.CircularReference), LuminPackable(GeneratorType.VersionTolerant), LuminPackOption(TrackReferences = true), MessagePackObject, ProtoContract]
+    [MemoryPackable(GenerateType.CircularReference), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true), MessagePackObject, ProtoContract]
     public sealed partial class Alliance
     {
         [MemoryPackOrder(0)] [LuminPackOrder(0)] [Key(0)] [ProtoMember(1)] public int Id;
@@ -427,7 +427,7 @@ namespace Nino.Benchmark.Workloads
 #else
     [NinoType(trackReferences: true)]
 #endif
-    [MemoryPackable(GenerateType.CircularReference), LuminPackable(GeneratorType.VersionTolerant), LuminPackOption(TrackReferences = true), MessagePackObject, ProtoContract]
+    [MemoryPackable(GenerateType.CircularReference), LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true), MessagePackObject, ProtoContract]
     public sealed partial class CardDef
     {
         [MemoryPackOrder(0)] [LuminPackOrder(0)] [Key(0)] [ProtoMember(1)] public int Id;

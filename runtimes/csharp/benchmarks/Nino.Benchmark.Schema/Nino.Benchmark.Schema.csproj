@@ -20,7 +20,7 @@
         <ProjectReference Include="..\..\src\Nino.Core\Nino.Core.csproj"/>
         <ProjectReference Include="..\..\src\Nino.Generator.Roslyn4.12\Nino.Generator.Roslyn4.12.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
-        <Compile Include="..\Nino.Benchmark\Fixtures\*.cs" Exclude="..\Nino.Benchmark\Fixtures\CaseFormats.cs;..\Nino.Benchmark\Fixtures\ProtobufModel.cs"
+        <Compile Include="..\Nino.Benchmark\Fixtures\*.cs"
                  Link="Models\%(Filename)%(Extension)"/>
         <Compile Include="..\Nino.Benchmark\Workloads\*Models.cs;..\Nino.Benchmark\Workloads\Common.cs" Link="Models\%(Filename)%(Extension)"/>
     </ItemGroup>

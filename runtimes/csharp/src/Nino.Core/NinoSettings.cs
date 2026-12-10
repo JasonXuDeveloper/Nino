@@ -208,6 +208,11 @@ namespace Nino.Core
         /// declared type. Pass null to remove it. Only register a handler for objects that are exclusively owned by
         /// the deserialized object graph.
         /// </summary>
-        public static void SetRecycler<T>(Action<T> handler) => NinoRecycler<T>.Handler = handler;
+        public static void SetRecycler<T>(Action<T> handler)
+        {
+            NinoRecycler<T>.Handler = handler;
+            if (typeof(T).IsValueType && handler != null)
+                NinoRecycler.ValueHandlersInUse = true;
+        }
     }
 }

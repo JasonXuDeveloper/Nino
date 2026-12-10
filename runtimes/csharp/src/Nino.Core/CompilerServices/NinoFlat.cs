@@ -138,7 +138,7 @@ namespace Nino.Core.CompilerServices
         public static void ReadTyped<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, Typed>(in run, ref reader, depth, shortRuns: true);
+            NinoFlatRuns.ReadRun<T, TFormatter, Typed>(in run, ref reader, depth);
 
         /// <summary>
         /// Writes the body of <paramref name="value"/> (not null), out of line on a local copy of the writer's cursor

@@ -15,7 +15,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
@@ -711,6 +710,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableLongsDeserialize")]
+    public long?[] ProtobufDeserializeNullableLongs()
+    {
+        return Serializer.Deserialize<NullableLongList>(new ReadOnlySpan<byte>(ProtobufNullableLongsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableLongsDeserialize")]
     public P.NullableLongList GoogleProtobufDeserializeNullableLongs()
     {
         return P.NullableLongList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableLongsBytes));
@@ -845,6 +850,12 @@ partial class CollectionsTest
     public List<int?> MessagePackDeserializeNullableInts()
     {
         return MessagePackSerializer.Deserialize<List<int?>>(MessagePackNullableIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableIntsDeserialize")]
+    public List<int?> ProtobufDeserializeNullableInts()
+    {
+        return Serializer.Deserialize<NullableIntList>(new ReadOnlySpan<byte>(ProtobufNullableIntsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableIntsDeserialize")]
@@ -985,6 +996,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableDecimalsDeserialize")]
+    public decimal?[] ProtobufDeserializeNullableDecimals()
+    {
+        return Serializer.Deserialize<NullableDecimalList>(new ReadOnlySpan<byte>(ProtobufNullableDecimalsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableDecimalsDeserialize")]
     public P.NullableDecimalList GoogleProtobufDeserializeNullableDecimals()
     {
         return P.NullableDecimalList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableDecimalsBytes));
@@ -1119,6 +1136,12 @@ partial class CollectionsTest
     public Vec3?[] MessagePackDeserializeNullableVec3s()
     {
         return MessagePackSerializer.Deserialize<Vec3?[]>(MessagePackNullableVec3sBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
+    public OptionalVec3[] ProtobufDeserializeNullableVec3s()
+    {
+        return Serializer.Deserialize<OptionalVec3List>(new ReadOnlySpan<byte>(ProtobufNullableVec3sBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
@@ -2143,6 +2166,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableQueueIntsDeserialize")]
+    public Queue<int?> ProtobufDeserializeNullableQueueInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<Queue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableQueueIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableQueueIntsDeserialize")]
     public Queue<int?> JsonDeserializeNullableQueueInts()
     {
         return JsonSerializer.Deserialize(JsonNullableQueueIntsBytes, CaseJson.Default.QueueNullableInt32);
@@ -2263,6 +2292,12 @@ partial class CollectionsTest
     public HashSet<int?> MessagePackDeserializeNullableHashSetInts()
     {
         return MessagePackSerializer.Deserialize<HashSet<int?>>(MessagePackNullableHashSetIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableHashSetIntsDeserialize")]
+    public HashSet<int?> ProtobufDeserializeNullableHashSetInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<HashSet<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableHashSetIntsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableHashSetIntsDeserialize")]
@@ -2489,6 +2524,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableLinkedListIntsDeserialize")]
+    public LinkedList<int?> ProtobufDeserializeNullableLinkedListInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<LinkedList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableLinkedListIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableLinkedListIntsDeserialize")]
     public LinkedList<int?> JsonDeserializeNullableLinkedListInts()
     {
         return JsonSerializer.Deserialize(JsonNullableLinkedListIntsBytes, CaseJson.Default.LinkedListNullableInt32);
@@ -2612,6 +2653,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableCollectionIntsDeserialize")]
+    public Collection<int?> ProtobufDeserializeNullableCollectionInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<Collection<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableCollectionIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableCollectionIntsDeserialize")]
     public Collection<int?> JsonDeserializeNullableCollectionInts()
     {
         return JsonSerializer.Deserialize(JsonNullableCollectionIntsBytes, CaseJson.Default.CollectionNullableInt32);
@@ -2732,6 +2779,12 @@ partial class CollectionsTest
     public ConcurrentQueue<int?> MessagePackDeserializeNullableConcurrentQueueInts()
     {
         return MessagePackSerializer.Deserialize<ConcurrentQueue<int?>>(MessagePackNullableConcurrentQueueIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsDeserialize")]
+    public ConcurrentQueue<int?> ProtobufDeserializeNullableConcurrentQueueInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<ConcurrentQueue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableConcurrentQueueIntsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsDeserialize")]
@@ -2973,6 +3026,12 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableIListIntsDeserialize")]
+    public IList<int?> ProtobufDeserializeNullableIListInts()
+    {
+        return Serializer.Deserialize<NullableIntsIn<IList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableIListIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableIListIntsDeserialize")]
     public IList<int?> JsonDeserializeNullableIListInts()
     {
         return JsonSerializer.Deserialize(JsonNullableIListIntsBytes, CaseJson.Default.IListNullableInt32);
@@ -2993,7 +3052,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Benchmark.Workloads;
 using Nino.Core;
