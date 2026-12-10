@@ -56,8 +56,7 @@ namespace Nino.Core
                 return;
             }
 
-            // Keep list preparation out of the generated body and pass only the string cursor to it. Test the
-            // formatter types here so the JIT discards the unused path before importing its locals.
+            // Test the formatter types here so the JIT discards the unused path before importing its locals.
             if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
                 reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining, plain));
@@ -67,12 +66,12 @@ namespace Nino.Core
             Fill(ref value, length, ref reader, plain);
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadStrings(ref TList value, int length, ref byte data, int available, bool plain)
         {
             var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            int read = length == 0 ? 0 : NinoStringRuns.Read<TFormatter>(NinoRun.Of<T>(span), ref data, available);
+            int read = length == 0 ? 0 : NinoStringRuns.ReadInline<TFormatter>(NinoRun.Of<T>(span), ref data, available);
             ListAccess.Close(list, length, buffer);
             return read;
         }

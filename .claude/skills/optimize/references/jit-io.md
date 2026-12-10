@@ -39,6 +39,12 @@ Rules in short:
   references or member collections. Give an outlined member the caller's reader after committing the cursor.
   EventStream's single raw group followed by a collection needed no handoff and went
   from 26 to 9 stack accesses with those changes.
+- Inline the fresh string decoder and keep the existing-string comparison in its outlined helper. The
+  MediaContent Tier1 path at `af22ff40` called that helper eight times on fresh fields. Main `5eeb4560`
+  allocated and decoded those strings inline. In local Arm64 Quick runs, splitting the fresh path brought
+  116.4 ns to 113.9 ns and inlining it brought 108.6 ns, with MemoryPack at 167.5–168.0 ns. A separate
+  short Latin-1-only entry took 107.7 ns after the list-loop change, against 106.4–106.7 ns for the shared
+  decoder. Keep the checked decoder shared.
 
 - Advance the parent cursor once for a plain `Reader.ReadRegion` on .NET 8+, share the child constructor across the
   normal and deferred-section paths, and keep the consumed header visible if section validation throws. Why: a split

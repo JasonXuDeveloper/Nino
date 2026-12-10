@@ -110,9 +110,12 @@ Rules in short:
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
   them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
   Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
-- Give the outlined string-list reader the input reference and length. It prepares the same list and hands its
-  span to the string kernel directly. MediaContent previously copied the full reader into that helper and back,
-  even though its string run consumes only the cursor.
+- Give string-list reads the input reference and length. Inline the dense list's existing decoder loop when
+  restoring the main read path. At `af22ff40`, MediaContent had a list wrapper and a loop call for Persons.
+  Inlining only the wrapper took 116.2 ns versus 116.4 ns in the local Quick run. After inlining the fresh
+  string decoder, inlining the shared list loop brought 108.6 ns to 106.4–106.7 ns with MemoryPack at
+  167.5–168.1 ns and 952 B allocated throughout. Local Arm64 evidence. Keep the outlined loop for the other
+  storage shapes, and check the callers on the runners.
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
   shared with non-empty dictionaries. Evidence: the Arm64 probe saved about 7–9 ns on empty dictionaries at both output
   offsets, with the non-empty controls on par. Arm64 only; x64 unmeasured.
