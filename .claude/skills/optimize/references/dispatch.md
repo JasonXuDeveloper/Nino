@@ -13,6 +13,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
   registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
+- Keep the existing exact-test order and cursor reservations until a different dispatch wins on Nino's own
+  timings. In two local Arm64 Quick runs against 03384a01, testing a sole sealed subtype before null moved
+  PolymorphicClassArray from 16.08 µs to 16.11–16.19 µs. Its normalized ratio improved because MemoryPack moved
+  from 118.79–132.61 µs to 132.30–133.09 µs. A bounded raw run sized for the largest known subtype took
+  18.83–19.14 µs, and a `Dictionary<Type, int>` lookup followed by an ordinal switch in large runs took
+  40.12–40.31 µs. All three candidates were discarded. The benchmark's inner twenty-case list cycles through
+  distinct types, so a last-type cache would miss on adjacent elements in that run.
 - Keep IL2CPP write dispatch out of line and share each concrete subtype or closed union case's writer within the
   generated assembly. Use the existing value-by-value run entry so collections reach the same subtype chain. Bind
   sealed or boxed-value matches directly through an `is` pattern. This keeps the dispatch free of subtype body
