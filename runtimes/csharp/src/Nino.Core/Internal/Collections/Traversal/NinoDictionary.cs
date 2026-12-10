@@ -392,10 +392,11 @@ namespace Nino.Core
             if (dictionary.Count != count)
                 return false;
             var comparer = dictionary.Comparer;
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
             int i = 0;
             foreach (var pair in dictionary)
             {
-                if (!comparer.Equals(pair.Key, keys[i++]))
+                if (!comparer.Equals(pair.Key, Unsafe.Add(ref first, i++)))
                     return false;
             }
 
@@ -412,14 +413,15 @@ namespace Nino.Core
                 return;
             }
 
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
 #if NET8_0_OR_GREATER
             if (count <= 2 && dictionary.Count <= (count == 1 ? 16 : 4) &&
                 !PairsMayRecycle)
             {
                 if (count == 1)
-                    RemoveExcept(dictionary, keys[0]);
+                    RemoveExcept(dictionary, first);
                 else
-                    RemoveExcept(dictionary, keys[0], keys[1]);
+                    RemoveExcept(dictionary, first, Unsafe.Add(ref first, 1));
                 return;
             }
             if (count is 3 or 4 && dictionary.Count <= 4 &&
@@ -438,7 +440,7 @@ namespace Nino.Core
             var read = new HashSet<TKey>(dictionary.Comparer);
 #endif
             for (int i = 0; i < count; i++)
-                read.Add(keys[i]);
+                read.Add(Unsafe.Add(ref first, i));
 
             if (dictionary.Count == read.Count)
                 return;
