@@ -32,8 +32,27 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(TList value, ref Writer writer)
         {
-            if (!writer.TryWriteNullLength(value))
-                NinoCollections.WriteSpan<T, TFormatter>(ListAccess.AsSpan<T>(value), ref writer);
+            if (writer.TryWriteNullLength(value))
+                return;
+
+            var values = ListAccess.AsSpan<T>(value);
+#if NET10_0_OR_GREATER
+            int count = values.Length;
+            // The AVX-512 short string path is small enough to inline in the list's caller.
+            if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported && !typeof(T).IsValueType &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+                 NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0) &&
+                count <= NinoRuns.ShortRunLimit)
+            {
+                writer.WriteLength(count);
+                for (ref T item = ref MemoryMarshal.GetReference(values); count > 0;
+                     count--, item = ref Unsafe.Add(ref item, 1))
+                    default(TFormatter).Serialize(item, ref writer);
+                return;
+            }
+#endif
+
+            NinoCollections.WriteSpan<T, TFormatter>(values, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

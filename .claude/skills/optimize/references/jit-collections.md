@@ -41,12 +41,19 @@ Rules in short:
   Reserve a raw set's payload in the caller and pass its byte reference to one outlined helper. Keep layout
   discovery and the packed loop in that helper. In Arm64 Tier1, `PolymorphicClass.__WriteBody` went from two
   set-related call sites to one against 9492b529, with the dense path still using the shared SIMD kernel.
+  For a raw set with an AVX-512 group plan, inline the layout check at the caller and call the existing packed
+  dispatcher directly. `SetEntry<NinoNullable<int>>` keeps the same 16-byte stride, 8-byte block and permute
+  masks as main 5eeb4560. The new compact 8-to-5 paths and prefix paths do not apply.
   Put the single-write offset on the initialized block plan. A nested lazy static kept a static-base helper
   and the unreachable word-store path in the Tier1 write of dense 8-byte values.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
   `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
   row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
   #355's row and kind experiments improved Tree in Quick runs but slowed warmed SelfTree and were withdrawn.
+- Keep a short scalar loop at the list entry when the scalar encoding is cheap to inline. Adding it to the shared
+  `WriteSpan` grew Arm64 Tier1 `WriteSpan<Image>` from 256 to 1848 bytes and `WriteSpan<string>` from 236 to 816
+  against 22edfb60. The AVX-512BW+VL list path uses a small scalar loop for up to two strings or non-nested flat
+  objects. Keep the run driver for nested flat bodies, whose scalar entry imports their dispatch and body.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
