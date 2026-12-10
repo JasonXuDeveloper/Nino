@@ -462,7 +462,7 @@ namespace Nino.Core.Internal
         /// Keeps the short-string kernel and its growth continuation behind one call in a generated body.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
+        internal static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
         {
             if (length != NoLength)
                 writer.WriteLength(length);

@@ -292,6 +292,20 @@ namespace Nino.Core.Internal
                 return;
             }
 
+#if NET8_0_OR_GREATER
+#if NET10_0_OR_GREATER
+            if (!System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter)))
+#else
+            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
+#endif
+            {
+                // Put the length's grow path inside the existing run helper, where it cannot duplicate its call.
+                NinoRuns.WriteStringRun<TFormatter>(NinoRun.Of(values), values.Length, ref writer);
+                return;
+            }
+#endif
+
             writer.WriteLength(values.Length);
 #if NET10_0_OR_GREATER
             int count = values.Length;
