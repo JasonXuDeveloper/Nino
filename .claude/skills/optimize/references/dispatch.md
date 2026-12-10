@@ -13,6 +13,11 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
   registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
+- Keep IL2CPP write dispatch out of line and share each concrete subtype or closed union case's writer within the
+  generated assembly. Use the existing value-by-value run entry so collections reach the same subtype chain. Bind
+  sealed or boxed-value matches directly through an `is` pattern. This keeps the dispatch free of subtype body
+  copies and avoids instantiating the cursor and body wrappers for each run case. Have run reads call the same
+  out-of-line subtype readers as single-value dispatch so IL2CPP compiles the body once (#519).
 - Keep `value.GetType() == typeof(X)` intact in CoreCLR dispatch chains. Never hoist `var t = value.GetType()`
   before the `typeof` comparisons: it breaks the JIT's fold to one method-table comparison. In the .NET 11
   Arm64 union probe's Tier 1 code, the hoisted form called `GetType` and kept two unbox and two class-cast helpers.
