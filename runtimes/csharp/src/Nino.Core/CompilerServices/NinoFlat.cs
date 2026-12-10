@@ -78,11 +78,16 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
-            int count = run.Count;
             // Nested class chains already have an outlined payload loop. Keep that chain out of this short path
             // so the JIT can inline the cursor operations for small exact bodies.
-            if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0 &&
-                (uint)(count - 1) < NinoRuns.ShortRunLimit &&
+            if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) != 0)
+            {
+                WriteNestedRun<T, TFormatter>(in run, ref writer, depth);
+                return;
+            }
+
+            int count = run.Count;
+            if ((uint)(count - 1) < NinoRuns.ShortRunLimit &&
                 run.InUse == NinoRun.AllInUse && run.Key == NinoRun.NoKey &&
                 writer.Depth + depth <= NinoDepth.Inline)
             {
@@ -110,6 +115,12 @@ namespace Nino.Core.CompilerServices
 
             NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteNestedRun<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T> =>
+            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
 
         /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: an

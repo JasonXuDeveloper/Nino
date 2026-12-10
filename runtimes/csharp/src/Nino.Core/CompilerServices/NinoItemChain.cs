@@ -242,8 +242,8 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
-    /// <typeparamref name="TItem"/> (a nested flat body, the generated <c>Nested</c>) read out of line: its read a
-    /// method of its own, its own root for the JIT, while its size and write stay inline. Where the generator gives a
+    /// <typeparamref name="TItem"/> (a nested flat body, the generated <c>Nested</c>) read and written out of line.
+    /// Sizing stays inline so the run can reserve space before writing. Where the generator gives a
     /// nested body this item (FlatRules' locals budget, #456): a chain read whole in one method ran out of the JIT's
     /// locals (the run's root, NinoFlatRuns.Read, past its limit) and left the rest of each element as calls (Comment,
     /// two ShallowUsers each nesting BadgeCount: 12 "too many locals" failures at Tier1).
@@ -271,7 +271,7 @@ namespace Nino.Core.CompilerServices
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item);
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item) =>
             default(TItem).WriteAt(ref destination, available, ref item);
 

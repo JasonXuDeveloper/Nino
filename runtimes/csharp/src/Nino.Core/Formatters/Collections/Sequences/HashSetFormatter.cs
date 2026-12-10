@@ -37,6 +37,13 @@ namespace Nino.Core
                 return;
             }
 
+            if (RawFormatter.Is<T, TFormatter>())
+            {
+                int size = Unsafe.SizeOf<T>();
+                WriteRaw(value, count, ref writer.ReserveCounted(count, size), size);
+                return;
+            }
+
             // Only fixed-width entries can use the shared block kernels without a storage run.
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
@@ -61,6 +68,35 @@ namespace Nino.Core
             }
 
             WriteSet(value, count, ref writer);
+        }
+
+        // Only the reserved payload crosses the call. Keep layout discovery and the packed loop in one frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRaw(TSet value, int count, ref byte destination, int size)
+        {
+            if (CollectionFields.DenseEntries(value, count) is { } entries)
+            {
+                NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
+                    ref destination, ref NinoUnsafe.GetArrayDataReference(entries), count, size, inlinePacked: true);
+                return;
+            }
+
+            WriteRawEnumerated(value, count, ref destination, size);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRawEnumerated(TSet value, int count, ref byte destination, int size)
+        {
+            int written = 0;
+            foreach (var item in value)
+            {
+                if (++written > count)
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlocks.WriteItem<T, TFormatter>(item, ref destination);
+                destination = ref Unsafe.Add(ref destination, size);
+            }
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
