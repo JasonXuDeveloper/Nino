@@ -44,6 +44,8 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        private static readonly bool IsPlainDictionary = typeof(TDictionary) == typeof(Dictionary<TKey, TValue>);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(TDictionary value, ref Writer writer)
         {
@@ -62,13 +64,13 @@ namespace Nino.Core
             if (typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter) ||
                 typeof(TValueFormatter) == typeof(StringFormatter) || typeof(TValueFormatter) == typeof(Utf8StringFormatter))
             {
-                if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>) &&
+                if (value == null && IsPlainDictionary &&
                     NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
                     reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewStrings(
                         ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
                         reader.Remaining));
                 else
-                    reader = ReadStrings(ref value, length, reader);
+                    ReadStrings(ref value, length, ref reader);
                 return;
             }
 
@@ -76,17 +78,18 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadStrings(scoped ref TDictionary value, int length, Reader reader)
+        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader reader)
         {
-            Fill(ref value, length, ref reader);
-            return reader;
+            Reader copy = reader;
+            Fill(ref value, length, ref copy);
+            reader = copy;
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> pairs.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Fill(ref TDictionary value, int length, ref Reader reader)
         {
-            if (value == null && typeof(TDictionary) == typeof(Dictionary<TKey, TValue>))
+            if (value == null && IsPlainDictionary)
             {
                 // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
                 var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
@@ -99,14 +102,14 @@ namespace Nino.Core
             // Derived dictionaries may have their own comparer or initial contents. Keep their refill path,
             // and publish an instance created here only after it succeeds.
             var dictionary = value;
-            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+            if (!IsPlainDictionary)
                 dictionary ??= NinoActivator<TDictionary>.Create();
             // Through a copy: the reader's own address must not reach a call that is not inlined (see
             // NinoObject.ReadBody), or none of its fields stay in registers in the caller.
             Reader copy = reader;
             NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(dictionary, length, ref copy);
             reader = copy;
-            if (typeof(TDictionary) != typeof(Dictionary<TKey, TValue>))
+            if (!IsPlainDictionary)
                 value = dictionary;
         }
     }

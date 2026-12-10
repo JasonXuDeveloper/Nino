@@ -305,7 +305,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   Keep the one-pass long-string reservation from b30880b57.
 - Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
   counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
-  four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.
+  four local Arm64 rounds. Keep short ASCII dispatch inline and put the long ASCII and general UTF-8 transcoders
+  behind one outlined call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, inlined long widening
+  grew `Reader.Decode` from 248 to 636 bytes and `ReadUtf8At` from 604 to 988. Keep the exact-length and
+  strict decoding checks in both paths.
 - Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
   strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
   TolerantClass probes.

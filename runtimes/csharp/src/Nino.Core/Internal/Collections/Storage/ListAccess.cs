@@ -15,6 +15,11 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class ListAccess
     {
+        private static class ListType<TList, T> where TList : List<T>
+        {
+            internal static readonly bool IsPlainList = typeof(TList) == typeof(List<T>);
+        }
+
         /// <summary>
         /// Whether spans of a list are its own backing array: then <see cref="Open{T}"/> hands out no buffer to
         /// <see cref="Close{T}"/>. A constant on .NET 8 and later.
@@ -38,7 +43,7 @@ namespace Nino.Core.Internal
         {
 #if !NET8_0_OR_GREATER
             // IL2CPP runs this build only (NinoElementLayouts).
-            if (typeof(TList) == typeof(List<T>) && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+            if (ListType<TList, T>.IsPlainList && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
                 !RuntimeFeature.IsDynamicCodeSupported && NinoReflection.IsIl2Cpp && NinoElementLayouts<T>.Oversized &&
                 CollectionViews.List && capacity > 0)
             {
@@ -49,7 +54,7 @@ namespace Nino.Core.Internal
             }
 #endif
 
-            return typeof(TList) == typeof(List<T>) ? (TList)new List<T>(capacity) : NinoActivator<TList>.Create();
+            return ListType<TList, T>.IsPlainList ? Unsafe.As<TList>(new List<T>(capacity)) : NinoActivator<TList>.Create();
         }
 
         /// <summary>
@@ -62,7 +67,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static TList CreateOverwritten<TList, T>(int count, bool uninitialized) where TList : List<T>
         {
-            if (typeof(TList) == typeof(List<T>) && CollectionViews.List)
+            if (ListType<TList, T>.IsPlainList && CollectionViews.List)
             {
                 var created = new List<T>();
                 CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, uninitialized);

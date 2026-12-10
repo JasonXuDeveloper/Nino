@@ -421,14 +421,10 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Keep the run dispatch out of the per-element driver so its loop can inline with a constant stride.
-            if (!typeof(T).IsValueType &&
-                (NinoKind<TFormatter>.ReadRuns || UseFlatClassRead<TFormatter>(count)))
-                ReadClassRun<T, TFormatter>(ref first, count, ref reader);
-            else if (typeof(T).IsValueType)
+            if (typeof(T).IsValueType)
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
             else
-                ReadEach<T, TFormatter>(ref first, count, ref reader);
+                ReadClassRun<T, TFormatter>(ref first, count, ref reader);
         }
 
         /// <summary>
@@ -545,21 +541,6 @@ namespace Nino.Core.Internal
             default(TFormatter).ReadSlots(MemoryMarshal.CreateSpan(ref first, count), ref reader);
         }
 
-        /// <summary>
-        /// The <paramref name="count"/> values (not 0) in a row from <paramref name="item"/> read one by one, out of
-        /// line: inlined into a read (also where they are blocks and it is never reached), the loop and the element's
-        /// formatter used up what the JIT inlines into the method, and helpers as small as Reader.Skip were left calls.
-        /// The outlined loop keeps a local cursor and publishes it on success.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadEach<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            Reader copy = reader;
-            ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref copy);
-            reader = copy;
-        }
-
         // The outlined value fallback cannot take the address of a caller's reader on the block fast path.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Reader ReadEachValue<T, TFormatter>(scoped ref T item, int count, Reader reader)
@@ -575,20 +556,29 @@ namespace Nino.Core.Internal
             NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards) &&
             (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
 
-        /// <summary>
-        /// Reads a class with a generated flat or polymorphic run. Dispatch takes the local reader.
-        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadClassRun<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T> =>
+            ReadClassElements<T, TFormatter>(ref item, count, ref reader);
+
+        /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadClassElements<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
-                Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse));
             Reader copy = reader;
-            if (UseFlatClassRead<TFormatter>(count))
-                default(TFormatter).ReadFlat(run, ref copy);
+            bool flat = UseFlatClassRead<TFormatter>(count);
+            if (flat || NinoKind<TFormatter>.ReadRuns)
+            {
+                var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count,
+                    Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse));
+                if (flat)
+                    default(TFormatter).ReadFlat(run, ref copy);
+                else
+                    default(TFormatter).ReadRun(run, ref copy);
+            }
             else
-                default(TFormatter).ReadRun(run, ref copy);
+                ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref copy);
             reader = copy;
         }
 

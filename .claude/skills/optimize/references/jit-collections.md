@@ -81,15 +81,19 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
-- Route ordinary class runs to the same `NinoRuns.ReadEach` as ordinary values. Pass large cursor structs by
+- Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
   on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
-  Keep the dictionary formatter's cold string refill by value until that edge can carry only the cursor:
-  taking a reader copy by reference there moved SimpleClass's Arm64 `__ReadTop` from 30 to 98 stack accesses.
-  Put only flat and polymorphic run
-  dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
+  Check SimpleClass's Arm64 `__ReadTop` when outlining the dictionary formatter's string refill: an earlier
+  ref-reader shape moved it from 30 to 98 stack accesses. Keep the nonempty reference-array read's allocation,
+  reuse and run together behind one call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, the
+  inlined array preparation duplicated the run call at four sites. The #355 x64 listing split the pooled leaf and log-event loops out of
   `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
-  `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+  `ReadClassElements` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
+  `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
+  fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
+  payload. The old branch exposed the eligibility check and both fill paths in the dictionary formatter.
 - Keep dictionary cursor dispatch on the dictionary's closed formatter type. Use the string type supplied by
   the formatter binding in the fill and link kernels; for a value-type key the kernel can then have a fully
   known instantiation. The Linux x64 listing at `34a1357b` showed 53 stack accesses in `ReadNewStrings`

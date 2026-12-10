@@ -146,10 +146,8 @@ namespace Nino.Core.Internal
                     return;
                 if (!unpublished)
                     AddBlock(table, ref source, length);
-                else if (table.CanInsert(length))
-                    FillAndLinkBlock(table, ref source, length);
                 else
-                    AddBlockEntries(table, ref source, length);
+                    AddNewBlock(table, ref source, length);
                 return;
             }
 
@@ -169,6 +167,16 @@ namespace Nino.Core.Internal
         {
             if (table.CanInsert(length))
                 FillBlock(table, ref source, length);
+            else
+                AddBlockEntries(table, ref source, length);
+        }
+
+        // Keep the insertion check and both fill paths out of the caller of a fresh block read.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AddNewBlock(TTable table, ref byte source, int length)
+        {
+            if (table.CanInsert(length))
+                FillAndLinkBlock(table, ref source, length);
             else
                 AddBlockEntries(table, ref source, length);
         }

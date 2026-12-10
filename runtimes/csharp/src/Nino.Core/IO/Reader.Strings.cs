@@ -276,6 +276,12 @@ namespace Nino.Core
             if (size == length && (uint)(length - 1) < NinoStrings.ShortAsciiChars)
                 return DecodeShortAscii(ref src, length);
 #endif
+            return DecodeLongOrNonAscii(ref src, size, length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe string DecodeLongOrNonAscii(ref byte src, int size, int length)
+        {
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.
