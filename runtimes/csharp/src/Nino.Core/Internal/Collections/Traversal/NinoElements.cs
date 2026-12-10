@@ -351,8 +351,7 @@ namespace Nino.Core.Internal
             // them too), the rest are dropped, and the emptied old array is replaced.
             int keep = overwritten ? 0 : Math.Min(old.Length, length);
             Array.Copy(old, result, keep);
-            if (keep < old.Length)
-                NinoRecycler.DiscardAll<T, TFormatter>(old.AsSpan(keep));
+            NinoRecycler.DiscardAll<T, TFormatter>(old.AsSpan(keep));
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 Array.Clear(old, 0, old.Length);
             return result;

@@ -33,23 +33,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref T[] value)
         {
-            if (!typeof(T).IsValueType)
-            {
-#if NET10_0_OR_GREATER
-                if (NinoRuns.InlineShortRead<TFormatter>() &&
-                    reader.TryReadShortReferenceLength(NinoRuns.ShortRunLimit, out int shortLength))
-                {
-                    var array = NinoElements.EnsureLength<T, TFormatter>(ref value, shortLength);
-                    NinoRuns.ReadShortReferences<T, TFormatter>(array, ref reader);
-                    return;
-                }
-#endif
-                ReadReferenceArray(ref value, ref reader);
-                return;
-            }
-
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
+
+            if (!typeof(T).IsValueType && !NinoKind<TFormatter>.Strings)
+            {
+                ReadClassArray(ref value, length, ref reader);
+                return;
+            }
 
             // Elements far larger in memory than on the wire: out of line, grown as they are read where the data
             // could not fill as many. A constant false for the others, and nothing compiled.
@@ -64,12 +55,14 @@ namespace Nino.Core
                     NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true);
         }
 
-        // Read the length in the outlined entry too, so the caller does not repeat the call after its length checks.
+        // Keep allocation and reuse in the same outlined entry as the read. Inlining array preparation into the
+        // caller duplicates the run call across the null, same-length and resize paths.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadReferenceArray(ref T[] value, ref Reader reader)
+        private static void ReadClassArray(ref T[] value, int length, ref Reader reader)
         {
-            if (reader.TryReadLengthOrDiscard(ref value, 1, out int length))
-                NinoRuns.ReadReferences<T, TFormatter>(NinoElements.EnsureLength<T, TFormatter>(ref value, length),
+            var array = NinoElements.EnsureLength<T, TFormatter>(ref value, length);
+            if (length != 0)
+                NinoRuns.ReadClassElements<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length,
                     ref reader);
         }
     }

@@ -561,48 +561,6 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             ReadClassElements<T, TFormatter>(ref item, count, ref reader);
 
-#if NET10_0_OR_GREATER
-        // Match the write gate. Importing the cursor and the nested formatter bodies on Arm64 grew callers.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool InlineShortRead<TFormatter>() where TFormatter : struct, INinoFormatter =>
-            System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
-            (NinoKind<TFormatter>.Strings ||
-             NinoKind<TFormatter>.Flat && (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadShortReferences<T, TFormatter>(Span<T> values, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (values.IsEmpty)
-                return;
-
-            if (NinoKind<TFormatter>.Strings)
-                reader.UnsafeAdvance(NinoStringRuns.ReadShort<TFormatter>(NinoRun.Of<T>(values), ref reader.Peek(),
-                    reader.Remaining));
-            else
-            {
-                Reader copy = reader;
-                ref byte first = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values));
-                ReadLoop<T, TFormatter>(ref first, values.Length, Unsafe.SizeOf<T>(), ref copy);
-                reader = copy;
-            }
-        }
-#endif
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadReferences<T, TFormatter>(Span<T> values, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (values.IsEmpty)
-                return;
-
-            if (NinoKind<TFormatter>.Strings)
-                reader.UnsafeAdvance(NinoStringRuns.Read<TFormatter>(NinoRun.Of<T>(values), ref reader.Peek(),
-                    reader.Remaining));
-            else
-                ReadClassElements<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader);
-        }
-
         /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadClassElements<T, TFormatter>(scoped ref T item, int count, ref Reader reader)

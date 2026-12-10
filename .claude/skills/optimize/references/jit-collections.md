@@ -69,7 +69,7 @@ Rules in short:
 - Recheck short string runs under an alternating warm probe before changing the growth path. In #355,
   caller-driven string growth with short flat runs sent through the per-value loop looked faster in Quick
   but warmed MediaContent went from 34.1 to 35.8 ns. The string change alone gave no repeatable gain.
-- Keep the short-run body behind an out-of-line boundary shared with the other run paths on Arm64. Inlining both bodies
+- Keep the short-run body behind an out-of-line boundary shared with the other run paths. Inlining both bodies
   grew the Arm64 Tier1 string read root from 244 to 948 bytes and the string list reader from 444 to 2,568.
   Keep the formatter loop out of inlined string and flat write callers too. Inlining that loop grew the
   Arm64 `WriteSpan<Image>` from 256 to 2,460 bytes. A second call site for an outlined short writer still
@@ -78,12 +78,6 @@ Rules in short:
   read's short fallback out of line, shared with the depth fallback. Route sparse flat entries directly to the
   sparse writer: letting the cold branch reach dense dispatch duplicated the Arm64 epilogue in
   `NinoRuns.Write<Image>` (22 stack accesses with it, 14 after).
-- Gate inline short reference reads on .NET 10 AVX-512BW+VL as for writes. Use the same cursor decoder for
-  strings and the shared element loop for non-nested flat classes. Send the header, preparation and fill to the
-  same outlined entry for longer runs so length validation and reuse do not duplicate its call. The Arm64
-  comparison of `47d641d4` to `5eeb4560` showed five call sites for the string list and four for class runs in
-  MediaContent. Read the list's exact-type flag only on allocation, sharing that result with the backing-array
-  fallback, and keep tail recycling behind a shrink check.
 
 ## Empty collections and shared helpers
 

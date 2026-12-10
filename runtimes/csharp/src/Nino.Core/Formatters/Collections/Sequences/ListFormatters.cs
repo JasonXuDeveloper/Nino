@@ -39,23 +39,6 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TList value)
         {
-            if (!typeof(T).IsValueType)
-            {
-#if NET10_0_OR_GREATER
-                if (NinoRuns.InlineShortRead<TFormatter>() &&
-                    reader.TryReadShortReferenceLength(NinoRuns.ShortRunLimit, out int shortLength))
-                {
-                    var list = Prepare(ref value, shortLength, overwritten: false);
-                    var span = ListAccess.Open(list, shortLength, overwritten: false, out var buffer);
-                    NinoRuns.ReadShortReferences<T, TFormatter>(span, ref reader);
-                    ListAccess.Close(list, shortLength, buffer);
-                    return;
-                }
-#endif
-                ReadReferenceList(ref value, ref reader);
-                return;
-            }
-
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
@@ -67,19 +50,25 @@ namespace Nino.Core
                 return;
             }
 
+            // Keep list preparation out of the generated body and pass only the string cursor to it. Test the
+            // formatter types here so the JIT discards the unused path before importing its locals.
+            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
+            {
+                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining));
+                return;
+            }
+
             Fill(ref value, length, ref reader);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadReferenceList(ref TList value, ref Reader reader)
+        private static int ReadStrings(ref TList value, int length, ref byte data, int available)
         {
-            if (!reader.TryReadLengthOrDiscard(ref value, 1, out int length))
-                return;
-
             var list = Prepare(ref value, length, overwritten: false);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            NinoRuns.ReadReferences<T, TFormatter>(span, ref reader);
+            int read = length == 0 ? 0 : NinoStringRuns.Read<TFormatter>(NinoRun.Of<T>(span), ref data, available);
             ListAccess.Close(list, length, buffer);
+            return read;
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
@@ -105,15 +94,12 @@ namespace Nino.Core
                     ? ListAccess.CreateOverwritten<TList, T>(length, NinoElements.CopiedWhole<T, TFormatter>())
                     : ListAccess.Create<TList, T>(length);
             }
+            // The dropped tail (a factory may hand out a pooled list that is not empty: treated the same way).
             else if (list.Count > length)
-                DiscardTail(list, length);
+                NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
 
             return list;
         }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void DiscardTail(TList list, int length) =>
-            NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
     }
 
     /// <summary>Unmanaged <c>List&lt;T&gt;</c>: count (-1 = null), then one block copy.</summary>
