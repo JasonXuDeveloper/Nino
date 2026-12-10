@@ -7,8 +7,8 @@
     <!-- What the packages depend on: the versions in their nuspecs. -->
     <ItemGroup>
         <PackageVersion Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2"/>
-        <PackageVersion Include="System.Collections.Immutable" Version="10.0.15"/>
-        <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.15"/>
+        <PackageVersion Include="System.Collections.Immutable" Version="10.0.16"/>
+        <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.16"/>
     </ItemGroup>
 
     <!-- Tools only (Nino.Codegen, Nino.Codegen.Tool): the templates of the code generated for other languages. Shipped
@@ -32,7 +32,7 @@
 
     <!-- Tests. -->
     <ItemGroup>
-        <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0"/>
+        <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0"/>
         <PackageVersion Include="MSTest.TestAdapter" Version="4.5.3"/>
         <PackageVersion Include="MSTest.TestFramework" Version="4.5.3"/>
         <PackageVersion Include="SharpFuzz" Version="2.3.0"/>
@@ -58,14 +58,14 @@
     <ItemGroup>
         <PackageVersion Include="BenchmarkDotNet" Version="0.15.8"/>
         <PackageVersion Include="MemoryPack" Version="1.22.0"/>
-        <PackageVersion Include="MessagePack" Version="3.1.12"/>
+        <PackageVersion Include="MessagePack" Version="4.1.1"/>
         <PackageVersion Include="MessagePackAnalyzer" Version="3.1.12"/>
         <!-- MessagePack's formatters for System.Collections.Immutable (ImmutableCollectionResolver). -->
         <PackageVersion Include="MessagePack.ImmutableCollection" Version="3.1.12"/>
-        <PackageVersion Include="protobuf-net" Version="3.4.40"/>
+        <PackageVersion Include="protobuf-net" Version="3.4.51"/>
         <!-- Google.Protobuf and the protoc of Grpc.Tools, which compiles WorkloadTest's workloads.proto at build time. -->
-        <PackageVersion Include="Google.Protobuf" Version="3.36.2"/>
-        <PackageVersion Include="Grpc.Tools" Version="2.85.0"/>
+        <PackageVersion Include="Google.Protobuf" Version="3.37.0"/>
+        <PackageVersion Include="Grpc.Tools" Version="2.86.0"/>
         <!-- LuminPack (MIT, github.com/TheLight-233/LuminPack); it brings its source generator, LuminPackGenerator. -->
         <PackageVersion Include="LuminPack" Version="1.1.9"/>
     </ItemGroup>
