@@ -38,6 +38,9 @@ Rules in short:
   Keep dense fixed-width set entries on the shared block path without that fallback's writer copy. In runner
   48243544929, the outlined set write took 1.35–1.61 times main's time for `HashSet<NinoNullable<int>>`
   on EPYC 9V74 and 9V45.
+  Reserve a raw set's payload in the caller and pass its byte reference to one outlined helper. Keep layout
+  discovery and the packed loop in that helper. In Arm64 Tier1, `PolymorphicClass.__WriteBody` went from two
+  set-related call sites to one against 9492b529, with the dense path still using the shared SIMD kernel.
   Put the single-write offset on the initialized block plan. A nested lazy static kept a static-base helper
   and the unreachable word-store path in the Tier1 write of dense 8-byte values.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
