@@ -271,8 +271,13 @@ namespace Nino.Core.CompilerServices
         public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item);
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item) =>
+            WriteNested(ref destination, available, ref item);
+
+        // The outlined body needs the payload only. An instance call also takes the address of a dummy item.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteNested(ref byte destination, int available, ref byte item) =>
             default(TItem).WriteAt(ref destination, available, ref item);
 
         /// <inheritdoc/>

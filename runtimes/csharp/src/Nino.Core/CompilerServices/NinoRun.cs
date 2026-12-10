@@ -36,6 +36,13 @@ namespace Nino.Core.CompilerServices
         private const int KeySizeMask = 0xFF;
         private const int StringKey = 0xFF;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int KeySize(int key) => key & KeySizeMask;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref byte KeyAddress(ref byte value, int key) =>
+            ref Unsafe.AddByteOffset(ref value, (nint)(key >> 8));
+
 #if NET8_0_OR_GREATER
         private readonly ref byte _first;
 #else

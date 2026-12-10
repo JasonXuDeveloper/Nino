@@ -295,6 +295,22 @@ namespace Nino.Core.Internal
             }
 
             writer.WriteLength(values.Length);
+#if NET10_0_OR_GREATER
+            int count = values.Length;
+            // AVX-512BW+VL keeps the scalar string path small. On Arm64, inlining the same short spans
+            // grew the collection bodies and slowed the MediaContent Quick run (26.90 to 28.82 ns).
+            if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
+                count <= NinoRuns.ShortRunLimit && !typeof(T).IsValueType &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+                 NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0))
+            {
+                for (ref T item = ref MemoryMarshal.GetReference(values); count > 0;
+                     count--, item = ref Unsafe.Add(ref item, 1))
+                    default(TFormatter).Serialize(item, ref writer);
+                return;
+            }
+#endif
+
             NinoRuns.Write<T, TFormatter>(values, ref writer);
         }
 
