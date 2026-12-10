@@ -10,13 +10,15 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- Publish a newly allocated dictionary only after the fill succeeds. Fill and link it without an exception
+  region. Keep the unlink on failure for reachable tables, and let a short wire block call `LinkBlock` directly.
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
   already has one.
 - Write fixed-stride runs (queue runs, heap nodes, sorted-set nodes, linked-list rings, lookup groups) with a reference
   and a count into one reservation, gated by a measured size threshold, with the small path kept as it was.
 - Keep a single loop rather than a separate single-item arm that duplicates the inlined formatter.
-- In a dictionary refill, skip the seen-key set only for small, bounded cases; copy the `Reader` with struct
-  assignments; keep ordered-key probing and ordinal-only loops out until they win at both tiers.
+- In a dictionary refill, skip the seen-key set only for small, bounded cases. Keep ordered-key probing and
+  ordinal-only loops out until they win at both tiers.
 
 ## Unified run kernels
 
@@ -55,6 +57,27 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
+- Route ordinary class runs to the same `NinoRuns.ReadEach` as ordinary values. Pass large cursor structs by
+  reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
+  on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
+  Keep the dictionary formatter's cold string refill by value until that edge can carry only the cursor:
+  taking a reader copy by reference there moved SimpleClass's Arm64 `__ReadTop` from 30 to 98 stack accesses.
+  Put only flat and polymorphic run
+  dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
+  `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
+  `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Keep dictionary cursor dispatch on the dictionary's closed formatter type. Use the string type supplied by
+  the formatter binding in the fill and link kernels; for a value-type key the kernel can then have a fully
+  known instantiation. The Linux x64 listing at `34a1357b` showed 53 stack accesses in `ReadNewStrings`
+  for ten int/string pairs, with runtime handle lookups at each step of `FillAndLinkCursor`. A fresh,
+  fully sized dictionary with a default comparer can use the cached hash plan; a seeded or clamped table
+  still needs an instance eligibility check.
+- Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
+  them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
+  Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
+- Give the outlined string-list reader the input reference and length. It prepares the same list and hands its
+  span to the string kernel directly. MediaContent previously copied the full reader into that helper and back,
+  even though its string run consumes only the cursor.
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
   shared with non-empty dictionaries. Evidence: the Arm64 probe saved about 7–9 ns on empty dictionaries at both output
   offsets, with the non-empty controls on par. Arm64 only; x64 unmeasured.
@@ -228,30 +251,50 @@ Rules in short:
   kernel for dense entries and write sparse entries in enumeration order. Keep the free-space probe for
   variable-size string pairs and the shared storage paths for the remaining kinds.
 
-- Use the checked raw pair count to advance the cursor once before calling `NinoEntries.AddBlock`. Only pass the
-  proof from the dictionary formatter that checked the exact stride. Other callers and layouts keep the payload
-  check. `AddBlock` still owns the scatter/add and hash-table checks introduced by 54ab7be30 and 44edba687.
+- A raw-pair count check can prove the block read only when it uses the exact stride. The #355
+  candidate passed that proof only from the dictionary formatter and left the scatter/add and hash checks
+  in `NinoEntries.AddBlock`. #520 uses the shared checked block read and keeps cleanup for published tables.
 
-- Keep the string dictionary's fill outlined, as in 666696420, to limit locals in string-heavy bodies. For a
-  fresh plain dictionary with raw keys and default-encoded string values, pass the new dictionary and the input
-  cursor straight to the shared string-pair kernel. For other cases pass only the payload when both sides are
-  known context-preserving, or pass the reader by value. The first #355 trial imported the entire
-  raw-key/string-value fill into the caller and took SimpleClass's
-  `__ReadTop` from 29 to 109 stack accesses (main 13). Also outline the general refill behind a by-value reader
-  boundary. Otherwise the raw dictionary's reset and recycle paths import into pooled bodies such as
-  `PooledNode.__ReadBodyShallow` (19 stack accesses, main 13).
+- Feed a fresh concurrent table's builder from a bounded read-only wire span when its raw pairs match memory
+  and need no value validation. This skips the intermediate gathered chunk. Use the same node builder and
+  bucket checks as the gathered path. The local 1,000-pair concurrent read improved while the scalar-key
+  gate kept user-defined hash code out of the borrowed-input path.
 
+- Keep the string dictionary's fill outlined to limit locals in string-heavy bodies. Pass the input
+  reference and available byte count and return the consumed bytes. Allocate a fresh table in the same
+  outlined call that selects its cursor kernel. Keep factory and reuse paths able to merge or use a custom
+  comparer. The #355 candidate also passed just the payload for context-preserving refill; #520 keeps
+  the by-value reader boundary for factory and reuse paths. The inlined fill took SimpleClass's `__ReadTop` from 29 to 109
+  stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
+  47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
+  combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
+  Keep reset and recycle work out of the caller's frame, where it contributed 19 stack accesses in
+  `PooledNode.__ReadBodyShallow` (main 13).
+
+- Give a pair of string leaves a concrete scratch slot in the shared run loop. A pair decoded into an address-taken
+  entry in the caller had to store both strings and reload both for `TryAdd`. The 6b5a6b29 Arm64 listing had two
+  checked reference write barriers per pair. A generic local over reference types replaced those with an
+  indirect `ReadAt` call. With a concrete slot, both decoders and the guarded store inline into the same loop
+  and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
+  both string encodings.
+
+- Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
+  reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
+  store directly, without the table's fill eligibility call. The 1,000 two-entry inventories took 44–45 µs
+  against 52–53 µs in three alternating Arm64 probes. The standalone scratch-slot change was much smaller.
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add
-  (`NinoEntries.AddBlock`, then `NinoBlockCollections.ReadAll` and `HashTables.Link`), never the reader. Why: with the fill behind a reader
+  (`NinoEntries.AddBlock`), never the reader. For an eligible block up to 128 wire bytes, decode and link in the same
+  `HashTables.Link` pass. Main fused these operations, while the separate scatter and link walked the entries twice.
+  Larger blocks keep the vector scatter and the shared link. Why: with the fill behind a reader
   copied into an out-of-line call, every read of a type holding a `Dictionary<int, int>` kept its reader in memory.
   Evidence: #355 step 4's first shape, `asm.py compare` against feat/storage-layer: `NinoDeserializeIntDictionary`
   260 -> 332 bytes and 3 -> 17 stack accesses, `SimpleClass.__ReadTop` 13 -> 69, `TolerantClass.__ReadBodyFreshInline`
   13 -> 101; with the block taken inline none of them is listed.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
-  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; pairs of raw items or
-  blocks scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
+  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
+  block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
   check `Insert` made: null key, repeated key, `MaxHashCollisions`), and clear entries and buckets on any exception
   (`HashTables.Unlink`) in a method of its own (`NinoDictionary.FillGuarded`; sets: `HashSetFormatter.FillGuarded`);
   below four pairs keep the one-at-a-time insert loop. Why: `HashTables.Insert` per pair is a call that loads the
@@ -263,9 +306,32 @@ Rules in short:
   pairs on par (0.95–1.10x), 12 to 100 int-keyed pairs 1.01–1.14x x64 and 1.02–1.18x N2, string keys on par
   (hashing and comparing strings dominate). Nino then leads LuminPack at every size with both key types, one
   int-keyed pair on par.
+- Keep the staged cursor fill from four pairs on until the actual class read wins with a different cutoff. Moving
+  runs from 4 to 15 pairs to guarded, one-pass insertion shortened a local 10-pair integer-key/string-value
+  member probe, but the Arm64 Quick `SimpleClass` read took longer. The one-pass variant was withdrawn.
 
 ## Dictionary refill (reading into an existing dictionary)
 
+- For a short raw dictionary with the default scalar-key comparer, verify that the incoming key bytes already
+  match the dense entries in order. Then overwrite only the values. The shared reset-and-link path takes any
+  different key, free entry, recycler, checked layout or count that could exceed the configured collision limit.
+  In the local class probes the 10-pair and 16-pair
+  refills were consistently slower than main before this change, even though the large raw fill was faster.
+- Keep the short raw-link eligibility and the version-tolerant wrapper boundaries until a whole-object case
+  wins. Inlining the block fill into the guarded add, inlining a flat region read, and omitting the flat
+  subreader's final cursor update each failed to improve both SimpleClass and TolerantClass consistently.
+- Keep the seen keys in a GC-tracked inline array for merges of up to 16 keys of at most 16 bytes on .NET 8+.
+  Pass both that array and the rented fallback as a span to the same merge. Four alternating warm PooledSimpleClass
+  probes improved from 136–139 ns to 131–134 ns including the pool return. The raw dictionary's reset and link
+  are separate from this path.
+- Keep the default string comparison in the cursor merge's decoding path. Main's raw-key/string merge performed
+  that comparison through the inline decoder. The shared cursor originally sent an occupied value slot to
+  `Reader.ReadStringOver` before comparing it. Inline the decoder in the dictionary merge and keep the outlined
+  short-reuse handler for ordinary string fields and runs.
+- Skip the discard walk for empty dictionaries and skip value-only recycler lookups on reset until a value handler
+  is registered, except for formatters that can recycle their component items. The #355 pooled-node x64 listing
+  picked up a generic static-base lookup and `DiscardAll` on the raw dictionary path. The registration flag is
+  sticky so a handler registered after the first read is still used.
 - Skip the seen-key set when the stale dictionary pass removes every entry, preserving removal and recycling order, and
   keep the empty test in the stale pass rather than the refill loop. Why: the refill-loop placement regressed same-key
   reuse in the local A/B, while the stale-pass version saved 64 bytes per empty refill.
@@ -299,10 +365,10 @@ Rules in short:
   the new helper used 320 B; for int keys the Arm64 FullOpts entry grew from 816 to 1,076 B plus a 776 B helper, and
   emulated x64 from 619 to 841 + 764 B. Duplicate keys, custom comparers, all-colliding hashes, wire bytes, recycling
   and both netstandard builds passed; .NET 10/8 passed 133/121 targeted tests (`77bfb0ea`).
-- Copy the dictionary refill's `Reader` with struct assignments, in the refill, in the fresh dictionary pair loops and
-  in the outer fresh dictionary copy (the pair loop still receives a local and the caller writes it back only after
-  success). Why: the Arm64 JIT emitted redundant zero stores for a default local followed by field-wise `CopyTo`;
-  passing and returning `Reader` by value instead grew both callers and both refill listings. Evidence: in the refill,
+- Use a struct assignment where a dictionary loop needs a reader snapshot, including the refill boundary where
+  passing the caller's local reader would expose it (see [Reader and Writer](jit-io.md#reader-and-writer)).
+  Why: the Arm64 JIT emitted redundant zero stores for a default local followed by field-wise `CopyTo`.
+  Passing and returning `Reader` by value in those loops grew both callers and both refill listings. In the refill,
   Deserialize IL went from 181 to 171 B and the Arm64 caller from 1,100 to 1,088 B for string keys and 536 to 520 B for
   integer keys, emulated x64 callers from 947 to 935 and 397 to 383 B; four warmed M4 pairs did not reproduce the first
   run's large integer-key swings. In the fresh pair loops `ReadPairs` and `ReadGuarded` each lost 10 IL bytes; the

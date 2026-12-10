@@ -70,7 +70,7 @@ namespace Nino.Benchmark
     /// MemoryPack writes a <c>Nullable&lt;T&gt;</c> of an unmanaged T as its memory layout (bool, padding, value) and leaves
     /// the padding uninitialized, so one value can give different bytes, with leftover memory in them; SafeNullable writes
     /// (hasValue as a T, value) with no padding, which matches Nino's canonical bytes. Made from and read back as
-    /// <see cref="NullableFields"/> outside the timed region (Verify.cs: <see cref="IReadBack"/>).
+    /// <see cref="NullableFields"/> outside the timed region (Verify.cs calls ToNullable).
     /// </summary>
     [MemoryPackable]
     public sealed partial class NullableFieldsMemoryPack
@@ -83,12 +83,6 @@ namespace Nino.Benchmark
         public SafeNullable<Guid> OwnerId;
         public SafeNullable<decimal> Price;
         public SafeNullable<NullablePriority> Priority;
-
-        public static NullableFieldsMemoryPack From(NullableFields value) => new()
-        {
-            Count = value.Count, Total = value.Total, Score = value.Score, Enabled = value.Enabled,
-            UpdatedAt = value.UpdatedAt, OwnerId = value.OwnerId, Price = value.Price, Priority = value.Priority,
-        };
 
         public NullableFields ToNullable() => new()
         {
@@ -165,9 +159,6 @@ namespace Nino.Benchmark
         public SafeNullable<long> Total;
         public SafeNullable<double> Score;
 
-        public static RawNullableMemoryPack From(RawNullable value) =>
-            new() { Id = value.Id, Total = value.Total, Score = value.Score };
-
         public RawNullable ToNullable() => new() { Id = Id, Total = Total, Score = Score };
     }
 
@@ -177,6 +168,17 @@ namespace Nino.Benchmark
     /// </summary>
     public static class SafeNullables
     {
+        public static SafeNullable<T> From<T>(T? value) where T : unmanaged => value;
+
+        public static NullableFieldsMemoryPack From(NullableFields value) => new()
+        {
+            Count = value.Count, Total = value.Total, Score = value.Score, Enabled = value.Enabled,
+            UpdatedAt = value.UpdatedAt, OwnerId = value.OwnerId, Price = value.Price, Priority = value.Priority,
+        };
+
+        public static RawNullableMemoryPack From(RawNullable value) =>
+            new() { Id = value.Id, Total = value.Total, Score = value.Score };
+
         public static SafeNullable<T>[] From<T>(T?[] values) where T : unmanaged =>
             Array.ConvertAll(values, v => (SafeNullable<T>)v);
 
@@ -184,10 +186,10 @@ namespace Nino.Benchmark
             values.ConvertAll(v => (SafeNullable<T>)v);
 
         public static NullableFieldsMemoryPack[] From(NullableFields[] values) =>
-            Array.ConvertAll(values, NullableFieldsMemoryPack.From);
+            Array.ConvertAll(values, From);
 
         public static RawNullableMemoryPack[] From(RawNullable[] values) =>
-            Array.ConvertAll(values, RawNullableMemoryPack.From);
+            Array.ConvertAll(values, From);
 
         // CollectionsTest's other collections of T?: an element at a time into a collection of the same size, what a
         // model that holds T? does before MemoryPack writes it (the MemoryPackConverted cases time these).
@@ -250,25 +252,6 @@ namespace Nino.Benchmark
             foreach (var value in values) result.Add(value);
             return result;
         }
-
-        /// <summary>A MemoryPack result as the nullable data the other libraries read; any other result as it is.</summary>
-        public static object ReadBack(object result) => result switch
-        {
-            SafeNullable<long>[] longs => Array.ConvertAll(longs, v => v.ToNullable()),
-            SafeNullable<decimal>[] decimals => Array.ConvertAll(decimals, v => v.ToNullable()),
-            // The elements in order, which is how Verify compares two collections of any types.
-            SafeNullable<int>[,] grid => grid.Cast<SafeNullable<int>>().Select(v => v.ToNullable()).ToList(),
-            Memory<SafeNullable<int>> memory => new Memory<int?>(Array.ConvertAll(memory.ToArray(), v => v.ToNullable())),
-            IEnumerable<SafeNullable<int>> ints => ints.Select(v => v.ToNullable()).ToList(),
-            SafeNullable<SimpleStruct> single => single.ToNullable(),
-            SafeNullable<SimpleStruct>[] structs => Array.ConvertAll(structs, v => v.ToNullable()),
-            SafeNullable<Workloads.Vec3>[] vectors => Array.ConvertAll(vectors, v => v.ToNullable()),
-            NullableFieldsMemoryPack one => one.ToNullable(),
-            NullableFieldsMemoryPack[] many => Array.ConvertAll(many, v => v.ToNullable()),
-            RawNullableMemoryPack one => one.ToNullable(),
-            RawNullableMemoryPack[] many => Array.ConvertAll(many, v => v.ToNullable()),
-            _ => result,
-        };
     }
 
     /// <summary>

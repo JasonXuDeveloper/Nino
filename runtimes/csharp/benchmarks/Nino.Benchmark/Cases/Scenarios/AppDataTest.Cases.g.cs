@@ -9,7 +9,6 @@
 using System;
 using System.Buffers;
 using System.IO;
-using BenchmarkDotNet.Configs;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
@@ -756,7 +755,6 @@ partial class AppDataTest
 }
 #else
 using System.Buffers;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

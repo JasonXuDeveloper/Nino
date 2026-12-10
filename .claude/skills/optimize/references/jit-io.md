@@ -21,6 +21,21 @@ Rules in short:
 
 ## Reader and Writer
 
+- Keep the data reference and the remaining length in separate locals when a generated body can call out of line.
+  Commit the cursor before passing the original reader or writer to a formatter, and reload it after the call.
+  A whole local passed to an out-of-line call by reference is address-exposed, and passing it by value and returning
+  it can still copy cursor fields through the stack. Before this change, Arm64 FullOpts class bodies had 101 read
+  stack accesses versus 24 write accesses for SimpleClass, 137 versus 24 for TolerantClass, and 54 versus 18 for
+  LogEvent. SimpleClass's fresh read alone touched the reader's cursor slot 33 times and its remaining-length slot
+  41 times. Compare the generated bodies with `asm.py compare --inline` after changing the handoff.
+- Keep the span entry point's own reader on the member-by-member path that allows the JIT to promote its fields.
+  Passing this local by reference to an outlined collection helper can expose every field. In Arm64 Tier 1,
+  using the ordinary body for `__ReadTop` raised stack accesses from 30 to 102 for SimpleClass and 30 to 114 for
+  TolerantClass. Emitting the span body separately and restoring the collection helpers' by-value boundaries
+  returned both to 30 and restored their previous sizes and calls. Use the detached cursor for batches of direct
+  reads in ordinary bodies. EventStream's single raw group followed by a collection needed no handoff and went
+  from 26 to 9 stack accesses with those changes.
+
 - Advance the parent cursor once for a plain `Reader.ReadRegion` on .NET 8+, share the child constructor across the
   normal and deferred-section paths, and keep the consumed header visible if section validation throws. Why: a split
   returning a reader through a no-inline slow path grew the Arm64 Tier 1 keyed caller from 1,616 to 1,764 bytes and

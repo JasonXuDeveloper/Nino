@@ -111,7 +111,7 @@ namespace Nino.Core
             {
                 // Out of line, grown as they are read where the data could not fill as many (see ArrayFormatter).
                 elements = null;
-                reader = NinoElements.ReadGrowing<TElement, TElementFormatter>(ref elements, count, reader);
+                NinoElements.ReadGrowing<TElement, TElementFormatter>(ref elements, count, ref reader);
             }
 
             return new NinoGrouping<TKey, TElement>(key, elements);

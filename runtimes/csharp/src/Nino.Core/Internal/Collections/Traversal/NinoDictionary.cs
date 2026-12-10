@@ -149,7 +149,7 @@ namespace Nino.Core
         private static void WriteEntries(Dictionary<TKey, TValue> value, int count, ref Writer writer)
         {
             if (!CollectionFields.Run(value, count, out var run))
-                writer = WriteEnumerated(value, count, writer);
+                WriteEnumerated(value, count, ref writer);
             else if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>())
                 NinoRuns.Write<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
                     count, ref writer);
@@ -160,8 +160,8 @@ namespace Nino.Core
                 NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
             }
             else if (!CursorPairs)
-                writer = NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
-                    count, writer);
+                NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
+                    count, ref writer);
             else
             {
                 writer.WriteLength(count);
@@ -201,21 +201,21 @@ namespace Nino.Core
             return left >> 32 != 0 ? -1 : available - (int)left;
         }
 
-        /// <summary>The count and standalone pairs through the enumerator, out of line, the writer by value and
-        /// returned.</summary>
+        /// <summary>The count and standalone pairs through the enumerator, using a local writer.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteEnumerated(Dictionary<TKey, TValue> value, int count, Writer writer)
+        private static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer writer)
         {
-            writer.WriteLength(count);
+            Writer copy = writer;
+            copy.WriteLength(count);
             int written = 0;
             foreach (var pair in value)
             {
                 if (++written > count)
                     NinoThrow.ModifiedDuringWrite();
-                default(KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Serialize(pair, ref writer);
+                default(KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Serialize(pair, ref copy);
             }
 
-            return writer;
+            writer = copy;
         }
 
         /// <summary>
@@ -225,7 +225,7 @@ namespace Nino.Core
         public static int MinPairSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => RawPairs ? RawPairSize : NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
+            get => NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
                    NinoElements.MinSingleSize<TValue, TValueFormatter>();
         }
 
@@ -267,14 +267,17 @@ namespace Nino.Core
         private static bool PairsMayRecycle
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoRecycler.MayRecycle<TKey, TKeyFormatter>() || NinoRecycler.MayRecycle<TValue, TValueFormatter>();
+            get => (!typeof(TKey).IsValueType || !typeof(TValue).IsValueType ||
+                    NinoKind<TKeyFormatter>.RecyclesItems || NinoKind<TValueFormatter>.RecyclesItems ||
+                    NinoRecycler.ValueHandlersInUse) &&
+                   (NinoRecycler.MayRecycle<TKey, TKeyFormatter>() || NinoRecycler.MayRecycle<TValue, TValueFormatter>());
         }
 
         /// <summary>Recycles and clears an existing dictionary before it is refilled with <paramref name="length"/>
         /// pairs.</summary>
         public static void Reset(Dictionary<TKey, TValue> dictionary, int length, int remaining)
         {
-            if (PairsMayRecycle)
+            if (dictionary.Count != 0 && PairsMayRecycle)
                 NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(dictionary);
             dictionary.Clear();
 #if NETSTANDARD2_1 || NET8_0_OR_GREATER
@@ -288,68 +291,132 @@ namespace Nino.Core
         /// objects, collections and unchanged strings are reused. Keys missing from the data are removed (and their
         /// values recycled).
         /// </summary>
-        public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
-            bool minPairSizeChecked = false)
+        public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
+            if (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
+                (uint)(length - 1) < 16 && TryOverwriteRawValues(dictionary, length, ref reader))
+                return;
+
             // Also when the keys read (into an array of the length) would take far more memory than the data.
             if (before == 0 || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
             {
                 Reset(dictionary, length, reader.Remaining);
-                Read(dictionary, length, ref reader, minPairSizeChecked);
+                Read(dictionary, length, ref reader);
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            // Small merges use a bounded, GC-tracked local for their keys. Larger keys or runs rent as before.
+            if (length <= ShortKeyCount && Unsafe.SizeOf<TKey>() <= 16)
+            {
+                ShortKeys keys = default;
+                RefillEntries(dictionary, before, length, keys, ref reader);
+                return;
+            }
+#endif
             var seen = System.Buffers.ArrayPool<TKey>.Shared.Rent(length);
             try
             {
-                int matched = 0;
-                if (CursorPairs)
-                {
-                    // The merge in the cursor form, each key kept in seen and each value read over the one it maps to.
-                    ulong read = MergeCursors(dictionary, seen, length, ref reader.Peek(), reader.Remaining);
-                    reader.UnsafeAdvance((int)read);
-                    matched = (int)(read >> 32);
-                }
-                else
-                for (int i = 0; i < length; i++)
-                {
-                    TKey key = default;
-                    default(TKeyFormatter).Deserialize(ref reader, ref key);
-                    if (NinoUnsafe.IsNull(key))
-                        NinoThrow.NullKey(dictionary);
-                    seen[i] = key;
-#if NET8_0_OR_GREATER
-                    // Reading the value never touches this dictionary, so the reference stays valid.
-                    ref TValue slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
-                        dictionary, key, out bool exists);
-                    if (exists)
-                        matched++;
-                    else
-                        Walked(dictionary, key);
-                    default(TValueFormatter).Deserialize(ref reader, ref slot);
-#else
-                    bool exists = dictionary.TryGetValue(key, out TValue item);
-                    if (exists)
-                        matched++;
-                    default(TValueFormatter).Deserialize(ref reader, ref item);
-                    dictionary[key] = item;
-                    if (!exists)
-                        Walked(dictionary, key);
-#endif
-                }
-
-                // Every key that was there before was read again, unless the data repeats a key: a repeated key
-                // counts twice, so equal counts are only trusted when the keys come back in the same order.
-                if (matched != before || !SameKeys(dictionary, seen, length))
-                    RemoveStale(dictionary, seen, length);
+                RefillEntries(dictionary, before, length, seen, ref reader);
             }
             finally
             {
                 NinoCollections.ReturnRented(seen);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryOverwriteRawValues(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
+        {
+            // Only built-in scalar equality: a user-defined key may compute its hash from mutable state.
+            if ((!typeof(TKey).IsPrimitive && !typeof(TKey).IsEnum) || count - 1 > NinoLimits.MaxHashCollisions)
+                return false;
+            int keySize = Unsafe.SizeOf<TKey>();
+            long bytes = (long)count * ((long)keySize + Unsafe.SizeOf<TValue>());
+            if (!NinoLayout<TKey>.CopiesAsIs || !NinoLayout<TValue>.CopiesAsIs ||
+                bytes > Math.Min(reader.Remaining, 128) || PairsMayRecycle ||
+                !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
+                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
+                return false;
+
+            int size = keySize + Unsafe.SizeOf<TValue>();
+            ref byte source = ref reader.Peek();
+            ref var entries = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First);
+            ref byte cursor = ref source;
+            // Prove that every incoming key is already in its final slot before changing any value.
+            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
+            {
+                ref TKey key = ref Unsafe.Add(ref entries, i).Key;
+                if (!MemoryMarshal.CreateReadOnlySpan(ref cursor, keySize).SequenceEqual(
+                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), keySize)))
+                    return false;
+            }
+
+            cursor = ref Unsafe.Add(ref source, keySize);
+            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
+                Unsafe.Add(ref entries, i).Value = Unsafe.ReadUnaligned<TValue>(ref cursor);
+            reader.UnsafeAdvance((int)bytes);
+            return true;
+        }
+
+#if NET8_0_OR_GREATER
+        private const int ShortKeyCount = 16;
+
+        [InlineArray(ShortKeyCount)]
+        private struct ShortKeys
+        {
+            private TKey _first;
+        }
+#endif
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RefillEntries(Dictionary<TKey, TValue> dictionary, int before, int length,
+            scoped Span<TKey> seen, ref Reader reader)
+        {
+            int matched = 0;
+            if (CursorPairs)
+            {
+                // The merge in the cursor form, each key kept in seen and each value read over the one it maps to.
+                ulong read = MergeCursors(dictionary, ref MemoryMarshal.GetReference(seen), length, ref reader.Peek(),
+                    reader.Remaining);
+                reader.UnsafeAdvance((int)read);
+                matched = (int)(read >> 32);
+            }
+            else
+            for (int i = 0; i < length; i++)
+            {
+                TKey key = default;
+                default(TKeyFormatter).Deserialize(ref reader, ref key);
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(dictionary);
+                seen[i] = key;
+#if NET8_0_OR_GREATER
+                // Reading the value never touches this dictionary, so the reference stays valid.
+                ref TValue slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                    dictionary, key, out bool exists);
+                if (exists)
+                    matched++;
+                else
+                    Walked(dictionary, key);
+                default(TValueFormatter).Deserialize(ref reader, ref slot);
+#else
+                bool exists = dictionary.TryGetValue(key, out TValue item);
+                if (exists)
+                    matched++;
+                default(TValueFormatter).Deserialize(ref reader, ref item);
+                dictionary[key] = item;
+                if (!exists)
+                    Walked(dictionary, key);
+#endif
+            }
+
+            // Every key that was there before was read again, unless the data repeats a key: a repeated key
+            // counts twice, so equal counts are only trusted when the keys come back in the same order.
+            if (matched != before || !SameKeys(dictionary, seen, length))
+                RemoveStale(dictionary, seen, length);
         }
 
         // A key Refill added (not in the dictionary before): its bucket walked (HashTables.Plan). Out of line, with the
@@ -366,15 +433,16 @@ namespace Nino.Core
         /// Whether the dictionary holds exactly the <paramref name="count"/> keys read, in that order: true when it
         /// was filled from data of the same shape, without hashing anything.
         /// </summary>
-        private static bool SameKeys(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static bool SameKeys(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             if (dictionary.Count != count)
                 return false;
             var comparer = dictionary.Comparer;
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
             int i = 0;
             foreach (var pair in dictionary)
             {
-                if (!comparer.Equals(pair.Key, keys[i++]))
+                if (!comparer.Equals(pair.Key, Unsafe.Add(ref first, i++)))
                     return false;
             }
 
@@ -383,7 +451,7 @@ namespace Nino.Core
 
         /// <summary>Removes (and recycles) the entries whose key is not among the <paramref name="count"/>
         /// read.</summary>
-        private static void RemoveStale(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static void RemoveStale(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             if (count == 0)
             {
@@ -391,14 +459,15 @@ namespace Nino.Core
                 return;
             }
 
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
 #if NET8_0_OR_GREATER
             if (count <= 2 && dictionary.Count <= (count == 1 ? 16 : 4) &&
                 !PairsMayRecycle)
             {
                 if (count == 1)
-                    RemoveExcept(dictionary, keys[0]);
+                    RemoveExcept(dictionary, first);
                 else
-                    RemoveExcept(dictionary, keys[0], keys[1]);
+                    RemoveExcept(dictionary, first, Unsafe.Add(ref first, 1));
                 return;
             }
             if (count is 3 or 4 && dictionary.Count <= 4 &&
@@ -417,7 +486,7 @@ namespace Nino.Core
             var read = new HashSet<TKey>(dictionary.Comparer);
 #endif
             for (int i = 0; i < count; i++)
-                read.Add(keys[i]);
+                read.Add(Unsafe.Add(ref first, i));
 
             if (dictionary.Count == read.Count)
                 return;
@@ -445,10 +514,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, TKey[] keys, int count)
+        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<TKey> keys, int count)
         {
             var comparer = dictionary.Comparer;
-            ref TKey first = ref NinoUnsafe.GetArrayDataReference(keys);
+            ref TKey first = ref MemoryMarshal.GetReference(keys);
             KeyHashes hashes = default;
             bool distinct = dictionary.Count == count;
             for (int i = 0; i < count; i++)
@@ -528,83 +597,193 @@ namespace Nino.Core
         /// <summary>
         /// Reads <paramref name="length"/> pairs into <paramref name="dictionary"/>, new or emptied: its entries filled
         /// and linked, or each added (<see cref="NinoEntries{TEntry,TFormatter,TTable}"/>, as a set's).
+        /// <paramref name="unpublished"/> requires a freshly allocated dictionary whose caller will expose it
+        /// only after success.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
-            bool minPairSizeChecked = false)
+            bool unpublished = false)
         {
             // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() && CursorPairs)
             {
                 if (length != 0)
-                    reader.UnsafeAdvance(ReadStrings(dictionary, length, ref reader.Peek(), reader.Remaining));
+                    reader.UnsafeAdvance(ReadStrings(dictionary, length, ref reader.Peek(), reader.Remaining,
+                        unpublished));
                 return;
             }
 
             NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
-                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader,
-                    blockSizeChecked: minPairSizeChecked && RawPairs &&
-                        NinoKind.Stride<CollectionFields.MapEntry<TKey, TValue>,
-                            NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() == RawPairSize);
+                .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader, unpublished);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Dictionary<TKey, TValue> Create(int length, int available) =>
+            CreateWithCapacity(Capacity(length, available));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Dictionary<TKey, TValue> CreateWithCapacity(int capacity) =>
+            NinoLimits.Untrusted
+                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
+                : new Dictionary<TKey, TValue>(capacity);
+
+        // One outlined entry for allocation and fill. A rejected read leaves the caller's slot untouched.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int ReadNewStrings(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int available)
+        {
+            int capacity = Capacity(length, available);
+            var created = CreateWithCapacity(capacity);
+            int read = length == 0 ? 0 : ReadFreshStringEntries(created, length, ref data, available, capacity == length);
+            dictionary = created;
+            return read;
         }
 
         /// <summary>
         /// Reads <paramref name="length"/> pairs holding strings (not 0, <see cref="CursorPairs"/>) into
         /// <paramref name="dictionary"/>, new or emptied, from the data at <paramref name="data"/>
-        /// (<paramref name="end"/> bytes): the steps of <see cref="NinoEntries.ReadCursor{TEntry,TTable,TCursor}"/>
-        /// through <see cref="StringPairs"/>. Returns the bytes read. Out of line, and a method of this class rather
-        /// than a generic call in Read: from code shared over a class that took a runtime handle lookup (asm.py).
+        /// (<paramref name="end"/> bytes). Returns the bytes read. Keep the fill and add dispatch on this closed
+        /// dictionary type so a reference-type argument does not require a generic method lookup for each step.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end) =>
-            NinoEntries.ReadCursor<CollectionFields.MapEntry<TKey, TValue>, MapTable<TKey, TValue>, StringPairs>(
-                new MapTable<TKey, TValue>(dictionary), length, ref data, end, default);
+        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end,
+            bool unpublished) =>
+            unpublished
+                ? ReadFreshStringEntries(dictionary, length, ref data, end, Capacity(length, end) == length)
+                : ReadExistingStringEntries(dictionary, length, ref data, end);
 
-        /// <summary>
-        /// The string run kernels for a dictionary's pairs (<see cref="NinoItems.Read{TA,TB,TFormatterA,TFormatterB,TStore}"/>):
-        /// into its entries in place, else each read into one entry and added by a store generic over the side that
-        /// is not a string (<see cref="NinoStringRuns.KeyAdds{TValue}"/>), so that no call per pair is indirect.
-        /// </summary>
-        private readonly struct StringPairs : INinoEntryCursor<MapTable<TKey, TValue>>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadExistingStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end)
+        {
+            var table = new MapTable<TKey, TValue>(dictionary);
+            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
+                return AddStringEntries(table, length, ref data, end, insert: false, walk: false);
+            bool insert = table.CanInsert(length);
+            return NinoEntries.ShouldFill(insert, length)
+                ? FillExistingStringEntries(table, length, ref data, end)
+                : AddStringEntries(table, length, ref data, end, insert, table.Walks);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadFreshStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end, bool sizedForAll)
+        {
+            var table = new MapTable<TKey, TValue>(dictionary);
+            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
+                return AddStringEntries(table, length, ref data, end, insert: false, walk: false);
+
+            // Create gave the new table the default comparer and reserved every entry on this path.
+            // A seeded comparer or clamped capacity still needs the instance check.
+            bool insert = sizedForAll && !NinoLimits.Untrusted
+                ? FreshStringTableInserts
+                : table.CanInsert(length);
+            if (NinoEntries.ShouldFill(insert, length))
+                return FillAndLinkStringEntries(table, length, ref data, end);
+
+            return AddFreshStringEntries(table, length, ref data, end, insert);
+        }
+
+        private static bool FreshStringTableInserts
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(scoped NinoRun run, ref byte data, int end) =>
-                NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref data, end);
+            get => NinoKind<TValueFormatter>.Strings
+                ? HashTables.Plan<TKey, string>.Inserts
+                : HashTables.Plan<TKey, TValue>.Inserts;
+        }
 
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Add(MapTable<TKey, TValue> table, int length, ref byte data, int end, bool insert, bool walk)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int AddFreshStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
+            bool insert) =>
+            AddStringEntries(table, length, ref data, end, insert, table.Walks);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int FillExistingStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        {
+            try
             {
-                var dictionary = table.Dictionary;
-                CollectionFields.MapEntry<TKey, TValue> entry = default;
-                var run = new NinoRun(ref Unsafe.As<CollectionFields.MapEntry<TKey, TValue>, byte>(ref entry), length, 0,
-                    NinoRun.NoKey, NinoRun.AllInUse);
-                // Keyed by strings where the dictionary guards its own buckets (.NET's randomized string hashing): each
-                // pair added inline through the dictionary (GuardedPairAdds).
-                if (!insert && !walk && NinoKind<TKeyFormatter>.Strings)
-                {
-                    if (NinoKind<TValueFormatter>.Strings)
-                        return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.GuardedPairAdds>(
-                            run, KeyOffset, ValueOffset, ref data, end,
-                            new NinoStringRuns.GuardedPairAdds(Unsafe.As<Dictionary<string, string>>(dictionary)));
-                    return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
-                        NinoStringRuns.GuardedKeyAdds<TValue>>(run, KeyOffset, ValueOffset, ref data, end,
-                        new NinoStringRuns.GuardedKeyAdds<TValue>(Unsafe.As<Dictionary<string, TValue>>(dictionary)));
-                }
-
-                // Told by the formatters' types: typeof(TKey) of a class is no constant in code shared over it.
-                if (NinoKind<TKeyFormatter>.Strings && NinoKind<TValueFormatter>.Strings)
-                    return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.PairAdds>(
-                        run, KeyOffset, ValueOffset, ref data, end,
-                        new NinoStringRuns.PairAdds(Unsafe.As<Dictionary<string, string>>(dictionary), insert, walk));
-                if (NinoKind<TKeyFormatter>.Strings)
-                    return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
-                        NinoStringRuns.KeyAdds<TValue>>(run, KeyOffset, ValueOffset, ref data, end,
-                        new NinoStringRuns.KeyAdds<TValue>(Unsafe.As<Dictionary<string, TValue>>(dictionary), insert, walk));
-                return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
-                    NinoStringRuns.ValueAdds<TKey>>(run, KeyOffset, ValueOffset, ref data, end,
-                    new NinoStringRuns.ValueAdds<TKey>(Unsafe.As<Dictionary<TKey, string>>(dictionary), insert, walk));
+                return FillAndLinkStringEntries(table, length, ref data, end);
             }
+            catch
+            {
+                table.Unlink();
+                throw;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FillAndLinkStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        {
+            // The formatter binding proves the value type. A value-type key then has no shared-class argument in
+            // the run or link kernel either.
+            if (typeof(TValueFormatter) == typeof(StringFormatter))
+                return FillAndLinkStringValues(table.Dictionary, length, ref data, end, utf8: false);
+            if (typeof(TValueFormatter) == typeof(Utf8StringFormatter))
+                return FillAndLinkStringValues(table.Dictionary, length, ref data, end, utf8: true);
+
+            var run = table.Run(length);
+            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                in run, KeyOffset, ValueOffset, ref data, end, default);
+            table.Link(length);
+            return read;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FillAndLinkStringValues(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end, bool utf8)
+        {
+            var table = new MapTable<TKey, string>(Unsafe.As<Dictionary<TKey, string>>(dictionary));
+            var run = table.Run(length);
+            int keyOffset = CollectionFields.MapEntry<TKey, string>.KeyOffset;
+            int valueOffset = CollectionFields.MapEntry<TKey, string>.ValueOffset;
+            int read = utf8
+                ? NinoItems.Read<TKey, string, TKeyFormatter, Utf8StringFormatter, NinoStringRuns.FreshEntries>(
+                    in run, keyOffset, valueOffset, ref data, end, default)
+                : NinoItems.Read<TKey, string, TKeyFormatter, StringFormatter, NinoStringRuns.FreshEntries>(
+                    in run, keyOffset, valueOffset, ref data, end, default);
+            table.Link(length);
+            return read;
+        }
+
+        /// <summary>
+        /// Reads pairs into one entry and adds them through a store generic over the side that is not a string
+        /// (<see cref="NinoStringRuns.KeyAdds{TValue}"/>), so that no call per pair is indirect.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int AddStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
+            bool insert, bool walk)
+        {
+            var dictionary = table.Dictionary;
+            // A pair of strings uses a non-generic local in the kernel; mixed pairs use the entry's layout.
+            CollectionFields.MapEntry<TKey, TValue> entry = default;
+            var run = new NinoRun(ref Unsafe.As<CollectionFields.MapEntry<TKey, TValue>, byte>(ref entry), length, 0,
+                NinoRun.NoKey, NinoRun.AllInUse);
+            // Keyed by strings where the dictionary guards its own buckets (.NET's randomized string hashing): each
+            // pair added inline through the dictionary (GuardedPairAdds).
+            if (!insert && !walk && NinoKind<TKeyFormatter>.Strings)
+            {
+                if (NinoKind<TValueFormatter>.Strings)
+                    return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.GuardedPairAdds>(
+                        run, KeyOffset, ValueOffset, ref data, end,
+                        new NinoStringRuns.GuardedPairAdds(Unsafe.As<Dictionary<string, string>>(dictionary)));
+                return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
+                    NinoStringRuns.GuardedKeyAdds<TValue>>(run, KeyOffset, ValueOffset, ref data, end,
+                    new NinoStringRuns.GuardedKeyAdds<TValue>(Unsafe.As<Dictionary<string, TValue>>(dictionary)));
+            }
+
+            // Told by the formatters' types: typeof(TKey) of a class is no constant in code shared over it.
+            if (NinoKind<TKeyFormatter>.Strings && NinoKind<TValueFormatter>.Strings)
+                return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.PairAdds>(
+                    run, KeyOffset, ValueOffset, ref data, end,
+                    new NinoStringRuns.PairAdds(Unsafe.As<Dictionary<string, string>>(dictionary), insert, walk));
+            if (NinoKind<TKeyFormatter>.Strings)
+                return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
+                    NinoStringRuns.KeyAdds<TValue>>(run, KeyOffset, ValueOffset, ref data, end,
+                    new NinoStringRuns.KeyAdds<TValue>(Unsafe.As<Dictionary<string, TValue>>(dictionary), insert, walk));
+            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
+                NinoStringRuns.ValueAdds<TKey>>(run, KeyOffset, ValueOffset, ref data, end,
+                new NinoStringRuns.ValueAdds<TKey>(Unsafe.As<Dictionary<TKey, string>>(dictionary), insert, walk));
         }
 
         private static int KeyOffset
@@ -623,7 +802,7 @@ namespace Nino.Core
         /// Whether the pairs are moved by the string run kernels (<see cref="NinoItems.Pair{TA,TB,TFormatterA,
         /// TFormatterB}"/>): strings in either encoding with strings, raw values or blocks. A JIT-time constant.
         /// </summary>
-        private static bool CursorPairs
+        internal static bool CursorPairs
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>();
@@ -631,18 +810,17 @@ namespace Nino.Core
 
         /// <summary>
         /// <see cref="Refill"/>'s merge in the cursor form: <paramref name="length"/> pairs (not 0) from the data at
-        /// <paramref name="data"/> (<paramref name="end"/> bytes), each key kept in <paramref name="seen"/> and each
+        /// <paramref name="data"/> (<paramref name="end"/> bytes), each key stored starting at <paramref name="keys"/> and each
         /// value read over the one it maps to (kept when the data holds the same, a string's chars), a key not there
         /// before added with its bucket walked. Its key is read before its value's place is known, so the merge reads
         /// the two items itself (<see cref="NinoCursor.ReadAt{T,TFormatter}"/>), the dictionary's own layer. Returns
         /// the bytes read (low half) and the keys already there (high half).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong MergeCursors(Dictionary<TKey, TValue> dictionary, TKey[] seen, int length, ref byte data,
+        private static ulong MergeCursors(Dictionary<TKey, TValue> dictionary, scoped ref TKey keys, int length, ref byte data,
             int end)
         {
             int pos = 0, matched = 0;
-            ref TKey keys = ref NinoUnsafe.GetArrayDataReference(seen);
             for (int i = 0; i < length; i++)
             {
                 TKey key = default;

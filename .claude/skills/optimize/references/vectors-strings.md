@@ -143,6 +143,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Widening (reads)
 
+- Return the decoded string and its consumed byte count together as `SizedString`. The #355 x64 string-pair
+  listings showed out-of-line item-chain calls and stack traffic around the two decoders. A sized return lets the
+  shared decoder return its result without an address-taken size local. Check the pair kernel's inlining and stack
+  slots on x64 and Arm64 before drawing throughput conclusions.
 - Run the 128-bit Latin-1 widening loop over full vectors, then write the final vector once. This removes the
   per-vector tail choice while preserving the overlapping tail and the AVX2 path. The Arm64 builder probe improved at
   256 and 16,384 characters in most rounds. The 31 character recheck was flat within the A/A variation. A separate
@@ -290,11 +294,21 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
-- Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers. The ASCII path from 8527a5857 and 8a6f4ea5c
-  avoids the transcoder's vector-state transition. In #355 it expanded `Reader.Decode` from 248 to 784 bytes,
-  `ReadUtf8At` from 604 to 1,136 and `Writer.EncodeUtf8` from 532 to 868 against main. Outline the ASCII decode
-  (validation plus Latin-1 allocation and widening) and ASCII narrowing behind the existing length gates.
-  The x64 follow-up measured `Decode` at 316 bytes. Keep the one-pass long-string reservation from b30880b57.
+- Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
+  large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
+  In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
+  `Writer.EncodeUtf8` from 532 to 868. Outlining decode (validation, Latin-1 allocation and widening)
+  and narrowing behind the existing length gates brought `Decode` to 316 bytes in the x64 follow-up.
+  Verify that a payload reaches the outlined path before attributing a timing change to it.
+  SimpleClass's 360-byte description was on the strict transcoder, and outlining alone did not
+  reliably improve that member, SimpleClass or TolerantClass in alternating Arm64 probes.
+  Keep the one-pass long-string reservation from b30880b57.
+- Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
+  counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
+  four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.
+- Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
+  strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
+  TolerantClass probes.
 
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ

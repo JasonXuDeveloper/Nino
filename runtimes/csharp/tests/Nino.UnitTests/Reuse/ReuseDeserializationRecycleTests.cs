@@ -107,6 +107,27 @@ public class ReuseDeserializationRecycleTests
     }
 
     [TestMethod]
+    public void RawDictionaryRefillHonorsLateValueRecycler()
+    {
+        var target = new Dictionary<int, int> { [1] = 2 };
+        var bytes = NinoSerializer.Serialize(new Dictionary<int, int> { [3] = 4 });
+        NinoDeserializer.Deserialize(bytes, ref target);
+
+        var recycled = new List<int>();
+        NinoSettings.SetRecycler<int>(recycled.Add);
+        try
+        {
+            NinoDeserializer.Deserialize(bytes, ref target);
+            CollectionAssert.AreEqual(new[] { 3, 4 }, recycled);
+            Assert.AreEqual(4, target[3]);
+        }
+        finally
+        {
+            NinoSettings.SetRecycler<int>(null);
+        }
+    }
+
+    [TestMethod]
     public void InitOnlyTypesAreRecreatedAndOldInstanceRecycled()
     {
         var recycled = new List<InitOnlyHolder>();

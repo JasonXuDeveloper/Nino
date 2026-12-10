@@ -158,7 +158,7 @@ namespace Nino.Core.Internal
         /// (in place, or a set's or a dictionary's adds); returns the bytes read.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TA, TB, TFormatterA, TFormatterB, TStore>(scoped NinoRun run, int a, int b,
+        public static int Read<TA, TB, TFormatterA, TFormatterB, TStore>(scoped in NinoRun run, int a, int b,
             ref byte data, int end, TStore store)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
@@ -179,23 +179,23 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadSecond<TItemA, TB, TFormatterB, TStore>(scoped NinoRun run, int a, int b, ref byte data,
+        private static int ReadSecond<TItemA, TB, TFormatterB, TStore>(scoped in NinoRun run, int a, int b, ref byte data,
             int end, TStore store)
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
             where TStore : struct, INinoRunStore
         {
             if (typeof(TFormatterB) == typeof(StringFormatter))
-                return ReadPair<TItemA, NinoUtf16Item, TStore>(run, a, b, ref data, end, store);
+                return ReadPair<TB, TItemA, NinoUtf16Item, TStore>(run, a, b, ref data, end, store);
             if (typeof(TFormatterB) == typeof(Utf8StringFormatter))
-                return ReadPair<TItemA, NinoUtf8Item, TStore>(run, a, b, ref data, end, store);
+                return ReadPair<TB, TItemA, NinoUtf8Item, TStore>(run, a, b, ref data, end, store);
             if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Slot)
-                return ReadPair<TItemA, NinoSlotItem<TB, TFormatterB, NinoMemorySize<TB>>, TStore>(run, a, b, ref data, end, store);
+                return ReadPair<TB, TItemA, NinoSlotItem<TB, TFormatterB, NinoMemorySize<TB>>, TStore>(run, a, b, ref data, end, store);
             if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Block)
-                return ReadPair<TItemA, NinoValueItem<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
+                return ReadPair<TB, TItemA, NinoValueItem<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
             if (typeof(TB) == typeof(bool))
-                return ReadPair<TItemA, NinoBoolItem, TStore>(run, a, b, ref data, end, store);
-            return ReadPair<TItemA, NinoStructItem<TB>, TStore>(run, a, b, ref data, end, store);
+                return ReadPair<TB, TItemA, NinoBoolItem, TStore>(run, a, b, ref data, end, store);
+            return ReadPair<TB, TItemA, NinoStructItem<TB>, TStore>(run, a, b, ref data, end, store);
         }
 
         /// <summary>
@@ -206,14 +206,31 @@ namespace Nino.Core.Internal
         /// as it is.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadPair<TItemA, TItemB, TStore>(scoped NinoRun run, int a, int b, ref byte data, int end,
+        private static int ReadPair<TB, TItemA, TItemB, TStore>(scoped in NinoRun run, int a, int b, ref byte data, int end,
             TStore store)
             where TItemA : struct, INinoItem
             where TItemB : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
             if (store.OneSlot)
+            {
+                if ((typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item)) &&
+                    (typeof(TItemB) == typeof(NinoUtf16Item) || typeof(TItemB) == typeof(NinoUtf8Item)))
+                {
+                    var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, TItemA,
+                        NinoItemAt<NinoStringRuns.StringPair.ValueMember, TItemB>>);
+                    return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringPair));
+                }
+
+                if (typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item))
+                {
+                    var pair = default(NinoItemAt<NinoStringRuns.StringKey<TB>.KeyMember, TItemA,
+                        NinoItemAt<NinoStringRuns.StringKey<TB>.ValueMember, TItemB>>);
+                    return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringKey<TB>));
+                }
+
                 return NinoStringRuns.Read(run, Of<TItemA, TItemB>(a, b), ref data, end, store);
+            }
             return NinoStringRuns.Read(run.Items(a), From<TItemA, TItemB>(b - a), ref data, end, store);
         }
 
@@ -235,7 +252,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="Read{TA,TB,TFormatterA,TFormatterB,TStore}"/>, each pair read in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TA, TB, TFormatterA, TFormatterB>(scoped NinoRun run, int a, int b, ref byte data,
+        public static int Read<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b, ref byte data,
             int end)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
@@ -255,7 +272,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="Write{T,TFormatter,TNext}(NinoRun, NinoItemPlan{T,TFormatter,TNext}, ref Writer)"/>, the read in place: <see cref="INinoFormatter.ReadStrings"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<T, TFormatter, TNext>(scoped NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
+        public static int Read<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
             ref byte data, int end)
             where TFormatter : struct, INinoFormatter<T>
             where TNext : struct, INinoItemPlan =>
@@ -297,7 +314,7 @@ namespace Nino.Core.Internal
         /// <summary>Reads the run in place, each element this plan's items then <paramref name="tail"/>; returns the
         /// bytes read. Not generic over a store: a second type parameter of a node's method cost an instantiating stub
         /// per node over a class item (asm.py, List&lt;(string, int, string)&gt;).</summary>
-        int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end) where TTail : struct, INinoItem;
+        int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end) where TTail : struct, INinoItem;
     }
 
     /// <summary>
@@ -311,7 +328,7 @@ namespace Nino.Core.Internal
             NinoStringRuns.Write(run, tail, ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end)
+        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem =>
             NinoStringRuns.Read(run, tail, ref data, end, default(NinoStringRuns.InPlace));
     }
@@ -379,7 +396,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteLast"/>, the read in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadLast(scoped NinoRun run, ref byte data, int end)
+        public int ReadLast(scoped in NinoRun run, ref byte data, int end)
         {
             var at = new NinoOffset(_at);
             if (typeof(TFormatter) == typeof(StringFormatter))
@@ -396,7 +413,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped NinoRun run, TTail tail, ref byte data, int end)
+        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem
         {
             var at = new NinoOffset(_at);

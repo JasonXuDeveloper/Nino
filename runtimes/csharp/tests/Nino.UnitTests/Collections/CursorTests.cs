@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,6 +20,23 @@ namespace Nino.UnitTests
         [NinoUtf8] public Dictionary<int, string> Labels;
     }
 
+    [NinoType]
+    public sealed class CursorBodyChild
+    {
+        public string Text;
+        public List<int> Values;
+    }
+
+    [NinoType(false, format: NinoFormat.VersionTolerant)]
+    public sealed class CursorBody
+    {
+        [NinoMember(0)] public int Prefix;
+        [NinoMember(1)] public Dictionary<int, string> Map;
+        [NinoMember(2), NinoUtf8] public string Text;
+        [NinoMember(3)] public CursorBodyChild Child;
+        [NinoMember(4)] public int Suffix;
+    }
+
     /// <summary>
     /// Strings in either encoding, and pairs of a string with a string, a raw value or a block, are written and read by
     /// the string run kernels (<see cref="NinoStringRuns"/>, #355), each item at its offset in the element, their data,
@@ -30,6 +48,72 @@ namespace Nino.UnitTests
     [TestClass]
     public class CursorTests
     {
+        [TestMethod]
+        public void ClassCursorResumesAfterCollectionsAndNestedBodies()
+        {
+            var input = new CursorBody
+            {
+                Prefix = 11,
+                Map = new Dictionary<int, string> { [13] = "héllo" },
+                Text = "日本語",
+                Child = new CursorBodyChild { Text = "child", Values = new List<int> { 17, 19 } },
+                Suffix = 23,
+            };
+            byte[] bytes = NinoSerializer.Serialize(input);
+            const int membersStart = 1 + sizeof(int);
+            const int afterPrefix = membersStart + sizeof(int);
+            int afterMap = afterPrefix + NinoSerializer.Serialize(input.Map).Length;
+            int afterChild = bytes.Length - sizeof(int);
+            int afterText = afterChild - NinoSerializer.Serialize(input.Child).Length;
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                byte[] prefix = bytes.AsSpan(0, length).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorBody>(prefix),
+                    $"Truncated payload of {length} bytes");
+
+                if (length <= membersStart || length == afterPrefix || length == afterMap ||
+                    length == afterText || length == afterChild)
+                    continue;
+
+                // A region ending between members is legal. A region ending inside one must still throw
+                // when its header accurately describes the truncated payload.
+                BinaryPrimitives.WriteInt32LittleEndian(prefix.AsSpan(1), length - membersStart);
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorBody>(prefix),
+                    $"Payload ending inside a member at {length} bytes");
+            }
+
+            byte[] next = NinoSerializer.Serialize(29);
+            var reader = new Reader(bytes.Concat(next).ToArray());
+            CursorBody fresh = NinoDeserializer.Deserialize<CursorBody>(ref reader);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(fresh));
+            Assert.AreEqual(29, NinoDeserializer.Deserialize<int>(ref reader));
+            Assert.IsTrue(reader.Eof);
+
+            // An older version ended after Child. The following value is outside the region and cannot
+            // supply Suffix. Existing references and the member absent from the region must be preserved.
+            byte[] older = bytes.AsSpan(0, bytes.Length - sizeof(int)).ToArray();
+            int size = BinaryPrimitives.ReadInt32LittleEndian(older.AsSpan(1));
+            BinaryPrimitives.WriteInt32LittleEndian(older.AsSpan(1), size - sizeof(int));
+            reader = new Reader(older.Concat(next).ToArray());
+            var map = fresh.Map;
+            var child = fresh.Child;
+            var values = child.Values;
+            fresh.Suffix = 31;
+            NinoDeserializer.Deserialize(ref reader, ref fresh);
+            Assert.AreSame(map, fresh.Map);
+            Assert.AreSame(child, fresh.Child);
+            Assert.AreSame(values, fresh.Child.Values);
+            Assert.AreEqual(31, fresh.Suffix);
+            Assert.AreEqual(29, NinoDeserializer.Deserialize<int>(ref reader));
+            Assert.IsTrue(reader.Eof);
+
+            // A declared region that ends inside Suffix must throw even with the next value in the input.
+            byte[] partial = bytes.AsSpan(0, bytes.Length - 1).ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(partial.AsSpan(1), size - 1);
+            byte[] partialAndNext = partial.Concat(next).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorBody>(partialAndNext));
+        }
+
         private static readonly string[] Texts =
         {
             "a", null, "", "héllo", "日本語", new string('x', 70), new string('é', 200), "z\uD83D\uDE00", "end",
@@ -311,6 +395,12 @@ namespace Nino.UnitTests
                 Write<List<string>, ListFormatter<List<string>, string, TFormatter>>(values.ToList()));
             var array = Read<string[], ArrayFormatter<string, TFormatter>>(expected);
             CollectionAssert.AreEqual(values, array);
+            var list = values.Append("discarded tail").ToList();
+            var first = list[0];
+            var filled = Read<List<string>, ListFormatter<List<string>, string, TFormatter>>(expected, list);
+            Assert.AreSame(list, filled);
+            Assert.AreSame(first, filled[0]);
+            CollectionAssert.AreEqual(values, filled);
 
             // Read again into the same array: short ASCII strings kept, not allocated anew (both encodings compare
             // them with the data).
@@ -389,6 +479,8 @@ namespace Nino.UnitTests
         [TestMethod]
         [DataRow(2)]
         [DataRow(8)]
+        [DataRow(16)]
+        [DataRow(17)]
         [DoNotParallelize]
         public void StringCollectionsRefillAndRecycleWithTheirComparer(int count)
         {
@@ -434,6 +526,22 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void StringPairScratchKeepsKeyAndValueEncoding()
+        {
+            var map = new Dictionary<string, string>
+            {
+                ["café"] = "水",
+                ["東京"] = null,
+                [""] = "été"
+            };
+            var bytes = Write<Dictionary<string, string>,
+                DictionaryFormatter<string, string, Utf8StringFormatter, StringFormatter>>(map);
+            var result = Read<Dictionary<string, string>,
+                DictionaryFormatter<string, string, Utf8StringFormatter, StringFormatter>>(bytes);
+            CollectionAssert.AreEqual(map.ToArray(), result.ToArray());
+        }
+
+        [TestMethod]
         public void StringCollectionsRejectDuplicatesUnderTheTargetComparer()
         {
             var source = new Dictionary<string, int> { ["alpha"] = 1, ["ALPHA"] = 2 };
@@ -463,9 +571,14 @@ namespace Nino.UnitTests
 
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortMap, ref map));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(shortSet, ref set));
-            map.Add("probe", "probe");
-            Assert.AreEqual("probe", map["probe"]);
-            Assert.IsTrue(map.Remove("probe"));
+            if (existing)
+            {
+                map.Add("probe", "probe");
+                Assert.AreEqual("probe", map["probe"]);
+                Assert.IsTrue(map.Remove("probe"));
+            }
+            else
+                Assert.IsNull(map);
             Assert.IsTrue(set.Add("probe"));
             Assert.IsTrue(set.Remove("probe"));
 

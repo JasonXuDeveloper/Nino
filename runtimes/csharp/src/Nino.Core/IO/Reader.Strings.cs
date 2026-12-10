@@ -24,9 +24,29 @@ namespace Nino.Core
         // formatter reading several strings stays small.
         public string ReadString()
         {
-            string value = NinoStrings.Read(ref Cur, Avail, null, out int size);
-            Skip(size);
-            return value;
+            SizedString read = NinoStrings.Read(ref Cur, Avail, null);
+            Skip(read.Size);
+            return read.Value;
+        }
+
+        /// <summary>Generated code: decodes the next string and returns its value and consumed bytes.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static (string Value, int Size) ReadCursorString(ref byte source, int available, string current)
+        {
+            SizedString read = current == null
+                ? NinoStrings.Read(ref source, available, null)
+                : ReadStringOver(ref source, available, current);
+            return (read.Value, read.Size);
+        }
+
+        /// <summary>Generated code: decodes the next UTF-8 string and returns its value and consumed bytes.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static (string Value, int Size) ReadCursorUtf8(ref byte source, int available, string current)
+        {
+            SizedString read = ReadUtf8At(ref source, available, current);
+            return (read.Value, read.Size);
         }
 
         /// <summary>
@@ -35,9 +55,9 @@ namespace Nino.Core
         /// </summary>
         internal string ReadStringUnshared()
         {
-            string value = NinoStrings.Read(ref Cur, Avail, null, out int size, share: false);
-            Skip(size);
-            return value;
+            SizedString read = NinoStrings.Read(ref Cur, Avail, null, share: false);
+            Skip(read.Size);
+            return read.Value;
         }
 
         /// <summary>
@@ -63,11 +83,8 @@ namespace Nino.Core
 
         // Returned in registers: an out size kept a stack slot in the caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static SizedString ReadStringAt(ref byte source, int available)
-        {
-            string value = NinoStrings.Read(ref source, available, null, out int size, share: false);
-            return new SizedString(value, size);
-        }
+        private static SizedString ReadStringAt(ref byte source, int available) =>
+            NinoStrings.Read(ref source, available, null, share: false);
 
         /// <summary>Reads a UTF-8 string written by <see cref="Writer.WriteUtf8(string)"/>.</summary>
         // Inlined for a string of 1 to 126 chars and up to 127 bytes (both counts one byte), with the transcoding
@@ -181,8 +198,7 @@ namespace Nino.Core
             // 41413072278). Here, out of line, it costs the callers' inlining budgets nothing.
             if (NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same))
                 return new SizedString(current, same);
-            string value = NinoStrings.Read(ref source, available, current, out int size);
-            return new SizedString(value, size);
+            return NinoStrings.Read(ref source, available, current);
         }
 
         /// <summary>
@@ -263,9 +279,13 @@ namespace Nino.Core
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.
-            var status = System.Text.Unicode.Utf8.ToUtf16(MemoryMarshal.CreateReadOnlySpan(ref src, size),
-                MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), length),
-                out _, out int written, replaceInvalidSequences: false);
+            var source = MemoryMarshal.CreateReadOnlySpan(ref src, size);
+            var destination = MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+            // Equal counts can only describe ASCII. For a longer payload, validate and widen it in one pass.
+            int written;
+            var status = size == length && length >= 128
+                ? System.Text.Ascii.ToUtf16(source, destination, out written)
+                : System.Text.Unicode.Utf8.ToUtf16(source, destination, out _, out written, replaceInvalidSequences: false);
             if (status != System.Buffers.OperationStatus.Done || written != length)
                 NinoThrow.InvalidData("invalid UTF-8 string.");
 #else

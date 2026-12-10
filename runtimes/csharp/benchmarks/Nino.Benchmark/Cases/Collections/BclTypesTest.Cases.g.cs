@@ -18,7 +18,6 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
-using BenchmarkDotNet.Configs;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
@@ -1525,7 +1524,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

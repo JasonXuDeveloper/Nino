@@ -169,10 +169,10 @@ namespace Nino.Core.Internal
         /// otherwise the array starts at what fits the bound (or the existing one's length) and doubles as its
         /// elements are read (<see cref="EnsureLength{T}"/> moves them over), to exactly <paramref name="length"/>.
         /// Data claiming more elements than it holds then fails after allocating at most 4 times the memory of the
-        /// elements it held. The reader by value and returned, as ReadEach's.
+        /// elements it held.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Reader ReadGrowing<T, TFormatter>(scoped ref T[] array, int length, Reader reader)
+        public static void ReadGrowing<T, TFormatter>(scoped ref T[] array, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
             var current = array;
@@ -187,7 +187,7 @@ namespace Nino.Core.Internal
                 var items = EnsureLength<T, TFormatter>(ref array, count);
                 NinoRuns.Read<T, TFormatter>(new Span<T>(items, done, count - done), ref reader);
                 if (count == length)
-                    return reader;
+                    return;
                 done = count;
                 count = (int)Math.Min(length, 2L * count);
             }

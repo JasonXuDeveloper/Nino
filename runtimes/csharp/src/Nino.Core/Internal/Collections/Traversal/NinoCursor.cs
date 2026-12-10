@@ -61,7 +61,7 @@ namespace Nino.Core.Internal
             // A string, told by its formatter's type (a constant in code shared over a class too).
             return typeof(TFormatter) == typeof(Utf8StringFormatter)
                 ? default(NinoUtf8Item).ReadAt(ref source, available, ref item, false)
-                : default(NinoUtf16Item).ReadAt(ref source, available, ref item, false);
+                : NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
         }
 
         /// <summary>

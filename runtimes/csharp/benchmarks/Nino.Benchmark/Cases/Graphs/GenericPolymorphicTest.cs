@@ -2,7 +2,6 @@
 #if !NINO_BENCH_LEGACY
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using MemoryPack.Formatters;
 #if !NINO_BENCH_V3
@@ -33,14 +32,7 @@ namespace Nino.Benchmark;
 [BenchCase("GenericSealedClassTupleBase", Without = "MessagePack")]
 [BenchCase("GenericOpenClassTupleBase", Without = "MessagePack")]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Condition = "!NINO_BENCH_LEGACY")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class GenericPolymorphicTest
 {
     private const int N = 1000;

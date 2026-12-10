@@ -21,7 +21,7 @@ public class ArrayFastPathTests
     [TestMethod]
     public void ShortRawArrayReuseKeepsTheFollowingValue()
     {
-        foreach (int length in new[] { 64, 65, 80, 81, 127, 128, 129 })
+        foreach (int length in new[] { 32, 64, 65, 80, 81, 127, 128, 129 })
         {
             var items = Enumerable.Range(0, length).Select(i => (byte)(i * 7)).ToArray();
             using var buffer = OffsetWriter();
@@ -52,7 +52,8 @@ public class ArrayFastPathTests
             Assert.AreEqual(123456, reader.Read<int>());
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
-            if (length is >= 81 and <= 128 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
+            if (length is 32 or 64 ||
+                length is >= 81 and <= 128 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
             {
                 list = buffer.WrittenSpan.ToArray().ToList();
                 reader = new Reader(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list).Slice(1));

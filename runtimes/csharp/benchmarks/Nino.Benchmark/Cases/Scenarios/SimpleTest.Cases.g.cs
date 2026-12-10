@@ -12,7 +12,6 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
-using BenchmarkDotNet.Configs;
 using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
@@ -670,7 +669,6 @@ using System;
 using System.Buffers;
 using System.Linq;
 using System.Numerics;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

@@ -138,6 +138,31 @@ namespace Nino.Core
 #endif
         }
 
+        /// <summary>Generated code: takes the current data reference without taking the reader's address.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeCursor() => ref Cur;
+
+        /// <summary>Generated code: advances the data reference after a bounds check.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte AdvanceCursor(ref byte cursor, int size) =>
+            ref Unsafe.Add(ref cursor, (nint)(uint)size);
+
+        /// <summary>Generated code: commits a cursor advanced within this reader's current bounds.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void GiveCursor(ref byte cursor, int remaining)
+        {
+#if NET8_0_OR_GREATER
+            // Rebase on the reader's own reference so the argument cannot escape into the reader.
+            _cur = ref Unsafe.Add(ref _cur, Unsafe.ByteOffset(ref _cur, ref cursor));
+            _avail = remaining;
+#else
+            _pos = _data.Length - remaining;
+#endif
+        }
+
         /// <summary>The next byte.</summary>
         private ref byte Cur
         {

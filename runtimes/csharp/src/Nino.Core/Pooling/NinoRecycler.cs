@@ -107,6 +107,9 @@ namespace Nino.Core
         /// </summary>
         internal static bool PoolsInUse;
 
+        // A value type has no pooled instance. Skip its recycler statics until a value handler has been registered.
+        internal static volatile bool ValueHandlersInUse;
+
         /// <summary>
         /// Discard: the data holds null. Clears <paramref name="value"/> and recycles the instance it held (if any).
         /// </summary>

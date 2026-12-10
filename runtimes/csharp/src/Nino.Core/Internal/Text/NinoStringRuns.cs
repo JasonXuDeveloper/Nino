@@ -8,7 +8,7 @@ namespace Nino.Core.Internal
     internal interface INinoRunStore
     {
         /// <summary>
-        /// Whether every element is read into the run's first, the one element (a constant): the store hands each
+        /// Whether every element is read into a scratch slot (a constant): the store hands each
         /// on (a set's or a dictionary's adds), so the loop keeps no stride and reads over nothing. Otherwise each is
         /// read in place, the run's elements one after another.
         /// </summary>
@@ -35,11 +35,11 @@ namespace Nino.Core.Internal
         /// <summary>Reads the strings of <paramref name="run"/> (not empty, every one in use) in the default encoding
         /// in place from the data at <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes
         /// read.</summary>
-        public static int ReadUtf16(scoped NinoRun run, ref byte data, int end) =>
+        public static int ReadUtf16(scoped in NinoRun run, ref byte data, int end) =>
             Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
 
         /// <summary>As <see cref="ReadUtf16"/>, UTF-8.</summary>
-        public static int ReadUtf8(scoped NinoRun run, ref byte data, int end) =>
+        public static int ReadUtf8(scoped in NinoRun run, ref byte data, int end) =>
             Read(run, default(NinoUtf8Item), ref data, end, default(InPlace));
 
         /// <summary>
@@ -70,7 +70,7 @@ namespace Nino.Core.Internal
 
         /// <summary>As <see cref="WriteFree{TFormatter}"/>, the read of <see cref="ReadUtf16"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Read<TFormatter>(scoped NinoRun run, ref byte data, int end) =>
+        public static int Read<TFormatter>(scoped in NinoRun run, ref byte data, int end) =>
             typeof(TFormatter) == typeof(Utf8StringFormatter) ? ReadUtf8(run, ref data, end) : ReadUtf16(run, ref data, end);
 
         /// <summary>
@@ -213,6 +213,12 @@ namespace Nino.Core.Internal
             return room < 0 ? int.MinValue : room > int.MaxValue ? -1 : (int)room;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int Read<TItem, TStore>(scoped in NinoRun run, TItem item, ref byte data, int end, TStore store)
+            where TItem : struct, INinoItem
+            where TStore : struct, INinoRunStore =>
+            Read(run, item, ref data, end, store, default(byte));
+
         /// <summary>
         /// The read: <paramref name="run"/>'s count of elements (every one in use) from the data at
         /// <paramref name="data"/> (<paramref name="end"/> bytes), each read and handed to <paramref name="store"/>;
@@ -228,16 +234,20 @@ namespace Nino.Core.Internal
         /// read 1,000 strings 1.3 to 1.5 times as long (asm.py, local quick runs).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int Read<TItem, TStore>(scoped in NinoRun run, TItem item, ref byte data, int end, TStore store)
+        internal static int Read<TItem, TStore, TSlot>(scoped in NinoRun run, TItem item, ref byte data, int end,
+            TStore store, TSlot slot)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
             ref byte source = ref data;
-            ref byte element = ref run.First;
+            // A store that adds each element uses this method's typed local. When the item and store inline, the
+            // JIT can promote its fields and knows their assignments do not need heap write barriers.
+            ref byte element = ref (typeof(TSlot) != typeof(byte) ? ref Unsafe.As<TSlot, byte>(ref slot) : ref run.First);
             int stride = store.OneSlot ? 0 : run.Stride, available = end;
+            bool fresh = store.OneSlot || typeof(TStore) == typeof(FreshEntries);
             for (int left = run.Count; left > 0; left--)
             {
-                int read = item.ReadAt(ref source, available, ref element, store.OneSlot);
+                int read = item.ReadAt(ref source, available, ref element, fresh);
                 source = ref Unsafe.Add(ref source, (nint)(uint)read);
                 available -= read;
                 store.Stored(ref element);
@@ -268,7 +278,7 @@ namespace Nino.Core.Internal
             internal SetCursor(bool utf8) => _utf8 = utf8;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(scoped NinoRun run, ref byte data, int end) => _utf8
+            public int Fill(scoped in NinoRun run, ref byte data, int end) => _utf8
                 ? Read(run, default(NinoUtf8Item), ref data, end, default(InPlace))
                 : Read(run, default(NinoUtf16Item), ref data, end, default(InPlace));
 
@@ -321,6 +331,21 @@ namespace Nino.Core.Internal
         /// <summary>The elements read in place (an array's, a list's, a new set's or dictionary's entries, filled then
         /// linked): nothing more.</summary>
         internal readonly struct InPlace : INinoRunStore
+        {
+            public bool OneSlot
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => false;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Stored(ref byte element)
+            {
+            }
+        }
+
+        /// <summary>Empty hash table entries that will be linked once every element has been read.</summary>
+        internal readonly struct FreshEntries : INinoRunStore
         {
             public bool OneSlot
             {
@@ -394,7 +419,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, TValue>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
                 MapTable<string, TValue>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
             }
         }
@@ -428,6 +453,56 @@ namespace Nino.Core.Internal
             }
         }
 
+        /// <summary>
+        /// A read slot for two strings in either encoding. Its concrete members keep the item chain out of
+        /// shared generic code, where invoking its read required an indirect call per pair.
+        /// </summary>
+        internal struct StringPair
+        {
+            public string Key, Value;
+
+            internal readonly struct KeyMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<string>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) => ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair>(ref item).Key);
+            }
+
+            internal readonly struct ValueMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<string>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) => ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair>(ref item).Value);
+            }
+        }
+
+        /// <summary>A scratch pair with one string key and a value of the other item type.</summary>
+        internal struct StringKey<T>
+        {
+            public string Key;
+            public T Value;
+
+            internal readonly struct KeyMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<string>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Key);
+            }
+
+            internal readonly struct ValueMember : INinoMember
+            {
+                public int Size => Unsafe.SizeOf<T>();
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<T, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Value);
+            }
+        }
+
         /// <summary>As <see cref="KeyAdds{TValue}"/>, a dictionary of strings to strings: not generic.</summary>
         internal readonly struct PairAdds : INinoRunStore
         {
@@ -452,7 +527,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringPair>(ref element);
                 MapTable<string, string>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
             }
         }
@@ -481,7 +556,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringPair>(ref element);
                 if (entry.Key == null)
                     NinoThrow.NullKey(_dictionary);
                 NinoCollections.AddUnique(_dictionary, entry.Key, entry.Value);
@@ -506,7 +581,7 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<string, TValue>>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
                 if (entry.Key == null)
                     NinoThrow.NullKey(_dictionary);
                 NinoCollections.AddUnique(_dictionary, entry.Key, entry.Value);

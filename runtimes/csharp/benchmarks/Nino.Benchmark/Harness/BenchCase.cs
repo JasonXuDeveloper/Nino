@@ -52,6 +52,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
     /// <summary>The field protobuf-net writes in place of <see cref="Value"/> (a contract wrapping it).</summary>
     public string? ProtobufValue { get; set; }
 
+    /// <summary>The wrapped member protobuf-net returns after reading the contract. Defaults to Items.</summary>
+    public string? ProtobufMember { get; set; }
+
     /// <summary>The field Nino's <c>NinoNullable&lt;T&gt;</c> form writes (<see cref="NullableForms"/>).</summary>
     public string? NinoNullableValue { get; set; }
 
@@ -87,6 +90,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
 
     /// <summary>MessagePack's options for the value (a static field), when its standard ones cannot write it.</summary>
     public string? MessagePackOptions { get; set; }
+
+    /// <summary>Include the case's bytes in the inputs for other runtimes. Defaults to true.</summary>
+    public bool Export { get; set; } = true;
 
     /// <summary>Only in these builds (v4, v3, space separated); none: both.</summary>
     public string? Builds { get; set; }

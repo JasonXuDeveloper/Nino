@@ -51,6 +51,15 @@ namespace Nino.Core
             return ref block;
         }
 
+        /// <summary>Generated code: checks a block before reading it from a detached cursor.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void CheckCursorBlock(int size, int available)
+        {
+            if ((uint)size > (uint)available)
+                NinoThrow.EndOfData();
+        }
+
         /// <summary>Generated dispatch reads a fixed prefix whose bounds may already have been checked with the id.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

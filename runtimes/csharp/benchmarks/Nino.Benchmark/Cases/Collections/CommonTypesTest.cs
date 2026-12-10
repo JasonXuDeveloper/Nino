@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -19,14 +18,7 @@ namespace Nino.Benchmark;
 [BenchCase("Waypoints")]
 [BenchCase("StringDictionary", Value = "Strings")]
 [BenchClass(Buffer = "1 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class CommonTypesTest
 {
     private static readonly TreeNode Tree = TreeNode.Create(new Random(7), 5);

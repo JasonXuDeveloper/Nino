@@ -498,13 +498,27 @@ namespace Nino.Core.CompilerServices
         /// Memory over it); else <see cref="CopyToNew"/>. NinoRuns.Read writes these steps out, keeping only the
         /// overlapping copy of single bytes: it is inlined into every collection's read and the JIT prices its whole
         /// IL with the calls, and either this call or the Arm64 copy for any T left it out of line in IList&lt;int?&gt;'s
-        /// read (asm.py --inline: "inline exceeds budget", 16 to 24 stack accesses). A third branch here
-        /// (CopyBlockUnaligned up to 64 bytes off Arm64, the raw list's own choice before: 530 to 460 ns for 8 classes
-        /// of 8 ints in place on an AVX-512 Xeon) is #295's runner A/B to decide.
+        /// read (asm.py --inline: "inline exceeds budget", 16 to 24 stack accesses). Raw lists opt into fixed
+        /// 32- and 64-byte copies to avoid a call for short payloads nested in object reads.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void CopyElements(ref byte destination, ref byte source, uint size, bool mayOverlap)
+        internal static void CopyElements(ref byte destination, ref byte source, uint size, bool mayOverlap,
+            bool preferShortCopy = false)
         {
+            if (preferShortCopy)
+            {
+                // Both helpers load the whole source before storing, even when existing list storage aliases it.
+                if (size == 32)
+                {
+                    Copy16To32(ref destination, ref source, 32);
+                    return;
+                }
+                if (size == 64)
+                {
+                    Copy33To64(ref destination, ref source, 64);
+                    return;
+                }
+            }
 #if NET8_0_OR_GREATER
             if (IsArm64Short(size))
             {
