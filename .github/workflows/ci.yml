@@ -375,7 +375,7 @@ jobs:
       # scratch projects build with build/Nino.Codegen.targets for TypeScript, Go and Rust, and the old
       # NinoTypeScript* properties.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: current
           cache: npm
@@ -384,14 +384,14 @@ jobs:
       # Go and Rust run the generated code against the bytes .NET writes (GoTests, RustTests; without them on the
       # PATH those tests are inconclusive): the oldest Go go.mod allows, and stable Rust.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: runtimes/go/go.mod
           cache-dependency-path: runtimes/go/bench/go.sum
 
       - name: Set up Rust
         id: rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-08
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-10-08
         with:
           toolchain: stable
 
