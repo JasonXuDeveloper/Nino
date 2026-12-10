@@ -294,6 +294,30 @@ namespace Nino.Core.CompilerServices
             writer.Commit(default(TBody).WriteAt(ref writer.Ensure(available), available, ref item));
         }
 
+        /// <summary>Writes a flat subtype's type id and body in the same cursor reservation.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteDispatchBody(object value, int id, ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            ref byte item = ref Unsafe.As<object, byte>(ref value);
+            long max = default(TBody).MaxSize(ref item);
+            if ((ulong)max > int.MaxValue - sizeof(int))
+            {
+                NinoUnsafe.Write(ref cursor.Room(sizeof(int), ref writer), id);
+                cursor.Advance(sizeof(int));
+                cursor.Back(ref writer);
+                WriteBody(value, ref writer);
+                cursor.Take(ref writer);
+                return;
+            }
+
+            int available = (int)max;
+            ref byte destination = ref cursor.Room(available + sizeof(int), ref writer);
+            NinoUnsafe.Write(ref destination, id);
+            int written = default(TBody).WriteAt(ref Unsafe.Add(ref destination, sizeof(int)),
+                available, ref item);
+            cursor.Advance(sizeof(int) + written);
+        }
+
         /// <summary>Reads a keyed body through its member items, including former keys and entries in any order.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ReadKeyedInline<T, TKeys>(ref Reader reader, ref T value)

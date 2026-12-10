@@ -6,6 +6,26 @@ stays, and what was measured. Read it when a listing shows `call [rax+0x..]`, `c
 adding a formatter lookup, a delegate or an interface call to a hot path. Go, Rust and TypeScript:
 `optimize-runtimes`, references/dispatch.md.
 
+- Emit sealed subtype tests as `value is X` and cache the exact object header for non-sealed cases under
+  `ENABLE_IL2CPP` (#355). In Unity 2021.3/2022.x IL2CPP output, `GetType() == typeof(X)` calls
+  `Object_GetType`, `Type_GetTypeFromHandle` and `Type_op_Equality`. The first two look up reflection types
+  in a hash map. `IsInstSealed` compares `obj->klass` directly. The first word of a live object holds its
+  exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
+  pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
+  registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
+- Keep IL2CPP write dispatch out of line and share each concrete subtype or closed union case's writer within the
+  generated assembly. Use the existing value-by-value run entry so collections reach the same subtype chain. Bind
+  sealed or boxed-value matches directly through an `is` pattern. This keeps the dispatch free of subtype body
+  copies and avoids instantiating the cursor and body wrappers for each run case. Have run reads call the same
+  out-of-line subtype readers as single-value dispatch so IL2CPP compiles the body once (#519).
+- Keep `value.GetType() == typeof(X)` intact in CoreCLR dispatch chains. Never hoist `var t = value.GetType()`
+  before the `typeof` comparisons: it breaks the JIT's fold to one method-table comparison. In the .NET 11
+  Arm64 union probe's Tier 1 code, the hoisted form called `GetType` and kept two unbox and two class-cast helpers.
+  Convert the payload with `Unsafe.Unbox<T>` or `Unsafe.As<T>` under the dominating exact comparison and pass the
+  typed value to the write helper. A helper that receives an object still emits its own unbox check when compiled
+  separately. Retain the checked cast for cases that can match subtypes. The large union's dictionary still needs
+  the runtime type as its key.
+
 - Keep the existing `IBufferWriter<byte>` overload for reference-type writers. A plain
   interface constraint accepts both classes and structs, but a shared reference-type
   instantiation still keeps interface dispatch. The actual raw-int serializer and the
@@ -194,6 +214,15 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   GenericIntBase 1.27 to 1.46x and NonGenericBase 1.19 to 1.49x on every CPU, PolymorphicClassArray, FooArray and
   every deserialize on par; GenericSealedClassTupleBase serialize 1.04 to 1.16x except 0.93x on EPYC 9V45 and 9V74,
   CPUs whose floor reaches 0.87 there. Landed in 558b2a59.
+
+- Emit the reservation and exact formatter call directly for a single raw subtype. The cursor refactor
+  (3f4a4559d) constructed and returned a cursor even for the single-value path. A direct-reservation helper
+  still ran out of inline budget in GenericIntBase (x64 follow-up: calls to `WriteRawWithId` in three callers).
+  Keep the cursor reservation in run dispatch. GenericIntBase's write was 0.70–0.78x main in run 47472412804.
+- Run small dense hierarchies of non-raw bodies through a local writer. The cursor loop from 826f94353 and
+  b654a0238 hands the cursor back and takes it again around every body in those hierarchies. Keep the cursor
+  loop for raw/mixed cases and keyed/sparse entries. Check the dense Animal dispatch in Zoos, whose write was
+  0.77–0.90x main in run 47472412804.
 
 - Inside a large body whose inlining budget is spent, a list of a polymorphic base calls the dispatch per element
   and the dispatch tail-jumps to the subtype's body (two calls an element; `CharacterSaveData`'s `Bag`). Moving that

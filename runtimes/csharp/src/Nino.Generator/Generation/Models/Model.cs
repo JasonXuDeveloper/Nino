@@ -219,8 +219,8 @@ internal sealed record RegistrationModel(
 
 // A null id depends on the closed formatter's type arguments. Leaf: a case that cannot hold the union again (raw
 // unmanaged, a string, a nullable of a raw value), so a union of leaves needs no depth count of its own.
-internal sealed record UnionCase(string TypeName, string MatchType, FormatterRef Formatter, bool CanMatchSubtype, int? TypeId,
-    bool Leaf);
+internal sealed record UnionCase(string TypeName, string MatchType, FormatterRef Formatter, bool CanMatchSubtype,
+    bool MatchIsValueType, int? TypeId, bool Leaf);
 
 internal sealed record TypeModel(
     // Fully qualified type, e.g. "global::Ns.Outer.Box<T>".
@@ -671,6 +671,7 @@ internal sealed record InterceptedCall(string Signature, string Method, string T
 internal sealed record DispatchEntry(string TypeName, string FormatterName, string TypeParameterList, int TypeId,
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
+    bool FlatWrite, bool Sealed,
     int DispatchPrefixSize)
 {
     /// <inheritdoc cref="TypeModel.Self"/>

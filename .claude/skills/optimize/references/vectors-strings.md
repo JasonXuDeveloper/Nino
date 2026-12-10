@@ -294,10 +294,15 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
-- Check the decoded path before outlining the short ASCII fast path. In the #355 Arm64 listings,
-  `Reader.Decode` grew from 248 to 784 bytes and `ReadUtf8At` from 604 to 1,136 after the short path was added.
-  SimpleClass's 360-byte description takes the strict transcoder. Outlining the short path did not reliably
-  improve that member, SimpleClass or TolerantClass in alternating local probes, so the experiment was withdrawn.
+- Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
+  large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
+  In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
+  `Writer.EncodeUtf8` from 532 to 868. Outlining decode (validation, Latin-1 allocation and widening)
+  and narrowing behind the existing length gates brought `Decode` to 316 bytes in the x64 follow-up.
+  Verify that a payload reaches the outlined path before attributing a timing change to it.
+  SimpleClass's 360-byte description was on the strict transcoder, and outlining alone did not
+  reliably improve that member, SimpleClass or TolerantClass in alternating Arm64 probes.
+  Keep the one-pass long-string reservation from b30880b57.
 - Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
   counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
   four local Arm64 rounds. Keep the short widening path and the strict UTF-8 transcoder for other counts.

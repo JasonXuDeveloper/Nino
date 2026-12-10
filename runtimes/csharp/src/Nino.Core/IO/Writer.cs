@@ -293,8 +293,8 @@ namespace Nino.Core
         public void UnsafeSetCursor(ref byte cursor, int available)
         {
 #if NET8_0_OR_GREATER
-            // From the field, not the parameter, which may not escape into a field: the same reference.
-            _cur = ref Unsafe.Add(ref _cur, Unsafe.ByteOffset(ref _cur, ref cursor));
+            // The cursor came from this writer's buffer; the reference stays valid with the buffer.
+            _cur = ref Unsafe.AsRef(in cursor);
             _avail = available;
 #else
             _pos = _buffer.Length - available;

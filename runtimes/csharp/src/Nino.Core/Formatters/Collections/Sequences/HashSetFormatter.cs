@@ -37,14 +37,18 @@ namespace Nino.Core
                 return;
             }
 
+            writer = WriteSet(value, count, writer);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Writer WriteSet(TSet value, int count, Writer writer)
+        {
             // The set's own entries as a run: a loop over an array, without the enumerator's version check and reloads
             // of the set's fields on each element. The enumerator out of line, so that its state does not take
             // registers or inlining budget here.
             if (!CollectionFields.Run(value, count, out var run))
-            {
-                writer = WriteEnumerated(value, count, writer);
-                return;
-            }
+                return NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
+                    new(((HashSet<T>)value).GetEnumerator()), count, writer);
 
             // The entries' kind, asked before the return below so that the run's write further down folds it at
             // Tier1 (a no-op there): slots whose sets have no free entry never reach that write, which then compiled
@@ -56,7 +60,7 @@ namespace Nino.Core
                 default(TFormatter).SlotsWriteInPlace)
             {
                 WriteSlots(run, count, ref writer);
-                return;
+                return writer;
             }
 
             // The one write of a run, the count first. Values with references are moved as the values at their offset
@@ -66,15 +70,16 @@ namespace Nino.Core
                 NinoRuns.Write<T, TFormatter>(run.Items(CollectionFields.SetEntry<T>.ValueOffset), count, ref writer);
             else
                 NinoRuns.Write<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(run, count, ref writer);
+            return writer;
         }
 
         /// <summary>
-        /// The count and the slots, out of line: the values packed out of the entries by the block kernels as their
+        /// The count and the slots: the values packed out of the entries by the block kernels as their
         /// memory (<see cref="NinoMemoryItem{T}"/>), then written over themselves as slots
         /// (<see cref="INinoFormatter{T}.SlotsWriteInPlace"/>), which clears their padding and absent values (1,000
         /// <c>int?</c>: 227 ns against 1,140 from a rented copy, local).
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteSlots(NinoRun run, int count, ref Writer writer)
         {
             int size = Unsafe.SizeOf<T>();
@@ -84,15 +89,6 @@ namespace Nino.Core
             default(TFormatter).WriteSlots(ref elements,
                 MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref elements), count));
         }
-
-        /// <summary>
-        /// The count and the elements through the set's enumerator, gathered a chunk at a time, where the set's fields
-        /// are not known: out of line, the writer by value and returned.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteEnumerated(TSet value, int count, Writer writer) =>
-            NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, HashSet<T>.Enumerator>>(
-                new(((HashSet<T>)value).GetEnumerator()), count, writer);
 
         public void Deserialize(ref Reader reader, ref TSet value)
         {

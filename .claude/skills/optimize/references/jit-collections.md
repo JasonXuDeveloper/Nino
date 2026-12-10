@@ -20,6 +20,41 @@ Rules in short:
 - In a dictionary refill, skip the seen-key set only for small, bounded cases. Keep ordered-key probing and
   ordinal-only loops out until they win at both tiers.
 
+## Unified run kernels
+
+- Pass an out-of-line cursor kernel the destination reference and available byte count, and return the bytes written.
+  Keep the writer and the cursor out of the call's arguments so their fields stay in registers. In the Arm64 Tier1
+  listings, Zoos passed the writer to each flat body and paid nine loads and stores per element.
+- Hand the cursor back only around a call that cannot inline. Write type ids and fixed parts through the cursor
+  before handing it back. Each Back/Take pair adds two stores and a dependent reload to the polymorphic write loop.
+- Decide the element kind in the write root with a formatter type test, `IsValueType` or
+  `IsReferenceOrContainsReferences<T>()`. A Boolean helper left out of line imports both arms. In the Arm64 Tier1
+  listings, `Own` left the string path in SelfTree and `WritesOnLocal` and `ShortFlatValues` took calls in StackOverflowPage.
+- Read layout-dependent `NinoKind<T, TFormatter>` statics only in code specialized for the element type. Put
+  formatter-only flags on `NinoKind<TFormatter>`, and use `default(TFormatter).HasFlat` or `HasRunLoop` when the
+  formatter is exact so the JIT can fold the capability before a static has initialized. SelfTree's shared class
+  writer called `GET_NONGCSTATIC_BASE`.
+- Compile at most one by-value fallback into each write root. Put the alternative paths behind one out-of-line call
+  per collection where that root needs a local writer. In the Arm64 Tier1 listings, NullableHashSetInts grew from
+  364 to 652 bytes with two paths copying the writer, and Tree imported both `WriteEach` overloads.
+- Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
+  `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
+  row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
+  #355's row and kind experiments improved Tree in Quick runs but slowed warmed SelfTree and were withdrawn.
+- Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
+  GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
+- Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
+  write barrier per pair.
+- Keep incremental growth for variable-size flat class runs unless a full-run reservation wins on scattered
+  objects too. #355's sizing prepass left SimpleClasses on par and slowed ScatteredItems by 54% in the local
+  alternating probe. The fixed-size sealed path can reserve without that prepass.
+- Keep the interface writer's array type test until a replacement wins in the whole caller. Replacing
+  `is T[]` with an exact runtime type test for value elements in #355 slowed NullableIListInts by about 7%
+  in the local alternating probe.
+- Recheck short string runs under an alternating warm probe before changing the growth path. In #355,
+  caller-driven string growth with short flat runs sent through the per-value loop looked faster in Quick
+  but warmed MediaContent went from 34.1 to 35.8 ns. The string change alone gave no repeatable gain.
+
 ## Empty collections and shared helpers
 
 - Route ordinary class runs to the same `NinoRuns.ReadEach` as ordinary values. Pass large cursor structs by
@@ -72,6 +107,11 @@ Rules in short:
   and `ListFormatter.Serialize`; the runner A/B of the rc.10 review head against main measured SelfTree serialize at
   0.84 to 0.86x on EPYC 9V74 (both jobs) and about 0.9x on other x64 CPUs; with the loop back in `Write`, asm.py
   showed no method worse than main. The queue's empty-tail test went with the helper (a local guard was on par).
+  #355 put the dense recursive path through `NinoRuns.WriteLoop` again (2595830a8 and 54b2b7090).
+  Keep the dense reference loop directly in `NinoRuns.Write` and the stride/key/free-entry loop for sparse
+  storage. Check the formatter's nesting trait before the sealed-type test. In the follow-up x64 listing,
+  `SelfTree`'s list writer still had 28 stack accesses (main 15), with
+  `NinoCursor.Own` outside the inline budget and shared generic static-base calls.
 - Keep the existing count reservation in the shared enumerable loop until a broader win is measured. Why: writing a
   known count before enumeration avoids carrying its patch position but does not remove a store (`ReserveInt32` itself
   writes no value). Evidence: four default-JIT M4 pairs favored small offset-one integer collections, while larger,
@@ -205,25 +245,39 @@ Rules in short:
 
 ## New dictionaries of objects
 
+- Reserve a raw dictionary's exact wire bytes at its caller, as main did. 03b36e114 made even a fixed-size
+  dictionary probe for free space and fall back through a second writer path. In #355 the `Dictionary<int, int>`
+  writer grew from 240 to 384 bytes and 7 to 16 stack accesses. Send the reservation to the existing strided block
+  kernel for dense entries and write sparse entries in enumeration order. Keep the free-space probe for
+  variable-size string pairs and the shared storage paths for the remaining kinds.
+
+- A raw-pair count check can prove the block read only when it uses the exact stride. The #355
+  candidate passed that proof only from the dictionary formatter and left the scatter/add and hash checks
+  in `NinoEntries.AddBlock`. #520 uses the shared checked block read and keeps cleanup for published tables.
+
 - Feed a fresh concurrent table's builder from a bounded read-only wire span when its raw pairs match memory
   and need no value validation. This skips the intermediate gathered chunk. Use the same node builder and
   bucket checks as the gathered path. The local 1,000-pair concurrent read improved while the scalar-key
   gate kept user-defined hash code out of the borrowed-input path.
-- Pass the input byref and remaining byte count from the formatter when a new dictionary can use a string-pair
-  cursor. Return the consumed byte count to the caller. The #355 x64 listings moved string dictionaries out to
-  `DictionaryFormatter.ReadStrings`, where the full reader was passed and returned even on fresh cursor reads.
-  Keep the existing object and factory paths through the formatter so they can merge or use a custom comparer.
-  Run 47572269015 did not establish a throughput gain from changing that call boundary.
-- Allocate a fresh string-pair dictionary in the same outlined call that selects its cursor kernel. The
-  mixed-pair member otherwise made two outlined calls before entering the shared fill. The local 1,000-pair
-  string-dictionary control stayed on par. Moving eligibility and linking into a single guarded block call
-  instead made the short raw dictionary probe slower, so that variant was withdrawn.
+
+- Keep the string dictionary's fill outlined to limit locals in string-heavy bodies. Pass the input
+  reference and available byte count and return the consumed bytes. Allocate a fresh table in the same
+  outlined call that selects its cursor kernel. Keep factory and reuse paths able to merge or use a custom
+  comparer. The #355 candidate also passed just the payload for context-preserving refill; #520 keeps
+  the by-value reader boundary for factory and reuse paths. The inlined fill took SimpleClass's `__ReadTop` from 29 to 109
+  stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
+  47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
+  combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
+  Keep reset and recycle work out of the caller's frame, where it contributed 19 stack accesses in
+  `PooledNode.__ReadBodyShallow` (main 13).
+
 - Give a pair of string leaves a concrete scratch slot in the shared run loop. A pair decoded into an address-taken
   entry in the caller had to store both strings and reload both for `TryAdd`. The 6b5a6b29 Arm64 listing had two
   checked reference write barriers per pair. A generic local over reference types replaced those with an
   indirect `ReadAt` call. With a concrete slot, both decoders and the guarded store inline into the same loop
   and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
   both string encodings.
+
 - Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
   reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
   store directly, without the table's fill eligibility call. The 1,000 two-entry inventories took 44–45 µs

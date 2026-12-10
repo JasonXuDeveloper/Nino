@@ -326,7 +326,8 @@ internal static class FormatterEmitter
             w.IndentedLine("return null;");
             w.Line($"{t} value = null;");
             w.Line($"{(m.SplitFresh ? "__ReadBodyFreshInline" : "__ReadBodyInline")}(ref __r, ref value);");
-            w.Line("__r.ReleaseReferences();");
+            if (m.TrackReferences || m.IsCollection || !m.Members.All(BodyEmitter.PreservesReadContext))
+                w.Line("__r.ReleaseReferences();");
             w.Line("return value;");
             w.Close();
         }

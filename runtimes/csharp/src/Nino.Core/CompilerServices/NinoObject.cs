@@ -11,6 +11,11 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoObject
     {
+        /// <summary>The first pointer-sized word of a non-null object on IL2CPP or CoreCLR.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe nint Header(object instance) => *(nint*)Unsafe.As<object, nint>(ref instance);
+
         /// <summary>
         /// Generated subtype dispatch: whether a body opened now is too deep to write in place
         /// (<see cref="NinoDepth.Inline"/> bodies are open). The dispatch checks it once, then writes its subtypes
@@ -50,6 +55,14 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
             writer.UnsafeWrite(default(TFormatter).TypeId);
+            WriteShallowBody<TSub, TFormatter>(value, ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteShallowBody<TSub, TFormatter>(object value, ref Writer writer)
+            where TSub : class
+            where TFormatter : struct, INinoBodyFormatter<TSub>
+        {
             // WriteBody spelled out: where this is not inlined it is shared code, and an inlined WriteBody (a
             // generic method) would look up its generic context on every call, though only its deep path needs it.
             var sub = Unsafe.As<TSub>(value);
@@ -86,7 +99,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>The type id and the raw body of <paramref name="value"/>, in one reservation (no depth check).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
+        internal static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoRawBodyFormatter<T>
         {

@@ -2,6 +2,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -67,6 +69,42 @@ internal sealed class UnionHolder
 [TestClass]
 public class UnionTests
 {
+    [TestMethod]
+    public void GeneratedWriteDispatchChecksExactBoxedTypesBeforeSubtypeMatches()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            using Nino.Core;
+            [NinoType] internal union Choice(int?, string, BaseCase);
+            [NinoType] internal union OtherChoice(string, int?);
+            [NinoType] internal abstract class BaseCase { }
+            """, TestCompilation.Parse.WithLanguageVersion(LanguageVersion.Preview));
+        var compilation = TestCompilation.Create("UnionDispatch" + Guid.NewGuid().ToString("N"), new[] { tree });
+        var generated = TestCompilation.Generate(compilation);
+        string source = generated.Results.Single().GeneratedSources
+            .Single(file => file.HintName == "NinoGen.ChoiceFormatter.g.cs").SourceText.ToString();
+
+        StringAssert.Contains(source, "#if ENABLE_IL2CPP");
+        StringAssert.Contains(source, "if (payload is int __exact0)");
+        StringAssert.Contains(source, "if (payload is string __exact1)");
+        StringAssert.Contains(source, "__NinoUnionWrites.Write_");
+        StringAssert.Contains(source, "if (payload.GetType() == typeof(int))");
+        StringAssert.Contains(source, "if (payload.GetType() == typeof(string))");
+        StringAssert.Contains(source, ".Unbox<int>(payload), ref writer)");
+        StringAssert.Contains(source, "__WriteExact0((global::System.Nullable<int>)");
+        StringAssert.Contains(source, "__WriteExact0(global::System.Nullable<int> value,");
+        StringAssert.Contains(source, ".As<string>(payload), ref writer)");
+        StringAssert.Contains(source, "Serialize((global::BaseCase)payload, ref writer)");
+        StringAssert.Contains(source, "throw __InvalidPayload(payload);");
+        int exact = source.IndexOf("if (payload.GetType() == typeof(global::BaseCase))", StringComparison.Ordinal);
+        int subtype = source.IndexOf("if (payload is global::BaseCase __subtype2)", StringComparison.Ordinal);
+        Assert.IsTrue(exact >= 0 && exact < subtype);
+
+        var writes = generated.Results.Single().GeneratedSources
+            .Single(file => file.HintName == "NinoGen.UnionWrites.g.cs").SourceText.ToString();
+        Assert.AreEqual(1, writes.Split("(string value,", StringSplitOptions.None).Length - 1);
+        Assert.AreEqual(1, writes.Split("(global::System.Nullable<int> value,", StringSplitOptions.None).Length - 1);
+    }
+
     [TestMethod]
     public void CaseTypeIdsAndDefaultHaveStableBytes()
     {

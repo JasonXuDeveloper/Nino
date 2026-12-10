@@ -1289,7 +1289,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            return Writer.WriteUtf8At(ref destination, At(ref item));
+            return Writer.WriteUtf8At(ref destination, available, At(ref item));
         }
 
         /// <inheritdoc/>

@@ -156,9 +156,8 @@ namespace Nino.Core.Internal
     /// <see cref="INinoFormatter{T}"/>. Those kinds exist only for values without references, whose code is never
     /// shared, so these fields are constants where they are read: read them behind
     /// <c>IsReferenceOrContainsReferences</c> (<see cref="NinoKind.Of{T,TFormatter}"/>, the <c>NinoElements</c>
-    /// accessors) or a size test that excludes references. Three are read for any element, as the classes they came
-    /// from were: <see cref="FlatClass"/> (a class decides it), <see cref="HeavyHashed"/> and, for elements over 16
-    /// bytes, <see cref="Heavy"/>.
+    /// accessors) or a size test that excludes references. The allocation gates also use <see cref="HeavyHashed"/>
+    /// and <see cref="Heavy"/>.
     /// </summary>
     internal static class NinoKind<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {
@@ -213,13 +212,6 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly bool HeavyHashed = NinoElements.Heavy(Unsafe.SizeOf<T>() + NinoElements.HashSlot,
             Kind is NinoElementKind.Raw or NinoElementKind.Slot ? Stride : 1);
-
-        /// <summary>
-        /// A sealed class whose body opens no class body (<see cref="NinoElements.WritesOnLocal{T,TFormatter}"/>): how
-        /// the per-value loop holds its writer, which the class decides (sealed), so keyed here.
-        /// </summary>
-        public static readonly bool FlatClass = typeof(T).IsSealed && !typeof(T).IsValueType &&
-                                                (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0;
 
         // Each test only where the ones before it failed: a raw type never builds a block plan. The raw test is the
         // layout check RawFormatter holds (the raw marker and NinoLayout.Canonical), read as it is.

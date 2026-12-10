@@ -62,7 +62,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Takes the cursor again from <paramref name="writer"/>, after a write through it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Take(ref Writer writer)
+        internal void Take(ref Writer writer)
         {
 #if NET8_0_OR_GREATER
             _cur = ref writer.UnsafeCursor(out _avail);
@@ -74,7 +74,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>Room for <paramref name="size"/> bytes at the cursor, the buffer grown out of line where they do
         /// not fit; returns the cursor.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ref byte Room(int size, ref Writer writer)
+        internal ref byte Room(int size, ref Writer writer)
         {
             if ((uint)size > (uint)_avail)
             {
@@ -87,7 +87,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Moves the cursor past <paramref name="size"/> bytes written at it (<see cref="Room"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Advance(int size)
+        internal void Advance(int size)
         {
 #if NET8_0_OR_GREATER
             _cur = ref Unsafe.Add(ref _cur, (nuint)(uint)size);
@@ -129,25 +129,23 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Raw<TSub, TFormatter>(object value, ref Writer writer)
             where TSub : class
-            where TFormatter : struct, INinoRawBodyFormatter<TSub>
-        {
-            var cursor = new NinoWriteCursor(ref writer);
-            Raw<TSub, TFormatter>(value, ref cursor, ref writer);
-            cursor.Back(ref writer);
-        }
+            where TFormatter : struct, INinoRawBodyFormatter<TSub> =>
+            NinoObject.WriteRawWithId<TSub, TFormatter>(Unsafe.As<TSub>(value), ref writer);
 
         /// <summary>
         /// Writes <paramref name="value"/>, exactly a <typeparamref name="TSub"/> (the caller compared its type), with
-        /// a body that is not one raw block: its type id and its body through <paramref name="writer"/>, given the
-        /// cursor back around it (<see cref="NinoObject.WriteExactShallow{TSub,TFormatter}"/>).
+        /// a body that is not one raw block: its type id at the cursor, then its body through
+        /// <paramref name="writer"/>, given the cursor back around it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Body<TSub, TFormatter>(object value, ref NinoWriteCursor cursor, ref Writer writer)
             where TSub : class
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
+            NinoUnsafe.Write(ref cursor.Room(sizeof(int), ref writer), default(TFormatter).TypeId);
+            cursor.Advance(sizeof(int));
             cursor.Back(ref writer);
-            Body<TSub, TFormatter>(value, ref writer);
+            NinoObject.WriteShallowBody<TSub, TFormatter>(value, ref writer);
             cursor.Take(ref writer);
         }
 

@@ -187,6 +187,10 @@ jobs:
             name: netstandard2.1 without interceptors
             framework: net8.0
             properties: -p:NinoCoreTfm=netstandard2.1 -p:NinoRegularCalls=true
+          - id: il2cpp-dispatch
+            name: IL2CPP dispatch on CoreCLR
+            framework: net8.0
+            properties: -p:NinoCoreTfm=netstandard2.1 -p:NinoRegularCalls=true -p:NinoEnableIl2Cpp=true
           # Arm64: its byte shuffle (tbl), 16-byte vectors only, and the net8.0 build's own shuffle path. The net8.0
           # run also takes the Roslyn 4.8 generator (the .NET 8 SDK's preview interceptor attribute). Each Nino.Core
           # build is checked against the pinned bytes of GoldenBytesTests.

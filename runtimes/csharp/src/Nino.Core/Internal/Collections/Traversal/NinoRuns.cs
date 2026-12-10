@@ -167,7 +167,8 @@ namespace Nino.Core.Internal
 
             // Strings and pairs holding them: the string run kernels, one call not generic over the element (a pair's
             // through its formatter, once per run), free entries skipped.
-            if (NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
+            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+                typeof(T).IsValueType && NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
             {
                 if (counted)
                     writer.WriteLength(length);
@@ -204,7 +205,7 @@ namespace Nino.Core.Internal
 
             // A class whose generated body is flat (#355): the flat kernels, at every length (their entry is as cheap as
             // the loop below at one element); runs with free entries (a set's) take that loop. After the kinds above, before the local writes, which
-            // sealed flat classes take too (NinoKind.FlatClass), where the kernels went unused and ScatteredTest's write of a
+            // sealed flat classes take too (NinoElements.WritesOnLocal), where the kernels went unused and ScatteredTest's write of a
             // million items took 1.33 times the base's: a static readonly of NinoKind<TFormatter> read in code shared over
             // classes is no constant, and read first it turned a string array's and a polymorphic base's writes from 4 to 29
             // and 86 to 234 stack accesses (asm.py).
@@ -240,8 +241,10 @@ namespace Nino.Core.Internal
             if (counted)
                 writer.WriteLength(length);
             if (row)
-                WriteLoop<T, TFormatter>(ref run.First, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse,
-                    ref writer);
+            {
+                for (ref T item = ref Unsafe.As<byte, T>(ref run.First); count > 0; count--, item = ref Unsafe.Add(ref item, 1))
+                    default(TFormatter).Serialize(item, ref writer);
+            }
             else
                 WriteLoop<T, TFormatter>(ref run.First, count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }

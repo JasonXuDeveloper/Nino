@@ -50,6 +50,10 @@
       <DefineConstants>$(DefineConstants);NINO_CORE_NETSTANDARD</DefineConstants>
     </PropertyGroup>
 
+    <PropertyGroup Condition="'$(NinoEnableIl2Cpp)' == 'true'">
+      <DefineConstants>$(DefineConstants);ENABLE_IL2CPP</DefineConstants>
+    </PropertyGroup>
+
     <ItemGroup>
         <!-- The tests compile, analyze and fix C# with the Roslyn of the .NET 11 SDK, which parses C# 15 (unions); the
              generator builds keep the Roslyn each targets (Directory.Packages.props: 4.3 for Unity, 4.8, 4.12). -->

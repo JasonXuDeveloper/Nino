@@ -95,7 +95,7 @@ public class Utf8WireTests
             CollectionAssert.AreEqual(expected, Write(value), testCase);
 
             var buffer = new byte[Writer.Utf8MaxSize(value)];
-            int written = Writer.WriteUtf8At(ref buffer[0], value);
+            int written = Writer.WriteUtf8At(ref buffer[0], buffer.Length, value);
             CollectionAssert.AreEqual(expected, buffer.AsSpan(0, written).ToArray(), testCase);
         }
     }

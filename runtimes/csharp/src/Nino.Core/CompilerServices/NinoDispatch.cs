@@ -10,6 +10,9 @@ namespace Nino.Core.CompilerServices
         /// <summary>Writes a known exact type at the cursor, or returns false without writing.</summary>
         bool TryWrite(TBase value, ref NinoWriteCursor cursor, ref Writer writer);
 
+        /// <summary>Writes a known exact type through the writer alone, for dense runs of non-raw bodies.</summary>
+        bool TryWriteBody(TBase value, ref Writer writer) => false;
+
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
         bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
     }
@@ -23,11 +26,31 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries)
             where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase> =>
+            WriteRun<TBase, TCases>(run, ref writer, entries, throughWriter: false);
+
+        /// <summary>Writes a dense run whose cases each write a non-raw body through the writer.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteBodies<TBase, TCases>(NinoRun run, ref Writer target)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            Writer writer = default;
+            target.CopyTo(ref writer);
+            WriteRun<TBase, TCases>(run, ref writer, entries: false, throughWriter: true);
+            writer.CopyTo(ref target);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool throughWriter)
+            where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             ref byte entry = ref run.First;
             int stride = run.Stride;
-            var cursor = new NinoWriteCursor(ref writer);
+            NinoWriteCursor cursor = default;
+            if (!throughWriter)
+                cursor = new NinoWriteCursor(ref writer);
             for (int left = run.Count; left > 0; left--, entry = ref NinoRun.Next(ref entry, stride))
             {
                 if (entries)
@@ -38,13 +61,21 @@ namespace Nino.Core.CompilerServices
                 }
 
                 var value = NinoRun.Value<TBase>(ref entry);
-                if (value == null)
+                if (throughWriter)
+                {
+                    if (value == null)
+                        writer.UnsafeWrite(0);
+                    else if (!default(TCases).TryWriteBody(value, ref writer))
+                        NinoWriteCursor.Other(value, ref writer);
+                }
+                else if (value == null)
                     NinoWriteCursor.Null(ref cursor, ref writer);
                 else if (!default(TCases).TryWrite(value, ref cursor, ref writer))
                     NinoWriteCursor.Other(value, ref cursor, ref writer);
             }
 
-            cursor.Back(ref writer);
+            if (!throughWriter)
+                cursor.Back(ref writer);
         }
 
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>

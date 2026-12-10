@@ -1,13 +1,109 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
+using Nino.Core.Internal;
 using Nino.UnitTests.Subset.Flat;
 
 namespace Nino.UnitTests
 {
     public partial class FlatTests
     {
+        [TestMethod]
+        [DataRow(-1L)]
+        [DataRow((long)int.MaxValue - sizeof(int) + 1)]
+        public void PolymorphicFlatRunFallsBackWhenSizingCannotIncludeTheTypeId(long firstSize)
+        {
+            FlatOne value = new FlatOneDerived { Id = 37, Name = new string('界', 8192), Extra = 42 };
+            FlatOne[] values = { value, null, value };
+            byte[] expected = Each(values);
+            // Captured from the polymorphic array writer at 62332b47.
+            using var hash = SHA256.Create();
+            Assert.AreEqual("22976698749B94F261E2ED8845629926552E0B244C4C97123F001620BF9505E4",
+                Rt.ToHex(hash.ComputeHash(expected)));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));
+
+            var encoded = NinoSerializer.Serialize(value);
+            int id = NinoUnsafe.Read<int>(ref encoded[0]);
+            var probe = new FlatBodySizeProbe(id, encoded.AsSpan(sizeof(int)).ToArray(), firstSize);
+            FlatBodySizeProbe[] run = { probe, null, probe };
+            using var buffer = new NinoArrayBufferWriter(1);
+            var writer = new Writer(buffer);
+            writer.WriteLength(run.Length);
+            // Model a failed first sizing pass without allocating a multi-gigabyte string. The legacy
+            // write re-observes the value, whose actual body is the long-string subtype above.
+            NinoDispatch.WriteRun<FlatBodySizeProbe, ProbeCases>(NinoRun.Of<FlatBodySizeProbe>(run),
+                ref writer, entries: false);
+            writer.Flush();
+
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
+            var decoded = NinoDeserializer.Deserialize<FlatOne[]>(buffer.WrittenSpan);
+            Assert.IsTrue(Same(value, decoded[0]));
+            Assert.IsNull(decoded[1]);
+            Assert.IsTrue(Same(value, decoded[2]));
+        }
+
+        private sealed class FlatBodySizeProbe
+        {
+            public FlatBodySizeProbe(int id, byte[] body, long firstSize)
+            {
+                Id = id;
+                Body = body;
+                NextSize = firstSize;
+            }
+
+            public int Id { get; }
+            public byte[] Body { get; }
+            public long NextSize { get; set; }
+        }
+
+        private readonly struct ProbeCases : INinoSubtypeCases<FlatBodySizeProbe>
+        {
+            public bool TryWrite(FlatBodySizeProbe value, ref NinoWriteCursor cursor, ref Writer writer)
+            {
+                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, value.Id, ref cursor, ref writer);
+                return true;
+            }
+
+            public bool TryRead(int id, ref Reader reader, ref FlatBodySizeProbe value, bool prefixChecked) =>
+                throw new NotSupportedException();
+        }
+
+        private readonly struct ProbeLayout : INinoFlatLayout
+        {
+            public object Create() => throw new NotSupportedException();
+            public bool IsExact(object value) => value is FlatBodySizeProbe;
+            public int TypeId => throw new NotSupportedException();
+        }
+
+        private readonly struct ProbeBody : INinoItem
+        {
+            public int RequiredWriteSpace => 0;
+            public bool Leaves => false;
+
+            public long MaxSize(ref byte item)
+            {
+                var probe = Unsafe.As<byte, FlatBodySizeProbe>(ref item);
+                long size = probe.NextSize;
+                probe.NextSize = probe.Body.Length;
+                return size;
+            }
+
+            public int WriteAt(ref byte destination, int available, ref byte item)
+            {
+                var body = Unsafe.As<byte, FlatBodySizeProbe>(ref item).Body;
+                body.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref destination, available));
+                return body.Length;
+            }
+
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                throw new NotSupportedException();
+        }
+
         [TestMethod]
         public void GrowingStringPropertyThrowsForSingleValueAndClassRuns()
         {

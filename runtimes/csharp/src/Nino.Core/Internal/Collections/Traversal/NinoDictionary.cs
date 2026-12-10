@@ -24,6 +24,12 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        private static bool RawPairs
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>();
+        }
+
         /// <summary>The kind of the keys (<see cref="NinoKind"/>): a JIT-time constant.</summary>
         private static NinoElementKind KeyKind
         {
@@ -47,6 +53,15 @@ namespace Nino.Core
         public static void Write(Dictionary<TKey, TValue> value, ref Writer writer)
         {
             int count = value.Count;
+            if (RawPairs)
+            {
+                int stride = RawPairSize;
+                ref byte pairs = ref writer.ReserveCounted(count, stride);
+                if (count != 0)
+                    WriteRaw(value, count, ref pairs, stride);
+                return;
+            }
+
             // An empty dictionary skips the run and the copies of the writer in and out (as NinoRuns.Read).
             if (count == 0)
             {
@@ -91,6 +106,31 @@ namespace Nino.Core
                 WriteEntries(value, count, ref copy);
                 copy.CopyTo(ref writer);
             }
+        }
+
+        // The writer can reserve a raw dictionary's exact size before seeing its storage. Keep layout discovery
+        // and the sparse/unknown-layout case outside the caller's writer frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRaw(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride)
+        {
+            if (CollectionFields.Run(value, count, out var run) && run.InUse == NinoRun.AllInUse)
+            {
+                NinoElements.WriteBlock<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    ref pairs, ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First), count);
+                return;
+            }
+
+            int written = 0;
+            foreach (var pair in value)
+            {
+                if (++written > count)
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlocks.WriteItem<TKey, TKeyFormatter>(pair.Key, ref pairs);
+                NinoBlocks.WriteItem<TValue, TValueFormatter>(pair.Value, ref Unsafe.Add(ref pairs, Unsafe.SizeOf<TKey>()));
+                pairs = ref Unsafe.Add(ref pairs, stride);
+            }
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
         }
 
         /// <summary>
@@ -187,6 +227,12 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
                    NinoElements.MinSingleSize<TValue, TValueFormatter>();
+        }
+
+        private static int RawPairSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
         }
 
         /// <summary>
