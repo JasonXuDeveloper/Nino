@@ -27,7 +27,7 @@ namespace Nino.Core
             // it into a new array besides).
             if (value.GetType() == typeof(ConcurrentQueue<T>))
             {
-                writer = WriteQueue(Unsafe.As<ConcurrentQueue<T>>(value), writer);
+                WriteQueue(Unsafe.As<ConcurrentQueue<T>>(value), ref writer);
                 return;
             }
 
@@ -40,9 +40,11 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteQueue(ConcurrentQueue<T> value, Writer writer) =>
+        private static void WriteQueue(ConcurrentQueue<T> value, ref Writer writer)
+        {
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(value.GetEnumerator()), -1,
-                writer);
+                ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteOtherSnapshot(TCollection value, ref Writer writer)
@@ -73,7 +75,7 @@ namespace Nino.Core
             NinoRecycler.DrainAndDiscard<T, TFormatter>(collection);
 
             // A chunk at a time where the run's read loop moves several, then added.
-            reader = NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, reader);
+            NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TCollection, T>

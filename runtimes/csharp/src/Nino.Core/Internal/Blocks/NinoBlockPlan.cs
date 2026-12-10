@@ -64,28 +64,25 @@ namespace Nino.Core.Internal
         /// <summary>Whether a value's memory is its block: a collection of them is one copy.</summary>
         public static readonly bool IsMemory = ComputeIsMemory();
 
-        /// <summary>A short identity-mapped prefix and one mapped final byte, calculated only on a single write.</summary>
-        internal static class SingleWrite
+        /// <summary>Last source byte of a short identity-mapped prefix, or -1 if it cannot use word stores.</summary>
+        public static readonly int SingleWriteLastByte = FindSingleWriteLastByte();
+
+        private static int FindSingleWriteLastByte()
         {
-            public static readonly int LastByte = FindLastByte();
+            if (Size < 9 || Size > 17 || Map == null)
+                return -1;
 
-            private static int FindLastByte()
+            int last = -1;
+            for (int i = 0; i < Map.Length; i += 3)
             {
-                if (Size < 9 || Size > 17 || Map == null)
+                int memory = Map[i], wire = Map[i + 1], length = Map[i + 2];
+                if (wire < Size - 1 && memory != wire)
                     return -1;
-
-                int last = -1;
-                for (int i = 0; i < Map.Length; i += 3)
-                {
-                    int memory = Map[i], wire = Map[i + 1], length = Map[i + 2];
-                    if (wire < Size - 1 && memory != wire)
-                        return -1;
-                    if (wire + length == Size)
-                        last = memory + length - 1;
-                }
-
-                return last;
+                if (wire + length == Size)
+                    last = memory + length - 1;
             }
+
+            return last;
         }
 
         private static bool ComputeIsMemory() =>

@@ -176,17 +176,34 @@ namespace Nino.Core.CompilerServices
             NinoSubtypes<TBase>.Serialize(value, ref writer);
 
         /// <summary>
-        /// Writes the key of the run entry at <paramref name="entry"/> (<see cref="NinoRun.WriteKey"/>; nothing where
-        /// <paramref name="key"/> is <see cref="NinoRun.NoKey"/>), given the cursor back around it.
+        /// Writes the key of the run entry at <paramref name="entry"/>. Word-sized raw keys that fit stay on the cursor.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Key(ref byte entry, int key, ref NinoWriteCursor cursor, ref Writer writer)
         {
             if (key == NinoRun.NoKey)
                 return;
+
+            int size = NinoRun.KeySize(key);
+            if (size is sizeof(int) or sizeof(long) && size <= cursor._avail)
+            {
+                ref byte source = ref NinoRun.KeyAddress(ref entry, key);
+                if (size == sizeof(int))
+                    Unsafe.WriteUnaligned(ref cursor.Cur, Unsafe.ReadUnaligned<int>(ref source));
+                else
+                    Unsafe.WriteUnaligned(ref cursor.Cur, Unsafe.ReadUnaligned<long>(ref source));
+                cursor.Advance(size);
+                return;
+            }
+
+            // A buffer grow and the other key shapes share one call so the dispatch keeps fewer values live.
             cursor.Back(ref writer);
-            NinoRun.WriteKey(ref entry, key, ref writer);
+            WriteOtherKey(ref entry, key, ref writer);
             cursor.Take(ref writer);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteOtherKey(ref byte entry, int key, ref Writer writer) =>
+            NinoRun.WriteKey(ref entry, key, ref writer);
     }
 }

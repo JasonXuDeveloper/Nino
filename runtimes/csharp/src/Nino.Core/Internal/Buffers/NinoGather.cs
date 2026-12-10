@@ -67,34 +67,34 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Writes the count (<paramref name="count"/>, or the elements the source gave where it is -1, patched
-        /// after) and the elements of <paramref name="source"/>, a chunk at a time through the run loops. Out of line
-        /// with the writer by value and returned, as the run loops' own drivers: a reference to the caller's writer
-        /// passed to a call keeps it in memory.
+        /// after) and the elements of <paramref name="source"/>, a chunk at a time through the run loops.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Writer Write<T, TFormatter, TSource>(TSource source, int count, Writer writer)
+        public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
             if (count >= 0 && InPlace<T, TFormatter>())
             {
+                Writer writer = default;
+                targetWriter.CopyTo(ref writer);
                 // The writer's free space is the chunk: no copy but the walk's.
                 ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
                 if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref at), count)) != count)
                     NinoThrow.ModifiedDuringWrite();
                 source.Finish();
-                return writer;
+                writer.CopyTo(ref targetWriter);
+                return;
             }
 
             int patch = -1;
             if (count >= 0)
-                writer.WriteLength(count);
+                targetWriter.WriteLength(count);
             else
-                patch = writer.ReserveInt32();
-            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref writer);
+                patch = targetWriter.ReserveInt32();
+            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter);
             if (patch >= 0)
-                writer.PatchInt32(patch, total);
-            return writer;
+                targetWriter.PatchInt32(patch, total);
         }
 
         /// <summary>
@@ -168,11 +168,10 @@ namespace Nino.Core.Internal
         /// (a stack walked from its top, written bottom to top): walked into chunks first, as many as it holds (the
         /// first in a local, any more in an array of them), then each chunk from the last reversed in place and
         /// written by the run loops. A walk per chunk from the far end would walk the collection once per chunk, and
-        /// a count taken first walks its nodes twice, which is what costs (#305). Out of line with the writer by
-        /// value, as <see cref="Write{T,TFormatter,TSource}"/>.
+        /// a count taken first walks its nodes twice, which is what costs (#305). Out of line, as <see cref="Write{T,TFormatter,TSource}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Writer WriteReversed<T, TFormatter, TSource>(TSource source, Writer writer)
+        public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
@@ -214,7 +213,6 @@ namespace Nino.Core.Internal
             }
 
             NinoGather<T>.Return(chunk, last);
-            return writer;
         }
 
         /// <summary>
@@ -241,7 +239,7 @@ namespace Nino.Core.Internal
         /// rejected half way leaves its chunk to the collector, never back in the buffer.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Reader Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, Reader reader)
+        public static void Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
@@ -262,25 +260,29 @@ namespace Nino.Core.Internal
             }
 
             NinoGather<T>.Return(chunk, used);
-            return reader;
         }
 
         /// <summary>
         /// Reads <paramref name="length"/> elements and hands them to <paramref name="target"/>: a chunk at a time
-        /// where that pays (<see cref="ReadsChunks{T,TFormatter}"/>), else one at a time. Out of line with the reader by
-        /// value, one call in the collection's read: inlined, both loops and their setup took registers and stack from
-        /// every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
+        /// where that pays (<see cref="ReadsChunks{T,TFormatter}"/>), else one at a time. Inlining both loops and their
+        /// setup took registers and stack from every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Reader ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, Reader reader)
+        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
             if (length == 0)
-                return reader;
-            return ReadsChunks<T, TFormatter>()
-                ? Read<T, TFormatter, TTarget>(ref target, length, reader)
-                : ReadEach<T, TFormatter, TTarget>(ref target, length, reader);
+                return;
+
+            if (ReadsChunks<T, TFormatter>())
+            {
+                Read<T, TFormatter, TTarget>(ref target, length, ref reader);
+            }
+            else
+            {
+                ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
+            }
         }
 
         /// <summary>
@@ -288,15 +290,6 @@ namespace Nino.Core.Internal
         /// read: the one loop of reads one by one into a store (a collection's adds, a hashed collection's entries read
         /// apart, NinoEntries' adds).
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static Reader ReadEach<T, TFormatter, TTarget>(scoped ref TTarget target, int length, Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
-        {
-            ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
-            return reader;
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TReader : struct, IElementReader<T>

@@ -65,7 +65,7 @@ namespace Nino.Core
                 return;
 
             // A chunk at a time where the run's read loop moves several, then added.
-            reader = NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, reader);
+            NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, ref reader);
         }
 
         /// <summary>

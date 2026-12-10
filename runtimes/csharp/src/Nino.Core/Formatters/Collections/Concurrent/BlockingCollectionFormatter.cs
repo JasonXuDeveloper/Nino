@@ -37,17 +37,16 @@ namespace Nino.Core
         {
             NinoRecycler.Discard(ref value);
             if (reader.TryReadLength(NinoElements.MinWireSize<T, TFormatter>(), out int length))
-                reader = ReadQueue(length, reader, out value);
+                ReadQueue(length, ref reader, out value);
         }
 
-        // Out of line with the reader by value: the queue is built from a rented array (no array of its own to
+        // Out of line: the queue is built from a rented array (no array of its own to
         // collect), whose try/finally and constructor would otherwise be inlined into every caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadQueue(int length, Reader reader, out BlockingCollection<T> value)
+        private static void ReadQueue(int length, ref Reader reader, out BlockingCollection<T> value)
         {
             value = new BlockingCollection<T>(
                 BclCollections<T, TFormatter>.TryCreate<ConcurrentQueue<T>>(length, ref reader));
-            return reader;
         }
     }
 }

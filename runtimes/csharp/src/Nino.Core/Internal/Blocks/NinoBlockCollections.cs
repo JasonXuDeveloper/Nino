@@ -45,9 +45,11 @@ namespace Nino.Core.Internal
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? NinoBlockPlan<T, TFormatter>.ReadSize : -1;
 
         /// <summary>Writes <paramref name="count"/> values at <paramref name="destination"/>, <paramref name="size"/>
-        /// bytes apart.</summary>
+        /// bytes apart. Use <paramref name="inlinePacked"/> from an outlined payload method, where the packed loop
+        /// can share its frame without spending the collection caller's inline budget.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteAll<T, TFormatter>(ref byte destination, ref T first, int count, int size)
+        public static void WriteAll<T, TFormatter>(ref byte destination, ref T first, int count, int size,
+            bool inlinePacked = false)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (NinoBlockPlan<T, TFormatter>.IsMemory)
@@ -85,7 +87,7 @@ namespace Nino.Core.Internal
 #endif
             if (NinoUnsafe.Is64Bit && count == 1)
             {
-                int last = NinoBlockPlan<T, TFormatter>.SingleWrite.LastByte;
+                int last = NinoBlockPlan<T, TFormatter>.SingleWriteLastByte;
                 if (last >= 0)
                 {
                     ref byte source = ref Unsafe.As<T, byte>(ref first);
@@ -99,7 +101,10 @@ namespace Nino.Core.Internal
                 }
             }
 
-            WriteEach<T, TFormatter>(ref destination, ref first, count);
+            if (inlinePacked)
+                WritePacked<T, TFormatter>(ref destination, ref first, count);
+            else
+                WriteEach<T, TFormatter>(ref destination, ref first, count);
         }
 
         /// <summary>
@@ -108,7 +113,12 @@ namespace Nino.Core.Internal
         /// whole and it is never reached) they left the reader or writer of the method around it on the stack.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe void WriteEach<T, TFormatter>(ref byte destination, ref T first, int count)
+        private static void WriteEach<T, TFormatter>(ref byte destination, ref T first, int count)
+            where TFormatter : struct, INinoFormatter<T> =>
+            WritePacked<T, TFormatter>(ref destination, ref first, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void WritePacked<T, TFormatter>(ref byte destination, ref T first, int count)
             where TFormatter : struct, INinoFormatter<T>
         {
             // The block size from its field rather than a parameter (here and in the other methods out of line): a

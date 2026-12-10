@@ -149,17 +149,32 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Registers
 
-- Never pass `ref reader` or `ref writer` to a method that is not inlined, even in a dead branch, while the caller
-  holds the cursor in registers: the address keeps the struct in memory for the whole method. (Where the caller
-  already holds the cursor by reference, the address costs nothing more: compare caller and helper listings, as in
-  the multidimensional heavy read, [vectors-multidim.md](vectors-multidim.md#heavy-reads).) Pass it by value and return it (`reader = ReadEach(values, reader)`).
+- Pass a full reader or writer by `ref` across an out-of-line boundary. Keep a local cursor only where its address
+  stays in inlined code. Before a formatter, grow or dispatch call that needs the full cursor, give the position
+  back to the caller's reader or writer, pass that reference, then take the position again. Forwarding helpers
+  can pass the caller's reference directly. Prefer a payload reference and byte count when a kernel only needs
+  those. In Linux x64 Tier1 at c64ddbf6, the subtype fallback took the address of the local in
+  `NinoFlat.WriteTyped<Image>` and `WriteTyped<Comment>` and left the hot cursor in memory (88 and 70 stack
+  accesses). Use `NinoWriteCursor.Back` and `Take` at those boundaries. SysV x64 homes a 48-byte by-value
+  `Writer` in memory. In #355's Tier1
+  MediaContent listing, `NinoRuns.WriteEach` had 94 stack accesses in 1,712 bytes and reloaded and stored
+  the cursor through that argument home on each element. The corresponding loop inlined into main's
+  `MediaContent.__WriteBody`, with 15 stack accesses in the whole method.
+  In an inlined entry point, isolate an outlined, context-free fallback on its own cursor copy when forwarding
+  the caller's writer would expose its address before the JIT folds the fast-path test. Forwarding the original
+  writer to `NinoDictionary.WriteEntries` made the raw `Dictionary<int,int>` benchmark entry emit
+  `NinoWriteContext.Return` and go from 9 to 39 stack accesses. A cursor copy confined to the fallback brought
+  it back to 9 in Arm64 Tier1, with the dense `WriteRaw` still at 1.
+  Keep the context-aware alternative isolated too. Passing the original writer in that branch alone still spilled
+  `SimpleClass`'s top-level writer through its `Dictionary<int,string>` member before the kind test folded.
+  Giving that fallback a full state copy restored Arm64 Tier1 stack accesses from 181 to 24 in
+  `__SerializeTop` and from 184 to 22 in `__WriteTop`.
   An instance method of `Reader` or `Writer` left out of line passes `this` the same way: `Reader.ReadString(current)`
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
   A loop that may outgrow the buffer takes only the free space (`ref writer.FreeSpace(out int available)`, the bytes
-  left) and returns where it stopped; its driver, which grows the buffer and goes on, is out of line with the writer
-  by value (#347's pair loop, now `NinoStringRuns.Write`): that loop then keeps the value, end, stride, cursor and bytes
+  left) and returns where it stopped; its driver, which grows the buffer and goes on, is out of line (#347's pair loop, now `NinoStringRuns.Write`): that loop then keeps the value, end, stride, cursor and bytes
   left in five callee-saved registers with only the string kernels' slow paths as calls (Tier1 x64, the
   all-in-use body; with free entries the in-use test takes a sixth and the bytes left go to the stack). The driver
   inline cost AppData's lookups 117 to 301 stack accesses, its first pass inline alone 15 to 47 in a string array's

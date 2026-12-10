@@ -40,12 +40,12 @@ namespace Nino.Core
                 return;
             }
 
-            writer = WriteSegments(value, writer);
+            WriteSegments(value, ref writer);
         }
 
-        /// <summary>The length, then each segment's elements: out of line, the writer by value and returned.</summary>
+        /// <summary>The length, then each segment's elements: out of line.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteSegments(ReadOnlySequence<T> value, Writer writer)
+        private static void WriteSegments(ReadOnlySequence<T> value, ref Writer writer)
         {
             int length = checked((int)value.Length);
             // Bytes written as their memory: the segments copied straight into one reservation.
@@ -53,12 +53,11 @@ namespace Nino.Core
             {
                 var destination = MemoryMarshal.CreateSpan(ref writer.ReserveCounted(length, 1), length);
                 NinoSequences.CopySegments(in Unsafe.As<ReadOnlySequence<T>, ReadOnlySequence<byte>>(ref value), destination);
-                return writer;
+                return;
             }
             writer.WriteLength(length);
             foreach (var segment in value)
                 NinoRuns.Write<T, TFormatter>(segment.Span, ref writer);
-            return writer;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

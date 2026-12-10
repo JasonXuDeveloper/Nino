@@ -54,17 +54,19 @@ namespace Nino.Core
                 return;
             }
 
-            writer = WriteEnumerated(value, writer);
+            WriteEnumerated(value, ref writer);
         }
 
         /// <summary>
         /// The count and the elements through its (struct) enumerator, gathered a chunk at a time, where the queue's
-        /// fields are not known: out of line, the writer by value and returned.
+        /// fields are not known: out of line.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteEnumerated(TQueue value, Writer writer) =>
+        private static void WriteEnumerated(TQueue value, ref Writer writer)
+        {
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, Queue<T>.Enumerator>>(
-                new(((Queue<T>)value).GetEnumerator()), value.Count, writer);
+                new(((Queue<T>)value).GetEnumerator()), value.Count, ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TQueue value) =>
@@ -99,7 +101,7 @@ namespace Nino.Core
                 return;
             }
 
-            reader = NinoCollections.AddAllWithSlots<TQueue, T, TFormatter, Adder>(queue, length, reader);
+            NinoCollections.AddAllWithSlots<TQueue, T, TFormatter, Adder>(queue, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TQueue, T>

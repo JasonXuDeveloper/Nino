@@ -28,7 +28,7 @@ namespace Nino.Core.Internal
     /// or a dictionary's adds). The string items are not generic, and a pair's other item is a value without references,
     /// so these loops are never compiled as code shared over a class: a collection of strings, which is shared code
     /// over its element, calls them once and pays no indirect call and no generic lookup per string. The writer and
-    /// the reader never reach them: they take the writer by value and return it, or the data and its end.
+    /// the reader stay in their drivers: the kernels take the data and the available byte count.
     /// </summary>
     internal static class NinoStringRuns
     {
@@ -51,15 +51,41 @@ namespace Nino.Core.Internal
         public static ulong WriteFree<TFormatter>(scoped in NinoRun run, ref byte destination, int available)
         {
             if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                return WriteFree(run, default(NinoUtf8Item), ref destination, available);
-            return WriteFree(run, default(NinoUtf16Item), ref destination, available);
+                return WriteStringFree(run, default(NinoUtf8Item), ref destination, available);
+            return WriteStringFree(run, default(NinoUtf16Item), ref destination, available);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong WriteStringFree<TItem>(scoped in NinoRun run, TItem item, ref byte destination, int available)
+            where TItem : struct, INinoItem
+        {
+            int remaining = run.Count;
+            if (remaining > NinoRuns.ShortRunLimit || run.InUse != NinoRun.AllInUse)
+                return WriteFree(run, item, ref destination, available);
+
+            // The short loop keeps the remaining count directly. A string that needs growth can use the
+            // usual continuation without calculating the distance between two byrefs.
+            ref byte value = ref run.First;
+            ref byte cursor = ref destination;
+            int stride = run.Stride;
+            for (; remaining > 0; remaining--, value = ref NinoRun.Next(ref value, stride))
+            {
+                long capacity = item.MaxSize(ref value);
+                if ((ulong)capacity > (uint)available)
+                    break;
+                int written = item.WriteAt(ref cursor, (int)capacity, ref value);
+                cursor = ref Unsafe.Add(ref cursor, written);
+                available -= written;
+            }
+
+            return ((ulong)(uint)remaining << 32) | (uint)available;
         }
 
         /// <summary>
         /// The strings of <paramref name="run"/> from the one at <paramref name="next"/> (which did not fit the free
         /// space, <see cref="WriteFree{TFormatter}"/>) on, the buffer grown for each that does not fit.
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteFrom<TFormatter>(scoped in NinoRun run, int next, ref Writer writer)
         {
             if (typeof(TFormatter) == typeof(Utf8StringFormatter))

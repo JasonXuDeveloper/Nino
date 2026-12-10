@@ -170,6 +170,20 @@ namespace Nino.Core.Internal
             _ => NinoRun.AllInUse,
         };
 
+        // Called only after the layout probe. Both views use the same entry array and upper bound.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static SetEntry<T>[] SetEntries<T>(HashSet<T> set) =>
+            Unsafe.As<SetEntry<T>[]>(ObjectFields.At<object>(set, CollectionViews.HashSetEntries));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static SetEntry<T>[] DenseEntries<T>(HashSet<T> set, int count)
+        {
+            if (!CollectionViews.HashSet || ObjectFields.At<int>(set, CollectionViews.HashSetBound) != count)
+                return null;
+            var entries = SetEntries(set);
+            return entries != null && count <= entries.Length ? entries : null;
+        }
+
         /// <summary>
         /// The run of <paramref name="set"/>'s entries (<paramref name="count"/> of them in use, not 0), each the element
         /// (<see cref="NinoSetEntryFormatter{T,TFormatter}"/>), in enumeration order, the free ones skipped; false where the runtime's layout,
@@ -183,7 +197,7 @@ namespace Nino.Core.Internal
             if (!CollectionViews.HashSet)
                 return false;
             int bound = ObjectFields.At<int>(set, CollectionViews.HashSetBound);
-            var entries = Unsafe.As<SetEntry<T>[]>(ObjectFields.At<object>(set, CollectionViews.HashSetEntries));
+            var entries = SetEntries(set);
             if (entries == null || bound > entries.Length || bound < count ||
                 bound != count && CollectionViews.SetFree == CollectionViews.FreeEntries.Unknown)
                 return false;
@@ -192,6 +206,19 @@ namespace Nino.Core.Internal
                 NinoRun.NoKey, bound == count ? NinoRun.AllInUse : InUse(CollectionViews.SetFree,
                     ref Unsafe.As<SetEntry<T>, byte>(ref first), ref first.HashCode, ref first.Next));
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static MapEntry<TKey, TValue>[] MapEntries<TKey, TValue>(Dictionary<TKey, TValue> dictionary) =>
+            Unsafe.As<MapEntry<TKey, TValue>[]>(ObjectFields.At<object>(dictionary, CollectionViews.DictionaryEntries));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static MapEntry<TKey, TValue>[] DenseEntries<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count)
+        {
+            if (!CollectionViews.Dictionary || ObjectFields.At<int>(dictionary, CollectionViews.DictionaryBound) != count)
+                return null;
+            var entries = MapEntries(dictionary);
+            return entries != null && count <= entries.Length ? entries : null;
         }
 
         /// <summary>
@@ -208,8 +235,7 @@ namespace Nino.Core.Internal
             if (!CollectionViews.Dictionary)
                 return false;
             int bound = ObjectFields.At<int>(dictionary, CollectionViews.DictionaryBound);
-            var entries = Unsafe.As<MapEntry<TKey, TValue>[]>(
-                ObjectFields.At<object>(dictionary, CollectionViews.DictionaryEntries));
+            var entries = MapEntries(dictionary);
             if (entries == null || bound > entries.Length || bound < count ||
                 bound != count && CollectionViews.MapFree == CollectionViews.FreeEntries.Unknown)
                 return false;

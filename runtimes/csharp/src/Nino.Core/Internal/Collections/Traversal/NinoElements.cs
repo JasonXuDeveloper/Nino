@@ -30,26 +30,19 @@ namespace Nino.Core.Internal
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.CopiedWhole;
 
         /// <summary>
-        /// Whether a loop that writes elements one at a time goes through a local copy of the writer, whose cursor then
-        /// stays in registers: only for elements without references, whose formatters are small and inlined. The
-        /// formatter of a string or a class is a call that takes the local's address anyway, and recursing through
-        /// one copies the writer in and out at every level (a tree of classes holding lists of their own type
-        /// serialized 30 to 40% slower, on x64 and Arm64). A JIT-time constant.
+        /// Outlines the per-value loop for small non-recursive formatters. Keep recursive formatters' loop in the
+        /// caller so each recursion level avoids a helper call. A JIT-time constant at Tier1.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool WritesOnLocal<T>() => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+        public static bool OutlineWriteEach<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            !RuntimeHelpers.IsReferenceOrContainsReferences<T>() || !typeof(T).IsValueType &&
+            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && WriteType<T>.IsSealed;
 
-        /// <summary>
-        /// <see cref="WritesOnLocal{T}"/>, and also for sealed classes whose generated body opens no class body
-        /// (<see cref="NinoBodyTraits.Nests"/> clear: raw members and strings), which inline into the loop and never
-        /// recurse through it. Through the caller's writer by reference, the cursor was loaded from and stored to
-        /// memory for every member (LuminPack's ActiveBuff[], four raw members and a string: four reservations an
-        /// element, each a load, a compare and two stores; #305). A JIT-time constant at Tier1.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool WritesOnLocal<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            WritesOnLocal<T>() || !typeof(T).IsValueType &&
-            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && typeof(T).IsSealed;
+        private static class WriteType<T>
+        {
+            // Shared reference-type code cannot fold Type.IsSealed and would query the runtime on each run.
+            internal static readonly bool IsSealed = typeof(T).IsSealed;
+        }
 
         /// <summary>
         /// Whether <see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> overwrites every element

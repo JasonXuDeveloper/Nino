@@ -23,13 +23,13 @@ namespace Nino.Core
             switch (value)
             {
                 case SortedDictionary<TKey, TValue> sorted:
-                    writer = WriteSorted(sorted, writer);
+                    WriteSorted(sorted, ref writer);
                     return true;
                 case SortedList<TKey, TValue> list when CollectionViews.SortedList:
                     WriteSortedList(list, ref writer);
                     return true;
                 case ConcurrentDictionary<TKey, TValue> concurrent:
-                    writer = WriteConcurrent(concurrent, writer);
+                    WriteConcurrent(concurrent, ref writer);
                     return true;
                 default:
                     return false;
@@ -39,18 +39,23 @@ namespace Nino.Core
 
         /// <summary>
         /// Walked out of its tree a chunk at a time, as a SortedSet is (BclCollections), else through its enumerator; out
-        /// of line with the writer by value, as there.
+        /// of line, as there.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteSorted(SortedDictionary<TKey, TValue> sorted, Writer writer)
+        private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
             object root = SortedSetTrees.RootOf(sorted);
-            return root != null
-                ? NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoTreeItems<KeyValuePair<TKey, TValue>>>(SortedSetNodes<KeyValuePair<TKey, TValue>>.Items(root), sorted.Count, writer)
-                : NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+            if (root != null)
+            {
+                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+                    NinoTreeItems<KeyValuePair<TKey, TValue>>>(SortedSetNodes<KeyValuePair<TKey, TValue>>.Items(root), sorted.Count, ref writer);
+            }
+            else
+            {
+                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>>(
-                    new(sorted.GetEnumerator()), sorted.Count, writer);
+                    new(sorted.GetEnumerator()), sorted.Count, ref writer);
+            }
         }
 
         /// <summary>
@@ -65,7 +70,7 @@ namespace Nino.Core
                     ReadSorted(sorted, length, ref reader);
                     return true;
                 case SortedList<TKey, TValue> list:
-                    reader = ReadSortedList(list, length, reader);
+                    ReadSortedList(list, length, ref reader);
                     return true;
                 case ConcurrentDictionary<TKey, TValue> concurrent:
                     ReadConcurrent(concurrent, length, ref reader);
@@ -145,8 +150,8 @@ namespace Nino.Core
                 return builds.Concurrent;
             }
 #endif
-            reader = NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
-                length, reader);
+            NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
+                length, ref reader);
             return builds.Concurrent;
         }
 
@@ -190,8 +195,8 @@ namespace Nino.Core
                         ref Unsafe.As<byte, KeyValuePair<TKey, TValue>>(ref target), count));
             }
             else
-                writer = NinoGather.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(zip, count, writer);
+                NinoGather.Write<KeyValuePair<TKey, TValue>,
+                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(zip, count, ref writer);
         }
 
         /// <summary>
@@ -289,13 +294,20 @@ namespace Nino.Core
         /// walked after it).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, Writer writer) =>
-            ConcurrentTables.Plan<TKey, TValue>.Chained
-                ? NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, writer)
-                : NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+        private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer writer)
+        {
+            if (ConcurrentTables.Plan<TKey, TValue>.Chained)
+            {
+                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+                    ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, ref writer);
+            }
+            else
+            {
+                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>>(
-                    new(concurrent.GetEnumerator()), -1, writer);
+                    new(concurrent.GetEnumerator()), -1, ref writer);
+            }
+        }
 
         /// <summary>
         /// The pairs of a new dictionary filled as its constructor from the pairs fills it, without locks
@@ -360,9 +372,9 @@ namespace Nino.Core
         {
             var adds = new NinoGather.Adds<ConcurrentDictionary<TKey, TValue>, KeyValuePair<TKey, TValue>, TryAdd>(
                 concurrent);
-            reader = NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter,
+            NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter,
                 TValueFormatter>, NinoGather.Adds<ConcurrentDictionary<TKey, TValue>, KeyValuePair<TKey, TValue>,
-                TryAdd>>(ref adds, length, reader);
+                TryAdd>>(ref adds, length, ref reader);
         }
 
         /// <summary>
@@ -398,17 +410,18 @@ namespace Nino.Core
         /// comparer (as Nino writes them), whatever the keys and values are; otherwise, or where its layout is not
         /// known or the arrays would take far more memory than the data, added one by one.
         /// </summary>
-        /// <remarks>Out of line with the reader by value and returned: inlined into a top-level read, its paths
+        /// <remarks>Out of line: inlined into a top-level read, its paths
         /// doubled the caller (asm.py: SortedList&lt;int, int&gt;'s 598 to 1,166 bytes, 17 to 34 stack accesses).</remarks>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadSortedList(SortedList<TKey, TValue> list, int length, Reader reader)
+        private static void ReadSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
         {
             if (!CollectionViews.SortedList || length == 0 ||
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), reader.Remaining))
             {
                 var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);
-                return NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>>(ref adds, length, reader);
+                NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+                    NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>>(ref adds, length, ref reader);
+                return;
             }
 
             // Its own arrays when they are large enough (Clear cleared them), otherwise new ones; the list stays empty
@@ -426,7 +439,7 @@ namespace Nino.Core
             else
             {
                 var split = new Split(keys, values);
-                reader = NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Split>(ref split, length, reader);
+                NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Split>(ref split, length, ref reader);
                 ordered = InOrder(keys, length, CollectionFields.Comparer(list));
             }
 
@@ -434,7 +447,7 @@ namespace Nino.Core
             {
                 CollectionFields.Size(list) = length;
                 CollectionFields.Version(list)++;
-                return reader;
+                return;
             }
 
             // Out of order under this comparer (or a null key): moved out of the arrays and added one by one.
@@ -444,7 +457,6 @@ namespace Nino.Core
             Array.Clear(keys, 0, length);
             Array.Clear(values, 0, length);
             AddEach(list, pairs, length);
-            return reader;
         }
 
         /// <summary>The pairs of each chunk split into a <see cref="SortedList{TKey,TValue}"/>'s keys and values.</summary>

@@ -91,15 +91,17 @@ namespace Nino.Core.Internal
                 (NinoKind.Stride<T, TFormatter>() > 0 || count >= CopiedFrom))
                 NinoGather.WriteCopied<T, TFormatter>(collection, count, ref writer);
             else
-                writer = WriteEnumerated<T, TFormatter>(values, count, writer);
+                WriteEnumerated<T, TFormatter>(values, count, ref writer);
         }
 
-        // Out of line with the writer by value, the enumerator taken there: one call in the caller.
+        // Takes the enumerator out of line: one call in the caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, Writer writer)
-            where TFormatter : struct, INinoFormatter<T> =>
+        private static void WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(values.GetEnumerator()),
-                count, writer);
+                count, ref writer);
+        }
 
         /// <summary>
         /// Writes a collection declared as an interface: count (-1 = null), then the elements. Lists and arrays
@@ -184,7 +186,7 @@ namespace Nino.Core.Internal
 #endif
             )
             {
-                reader = ReadRentedHeavy<T, TFormatter>(out var rented, length, reader);
+                ReadRentedHeavy<T, TFormatter>(out var rented, length, ref reader);
                 return rented;
             }
 
@@ -217,14 +219,13 @@ namespace Nino.Core.Internal
         /// (<see cref="NinoElements.ReadGrowing{T,TFormatter}"/>), then copied into the rented one.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadRentedHeavy<T, TFormatter>(out T[] rented, int length, Reader reader)
+        private static void ReadRentedHeavy<T, TFormatter>(out T[] rented, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
             T[] grown = null;
             NinoElements.ReadGrowing<T, TFormatter>(ref grown, length, ref reader);
             rented = ArrayPool<T>.Shared.Rent(length);
             Array.Copy(grown, rented, length);
-            return reader;
         }
 
         /// <summary>
@@ -235,29 +236,30 @@ namespace Nino.Core.Internal
         /// <c>Collection</c>: 10,486 ns, against 4,552 read as one run; a <c>HashSet</c> 12,174 against 4,842, local).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Reader AddAll<TTarget, T, TFormatter, TAdder>(TTarget target, int length, Reader reader)
+        public static void AddAll<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TAdder : struct, INinoAdder<TTarget, T>
         {
             var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
-            return NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, reader);
+            NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader);
         }
 
         /// <summary>
-        /// The stack and queue fallback: only slots use the chunked read. Out of line, so the reader goes by value
-        /// and comes back.
+        /// The outlined stack and queue fallback: only slots use the chunked read.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static Reader AddAllWithSlots<TTarget, T, TFormatter, TAdder>(TTarget target, int length, Reader reader)
+        internal static void AddAllWithSlots<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TAdder : struct, INinoAdder<TTarget, T>
         {
             var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
             if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                return NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, reader);
+            {
+                NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader);
+                return;
+            }
             NinoGather.ReadEach<T, NinoGather.Formatted<T, TFormatter>, NinoGather.Adds<TTarget, T, TAdder>>(
                 ref adds, length, ref reader);
-            return reader;
         }
 
         /// <summary><see cref="ReadRented{T,TFormatter}"/> for pairs.</summary>
@@ -291,6 +293,22 @@ namespace Nino.Core.Internal
             }
 
             writer.WriteLength(values.Length);
+#if NET10_0_OR_GREATER
+            int count = values.Length;
+            // AVX-512BW+VL keeps the scalar string path small. On Arm64, inlining the same short spans
+            // grew the collection bodies and slowed the MediaContent Quick run (26.90 to 28.82 ns).
+            if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
+                count <= NinoRuns.ShortRunLimit && !typeof(T).IsValueType &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+                 NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0))
+            {
+                for (ref T item = ref MemoryMarshal.GetReference(values); count > 0;
+                     count--, item = ref Unsafe.Add(ref item, 1))
+                    default(TFormatter).Serialize(item, ref writer);
+                return;
+            }
+#endif
+
             NinoRuns.Write<T, TFormatter>(values, ref writer);
         }
 

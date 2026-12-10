@@ -29,7 +29,7 @@ namespace Nino.Core
                 return;
             }
 
-            writer = Write(value, writer);
+            Write(value, ref writer);
         }
 
         /// <summary>
@@ -38,17 +38,20 @@ namespace Nino.Core
         /// priorities are (#350).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer Write(PriorityQueue<TElement, TPriority> value, Writer writer)
+        private static void Write(PriorityQueue<TElement, TPriority> value, ref Writer writer)
         {
 #if NET10_0_OR_GREATER
             if (PriorityQueueHeap.Usable)
-                return PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(value, writer);
+            {
+                PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(value, ref writer);
+                return;
+            }
 #endif
-            return NinoGather.Write<(TElement, TPriority),
+            NinoGather.Write<(TElement, TPriority),
                 ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
                 NinoGathered.Enumerated<(TElement, TPriority),
                     PriorityQueue<TElement, TPriority>.UnorderedItemsCollection.Enumerator>>(
-                new(value.UnorderedItems.GetEnumerator()), value.Count, writer);
+                new(value.UnorderedItems.GetEnumerator()), value.Count, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref PriorityQueue<TElement, TPriority> value)
@@ -80,7 +83,7 @@ namespace Nino.Core
 
             if (length == 0)
                 return;
-            reader = Read(queue, length, reader);
+            Read(queue, length, ref reader);
         }
 
         /// <summary>
@@ -88,7 +91,7 @@ namespace Nino.Core
         /// (<see cref="PriorityQueueHeap.Adopt"/>, .NET 10), else enqueued a chunk at a time.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader Read(PriorityQueue<TElement, TPriority> queue, int length, Reader reader)
+        private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
         {
 #if NET10_0_OR_GREATER
             if (PriorityQueueHeap.Usable)
@@ -100,14 +103,16 @@ namespace Nino.Core
                     for (int capacity = queue.EnsureCapacity(0); capacity < length;)
                         capacity = queue.EnsureCapacity(capacity + 1);
                 }
-                reader = PriorityQueueHeap.Adopt<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(queue, length, reader, out bool adopted);
+                PriorityQueueHeap.Adopt<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(queue, length, ref reader, out bool adopted);
                 if (adopted)
-                    return reader;
+                {
+                    return;
+                }
             }
 #endif
-            return NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
+            NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
                 ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>, Enqueue>(
-                queue, length, reader);
+                queue, length, ref reader);
         }
 
         private struct Enqueue : INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>

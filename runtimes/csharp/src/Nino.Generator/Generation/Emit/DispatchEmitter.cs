@@ -361,8 +361,8 @@ internal static class DispatchEmitter
         // 2.5% more compile time on a workload of hierarchies; outlining only the subtypes whose bodies nest (a70aab2c)
         // cost Neoverse-N2 a call per element (GenericSealedClassTupleBase serialize 0.84x). The depth is checked once
         // here instead: each subtype keeps its write inline without the deep path (a writer copy, or a deferral, per
-        // subtype), and a body too deep goes to the registry out of line with the writer by value
-        // (NinoSubtypes.SerializeDeep), so its address reaches no call and no second chain is generated for it.
+        // subtype), and a body too deep goes to the registry out of line with a local writer
+        // (NinoSubtypes.SerializeDeep), so no second chain is generated for it.
         // A closed generic base's dispatch (__NinoDispatch<n>) is reached through the base formatter's selection, one
         // inlining level more than a non-generic base's: it is marked to inline, or a collection loop calls it per
         // element (341560ef without it: GenericIntBase serialize 0.84x on x64 runners, run 43174700489). The
@@ -386,7 +386,7 @@ internal static class DispatchEmitter
             w.Open(WriteSubtype(t));
             w.Line($"if ({services}NinoObject.IsDeep(ref writer))");
             w.Open();
-            w.Line($"writer = {services}NinoSubtypes<{t}>.SerializeDeep(value, writer);");
+            w.Line($"{services}NinoSubtypes<{t}>.SerializeDeep(value, ref writer);");
             w.Line("return;");
             w.Close();
             w.Line();

@@ -172,9 +172,7 @@ namespace Nino.Core.Internal
             ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Writer copy = writer;
-            NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref copy);
-            writer = copy;
+            NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
         }
 
         /// <summary>

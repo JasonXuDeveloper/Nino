@@ -23,14 +23,14 @@ namespace Nino.Immutable
                 return;
             }
 
-            writer = Write(value, writer);
+            Write(value, ref writer);
         }
 
-        // Out of line, the writer by value and returned, as Nino.Core's own trees (BclCollections.WriteSorted): inlined,
+        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
         // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line, the writer's copy in and out).
+        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer Write(ImmutableStack<T> value, Writer writer)
+        private static void Write(ImmutableStack<T> value, ref Writer writer)
         {
             // One walk of the nodes, top to bottom, into the gather's chunks, written in reverse: counting them first
             // walked the linked nodes twice, and the walk, not the copy, is what costs (#305: ImmutableStack<int> of
@@ -40,8 +40,6 @@ namespace Nino.Immutable
                 NinoGathered.WriteReversed<T, TFormatter, StackItems<T>>(new(StackNode<T>.Of(value), null), ref writer);
             else
                 WriteEnumerated(value, ref writer);
-
-            return writer;
         }
 
         // The fallback where the node mirror is not usable, out of line: inlined, its generic call took a runtime

@@ -76,6 +76,49 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteTyped<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
             where T : class
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            // Nested class chains already have an outlined payload loop. Keep that chain out of this short path
+            // so the JIT can inline the cursor operations for small exact bodies.
+            if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) != 0)
+            {
+                WriteNestedRun<T, TFormatter>(in run, ref writer, depth);
+                return;
+            }
+
+            int count = run.Count;
+            if ((uint)(count - 1) < NinoRuns.ShortRunLimit &&
+                run.InUse == NinoRun.AllInUse && run.Key == NinoRun.NoKey &&
+                writer.Depth + depth <= NinoDepth.Inline)
+            {
+                var cursor = new NinoWriteCursor(ref writer);
+                ref byte slot = ref run.First;
+                int stride = run.Stride;
+                for (; count > 0; count--, slot = ref NinoRun.Next(ref slot, stride))
+                {
+                    T value = NinoRun.Value<T>(ref slot);
+                    if (value == null)
+                        NinoWriteCursor.Null(ref cursor, ref writer);
+                    else if (default(TLayout).IsExact(value))
+                        WriteDispatchBody(value, default(TLayout).TypeId, ref cursor, ref writer);
+                    else
+                    {
+                        cursor.Back(ref writer);
+                        default(TFormatter).Serialize(value, ref writer);
+                        cursor.Take(ref writer);
+                    }
+                }
+
+                cursor.Back(ref writer);
+                return;
+            }
+
+            NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteNestedRun<T, TFormatter>(in NinoRun run, ref Writer writer, int depth)
+            where T : class
             where TFormatter : struct, INinoFormatter<T> =>
             NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
 

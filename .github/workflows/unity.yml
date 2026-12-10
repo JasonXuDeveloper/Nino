@@ -308,13 +308,14 @@ jobs:
         uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
         id: player-tests
         # The benchmark's run times every case of the .NET suite (some 110, each both ways and in two or three sample
-        # groups of about a second) in the player.
-        timeout-minutes: ${{ inputs.benchmark && 60 || 35 }}
+        # groups of about a second) in the player. Without it, Unity 2022.3's IL2CPP build alone took 15 to 20 minutes in
+        # December 2026 and hit the 20-minute launch limit (#522), so the limit is 30 minutes.
+        timeout-minutes: ${{ inputs.benchmark && 60 || 45 }}
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          ENGINE_LAUNCH_WRAPPER: timeout -k 60 ${{ inputs.benchmark && '45m' || '20m' }}
+          ENGINE_LAUNCH_WRAPPER: timeout -k 60 ${{ inputs.benchmark && '45m' || '30m' }}
         with:
           projectPath: ./runtimes/csharp/src/Nino.Unity
           testMode: standalone

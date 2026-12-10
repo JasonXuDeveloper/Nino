@@ -21,14 +21,14 @@ namespace Nino.Immutable
                 return;
             }
 
-            writer = Write(value, writer);
+            Write(value, ref writer);
         }
 
-        // Out of line, the writer by value and returned, as Nino.Core's own trees (BclCollections.WriteSorted): inlined,
+        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
         // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line, the writer's copy in and out).
+        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Writer Write(ImmutableSortedSet<T> value, Writer writer)
+        private static void Write(ImmutableSortedSet<T> value, ref Writer writer)
         {
             // Its tree walked in order a chunk at a time (SortedTrees), as ImmutableList<T>'s, else its enumerator.
             if (SortedTrees.Usable)
@@ -37,8 +37,6 @@ namespace Nino.Immutable
             else
                 NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableSortedSet<T>.Enumerator>>(
                     new(value.GetEnumerator()), value.Count, ref writer);
-
-            return writer;
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedSet<T> value)
