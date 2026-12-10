@@ -1,4 +1,3 @@
-using BenchmarkDotNet.Configs;
 
 #nullable disable
 namespace Nino.Benchmark.AppData;
@@ -22,14 +21,7 @@ namespace Nino.Benchmark.AppData;
 [BenchCase("Lookups")]
 [BenchCase("Events")]
 [BenchClass(Buffer = "1 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class AppDataTest
 {
     private static readonly Player[] Players = AppDataValues.Players;

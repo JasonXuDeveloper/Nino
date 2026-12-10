@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using System.Globalization;
 using System.Numerics;
@@ -74,14 +73,7 @@ namespace Nino.Benchmark;
 [BenchCase("ImmutableDictionary", MessagePackOptions = "ImmutableOptions")]
 [BenchCase("ImmutableSortedDictionary", MessagePackOptions = "ImmutableOptions")]
 [BenchClass(Buffer = "1 << 16", Value = "{Case}Value", Bytes = "{Library}{Case}Bytes", Returns = "object", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class BclTypesTest
 {
     private const int N = 1000;

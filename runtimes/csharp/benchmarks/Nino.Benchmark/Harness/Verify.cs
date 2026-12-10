@@ -17,9 +17,8 @@ namespace Nino.Benchmark;
 /// every case twice (the second call on reused buffers and targets), and checks that
 ///  - each serialize case writes as many bytes as its Payload column says (the byte[] API's length);
 ///  - every case of a category that returns a value returns one deep-equal to the baseline's: Nino, MemoryPack,
-///    MessagePack, protobuf-net, System.Text.Json and LuminPack read back the same data, new or in place; a class that
-///    reads into other types (Google.Protobuf's messages) turns them into the baseline's type first
-///    (<see cref="IReadBack"/>).
+///    MessagePack, protobuf-net, System.Text.Json and LuminPack read back the same data, new or in place; the check
+///    converts Google.Protobuf messages and nullable wrappers before comparing the data.
 /// </summary>
 public static class Verify
 {
@@ -86,7 +85,9 @@ public static class Verify
                 continue;
             }
 
-            if (bench is IReadBack readBack) result = readBack.ReadBack(result, expected?.GetType() ?? method.ReturnType);
+#if !NINO_BENCH_V3
+            result = ProtobufModel.ReadBack(result, expected?.GetType() ?? method.ReturnType);
+#endif
             Check($"{name} reads what {expectedFrom} reads", Same(expected, result, new HashSet<(object, object)>()));
         }
     }
@@ -101,6 +102,8 @@ public static class Verify
 
     private static bool Same(object a, object b, HashSet<(object, object)> seen)
     {
+        a = Normalize(a);
+        b = Normalize(b);
         if (a == null || b == null) return a == null && b == null;
         var type = a.GetType();
         if (!type.IsValueType && !seen.Add((a, b))) return true; // a cycle: compared on the way in
@@ -116,8 +119,6 @@ public static class Verify
             case string or Uri or Version: return a.Equals(b);
         }
 
-        var unwrapped = Unwrap(a);
-        if (unwrapped != null) return Same(unwrapped, Unwrap(b), seen);
         if (Grouping(type) is { } key && !Same(key.GetValue(a), Grouping(b.GetType())?.GetValue(b), seen)) return false;
         if (a is IDictionary da)
             return b is IDictionary db && da.Count == db.Count &&
@@ -144,11 +145,14 @@ public static class Verify
         return true;
     }
 
-    /// <summary>The elements of a memory or a sequence, the value of a <c>Lazy</c>: null for anything else.</summary>
-    private static object Unwrap(object value)
+    /// <summary>The underlying value of a nullable wrapper, memory, sequence or lazy value.</summary>
+    private static object Normalize(object value)
     {
+        if (value == null) return null;
         var type = value.GetType();
-        if (!type.IsGenericType) return null;
+        if (type.GetMethod("ToNullable", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes) is { } toNullable)
+            return toNullable.Invoke(value, null);
+        if (!type.IsGenericType) return value;
         var definition = type.GetGenericTypeDefinition();
         if (definition == typeof(Lazy<>)) return type.GetProperty("Value")!.GetValue(value);
         if (definition == typeof(Memory<>) || definition == typeof(ReadOnlyMemory<>))
@@ -156,7 +160,7 @@ public static class Verify
         if (definition == typeof(ReadOnlySequence<>))
             return typeof(BuffersExtensions).GetMethod(nameof(BuffersExtensions.ToArray))!
                 .MakeGenericMethod(type.GetGenericArguments()).Invoke(null, [value]);
-        return null;
+        return value;
     }
 
     private static PropertyInfo Grouping(Type type) => type.GetInterfaces()
@@ -169,15 +173,6 @@ public static class Verify
         return equals != null && equals.DeclaringType != typeof(object) && equals.DeclaringType != typeof(ValueType) &&
                !equals.DeclaringType!.IsDefined(typeof(CompilerGeneratedAttribute));
     }
-}
-
-/// <summary>
-/// A benchmark class whose cases read into types of their own: <see cref="ReadBack"/> turns such a result into the
-/// baseline's <paramref name="model"/> type (outside the timed region), and returns any other result as it is.
-/// </summary>
-public interface IReadBack
-{
-    object ReadBack(object result, Type model);
 }
 
 /// <summary>A baseline case whose value is null (NullableTest's NullableObject): Verify then checks that every other

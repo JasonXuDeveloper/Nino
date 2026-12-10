@@ -10,24 +10,15 @@
 # NINO_BENCH_DATA moves out/data. Needs the .NET SDK (runtimes/csharp/global.json) and `npm ci` here first (buf).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-csharp=$(cd "$here/../../csharp" && pwd)
+inputs=$here/../../csharp/benchmarks/bench-inputs.sh
 data=${NINO_BENCH_DATA:-$here/out/data}
 
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark" > /dev/null
-rm -rf "$data"
-dotnet "$csharp/benchmarks/Nino.Benchmark/bin/Release/net11.0/Nino.Benchmark.dll" --write-data "$data"
+"$inputs" data "$data"
 
-dotnet build -c Release "$csharp/src/Nino.Codegen.Tool" > /dev/null
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark.Schema" > /dev/null
 rm -rf "$here/gen"
-dotnet "$csharp/src/Nino.Codegen.Tool/bin/Release/net8.0/nino-gen.dll" \
-  --assembly "$csharp/benchmarks/Nino.Benchmark.Schema/bin/Release/net11.0/Nino.Benchmark.Schema.dll" \
-  --lang ts --name model.ts --import-extension .ts --out "$here/gen" --roots "$(cat "$data/roots.txt")"
+"$inputs" codegen ts "$here/gen" --name model.ts --import-extension .ts --roots "$(cat "$data/roots.txt")"
 
 protos=$(mktemp -d)
 trap 'rm -rf "$protos"' EXIT
-mkdir -p "$protos/cases" "$protos/workloads"
-cp "$csharp/benchmarks/Nino.Benchmark/Fixtures/cases.proto" "$protos/cases/"
-cp -r "$csharp/benchmarks/Nino.Benchmark/Fixtures/protobuf-net" "$protos/"
-cp "$csharp/benchmarks/Nino.Benchmark/Workloads/workloads.proto" "$protos/workloads/"
+"$inputs" protos "$protos"
 (cd "$here" && npx buf generate "$protos" --template buf.gen.yaml)

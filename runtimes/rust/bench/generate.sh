@@ -10,16 +10,10 @@
 # Needs the .NET SDK (runtimes/csharp/global.json).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-csharp=$(cd "$here/../../csharp" && pwd)
+inputs=$here/../../csharp/benchmarks/bench-inputs.sh
 data=${NINO_BENCH_DATA:-$here/data}
 
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark" > /dev/null
-rm -rf "$data"
-dotnet "$csharp/benchmarks/Nino.Benchmark/bin/Release/net11.0/Nino.Benchmark.dll" --write-data "$data"
+"$inputs" data "$data"
 [[ ${1:-} == --data ]] && exit 0
 
-dotnet build -c Release "$csharp/src/Nino.Codegen.Tool" > /dev/null
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark.Schema" > /dev/null
-dotnet "$csharp/src/Nino.Codegen.Tool/bin/Release/net8.0/nino-gen.dll" \
-  --assembly "$csharp/benchmarks/Nino.Benchmark.Schema/bin/Release/net11.0/Nino.Benchmark.Schema.dll" \
-  --lang rust --serde --name model.rs --out "$here/src" --roots "$(cat "$data/roots.txt")"
+"$inputs" codegen rust "$here/src" --serde --name model.rs --roots "$(cat "$data/roots.txt")"

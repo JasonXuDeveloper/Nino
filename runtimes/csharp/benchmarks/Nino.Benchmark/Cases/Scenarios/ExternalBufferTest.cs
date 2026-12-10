@@ -2,10 +2,11 @@ using System;
 using System.Buffers;
 using System.Linq;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using MessagePack;
+#if !NINO_BENCH_V3
 using Nino.Core;
+#endif
 using ProtoBuf;
 
 #nullable disable
@@ -20,14 +21,7 @@ namespace Nino.Benchmark;
 /// <c>SimpleClass[100]</c> (a class graph), and the segmented <c>int[1000]</c>. protobuf-net has no serializer for
 /// <c>Memory&lt;T&gt;</c>.
 /// </summary>
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public class ExternalBufferTest
 {
     private const int N = 1000;
@@ -38,33 +32,51 @@ public class ExternalBufferTest
 
     private static readonly ReadOnlySequence<byte> NinoSegmentedInts;
     private static readonly ReadOnlySequence<byte> MemoryPackSegmentedInts;
+#if !NINO_BENCH_V3
     private static readonly ReadOnlySequence<byte> MessagePackSegmentedInts;
     private static readonly ReadOnlySequence<byte> ProtobufSegmentedInts;
+#endif
 
     // Large enough for every case, so no write grows it once warmed.
     private readonly ArrayBufferWriter<byte> _buffer = new(1 << 20);
+#if NINO_BENCH_V3
+    private readonly byte[] _segmentScratch = new byte[1 << 16];
+#endif
 
     static ExternalBufferTest()
     {
+#if !NINO_BENCH_V3
         _ = ProtobufModel.Ready;
+#endif
         SimpleClasses = Enumerable.Range(0, 100).Select(_ => SimpleClass.Create()).ToArray();
 
+#if NINO_BENCH_V3
+        NinoSegmentedInts = Split(NinoGen.Serializer.Serialize(Ints));
+#else
         NinoSegmentedInts = Split(NinoSerializer.Serialize(Ints));
+#endif
         MemoryPackSegmentedInts = Split(MemoryPackSerializer.Serialize(Ints));
+
+#if NINO_BENCH_V3
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalInts), NinoGen.Serializer.Serialize(Ints).Length);
+        // v3 has no overload for Memory<int>, but can write its span.
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalMemory), NinoGen.Serializer.Serialize(MemoryValue.Span).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalClasses), NinoGen.Serializer.Serialize(SimpleClasses).Length);
+#else
         MessagePackSegmentedInts = Split(MessagePackSerializer.Serialize(Ints));
         ProtobufSegmentedInts = Split(ProtobufModel.Serialize(Ints));
-
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalInts), NinoSerializer.Serialize(Ints).Length);
-        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalInts), MemoryPackSerializer.Serialize(Ints).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalMemory), NinoSerializer.Serialize(MemoryValue).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalClasses), NinoSerializer.Serialize(SimpleClasses).Length);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeExternalInts), MessagePackSerializer.Serialize(Ints).Length);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeExternalInts), ProtobufModel.Serialize(Ints).Length);
-        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalMemory), NinoSerializer.Serialize(MemoryValue).Length);
-        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalMemory), MemoryPackSerializer.Serialize(MemoryValue).Length);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeExternalMemory), MessagePackSerializer.Serialize(MemoryValue).Length);
-        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalClasses), NinoSerializer.Serialize(SimpleClasses).Length);
-        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalClasses), MemoryPackSerializer.Serialize(SimpleClasses).Length);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeExternalClasses), MessagePackSerializer.Serialize(SimpleClasses).Length);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeExternalClasses), ProtobufModel.Serialize(SimpleClasses).Length);
+#endif
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalInts), MemoryPackSerializer.Serialize(Ints).Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalMemory), MemoryPackSerializer.Serialize(MemoryValue).Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeExternalClasses), MemoryPackSerializer.Serialize(SimpleClasses).Length);
     }
 
     /// <summary>Three segments of about a third of <paramref name="bytes"/> each, each in an array of its own.</summary>
@@ -97,7 +109,11 @@ public class ExternalBufferTest
     public int NinoSerializeExternalInts()
     {
         _buffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(Ints, _buffer);
+#else
         NinoSerializer.Serialize(Ints, _buffer);
+#endif
         return _buffer.WrittenCount;
     }
 
@@ -109,6 +125,64 @@ public class ExternalBufferTest
         return _buffer.WrittenCount;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("ExternalMemorySerialize")]
+    public int NinoSerializeExternalMemory()
+    {
+        _buffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(MemoryValue.Span, _buffer);
+#else
+        NinoSerializer.Serialize(MemoryValue, _buffer);
+#endif
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ExternalMemorySerialize")]
+    public int MemoryPackSerializeExternalMemory()
+    {
+        _buffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_buffer, MemoryValue);
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ExternalClassesSerialize")]
+    public int NinoSerializeExternalClasses()
+    {
+        _buffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(SimpleClasses, _buffer);
+#else
+        NinoSerializer.Serialize(SimpleClasses, _buffer);
+#endif
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ExternalClassesSerialize")]
+    public int MemoryPackSerializeExternalClasses()
+    {
+        _buffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_buffer, SimpleClasses);
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SegmentedIntsDeserialize")]
+    public int[] NinoDeserializeSegmentedInts()
+    {
+#if NINO_BENCH_V3
+        // v3 reads a span only: the segments are copied into one first (into a reused array, as v4 copies them).
+        var bytes = _segmentScratch.AsSpan(0, (int)NinoSegmentedInts.Length);
+        NinoSegmentedInts.CopyTo(bytes);
+        NinoGen.Deserializer.Deserialize(bytes, out int[] ret);
+        return ret;
+#else
+        return NinoDeserializer.Deserialize<int[]>(NinoSegmentedInts);
+#endif
+    }
+
+    [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
+    public int[] MemoryPackDeserializeSegmentedInts() => MemoryPackSerializer.Deserialize<int[]>(MemoryPackSegmentedInts);
+
+#if !NINO_BENCH_V3
     [Benchmark, BenchmarkCategory("ExternalIntsSerialize")]
     public int MessagePackSerializeExternalInts()
     {
@@ -125,43 +199,11 @@ public class ExternalBufferTest
         return _buffer.WrittenCount;
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory("ExternalMemorySerialize")]
-    public int NinoSerializeExternalMemory()
-    {
-        _buffer.ResetWrittenCount();
-        NinoSerializer.Serialize(MemoryValue, _buffer);
-        return _buffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("ExternalMemorySerialize")]
-    public int MemoryPackSerializeExternalMemory()
-    {
-        _buffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_buffer, MemoryValue);
-        return _buffer.WrittenCount;
-    }
-
     [Benchmark, BenchmarkCategory("ExternalMemorySerialize")]
     public int MessagePackSerializeExternalMemory()
     {
         _buffer.ResetWrittenCount();
         MessagePackSerializer.Serialize(_buffer, MemoryValue);
-        return _buffer.WrittenCount;
-    }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("ExternalClassesSerialize")]
-    public int NinoSerializeExternalClasses()
-    {
-        _buffer.ResetWrittenCount();
-        NinoSerializer.Serialize(SimpleClasses, _buffer);
-        return _buffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("ExternalClassesSerialize")]
-    public int MemoryPackSerializeExternalClasses()
-    {
-        _buffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_buffer, SimpleClasses);
         return _buffer.WrittenCount;
     }
 
@@ -181,15 +223,10 @@ public class ExternalBufferTest
         return _buffer.WrittenCount;
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory("SegmentedIntsDeserialize")]
-    public int[] NinoDeserializeSegmentedInts() => NinoDeserializer.Deserialize<int[]>(NinoSegmentedInts);
-
-    [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
-    public int[] MemoryPackDeserializeSegmentedInts() => MemoryPackSerializer.Deserialize<int[]>(MemoryPackSegmentedInts);
-
     [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
     public int[] MessagePackDeserializeSegmentedInts() => MessagePackSerializer.Deserialize<int[]>(MessagePackSegmentedInts);
 
     [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
     public int[] ProtobufDeserializeSegmentedInts() => Serializer.Deserialize<int[]>(ProtobufSegmentedInts);
+#endif
 }

@@ -1,6 +1,10 @@
 using System;
 using System.Reflection;
+using BenchmarkDotNet.Columns;
+using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Environments;
+using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Toolchains;
 using BenchmarkDotNet.Toolchains.CsProj;
@@ -16,8 +20,24 @@ namespace Nino.Benchmark;
 /// iterations and 6 to 10 measured ones, stopping once the error is within 2% of the mean. Quick numbers are for
 /// trends and regressions, not for publishing.
 /// </summary>
-public class NinoJobAttribute() : JobConfigBaseAttribute(Create())
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class NinoJobAttribute(bool payload = true, bool minMax = true) : Attribute, IConfigSource
 {
+    public IConfig Config { get; } = CreateConfig(payload, minMax);
+
+    private static IConfig CreateConfig(bool payload, bool minMax)
+    {
+        var config = ManualConfig.CreateEmpty()
+            .HideColumns("StdDev", "RatioSD", "Error")
+            .AddLogicalGroupRules(BenchmarkLogicalGroupRule.ByCategory)
+            .AddJob(Create().WithGcServer(true))
+            .AddDiagnoser(MemoryDiagnoser.Default)
+            .AddExporter(MarkdownExporter.GitHub);
+        if (payload) config.AddColumn(new PayloadColumn());
+        if (minMax) config.AddColumn(StatisticColumn.Min, StatisticColumn.Max);
+        return config;
+    }
+
     /// <summary>
     /// .NET 11 under the moniker of .NET 10, built for net11.0 by <see cref="Net11Toolchain"/>.
     /// <see cref="CoreRuntime.CreateForNewVersion"/> gives the moniker <c>NotRecognized</c>, and 0.15.8 asks every

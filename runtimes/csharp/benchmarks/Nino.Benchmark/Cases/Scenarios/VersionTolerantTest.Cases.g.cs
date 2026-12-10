@@ -10,7 +10,6 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
@@ -230,7 +229,6 @@ partial class VersionTolerantTest
 #else
 using System.Buffers;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

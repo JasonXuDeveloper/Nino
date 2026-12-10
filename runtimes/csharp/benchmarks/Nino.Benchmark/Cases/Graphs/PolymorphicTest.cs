@@ -3,7 +3,6 @@ using System;
 using System.Collections.Immutable;
 #endif
 using System.Linq;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using P = Nino.Benchmark.Proto;
 #endif
@@ -33,18 +32,8 @@ namespace Nino.Benchmark;
 [BenchCase("TaggedUnionArray", Libraries = "Nino", Builds = "v4")]
 [BenchCase("PolymorphicFooImmutableList", Libraries = "Nino", Builds = "v4", Returns = "object")]
 [BenchCase("PolymorphicFooImmutableStack", Libraries = "Nino", Builds = "v4", Returns = "object")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class PolymorphicTest
-#if !NINO_BENCH_V3
-    : IReadBack
-#endif
 {
     // The values, made before the generated static constructor makes their bytes, in this order.
     private static readonly PolymorphicClassBase PolymorphicInstance = CreateInstance();
@@ -136,10 +125,4 @@ public partial class PolymorphicTest
         _ => FooZ.Create(),
     };
 
-#if !NINO_BENCH_V3
-    partial void OnSetup() => ProtoFile.Cases.Check();
-
-    /// <summary>Verify.cs: a Google.Protobuf message read back through protobuf-net as the case's model.</summary>
-    public object ReadBack(object result, Type model) => ProtobufModel.ReadBack(result, model);
-#endif
 }

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -35,14 +34,7 @@ namespace Nino.Benchmark;
 [BenchCase("Utf8CjkString1000", Builds = "v4")]
 [BenchCase("AsciiWords")]
 [BenchClass(Buffer = "1 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class StringsTest
 {
     private static readonly string[] AsciiStrings = Enumerable.Range(0, 1000).Select(i => "string " + i).ToArray();

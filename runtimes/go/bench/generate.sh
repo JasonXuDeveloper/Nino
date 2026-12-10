@@ -10,30 +10,21 @@
 # Needs the .NET SDK (runtimes/csharp/global.json).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-csharp=$(cd "$here/../../csharp" && pwd)
+inputs=$here/../../csharp/benchmarks/bench-inputs.sh
 data=${NINO_BENCH_DATA:-$here/data}
 
 if [[ ${1:-} == --proto ]]; then
   protos=$(mktemp -d)
   trap 'rm -rf "$protos"' EXIT
-  mkdir -p "$protos/cases" "$protos/workloads"
-  cp "$csharp/benchmarks/Nino.Benchmark/Fixtures/cases.proto" "$protos/cases/"
-  cp -r "$csharp/benchmarks/Nino.Benchmark/Fixtures/protobuf-net" "$protos/"
-  cp "$csharp/benchmarks/Nino.Benchmark/Workloads/workloads.proto" "$protos/workloads/"
+  "$inputs" protos "$protos"
   rm -rf "$here/benchpb"
   (cd "$here" && ${BUF:-npx -y @bufbuild/buf} generate "$protos" --template buf.gen.yaml)
   exit 0
 fi
 
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark" > /dev/null
-rm -rf "$data"
-dotnet "$csharp/benchmarks/Nino.Benchmark/bin/Release/net11.0/Nino.Benchmark.dll" --write-data "$data"
+"$inputs" data "$data"
 [[ ${1:-} == --data ]] && exit 0
 
-dotnet build -c Release "$csharp/src/Nino.Codegen.Tool" > /dev/null
-dotnet build -c Release "$csharp/benchmarks/Nino.Benchmark.Schema" > /dev/null
 roots=$(cat "$data/roots.txt")
 rm -rf "$here/model"
-dotnet "$csharp/src/Nino.Codegen.Tool/bin/Release/net8.0/nino-gen.dll" \
-  --assembly "$csharp/benchmarks/Nino.Benchmark.Schema/bin/Release/net11.0/Nino.Benchmark.Schema.dll" \
-  --lang go --package model --tags json --out "$here/model" --roots "$roots"
+"$inputs" codegen go "$here/model" --package model --tags json --roots "$roots"

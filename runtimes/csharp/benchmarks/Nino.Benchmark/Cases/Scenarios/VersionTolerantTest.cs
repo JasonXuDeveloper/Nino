@@ -1,5 +1,4 @@
 using System.Linq;
-using BenchmarkDotNet.Configs;
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -16,14 +15,7 @@ namespace Nino.Benchmark;
 [BenchCase("TolerantClass")]
 [BenchCase("TolerantClasses", Quick = true)]
 [BenchClass(Bytes = "{Library}{Case}Bytes", NinoGen = "V3Versioned.NinoGen")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class VersionTolerantTest
 {
     private static readonly TolerantClass TolerantClass = From(SimpleClass.Create());

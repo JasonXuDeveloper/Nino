@@ -21,16 +21,12 @@ assets=$unity/Assets/StreamingAssets/NinoBench
 data=$(mktemp -d)
 trap 'rm -rf "$data"' EXIT
 
-dotnet build -c Release "$bench/Nino.Benchmark" > /dev/null
-dotnet "$bench/Nino.Benchmark/bin/Release/net11.0/Nino.Benchmark.dll" --write-data "$data"
+"$bench/bench-inputs.sh" data "$data"
 
 rm -rf "${cases:?}" "${assets:?}"
 mkdir -p "$cases" "$assets"
 # The files Nino.Benchmark.Schema.csproj compiles, as it lists them.
-for f in "$bench"/Nino.Benchmark/Fixtures/*.cs; do
-  case $(basename "$f") in CaseFormats.cs | ProtobufModel.cs) continue ;; esac
-  cp "$f" "$cases/"
-done
+cp "$bench"/Nino.Benchmark/Fixtures/*.cs "$cases/"
 cp "$bench"/Nino.Benchmark/Workloads/*Models.cs "$bench/Nino.Benchmark/Workloads/Common.cs" \
   "$bench/Nino.Benchmark.Schema/CompetitorAttributes.cs" "$cases/"
 cp "$data"/*.nino.bin "$assets/"

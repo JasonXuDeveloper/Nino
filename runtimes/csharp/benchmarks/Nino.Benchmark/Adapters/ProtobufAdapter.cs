@@ -1,12 +1,12 @@
 // A BenchGen template (runtimes/csharp/tools/BenchGen), not compiled: protobuf-net, through the models' contracts
-// (Fixtures/ProtobufModel.cs). Its bytes are what Google.Protobuf's messages are parsed from.
+// (Formats/ProtobufModel.cs). Its bytes are what Google.Protobuf's messages are parsed from.
 using System;
 using System.IO;
 using ProtoBuf;
 
 namespace Nino.Benchmark.Adapters;
 
-[BenchLibrary("Protobuf", Order = 6, Slot = 3, Builds = "v4")]
+[BenchLibrary("Protobuf", Order = 6, Slot = 3, Builds = "v4", Unless = "ProtobufValue")]
 internal static class ProtobufAdapter
 {
     public static void Setup(out MemoryStream stream, int capacity)

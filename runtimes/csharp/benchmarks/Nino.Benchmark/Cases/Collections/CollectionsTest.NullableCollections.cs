@@ -6,7 +6,6 @@ using MemoryPack;
 #if !NINO_BENCH_V3
 using BenchmarkDotNet.Attributes;
 using Nino.Core;
-using ProtoBuf;
 #endif
 
 #nullable disable
@@ -81,29 +80,5 @@ public partial class CollectionsTest
     private static readonly IList<NinoNullable<int>> NullableIListIntsAsNinoNullable = NullableForms.Nino(NullableIListInts);
     private static readonly NullableIntsIn<IList<int?>> NullableIListIntsProtobuf = new() { Items = NullableIListInts };
 
-    // protobuf-net reads them through their contracts: the collection they hold.
-    [Benchmark, BenchmarkCategory("NullableQueueIntsDeserialize")]
-    public Queue<int?> ProtobufDeserializeNullableQueueInts() =>
-        Serializer.Deserialize<NullableIntsIn<Queue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableQueueIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableHashSetIntsDeserialize")]
-    public HashSet<int?> ProtobufDeserializeNullableHashSetInts() =>
-        Serializer.Deserialize<NullableIntsIn<HashSet<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableHashSetIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableLinkedListIntsDeserialize")]
-    public LinkedList<int?> ProtobufDeserializeNullableLinkedListInts() =>
-        Serializer.Deserialize<NullableIntsIn<LinkedList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableLinkedListIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableCollectionIntsDeserialize")]
-    public Collection<int?> ProtobufDeserializeNullableCollectionInts() =>
-        Serializer.Deserialize<NullableIntsIn<Collection<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableCollectionIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsDeserialize")]
-    public ConcurrentQueue<int?> ProtobufDeserializeNullableConcurrentQueueInts() =>
-        Serializer.Deserialize<NullableIntsIn<ConcurrentQueue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableConcurrentQueueIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableIListIntsDeserialize")]
-    public IList<int?> ProtobufDeserializeNullableIListInts() =>
-        Serializer.Deserialize<NullableIntsIn<IList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableIListIntsBytes)).Items;
 #endif
 }
