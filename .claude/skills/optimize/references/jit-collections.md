@@ -56,6 +56,9 @@ Rules in short:
   AVX-512BW+VL. With the same loop enabled on Arm64, against 13992c10, `WriteSpan<Image>` grew from 256 to
   2044 bytes and `WriteSpan<string>` from 236 to 912, and the MediaContent Quick write went from 26.90 to
   28.82 ns. Keep the run driver for nested flat bodies, whose scalar entry imports their dispatch and body.
+- Keep the outlined nested write for null items until an inline null bypass shows a gain. Against 03384a01
+  on Arm64, a null header emitted ahead of the nested call left StackOverflowPage on par in two Quick runs:
+  Nino/MemoryPack averaged 0.5849 on both builds (Nino 8.57–8.70 µs before, 8.53–8.70 µs with the bypass).
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second

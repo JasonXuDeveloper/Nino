@@ -48,6 +48,13 @@ namespace Nino.Core
         /// </summary>
         void WriteRun(NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteRun));
 
+        /// <summary>Whether dense rows have a generated write entry without a run descriptor.</summary>
+        bool HasDenseWriteRun => false;
+
+        /// <summary>Writes a dense row, with the count already written.</summary>
+        void WriteDenseRun(ref byte first, int count, ref Writer writer) =>
+            NinoThrow.MissingCapability(null, nameof(WriteDenseRun));
+
         /// <summary>
         /// Whether <see cref="ReadRun"/> reads the values of a run in one loop (false, the default): generated formatters
         /// of non-generic polymorphic roots (the switch inline in the loop), and of generic polymorphic bases over a

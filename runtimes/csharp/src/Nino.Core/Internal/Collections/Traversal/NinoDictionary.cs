@@ -50,10 +50,15 @@ namespace Nino.Core
         /// layout of them is not known. Entries holding references out of line (<see cref="WriteEntries"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write(Dictionary<TKey, TValue> value, ref Writer writer)
+        public static void Write(Dictionary<TKey, TValue> value, ref Writer writer) =>
+            Write(value, ref writer, RawPairs,
+                !RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() || CursorPairs);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write(Dictionary<TKey, TValue> value, ref Writer writer, bool rawPairs, bool useCursor)
         {
             int count = value.Count;
-            if (RawPairs)
+            if (rawPairs)
             {
                 int stride = RawPairSize;
                 ref byte pairs = ref writer.ReserveCounted(count, stride);
@@ -75,8 +80,7 @@ namespace Nino.Core
             // caller's stores loaded back in the call and its stores loaded back here (a top-level
             // Dictionary<int, string> of one pair written in 1.4 times main's time). What does not fit there takes the
             // writer's path, which grows the buffer.
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() ||
-                CursorPairs)
+            if (useCursor)
             {
                 int written = WriteFree(value, count, ref writer.FreeSpace(out int available), available);
                 if (written >= 0)
@@ -89,8 +93,7 @@ namespace Nino.Core
             // Keep the caller's writer promotable even when Tier1 folds the kind tests after inlining.
             // Only the fallback's temporary crosses the call.
             Writer fallback = default;
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() ||
-                CursorPairs)
+            if (useCursor)
             {
                 writer.CopyCursorTo(ref fallback);
                 WriteEntries(value, count, ref fallback);
