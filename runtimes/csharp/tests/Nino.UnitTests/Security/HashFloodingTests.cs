@@ -47,6 +47,12 @@ public class HashFloodingTests
     private static IEnumerable<long> Colliding(int count, int hash = 0) =>
         Enumerable.Range(1, count).Select(i => (long)i << 32 | (uint)(i ^ hash));
 
+    private static HashSet<int> CollidingInts(int count)
+    {
+        int capacity = new HashSet<int>().EnsureCapacity(count);
+        return Enumerable.Range(1, count).Select(i => i * capacity).ToHashSet();
+    }
+
     private static void Rejected<T>(T value)
     {
         var data = NinoSerializer.Serialize(value);
@@ -61,6 +67,7 @@ public class HashFloodingTests
         var keys = Colliding(Max + 1).ToArray();
         Assert.AreEqual(Max + 1, RoundTrip(keys.ToDictionary(k => k, k => (int)k)).Count);
         Assert.AreEqual(Max + 1, RoundTrip(keys.ToHashSet()).Count);
+        Assert.AreEqual(Max + 1, RoundTrip(CollidingInts(Max + 1)).Count);
         Assert.AreEqual(Max + 1, RoundTrip(keys.ToDictionary(k => k, k => k.ToString())).Count);
         var flood = Enumerable.Range(0, Max + 1).Select(i => new FloodKey { Id = i * 7 }).ToArray();
         var back = RoundTrip(flood.ToDictionary(k => k, k => k.Id));
@@ -78,6 +85,7 @@ public class HashFloodingTests
         // Raw pairs and elements (filled directly), pairs read one by one, keys that are objects.
         Rejected(keys.ToDictionary(k => k, k => (int)k));
         Rejected(keys.ToHashSet());
+        Rejected(CollidingInts(Max + 2));
         Rejected(keys.ToDictionary(k => k, k => k.ToString()));
         var flood = Enumerable.Range(0, Max + 2).Select(i => new FloodKey { Id = i * 7 }).ToArray();
         Rejected(flood.ToDictionary(k => k, k => k.Id));

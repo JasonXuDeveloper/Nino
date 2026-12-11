@@ -2,6 +2,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace Nino.Core.Internal
@@ -15,7 +16,11 @@ namespace Nino.Core.Internal
 
         private static int FindTripletWord()
         {
-            if (!Avx512F.IsSupported || !NinoSimd.Prefer512 || Unsafe.SizeOf<T>() != 12 ||
+            bool supported = Avx512F.IsSupported && NinoSimd.Prefer512;
+#if NET10_0_OR_GREATER
+            supported |= AdvSimd.Arm64.IsSupported;
+#endif
+            if (!supported || Unsafe.SizeOf<T>() != 12 ||
                 Size != sizeof(uint) || Map is not { Length: 3 } ||
                 Map[1] != 0 || Map[2] != sizeof(uint) || (uint)Map[0] > 8 || (Map[0] & 3) != 0)
                 return -1;

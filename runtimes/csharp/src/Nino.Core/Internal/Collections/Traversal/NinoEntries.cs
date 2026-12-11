@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
+#if NET10_0_OR_GREATER
+using System.Runtime.Intrinsics.Arm;
+#endif
 
 namespace Nino.Core.Internal
 {
@@ -196,9 +199,7 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// <see cref="AddBlock"/>'s fill: the block scattered into the entries by the block kernels (each entry's every
-        /// byte written, its hash code and link 0 until linked), then linked, the collection left empty if the data is
-        /// rejected part way.
+        /// <see cref="AddBlock"/>'s fill. The collection is left empty when the data is rejected.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void FillBlock(TTable table, ref byte source, int length)
@@ -228,10 +229,40 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ScatterAndLink(TTable table, ref byte source, int length, int size)
         {
-            NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
-                ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length, size);
+            ref byte first = ref table.Run(length).First;
+#if NET10_0_OR_GREATER
+            if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<TEntry>() == 12 &&
+                !NinoBlockPlan<TEntry, TFormatter>.Rejects && NinoBlockPlan<TEntry, TFormatter>.TripletWord >= 0)
+            {
+                ref byte value = ref Unsafe.Add(ref first, NinoBlockPlan<TEntry, TFormatter>.TripletWord * sizeof(uint));
+                ScatterWords(ref source, ref value, length);
+            }
+            else
+#endif
+                NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source, ref Unsafe.As<byte, TEntry>(ref first),
+                    length, size);
             table.Link(length);
         }
+
+#if NET10_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ScatterWords(ref byte source, ref byte value, int count)
+        {
+            // Link initializes the other two words before exposing an entry.
+            while (count >= 4)
+            {
+                NinoUnsafe.Write(ref value, NinoUnsafe.Read<uint>(ref source));
+                NinoUnsafe.Write(ref value, 12, NinoUnsafe.Read<uint>(ref source, 4));
+                NinoUnsafe.Write(ref value, 24, NinoUnsafe.Read<uint>(ref source, 8));
+                NinoUnsafe.Write(ref value, 36, NinoUnsafe.Read<uint>(ref source, 12));
+                source = ref Unsafe.Add(ref source, 16);
+                value = ref Unsafe.Add(ref value, 48);
+                count -= 4;
+            }
+            for (int i = 0; i < count; i++)
+                NinoUnsafe.Write(ref value, i * 12, NinoUnsafe.Read<uint>(ref source, i * sizeof(uint)));
+        }
+#endif
 
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) value by value: in place into the entries of a collection
