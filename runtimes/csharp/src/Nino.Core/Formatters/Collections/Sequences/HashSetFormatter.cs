@@ -177,6 +177,16 @@ namespace Nino.Core
                 ? NinoElements.Capacity(length, Unsafe.SizeOf<T>() + NinoElements.HashSlot, reader.Remaining)
                 : length);
 #endif
+            if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&
+                NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Blocks)
+            {
+                ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
+                if (!HashTables.TryLinkRawSet(set, length, ref source))
+                    NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>
+                        .AddBlock(new SetTable<T>(set), ref source, length);
+                return;
+            }
+
             if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
             {
                 // Slots that are not their memory: read as one run into a rented array, then added, out of line.

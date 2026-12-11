@@ -47,10 +47,66 @@ public class HashFloodingTests
     private static IEnumerable<long> Colliding(int count, int hash = 0) =>
         Enumerable.Range(1, count).Select(i => (long)i << 32 | (uint)(i ^ hash));
 
-    private static HashSet<int> CollidingInts(int count)
+    internal static HashSet<int> CollidingInts(int count)
     {
         int capacity = new HashSet<int>().EnsureCapacity(count);
         return Enumerable.Range(1, count).Select(i => i * capacity).ToHashSet();
+    }
+
+    [TestMethod]
+    public void RawSetsRejectDuplicatesAndEnforceTheBucketLimit()
+    {
+        CheckRawBuckets(count => Colliding(count).ToArray());
+        CheckRawBuckets(count => CollidingInts(count).Select(value => (RawEnum)value).ToArray());
+        CheckRawBuckets(count => Enumerable.Range(1, count).Select(value => new RawKey(value)).ToArray());
+    }
+
+    private static void CheckRawBuckets<T>(Func<int, T[]> colliding) where T : unmanaged
+    {
+        var within = colliding(Max + 1);
+        var set = new HashSet<T>(within.Length);
+        if (!HashTables.CanInsert(set, within.Length))
+            Assert.Inconclusive("This runtime adds these keys through the public HashSet API.");
+        ReadRawSet(RawBlock(within), ref set);
+        CollectionAssert.AreEqual(within, set.ToArray());
+
+        byte[] overLimit = RawBlock(colliding(Max + 2));
+        var flood = Assert.ThrowsExactly<NinoDataException>(() => ReadRawSet(overLimit, ref set));
+        StringAssert.Contains(flood.Message, "MaxHashCollisions");
+        Assert.AreEqual(0, set.Count);
+
+        byte[] duplicate = RawBlock(within.Take(4).Append(within[0]).ToArray());
+        var repeated = Assert.ThrowsExactly<NinoDataException>(() => ReadRawSet(duplicate, ref set));
+        StringAssert.Contains(repeated.Message, "twice");
+        Assert.AreEqual(0, set.Count);
+        Assert.IsTrue(set.Add(within[0]));
+    }
+
+    private static byte[] RawBlock<T>(T[] items) where T : unmanaged
+    {
+        using var buffer = new NinoArrayBufferWriter();
+        var writer = new Writer(buffer);
+        writer.Write<T>(items);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private static void ReadRawSet<T>(byte[] bytes, ref HashSet<T> set) where T : unmanaged
+    {
+        var reader = new Reader(bytes);
+        default(HashSetFormatter<HashSet<T>, T, UnmanagedFormatter<T>>).Deserialize(ref reader, ref set);
+    }
+
+    private enum RawEnum { Zero }
+
+    private readonly struct RawKey : IEquatable<RawKey>
+    {
+        private readonly int _value;
+
+        public RawKey(int value) => _value = value;
+        public bool Equals(RawKey other) => _value == other._value;
+        public override bool Equals(object obj) => obj is RawKey other && Equals(other);
+        public override int GetHashCode() => 0;
     }
 
     private static void Rejected<T>(T value)

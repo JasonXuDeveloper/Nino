@@ -105,6 +105,22 @@ public class HashTableFillTests
     }
 
     [TestMethod]
+    public void RejectedRawIntegerSetRefillLeavesNoLinkedEntries()
+    {
+        var values = Enumerable.Range(0, 64).Select(i => uint.MaxValue - (uint)i).Append(uint.MaxValue).ToArray();
+        var set = new HashSet<uint>(values.Length);
+        bool linksDirectly = HashTables.CanInsert(set, values.Length);
+        byte[] data = NinoSerializer.Serialize(values);
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref set));
+        if (linksDirectly)
+        {
+            Assert.AreEqual(0, set.Count);
+            Assert.IsTrue(set.Add(uint.MaxValue));
+        }
+    }
+
+    [TestMethod]
     public void ExistingSetIsRefilledThroughItsComparer()
     {
         // Not new: read element by element, keeping its comparer.
