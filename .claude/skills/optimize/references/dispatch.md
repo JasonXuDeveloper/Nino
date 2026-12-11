@@ -265,7 +265,10 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   LuminPack's. FooArray writes in the alternating probe took 0.14–0.15x and 0.96x, respectively. Zoos read at
   0.60x MemoryPack and 0.89–0.96x LuminPack and wrote at 0.14–0.15x and 0.68–0.71x.
   Zoos writes took 1.02–1.06x the baseline time in Quick and 0.88–0.97x in two alternating follow-up rounds.
-  The earlier x64 random-order result still needs a runner comparison for this form.
+  Measure both Foo orders on runners. `PolymorphicFooShuffled` shuffles a copy of the same 1,000 elements with
+  a fixed seed. In two alternating local Arm64 Quick rounds against 085ab3118, the hash took 0.97x baseline time
+  for the rotating array and 0.93x and 0.99x for the shuffled one. The earlier random-order regression still
+  needs a runner comparison for this form.
 - Keep the exact-type chain and the shared run loops for writes on the cursor-pairs baseline. In two alternating
   Arm64 probe runs of the benchmark methods, a per-base open-addressed table using `GetType().TypeHandle.Value`
   plus a dense switch took 1.18–1.22x the baseline time for

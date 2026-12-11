@@ -232,8 +232,15 @@ internal static class DispatchEmitter
     /// whether it read, with the registry once after the switch, cost the out-of-line cases their tail call (a
     /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes). Large hierarchies can use a
     /// dense switch over the occupied slots of a perfect hash. Each case checks its full id before reading.
-    /// Each case reading its own deep path, replacement and
-    /// deferral (as before #355's switch step) spent the containing body's locals (PolymorphicClass.ReadBody:
+    /// The earlier dense-switch probe read 20 randomly ordered subtypes about 45% slower than the sparse switch
+    /// and tied in fixed order. The indirect jump mispredicted where the sparse switch's conditional branches
+    /// mostly did not. The hash executed one more instruction on x64 and three fewer on Arm64. On cursor-pairs
+    /// (085ab3118), local Arm64 Quick runs with the new hash read PolymorphicFooArray in 7.58–7.62 µs against
+    /// 7.88–8.06 µs. Its i % 20 rotation repeats a pattern the indirect predictor can learn. On the same Arm64
+    /// setup, PolymorphicFooShuffled read 8.18–8.65 µs with the hash and 8.75–8.81 µs without it over two
+    /// alternating Quick rounds. Keep both orders in runner comparisons.
+    /// Each case reading its own deep path, replacement and deferral (as before #355's switch step)
+    /// spent the containing body's locals (PolymorphicClass.ReadBody:
     /// "too many locals" with FooD's 20 cases inlined). Small hierarchies switch directly on the sparse ids.
     /// </summary>
     private static void EmitReadSubtype(CodeWriter w, string t, List<DispatchEntry> subtypes, string services)
