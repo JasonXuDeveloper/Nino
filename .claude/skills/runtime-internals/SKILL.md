@@ -52,6 +52,9 @@ the fallback (the enumerator) out of line.
   rejected half way leaves nothing in it. Grow an existing queue's heap the way enqueuing would
   (`EnsureCapacity(capacity + 1)` until it fits), not to the count: `PriorityQueueReadsRawHeapWithoutChangingInsertionOrder`
   pins the capacity a refill leaves.
+- Check closed layouts where typed field accessors are available. `SortedList` compares the closed type's field
+  offsets with the verified mirror offsets from its own out-of-line path. `PriorityQueue` checks its typed fields
+  after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
 
 `Nino.Immutable/HashTrees.cs` (an `ImmutableDictionary` or `ImmutableHashSet` built as its tree, instead of one
 builder `Add` at a time); `SortedSetNodes` in Nino.Core (a `SortedSet<T>`'s red-black tree); `ReadLinked` (a

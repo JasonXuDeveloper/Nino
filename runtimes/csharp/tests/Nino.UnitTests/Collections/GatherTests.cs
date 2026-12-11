@@ -305,12 +305,37 @@ namespace Nino.UnitTests
         }
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        private enum HeapRank : sbyte
+        {
+            First = -2,
+            Middle = 0,
+            Last = 3
+        }
+
         [TestMethod]
         public void PriorityQueuesReadAnyPairIntoTheirHeap()
         {
             var random = new Random(355);
             var floats = new PriorityQueue<long, float>(Enumerable.Range(0, 5000).Select(i => ((long)i, (float)random.NextDouble())));
             Assert.AreEqual(Dequeued(floats), Dequeued(RoundTrip(floats)));
+            var special = new PriorityQueue<long, float>(new[]
+            {
+                (1L, float.PositiveInfinity), (2L, -0f), (3L, float.NaN),
+                (4L, float.NegativeInfinity), (5L, +0f)
+            });
+            var specialBack = RoundTrip(special);
+            CollectionAssert.AreEqual(special.UnorderedItems.ToArray(), specialBack.UnorderedItems.ToArray());
+            Assert.IsTrue(specialBack.TryDequeue(out _, out float first) && float.IsNaN(first));
+            Assert.IsTrue(specialBack.TryDequeue(out _, out float second) && float.IsNegativeInfinity(second));
+
+            var ranks = new PriorityQueue<long, HeapRank>(new[]
+            {
+                (1L, HeapRank.Last), (2L, HeapRank.Middle), (3L, HeapRank.First), (4L, HeapRank.Last)
+            });
+            var ranksBack = RoundTrip(ranks);
+            CollectionAssert.AreEqual(ranks.UnorderedItems.ToArray(), ranksBack.UnorderedItems.ToArray());
+            Assert.AreEqual(3L, ranksBack.Dequeue());
+            Assert.AreEqual(2L, ranksBack.Dequeue());
             var strings = new PriorityQueue<string, long>(Enumerable.Range(0, 3000).Select(i => ("e" + i, (long)random.Next(100))));
             CollectionAssert.AreEqual(strings.UnorderedItems.ToArray(), RoundTrip(strings).UnorderedItems.ToArray());
 

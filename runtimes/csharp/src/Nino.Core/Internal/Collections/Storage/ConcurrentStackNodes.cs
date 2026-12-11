@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 using Nino.Core.CompilerServices;
 
@@ -28,15 +27,22 @@ namespace Nino.Core.Internal
 
         public static readonly bool Usable = ObjectTypes.Passes(Check);
 
-        /// <summary>Writes raw elements from bottom to top, or returns false when this layout is unavailable.</summary>
+        /// <summary>Writes elements from bottom to top, or returns false when this layout is unavailable.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static bool TryWrite(ConcurrentStack<T> stack, ref Writer writer)
+        public static bool TryWrite<TFormatter>(ConcurrentStack<T> stack, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
         {
             if (!Usable)
                 return false;
 
             // Push publishes new nodes, and pop and clear only replace the head. Both passes see this one chain.
             var head = Volatile.Read(ref Unsafe.As<StackView>(stack).Head);
+            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw)
+            {
+                NinoGather.WriteReversed<T, TFormatter, Items>(new Items(head), ref writer);
+                return true;
+            }
+
             long length = 0;
             for (var node = head; node != null; node = node.Next)
                 length++;
@@ -54,6 +60,27 @@ namespace Nino.Core.Internal
             return true;
         }
 
+        private struct Items : INinoGatherSource<T>
+        {
+            private Node _node;
+
+            internal Items(Node head) => _node = head;
+
+            public int Fill(Span<T> chunk)
+            {
+                int count = 0;
+                while (count < chunk.Length && _node != null)
+                {
+                    chunk[count++] = _node.Value;
+                    _node = _node.Next;
+                }
+
+                return count;
+            }
+
+            public void Finish() { }
+        }
+
         [UnconditionalSuppressMessage("Trimming", "IL2075",
             Justification = "Private metadata is optional. Missing or changed fields leave the public snapshot path enabled.")]
         private static bool Check()
@@ -64,7 +91,7 @@ namespace Nino.Core.Internal
             // versions are trusted to keep that (the owner's call): CI runs the tests that prove it
             // (ConcurrentStackKeepsTheCapturedChainAcrossPopsAndCompaction) on each new runtime it adds.
             if (!RuntimeFeature.IsDynamicCodeSupported || Environment.Version.Major < 8 ||
-                Type.GetType("Mono.RuntimeStructs") != null || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                Type.GetType("Mono.RuntimeStructs") != null)
                 return false;
 
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |
@@ -83,37 +110,37 @@ namespace Nino.Core.Internal
 
             var probe = new ConcurrentStack<T>();
             var values = new T[3];
-            for (int i = 0; i < values.Length; i++)
-                Unsafe.As<T, byte>(ref values[i]) = (byte)(i + 1);
             probe.Push(values[0]);
             probe.PushRange(values, 1, 2);
-            var expected = probe.ToArray();
             object head = stackFields[0].GetValue(probe);
             var view = new StackView();
             if (!ObjectFields.Holds(probe, ObjectFields.OffsetOf(view, ref view.Head), head))
+                return false;
+
+            var chain = new object[values.Length];
+            for (int i = 0; i < chain.Length; i++)
+            {
+                if (head == null || head.GetType() != nodeType)
+                    return false;
+                chain[i] = head;
+                head = nodeFields[1].GetValue(head);
+            }
+
+            var mirror = new Node();
+            int next = ObjectFields.OffsetOf(mirror, ref mirror.Next);
+            int item = ObjectFields.OffsetOf(mirror, ref mirror.Value);
+            if (head != null || ObjectFields.OffsetOfField<T>(chain[0], nodeFields[0]) != item)
                 return false;
 
             // Pop, range pop and clear must leave the captured nodes intact.
             if (!probe.TryPop(out _) || probe.TryPopRange(values, 0, 1) != 1)
                 return false;
             probe.Clear();
-            var mirror = new Node();
-            int next = ObjectFields.OffsetOf(mirror, ref mirror.Next);
-            int item = ObjectFields.OffsetOf(mirror, ref mirror.Value);
-            foreach (T value in expected)
-            {
-                if (head == null || head.GetType() != nodeType)
+            for (int i = 0; i < chain.Length; i++)
+                if (!ObjectFields.Holds(chain[i], next, i + 1 < chain.Length ? chain[i + 1] : null))
                     return false;
-                object tail = nodeFields[1].GetValue(head);
-                if (!ObjectFields.Holds(head, next, tail) ||
-                    !MemoryMarshal.CreateReadOnlySpan(ref ObjectFields.At<byte>(head, item), Unsafe.SizeOf<T>())
-                        .SequenceEqual(MemoryMarshal.CreateReadOnlySpan(
-                            ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)), Unsafe.SizeOf<T>())))
-                    return false;
-                head = tail;
-            }
 
-            return head == null;
+            return true;
         }
     }
 }

@@ -1,13 +1,30 @@
-#if NET10_0_OR_GREATER
+#if NET8_0_OR_GREATER
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using Nino.Core.CompilerServices;
+#if !NET10_0_OR_GREATER
+using System.Reflection;
+#endif
 
 namespace Nino.Core.Internal
 {
     internal static class PriorityQueueHeap
     {
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+        internal static class Plan<TElement, TPriority>
+        {
+            internal static readonly bool Usable = PriorityQueueHeap.Usable && ObjectTypes.Passes(CheckFields);
+
+            private static bool CheckFields()
+            {
+                var queue = new PriorityQueue<TElement, TPriority>(2);
+                // The first enqueue touches the closed type's fields without invoking a priority comparer.
+                queue.Enqueue(default, default);
+                return Fields<TElement, TPriority>.Size(queue) == queue.Count &&
+                       Fields<TElement, TPriority>.Version(queue) == 1 &&
+                       Fields<TElement, TPriority>.Nodes(queue).Length == queue.EnsureCapacity(0);
+            }
+        }
 
         /// <summary>
         /// Writes the count and the queue's heap, its nodes as one run of pairs through the run loops (raw pairs and
@@ -91,11 +108,7 @@ namespace Nino.Core.Internal
                 queue.Enqueue(20 + i, i);
             var nodes = Fields<int, int>.Nodes(queue);
             if (nodes.Length != 8 || Fields<int, int>.Size(queue) != 8 || Fields<int, int>.Version(queue) != 8 ||
-                Unsafe.SizeOf<(int, int)>() != 8)
-                return false;
-
-            ref byte first = ref Unsafe.As<(int, int), byte>(ref nodes[0]);
-            if (NinoUnsafe.Read<int>(ref first) != 20 || NinoUnsafe.Read<int>(ref Unsafe.Add(ref first, 4)) != 0)
+                nodes[0] != (20, 0))
                 return false;
 
             queue.Enqueue(99, -1);
@@ -106,12 +119,41 @@ namespace Nino.Core.Internal
 
         private static class Fields<TElement, TPriority>
         {
+#if NET10_0_OR_GREATER
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nodes")]
             internal static extern ref (TElement, TPriority)[] Nodes(PriorityQueue<TElement, TPriority> queue);
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
             internal static extern ref int Size(PriorityQueue<TElement, TPriority> queue);
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_version")]
             internal static extern ref int Version(PriorityQueue<TElement, TPriority> queue);
+#else
+            private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            private static readonly int NodesOffset;
+            private static readonly int SizeOffset;
+            private static readonly int VersionOffset;
+
+            // .NET 8/9 lack generic UnsafeAccessor. Prove the offsets on the closed queue before using them.
+            static Fields()
+            {
+                var queue = new PriorityQueue<TElement, TPriority>();
+                var type = typeof(PriorityQueue<TElement, TPriority>);
+                NodesOffset = ObjectFields.OffsetOfField<(TElement, TPriority)[]>(queue, type.GetField("_nodes", Flags));
+                SizeOffset = ObjectFields.OffsetOfField<int>(queue, type.GetField("_size", Flags));
+                VersionOffset = ObjectFields.OffsetOfField<int>(queue, type.GetField("_version", Flags));
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref (TElement, TPriority)[] Nodes(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<(TElement, TPriority)[]>(queue, NodesOffset);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref int Size(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<int>(queue, SizeOffset);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref int Version(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<int>(queue, VersionOffset);
+#endif
         }
     }
 }

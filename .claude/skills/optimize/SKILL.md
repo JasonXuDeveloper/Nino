@@ -362,6 +362,9 @@ says which CPUs and cases moved.
   writer (through `NinoGather.Write`'s call, the writer's copies made 1,000 pairs 1.1 to 1.15 times as long to write),
   as four lines of its own: that step as a helper inlined into `NinoGather.Write` too kept every enumerated gather's
   source in memory (asm.py: 57 to 65 stack accesses by value, 60 to 65 by reference).
+- Keep eligibility for a checked collection storage path independent of the element kind. Let the shared run
+  select its kernel after the storage is open. A `ConcurrentStack<T>` snapshot can use the same proved chain
+  for references and composite values as for raw values, with the reverse gather handling the nonraw runs.
 - **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
   unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
   map's entries without references) as one block, one reservation; (2) a polymorphic base's generated `WriteRun`

@@ -456,6 +456,35 @@ public class BclTypeTests
     }
 
     [TestMethod]
+    public void SegmentedRawArraysSupportWiderElements()
+    {
+        int[] expected = Enumerable.Range(0, 65).Select(i => i * 3001 - 7).ToArray();
+        byte[] bytes = NinoSerializer.Serialize(expected);
+        var elements = new Segment<int>(expected[..17]);
+        var end = elements.Append(expected[17..]);
+        CollectionAssert.AreEqual(bytes,
+            NinoSerializer.Serialize(new ReadOnlySequence<int>(elements, 0, end, end.Memory.Length)));
+        foreach (int split in new[] { 1, 2, 3, 4, 5, 17, bytes.Length - 1 })
+        {
+            var first = new Segment<byte>(bytes[..split]);
+            var last = first.Append(bytes[split..]);
+            var input = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+            var existing = new int[expected.Length];
+            var copy = existing;
+            NinoDeserializer.Deserialize(input, ref existing);
+            Assert.AreSame(copy, existing);
+            CollectionAssert.AreEqual(expected, existing);
+
+            Array raw = new int[expected.Length];
+            var previous = raw;
+            Assert.IsTrue(Nino.Core.Internal.NinoSequences.TryReadRawArray(input, input.Length,
+                NinoRawArray<int[]>.Formatter, ref raw));
+            Assert.AreSame(previous, raw);
+            CollectionAssert.AreEqual(expected, (int[])raw);
+        }
+    }
+
+    [TestMethod]
     public void SegmentedInputChecksItsActualLength()
     {
         foreach (int count in new[] { 32, 512, 1020, 1024 })
