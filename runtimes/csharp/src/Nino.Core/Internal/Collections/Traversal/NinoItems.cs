@@ -10,7 +10,7 @@ namespace Nino.Core.Internal
     /// value by value), never by a rule of the composite's own (#355):
     /// <list type="bullet">
     /// <item>the cursor form: every item a string or an item the run kernels move beside one
-    /// (<see cref="Part{T,TFormatter}"/>), a string among them: the composite is the one chain of items every composite
+    /// (<see cref="NinoCursor.Item{T,TFormatter}"/>), a string among them: the composite is the one chain of items every composite
     /// is (<see cref="NinoItemAt{TMember,TItem,TNext}"/>, a generated flat type's too), each item at its offset
     /// (<see cref="NinoOffset"/>, data: an accessor generic over the composite would be code shared over a class item),
     /// moved by the run kernels (<see cref="NinoStringRuns"/>), one call per run. Each item's bottom item is picked once
@@ -28,14 +28,6 @@ namespace Nino.Core.Internal
     internal static class NinoItems
     {
         /// <summary>
-        /// Whether an item can be a part of a composite the run kernels move: a string in either encoding, or a value
-        /// read as one or a slot's value (<see cref="NinoCursor.Item{T,TFormatter}"/>). A JIT-time constant.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool Part<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            NinoKind<TFormatter>.Strings || NinoCursor.Item<T, TFormatter>();
-
-        /// <summary>
         /// Whether pairs of the items are moved by the run kernels: one item a string, the other a string or a
         /// <see cref="NinoCursor.Item{T,TFormatter}"/> (pairs of raw values and blocks are blocks). A JIT-time
         /// constant, each item asked once on the path a constant takes: every inlinee counts against the budget of the
@@ -45,12 +37,12 @@ namespace Nino.Core.Internal
         public static bool Pair<TA, TB, TFormatterA, TFormatterB>()
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
-            NinoKind<TFormatterA>.Strings
-                ? NinoKind<TFormatterB>.Strings || NinoCursor.Item<TB, TFormatterB>()
-                : NinoKind<TFormatterB>.Strings && NinoCursor.Item<TA, TFormatterA>();
+            NinoCursor.FormatterItem<TFormatterA>()
+                ? NinoCursor.Item<TB, TFormatterB>()
+                : NinoCursor.FormatterItem<TFormatterB>() && NinoCursor.Item<TA, TFormatterA>();
 
         /// <summary><see cref="Pair{TA,TB,TFormatterA,TFormatterB}"/> of items whose offsets are known: a pair's
-        /// <see cref="INinoFormatter.HasCursor"/>.</summary>
+        /// <see cref="INinoFormatter.HasCursorRun"/>.</summary>
         public static bool Cursor<TA, TB, TFormatterA, TFormatterB>(int a, int b)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
@@ -67,18 +59,10 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (typeof(TFormatterA) == typeof(StringFormatter))
-                WriteSecond<NinoUtf16Item, TB, TFormatterB>(run, a, b, ref writer);
-            else if (typeof(TFormatterA) == typeof(Utf8StringFormatter))
-                WriteSecond<NinoUtf8Item, TB, TFormatterB>(run, a, b, ref writer);
-            else if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Slot)
-                WriteSecond<NinoSlotItem<TA, TFormatterA, NinoMemorySize<TA>>, TB, TFormatterB>(run, a, b, ref writer);
-            else if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Block)
-                WriteSecond<NinoValueItem<TA, TFormatterA>, TB, TFormatterB>(run, a, b, ref writer);
-            else if (typeof(TA) == typeof(bool))
-                WriteSecond<NinoBoolItem, TB, TFormatterB>(run, a, b, ref writer);
+            if (NinoCursor.FormatterItem<TFormatterA>())
+                WriteSecond<TFormatterA, TB, TFormatterB>(run, a, b, ref writer);
             else
-                WriteSecond<NinoStructItem<TA>, TB, TFormatterB>(run, a, b, ref writer);
+                WriteSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(run, a, b, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -86,21 +70,11 @@ namespace Nino.Core.Internal
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            // The run rebased to the first item, which then sits at the element's start: one offset fewer for the
-            // loop to keep in a register across the string kernels' calls.
             NinoRun items = run.Items(a);
-            if (typeof(TFormatterB) == typeof(StringFormatter))
-                NinoStringRuns.Write(items, From<TItemA, NinoUtf16Item>(b - a), ref writer);
-            else if (typeof(TFormatterB) == typeof(Utf8StringFormatter))
-                NinoStringRuns.Write(items, From<TItemA, NinoUtf8Item>(b - a), ref writer);
-            else if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Slot)
-                NinoStringRuns.Write(items, From<TItemA, NinoSlotItem<TB, TFormatterB, NinoMemorySize<TB>>>(b - a), ref writer);
-            else if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Block)
-                NinoStringRuns.Write(items, From<TItemA, NinoValueItem<TB, TFormatterB>>(b - a), ref writer);
-            else if (typeof(TB) == typeof(bool))
-                NinoStringRuns.Write(items, From<TItemA, NinoBoolItem>(b - a), ref writer);
+            if (NinoCursor.FormatterItem<TFormatterB>())
+                NinoStringRuns.Write(items, From<TItemA, TFormatterB>(b - a), ref writer);
             else
-                NinoStringRuns.Write(items, From<TItemA, NinoStructItem<TB>>(b - a), ref writer);
+                NinoStringRuns.Write(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a), ref writer);
         }
 
         /// <summary>
@@ -115,19 +89,10 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (typeof(TFormatterA) == typeof(StringFormatter))
-                return FreeSecond<NinoUtf16Item, TB, TFormatterB>(run, a, b, ref destination, available);
-            if (typeof(TFormatterA) == typeof(Utf8StringFormatter))
-                return FreeSecond<NinoUtf8Item, TB, TFormatterB>(run, a, b, ref destination, available);
-            if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Slot)
-                return FreeSecond<NinoSlotItem<TA, TFormatterA, NinoMemorySize<TA>>, TB, TFormatterB>(run, a, b,
-                    ref destination, available);
-            if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Block)
-                return FreeSecond<NinoValueItem<TA, TFormatterA>, TB, TFormatterB>(run, a, b, ref destination,
-                    available);
-            if (typeof(TA) == typeof(bool))
-                return FreeSecond<NinoBoolItem, TB, TFormatterB>(run, a, b, ref destination, available);
-            return FreeSecond<NinoStructItem<TA>, TB, TFormatterB>(run, a, b, ref destination, available);
+            return NinoCursor.FormatterItem<TFormatterA>()
+                ? FreeSecond<TFormatterA, TB, TFormatterB>(run, a, b, ref destination, available)
+                : FreeSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(
+                    run, a, b, ref destination, available);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -137,20 +102,10 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
         {
             NinoRun items = run.Items(a);
-            if (typeof(TFormatterB) == typeof(StringFormatter))
-                return NinoStringRuns.WriteFree(items, From<TItemA, NinoUtf16Item>(b - a), ref destination, available);
-            if (typeof(TFormatterB) == typeof(Utf8StringFormatter))
-                return NinoStringRuns.WriteFree(items, From<TItemA, NinoUtf8Item>(b - a), ref destination, available);
-            if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Slot)
-                return NinoStringRuns.WriteFree(items,
-                    From<TItemA, NinoSlotItem<TB, TFormatterB, NinoMemorySize<TB>>>(b - a), ref destination, available);
-            if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Block)
-                return NinoStringRuns.WriteFree(items, From<TItemA, NinoValueItem<TB, TFormatterB>>(b - a),
+            return NinoCursor.FormatterItem<TFormatterB>()
+                ? NinoStringRuns.WriteFree(items, From<TItemA, TFormatterB>(b - a), ref destination, available)
+                : NinoStringRuns.WriteFree(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a),
                     ref destination, available);
-            if (typeof(TB) == typeof(bool))
-                return NinoStringRuns.WriteFree(items, From<TItemA, NinoBoolItem>(b - a), ref destination, available);
-            return NinoStringRuns.WriteFree(items, From<TItemA, NinoStructItem<TB>>(b - a), ref destination,
-                available);
         }
 
         /// <summary>
@@ -165,18 +120,10 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStore : struct, INinoRunStore
         {
-            if (typeof(TFormatterA) == typeof(StringFormatter))
-                return ReadSecond<NinoUtf16Item, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
-            if (typeof(TFormatterA) == typeof(Utf8StringFormatter))
-                return ReadSecond<NinoUtf8Item, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
-            if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Slot)
-                return ReadSecond<NinoSlotItem<TA, TFormatterA, NinoMemorySize<TA>>, TB, TFormatterB, TStore>(run, a, b, ref data, end,
-                    store);
-            if (NinoKind.Of<TA, TFormatterA>() == NinoElementKind.Block)
-                return ReadSecond<NinoValueItem<TA, TFormatterA>, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
-            if (typeof(TA) == typeof(bool))
-                return ReadSecond<NinoBoolItem, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
-            return ReadSecond<NinoStructItem<TA>, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
+            return NinoCursor.FormatterItem<TFormatterA>()
+                ? ReadSecond<TFormatterA, TB, TFormatterB, TStore>(run, a, b, ref data, end, store)
+                : ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
+                    run, a, b, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -186,17 +133,9 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStore : struct, INinoRunStore
         {
-            if (typeof(TFormatterB) == typeof(StringFormatter))
-                return ReadPair<TB, TItemA, NinoUtf16Item, TStore>(run, a, b, ref data, end, store);
-            if (typeof(TFormatterB) == typeof(Utf8StringFormatter))
-                return ReadPair<TB, TItemA, NinoUtf8Item, TStore>(run, a, b, ref data, end, store);
-            if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Slot)
-                return ReadPair<TB, TItemA, NinoSlotItem<TB, TFormatterB, NinoMemorySize<TB>>, TStore>(run, a, b, ref data, end, store);
-            if (NinoKind.Of<TB, TFormatterB>() == NinoElementKind.Block)
-                return ReadPair<TB, TItemA, NinoValueItem<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
-            if (typeof(TB) == typeof(bool))
-                return ReadPair<TB, TItemA, NinoBoolItem, TStore>(run, a, b, ref data, end, store);
-            return ReadPair<TB, TItemA, NinoStructItem<TB>, TStore>(run, a, b, ref data, end, store);
+            return NinoCursor.FormatterItem<TFormatterB>()
+                ? ReadPair<TB, TItemA, TFormatterB, TStore>(run, a, b, ref data, end, store)
+                : ReadPair<TB, TItemA, NinoScalarCursor<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
         }
 
         /// <summary>
@@ -215,13 +154,13 @@ namespace Nino.Core.Internal
         {
             if (store.OneSlot)
             {
-                if ((typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item)) &&
-                    (typeof(TItemB) == typeof(NinoUtf16Item) || typeof(TItemB) == typeof(NinoUtf8Item)))
+                if ((typeof(TItemA) == typeof(StringFormatter) || typeof(TItemA) == typeof(Utf8StringFormatter)) &&
+                    (typeof(TItemB) == typeof(StringFormatter) || typeof(TItemB) == typeof(Utf8StringFormatter)))
                 {
                     return ReadStringSlot<TItemA, TItemB, TStore>(run, ref data, end, store);
                 }
 
-                if (typeof(TItemA) == typeof(NinoUtf16Item) || typeof(TItemA) == typeof(NinoUtf8Item))
+                if (typeof(TItemA) == typeof(StringFormatter) || typeof(TItemA) == typeof(Utf8StringFormatter))
                 {
                     var pair = default(NinoItemAt<NinoStringRuns.StringKey<TB>.KeyMember, TItemA,
                         NinoItemAt<NinoStringRuns.StringKey<TB>.ValueMember, TItemB>>);
@@ -239,7 +178,7 @@ namespace Nino.Core.Internal
         {
             // The cursor loop uses its own typed scratch pair. This run only supplies the count.
             var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            return ReadStringSlot<NinoUtf16Item, NinoUtf16Item, NinoStringRuns.GuardedPairAdds>(run,
+            return ReadStringSlot<StringFormatter, StringFormatter, NinoStringRuns.GuardedPairAdds>(run,
                 ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary));
         }
 
@@ -282,7 +221,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes the composites of <paramref name="run"/> (not empty; the count is the caller's), each the chain its
         /// <paramref name="plan"/> picks (<see cref="NinoItemPlan{T,TFormatter,TNext}"/>, its last item first):
-        /// <see cref="INinoFormatter.WriteStrings"/> of a value tuple of three items or more.
+        /// <see cref="INinoFormatter.WriteCursorRun"/> of a value tuple of three items or more.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
@@ -291,7 +230,7 @@ namespace Nino.Core.Internal
             where TNext : struct, INinoItemPlan =>
             plan.WriteLast(run, ref writer);
 
-        /// <summary>As <see cref="Write{T,TFormatter,TNext}(NinoRun, NinoItemPlan{T,TFormatter,TNext}, ref Writer)"/>, the read in place: <see cref="INinoFormatter.ReadStrings"/>.</summary>
+        /// <summary>As <see cref="Write{T,TFormatter,TNext}(NinoRun, NinoItemPlan{T,TFormatter,TNext}, ref Writer)"/>, the read in place: <see cref="INinoFormatter.ReadCursorRun"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Read<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
             ref byte data, int end)
@@ -381,19 +320,11 @@ namespace Nino.Core.Internal
         public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem
         {
             var at = new NinoOffset(_at);
-            if (typeof(TFormatter) == typeof(StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf16Item, TTail>(at, tail), ref writer);
-            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf8Item, TTail>(at, tail), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>, TTail>(at, tail),
-                    ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>, TTail>(at, tail), ref writer);
-            else if (typeof(T) == typeof(bool))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoBoolItem, TTail>(at, tail), ref writer);
+            if (NinoCursor.FormatterItem<TFormatter>())
+                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(at, tail), ref writer);
             else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoStructItem<T>, TTail>(at, tail), ref writer);
+                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(at, tail),
+                    ref writer);
         }
 
         /// <summary>The composite's last item (the plan's first node): the chain's last item, which has no next.</summary>
@@ -401,18 +332,10 @@ namespace Nino.Core.Internal
         public void WriteLast(scoped in NinoRun run, ref Writer writer)
         {
             var at = new NinoOffset(_at);
-            if (typeof(TFormatter) == typeof(StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf16Item>(at), ref writer);
-            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoUtf8Item>(at), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>>(at), ref writer);
-            else if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>>(at), ref writer);
-            else if (typeof(T) == typeof(bool))
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoBoolItem>(at), ref writer);
+            if (NinoCursor.FormatterItem<TFormatter>())
+                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter>(at), ref writer);
             else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoStructItem<T>>(at), ref writer);
+                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(at), ref writer);
         }
 
         /// <summary>As <see cref="WriteLast"/>, the read in place.</summary>
@@ -420,17 +343,9 @@ namespace Nino.Core.Internal
         public int ReadLast(scoped in NinoRun run, ref byte data, int end)
         {
             var at = new NinoOffset(_at);
-            if (typeof(TFormatter) == typeof(StringFormatter))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoUtf16Item>(at), ref data, end);
-            if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoUtf8Item>(at), ref data, end);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>>(at), ref data, end);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>>(at), ref data, end);
-            if (typeof(T) == typeof(bool))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoBoolItem>(at), ref data, end);
-            return _next.Read(run, new NinoItemAt<NinoOffset, NinoStructItem<T>>(at), ref data, end);
+            return NinoCursor.FormatterItem<TFormatter>()
+                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter>(at), ref data, end)
+                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(at), ref data, end);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -438,21 +353,10 @@ namespace Nino.Core.Internal
             where TTail : struct, INinoItem
         {
             var at = new NinoOffset(_at);
-            if (typeof(TFormatter) == typeof(StringFormatter))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoUtf16Item, TTail>(at, tail), ref data, end);
-            if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoUtf8Item, TTail>(at, tail), ref data, end);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoSlotItem<T, TFormatter, NinoMemorySize<T>>, TTail>(at, tail),
+            return NinoCursor.FormatterItem<TFormatter>()
+                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(at, tail), ref data, end)
+                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(at, tail),
                     ref data, end);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoValueItem<T, TFormatter>, TTail>(at, tail),
-                ref data, end);
-            if (typeof(T) == typeof(bool))
-                return _next.Read(run, new NinoItemAt<NinoOffset, NinoBoolItem, TTail>(at, tail),
-                ref data, end);
-            return _next.Read(run, new NinoItemAt<NinoOffset, NinoStructItem<T>, TTail>(at, tail),
-                ref data, end);
         }
     }
 }

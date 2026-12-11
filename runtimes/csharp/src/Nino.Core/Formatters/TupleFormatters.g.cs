@@ -307,12 +307,12 @@ namespace Nino.Core
 
         // A run of tuples with a string among their items through the string run kernels, one call per run; a
         // polymorphic second item's run loop, the first written by it.
-        bool INinoFormatter.HasCursor => NinoItems.Cursor<T1, T2, TF1, TF2>(Offset1, Offset2);
+        bool INinoFormatter.HasCursorRun => NinoItems.Cursor<T1, T2, TF1, TF2>(Offset1, Offset2);
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write<T1, T2, TF1, TF2>(run, Offset1, Offset2, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read<T1, T2, TF1, TF2>(run, Offset1, Offset2, ref data, end);
 
         bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<T1, T2, TF1, TF2>(Offset1, Offset2);
@@ -560,15 +560,15 @@ namespace Nino.Core
 
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>();
+        bool INinoFormatter.HasCursorRun =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>();
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
     }
 
@@ -840,16 +840,16 @@ namespace Nino.Core
 
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>();
+        bool INinoFormatter.HasCursorRun =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>();
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
     }
 
@@ -1151,17 +1151,17 @@ namespace Nino.Core
 
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>();
+        bool INinoFormatter.HasCursorRun =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>();
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
     }
 
@@ -1493,18 +1493,18 @@ namespace Nino.Core
 
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>() &&
-            NinoItems.Part<T6, TF6>();
+        bool INinoFormatter.HasCursorRun =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>();
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
     }
 
@@ -1866,19 +1866,19 @@ namespace Nino.Core
 
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
-        bool INinoFormatter.HasCursor =>
-            NinoItems.Part<T1, TF1>() &&
-            NinoItems.Part<T2, TF2>() &&
-            NinoItems.Part<T3, TF3>() &&
-            NinoItems.Part<T4, TF4>() &&
-            NinoItems.Part<T5, TF5>() &&
-            NinoItems.Part<T6, TF6>() &&
-            NinoItems.Part<T7, TF7>();
+        bool INinoFormatter.HasCursorRun =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>() &&
+            NinoCursor.Item<T7, TF7>();
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
     }
 

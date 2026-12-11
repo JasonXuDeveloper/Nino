@@ -301,6 +301,38 @@ namespace Nino.UnitTests
             Assert.IsTrue(reads[0].Contains("NinoFlatValues`1.Read"), "FlatPoint[] read");
         }
 
+        [TestMethod]
+        public void FlatStructsComposeWithStringKeys()
+        {
+            typeof(FlatTests).GetMethod(nameof(RoundTripFlatStructPairs), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(Formatter<FlatPoint>()).Invoke(null, null);
+        }
+
+        private static void RoundTripFlatStructPairs<TFormatter>() where TFormatter : struct, INinoFormatter<FlatPoint>
+        {
+            Assert.IsTrue(NinoKind<TFormatter>.CursorItem);
+            Assert.IsTrue(NinoDictionary<string, FlatPoint, StringFormatter, TFormatter>.CursorPairs);
+            var values = Enumerable.Range(0, 40).ToDictionary(
+                i => $"point {i}", i => new FlatPoint { Id = i, Name = i % 2 == 0 ? "é" : null });
+            var buffer = new NinoArrayBufferWriter();
+            var writer = new Writer(buffer);
+            var formatter = default(DictionaryFormatter<string, FlatPoint, StringFormatter, TFormatter>);
+            formatter.Serialize(values, ref writer);
+            writer.Flush();
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(values.ToArray()), buffer.ToArray());
+
+            foreach (var existing in new[] { null, new Dictionary<string, FlatPoint>(values) })
+            {
+                var reader = new Reader(buffer.WrittenSpan);
+                var result = existing;
+                formatter.Deserialize(ref reader, ref result);
+                Assert.AreEqual(0, reader.Remaining);
+                if (existing != null)
+                    Assert.AreSame(existing, result);
+                CollectionAssert.AreEquivalent(values.ToList(), result.ToList());
+            }
+        }
+
         /// <summary>
         /// Generic flat types (#355 step B): the item chain where every type argument is a value type, element by
         /// element where one is a class, the same bytes either way as a twin written by the generated body.

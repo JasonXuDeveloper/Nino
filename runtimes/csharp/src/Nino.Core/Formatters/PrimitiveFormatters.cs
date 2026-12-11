@@ -153,6 +153,31 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref string value) => value = reader.ReadString(value);
+
+        bool INinoFormatter.HasCursorItem => true;
+
+        bool INinoItem.Leaves
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => false;
+        }
+
+        int INinoItem.RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(NinoUtf16Item).RequiredWriteSpace;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        long INinoItem.MaxSize(ref byte item) => default(NinoUtf16Item).MaxSize(ref item);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.WriteAt(ref byte destination, int available, ref byte item) =>
+            default(NinoUtf16Item).WriteAt(ref destination, available, ref item);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            default(NinoUtf16Item).ReadAt(ref source, available, ref item, fresh);
     }
 
     /// <summary>
@@ -168,6 +193,31 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref string value) => value = reader.ReadUtf8(value);
+
+        bool INinoFormatter.HasCursorItem => true;
+
+        bool INinoItem.Leaves
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => false;
+        }
+
+        int INinoItem.RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(NinoUtf8Item).RequiredWriteSpace;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        long INinoItem.MaxSize(ref byte item) => default(NinoUtf8Item).MaxSize(ref item);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.WriteAt(ref byte destination, int available, ref byte item) =>
+            default(NinoUtf8Item).WriteAt(ref destination, available, ref item);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            default(NinoUtf8Item).ReadAt(ref source, available, ref item, fresh);
     }
 
     /// <summary>Writes a nullable value: a presence byte, then the value.</summary>

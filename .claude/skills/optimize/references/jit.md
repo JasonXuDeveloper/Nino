@@ -173,15 +173,32 @@ where that is so, and its x64 sizes are listings, not throughput.
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
-  A loop that may outgrow the buffer takes only the free space (`ref writer.FreeSpace(out int available)`, the bytes
-  left) and returns where it stopped; its driver, which grows the buffer and goes on, is out of line (#347's pair loop, now `NinoStringRuns.Write`): that loop then keeps the value, end, stride, cursor and bytes
-  left in five callee-saved registers with only the string kernels' slow paths as calls (Tier1 x64, the
+  Give the shared cursor kernels a concrete item selected before the loop (#347). A string formatter supplies the
+  item through non-generic constrained members, and a raw value, block or nullable slot uses the checked scalar
+  item. A pair composes those same items at their offsets. Keep the formatter's value type out of the kernel's
+  generic arguments where the formatter alone describes its operations. On Arm64 Tier1, the guarded
+  `Dictionary<string, string>` read retained 2,100 code bytes and 31 stack accesses, and the free-space write
+  retained 2,100 code bytes and 19 stack accesses against `ec2da9ad2`. Neither loop gained a runtime-handle lookup.
+  A write loop that may outgrow the buffer takes only the free space (`ref writer.FreeSpace(out int available)`, the
+  bytes left) and returns where it stopped. Its out-of-line driver grows the buffer and resumes. The x64 loop keeps
+  the value, end, stride, cursor and bytes left in five callee-saved registers with only the string kernels'
+  slow paths as calls (Tier1 x64, the
   all-in-use body; with free entries the in-use test takes a sixth and the bytes left go to the stack). The driver
   inline cost AppData's lookups 117 to 301 stack accesses, its first pass inline alone 15 to 47 in a string array's
   caller, against 29 out of line (the writer and the `NinoRun` argument copied once per collection). A read loop
-  takes the data and its end, and its store by value, returning what it counts (`NinoDictionary.MergeCursors`: the keys
-  already there in the high half): the store by reference, copied back, kept its address in a register and the
-  caller's store in memory.
+  takes the data and its end, and its store by value, returning what it counts. The former
+  `NinoDictionary.MergeCursors` returned keys already present in the high half. A store passed by reference and
+  copied back kept its address in a register and the caller's store in memory.
+  For a dense run of one or two cursor items, take the writer's cursor once and write the items directly through
+  their existing sizing and write operations. Passing those runs to the general loop put the Arm64 Quick
+  `MediaContent` write at 1.09 times the feat baseline in the initial full sweep. After unrolling the two calls,
+  the targeted alternating runs measured 26.84 and 26.79 ns on feat, and 28.40 and 27.45 ns on the revision.
+  Inline reservation sizing for these short runs. Keep `RoomFor` out of line for buffer growth. The two
+  `MediaContent` elements otherwise each called `RoomFor` even with enough buffer space. With sizing
+  inlined, Arm64 Quick measured 26.71 and 26.70 ns against 26.58 and 26.68 ns on feat.
+  Have the dense and sparse loops return the unwritten byte distance before dividing by the stride at a
+  shared exit. Arm64 Tier1 emitted one `Stopped` call in each inspected dictionary write kernel.
+  Inlining `Stopped` had removed the calls and duplicated the division.
   Give a collection's first pass the free space inline too, with the result in a register, and copy the writer only
   for what is left (`NinoRuns`' `WriteStringsFree`, `NinoDictionary.WriteFree`: raw entries as one block, string
   pairs through `NinoItems.WriteFree`; bytes left in the low half, elements left in the high half): Players wrote in
@@ -226,11 +243,12 @@ where that is so, and its x64 sizes are listings, not throughput.
   constructor stayed a call in 11 methods of the benchmark suite (`SimpleTest`, ProfileV2's members) until marked
   (#355 PR 3, `asm.py compare`).
 
-- Read a collection whose shape repeats into its existing instance with a loop of its own over the data, as the fresh
-  read does: since #347 the pair loop `NinoDictionary.MergeCursors` (every pairing of
+- Reuse dictionary values by looking up the key between the cursor reads of the two items.
+  `NinoDictionary.RefillEntries` shares that lookup and its collision checks between the cursor and reader paths.
+  The original cursor merge in #347 (`NinoDictionary.MergeCursors`) moved every pairing of
   strings, UTF-8 strings, raw values and blocks into an existing `Dictionary`, the position and the end in registers,
-  the value read over the current one through `ReadAt` with the compare its only call; before it
-  `Reader.RefillStringPairs`, raw keys and strings only, measured below) instead of the general merge, whose
+  the value read over the current one through `ReadAt` with the compare its only call.
+  `Reader.RefillStringPairs` handled raw keys and strings in the earlier measurement. The general merge's
   value formatter read through the caller's reader copy in memory and called `ReadStringOver` and then `SameLatin1`
   per value. In-process timing loop (`benchmark`): a pooled class holding only a 10-entry `Dictionary<int, string>`
   139-162 ns against main's 183-213 and rc.7's 178-198; and store a value read over the current one back only when it
@@ -249,7 +267,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   every CPU (runs 41534216283, 41576130603). The
   same test inline in `ReadString(current)` pushed callers past the inlining budget (the `Lazy<string>` read left
   `Reader.Skip` a call, 7 stack accesses to 22) and read the pooled class in 277-295 ns; inlined into
-  `RefillStringPairs`' loop (now `MergeCursors`) it made that loop slower (a pooled class with only the dictionary 179-206 ns against
+  the former `RefillStringPairs` loop it made that loop slower (a pooled class with only the dictionary 179-206 ns against
   139-162, `NinoDeserializePooled` 275-307); added before `RefillStringPairs` existed, the dictionary merge's general
   loop, which reads each value through `ReadStringOver`, read the pooled class in 284-293 ns against 256-265 without it
   (round 123).
@@ -262,6 +280,17 @@ where that is so, and its x64 sizes are listings, not throughput.
   run 41621699299). The same run priced `ReadBool`'s 0-or-1 check there: 1.001, nothing to win by weakening it.
 
 ## Tests that must fold
+
+- Keep the built-in string formatter type test directly in the inlined collection writer. Widening the
+  test to also query the optional reference cursor made Arm64 Tier1 import five dense `WriteEach` calls
+  into the LogEvent and SimpleClass collection writers. Restoring the test recovered their 11 stack
+  accesses and the 7 and 38 accesses of `LogBatch.WriteMembers` and the SimpleClasses write.
+
+- Test each fixed-size read kind through its readonly `NinoKind<T, TFormatter>.Kind` field in the
+  collection reader. Keep optional cursor queries for reference-free values in the outlined fallback.
+  With the kind held in a local, the JIT could import fallback branches before folding it. In the
+  Linux x64 Tier1 listing for `ImmutableSortedDictionary<int, int>`, the direct tests reduced
+  `Deserialize217` from 367 bytes and 18 stack accesses to 232 bytes and one stack access.
 
 - Keep a fresh reference slot's null check a value comparison in `NinoRecycler.Discard`. The by-reference
   `NinoUnsafe.IsNull` introduced by 61694e6bc still serves value types, including nullable slots. Taking a known-null
