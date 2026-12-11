@@ -297,6 +297,15 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Use the three-byte UTF-8 kernel only when the checked byte count is exactly three times the UTF-16 count.
+  Every valid code unit accounts for at most three bytes, so this case contains only three-byte BMP scalars.
+  Validate lead and continuation bits, the minimum scalar and the surrogate range while decoding. Arm64
+  uses two table lookups over overlapping 16-byte windows to consume exactly 24 bytes. AVX2 processes
+  two shuffle lanes over the same windows, and SSSE3 handles four units while a full load fits.
+  Keep the dispatch outside the shared general transcoder and gate it at 96 bytes. Putting the check in
+  that transcoder raised the mixed 32-character probe to 1.089 times the base. With the guard outside,
+  the Arm64 .NET 10 paired medians against `222cc9ed` were 0.944/0.244/0.371 for 32/1,000/100,000 CJK
+  chars and 0.993/1.000/0.999 for mixed text. Native x64 timing is pending.
 - Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
   large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
   In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
