@@ -11,8 +11,8 @@ tree builders follow `runtime-internals` (building a runtime's own objects).
 Nino.Immutable.csproj        targets, the Nino.Core reference (-p:NinoCoreTfm=netstandard2.1 picks a build),
                              System.Collections.Immutable on netstandard2.1, links Nino.Core's Internal/Layout/ObjectTypes.cs
 ImmutableFormatters.cs       the [assembly: NinoFormatter] list of the formatters below
-ImmutableCollections.cs      what the formatters share: T[] reads of the collections built in one go, duplicate keys
-                             rejected (Distinct, AddAll)
+ImmutableCollections.cs      shared array and raw reads, bounded thread-local immutable read cache, duplicate-key checks
+                             (Distinct, AddAll)
 Formatters/                  one formatter per collection, each written through Nino.Core's gather (NinoGathered): its
                              tree or its struct enumerator walked a chunk at a time; ImmutableArrayFormatter.cs (as T[],
                              wrapped without a copy), ImmutableListFormatter.cs, ImmutableHashSetFormatter.cs,

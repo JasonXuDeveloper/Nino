@@ -13,6 +13,13 @@ techniques are `optimize-runtimes`.
 
 ## Before committing a read or write path
 
+- **Compare fresh immutable tree builds with changing payloads.** A deserialize overload can share an immutable
+  value even when its destination starts null. Compare two results by reference and check allocation per operation.
+  In #355, LuminPack 2.0.0-rc.3 returned the same instances for consecutive reads of the fixed 1,000-element
+  `ImmutableHashSet<int>` and `ImmutableSortedSet<int>` payloads. Nino allocated and built both trees on each read.
+- **Keep the known-count raw tree write in the gather.** Moving the reservation into `BclCollections.WriteSorted`
+  still visits every node through the same walker. The split did not close the write gap in either local Arm64
+  #355 run, so the retained write keeps the common gather.
 - **Isolate before trading a small case for a big one.** When a representative workload gets faster and a narrow
   small-input case slower, keep the small-input path as it was and move the change into the larger loop or its
   dispatch, then retest both; record a tradeoff that remains next to its evidence. Why: one inlining budget covers
