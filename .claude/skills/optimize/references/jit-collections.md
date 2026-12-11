@@ -50,6 +50,11 @@ Rules in short:
   caller took `NullableHashSetInts` from 366 ns to 332/319 ns in two isolated local Arm64 rounds (#355), but the
   gain did not repeat in the combined build or in its focused rerun. Arm64 FullOpts grew the benchmark entry
   from 572 to 828 bytes as the layout probe and reservation moved into it. The exported bytes matched.
+  Combining the null and empty set heads and taking dense raw entries in the caller did not improve both
+  `HashSet` and `RandomIntSet` in the Arm64 repeats. For the EPYC 9V74 gap, trace the generated call from
+  `NinoDirect.Write` through `HashSetFormatter.Serialize`, `Writer.ReserveCounted`, `CollectionFields.DenseEntries`,
+  `WriteRaw` and `NinoBlockCollections.WritePacked` to the first packed store. Compare LuminPack's
+  `WriteReferenceFreeHashSet`, `TryWriteDenseHashSetInt32` and `WriteDenseHashSetInt32` on the same CPU.
   Put the single-write offset on the initialized block plan. A nested lazy static kept a static-base helper
   and the unreachable word-store path in the Tier1 write of dense 8-byte values.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
@@ -66,6 +71,8 @@ Rules in short:
 - Keep `NinoObject.WriteDeep` inline in its callers. Outlining the deep-class path in #355 did not improve the
   StackOverflowPage write in either alternating local Arm64 round and gave mixed results for Zoos. The exported
   bytes matched.
+  Outlining the oversized flat dispatch body with the cursor passed by value also gave no repeatable improvement
+  for StackOverflowPage or Zoos, and PolymorphicClassArray slowed slightly in both Arm64 rounds.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
@@ -99,6 +106,13 @@ Rules in short:
   parent when the leaf ends the fill. Two further rounds moved the same ratios to 0.85–0.86, 0.96–0.97 and 1.19.
   Read the child offsets, end sentinel and chunk length once per recursive frame. This removes loads of the
   continuation state from the node loop and brought the ratios to 0.90, 1.06–1.07 and 1.30 in the follow-up.
+- Reserve the full wire span for a fixed-width tree and keep the count check on each output slot. Separate null
+  leaves from AVL sentinels so red-black recursion only tests null, and let a node take directly into an in-place
+  slot. A whole-tree version that still took each element into a local lost to the chunk walk. With direct stores,
+  the final local Arm64 #355 ratios against LuminPack were 1.21–1.23 for SortedSet, 1.35–1.41 for SortedDictionary,
+  1.51 for ImmutableSortedSet, and 1.98 for ImmutableSortedDictionary. The exported payloads matched. Check mutable
+  tree versions across the reservation and walk, since growing the writer can call a custom pool. A synthetic
+  string-set write stayed within 2% of the base; the ImmutableList<int> timing varied between rounds.
 
 - Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
@@ -476,3 +490,9 @@ Rules in short:
   760 B, and emulated x64 grew from 662 to 677 B; Arm64 Tier 1 fell from 1,540 to 1,512 B and still checked the
   dictionary enumerator's entries; all 45 wire cases and allocations matched. Both candidates were withdrawn. Arm64
   only; x64 unmeasured.
+- Keep `HashTables.Link`'s collision walk inline in its loop: moving it out of line (`NoInlining`) and making set/map,
+  decode and the modulo kind compile-time facts (claude/storage-hash-link, babbb53c6) shrank the x64 Tier1 loop to 195 bytes,
+  but the call made the JIT spill the FastMod multiplier and mask and reload them every element (stack accesses 1 to 7).
+  Runner A/B 48801645783 against feat 1399c25d (base/head, below 1 = slower): HashSet<int> read 0.59–0.98,
+  RandomIntSet 0.72–0.83, IntDictionary 0.63–0.99, NullableHashSetInts 0.64–0.98 (EPYC 9V74 worst); dropped.
+  A specialization that splits a hot loop with a call costs more than the runtime flags it removes.
