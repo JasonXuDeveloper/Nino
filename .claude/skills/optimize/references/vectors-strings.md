@@ -322,6 +322,12 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   shared short-header validation gave MediaContent 109.0 ns (0.649), against `d1e5a66c` at 106.4 ns
   (0.632). A short-header pair specialization in the existing map cursor raised LogBatch from 89.12 µs
   (0.612) to 101.92 µs (0.701). Keep both string items' checked decoder in the shared pair.
+  A later #355 variant prechecked positional runs of two to eight short Latin-1 direct fields, then decoded
+  from packed lengths, with the ordinary decoder for other headers and truncations. On Arm64 the FullOpts
+  Image class run grew from 2,196 to 3,492 bytes and LogBatch's body from 2,268 to 3,536. Twelve in-process
+  alternating pairs against `f83f31733` gave MediaContent 0.996 and LogBatch 1.002 times the base, with A/A at
+  1.047 and 0.998. The variant passed 829 intact and truncated run checks and all wire comparisons, but did
+  not improve whole reads enough to justify the larger code.
 - Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
   strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
   TolerantClass probes.

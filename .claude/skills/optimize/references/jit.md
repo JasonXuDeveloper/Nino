@@ -357,6 +357,11 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Locals, listing size and arithmetic
 
+- Keep normal setters for ordinary auto-properties. The #355 backing-field variant used `UnsafeAccessor`
+  on .NET 8+ for writable compiler-generated fields, after the existing formatter read completed. Against
+  `f83f31733`, Arm64 FullOpts kept the same write-barrier count in SimpleClass and grew `__ReadBodyFresh`
+  from 2,504 to 2,512 bytes. Twelve alternating in-process pairs gave SimpleClass and NullableObjects
+  1.035 and 0.989 times the base, with A/A at 1.047 and 0.941. The existing setters already inlined.
 - Keep the slot check in the generated `__ReadBodyFresh` even when its forwarder already proved the slot empty.
   In #355, omitting it for callback-free formatters reduced the Arm64 FullOpts SimpleClass body from 2,872 to
   2,868 bytes. In two local alternating runs against `f8d554873`, NullableObjects took 1.112 and 1.181 times
