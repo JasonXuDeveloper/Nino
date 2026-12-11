@@ -8,6 +8,21 @@ namespace Nino.Generator.Generation;
 
 public sealed partial class NinoGenerator
 {
+    private static TypeSyntax? NamedUse(SyntaxNode node) => node switch
+    {
+        ObjectCreationExpressionSyntax creation => creation.Type,
+        TypeOfExpressionSyntax typeOf => typeOf.Type,
+        _ => null,
+    };
+
+    private static bool MentionsGeneric(TypeSyntax type) => type switch
+    {
+        GenericNameSyntax => true,
+        QualifiedNameSyntax name => MentionsGeneric(name.Left) || MentionsGeneric(name.Right),
+        AliasQualifiedNameSyntax alias => MentionsGeneric(alias.Name),
+        _ => false,
+    };
+
     /// <summary>
     /// Whether <paramref name="invocation"/> may call a <c>NinoSerializer</c> / <c>NinoDeserializer</c> method that
     /// names a type (<see cref="NamesType"/>), from syntax alone: the method is named so, and is called on a type named

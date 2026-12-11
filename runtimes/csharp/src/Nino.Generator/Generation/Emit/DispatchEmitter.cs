@@ -12,7 +12,7 @@ namespace Nino.Generator.Generation.Emit;
 /// on write a chain of exact runtime type checks (one method table compare each), in <c>__WriteSubtype</c> and in the
 /// run cases; on read a switch on the type id whose cases read a subtype's body. The run loops live in Nino.Core,
 /// with generated entry points preserving the call boundaries. The deep path, a slot holding another type, null, and anything the
-/// dispatch does not know (subtypes in other assemblies, generic subtypes, tracked types), all through
+/// dispatch does not know (subtypes in other assemblies, unobserved generic instantiations, tracked types), all through
 /// <c>NinoSubtypes&lt;T&gt;</c>. A generic base dispatches each of its closed instances that subtypes here derive from
 /// in the same way.
 /// </summary>
@@ -41,12 +41,13 @@ internal static class DispatchEmitter
 
     private const string CompactServices = GeneratedCode.CompilerServicesPrefix;
 
-    public static string Emit(EquatableArray<DispatchEntry> entries, bool fileScoped)
+    public static string Emit(EquatableArray<DispatchEntry> entries, EquatableArray<DispatchEntry> closedTargets,
+        bool fileScoped)
     {
         // Subtypes by base type name, in entry order.
         var subtypesOf = new Dictionary<string, List<DispatchEntry>>();
         Dictionary<string, SortedSet<string>>? closedOf = null;
-        foreach (var e in entries)
+        foreach (var e in entries.Concat(closedTargets))
         {
             if (!e.IsTarget)
                 continue;
@@ -175,7 +176,7 @@ internal static class DispatchEmitter
         {
             w.Line("#if ENABLE_IL2CPP");
             w.Open("internal static class __NinoSubtypeWrites");
-            foreach (var entry in entries)
+            foreach (var entry in entries.Concat(closedTargets))
                 if (writeTargets.Contains(entry))
                     EmitSharedWrite(w, entry, services);
             w.Close();
@@ -227,15 +228,17 @@ internal static class DispatchEmitter
     /// the rest goes to the registry (<c>NinoSubtypes.DeserializeOther</c>): a body too deep, null or an id the
     /// switch does not know after the switch, a slot holding another type from the case. Each case returning
     /// whether it read, with the registry once after the switch, cost the out-of-line cases their tail call (a
-    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes). The switch compiles to a
-    /// binary search of conditional branches. Measured against a dense switch through a perfect hash of the ids
-    /// (a multiplication, a shift and an indirect jump through a table) and the registry (an indirect call):
-    /// with 20 subtypes in random order the hash read about 45% slower, since the indirect jump mispredicts
-    /// where the conditional branches mostly do not, and in a fixed order it was equal; it executes one
-    /// instruction more on x64 and three fewer on ARM64. Each case reading its own deep path, replacement and
-    /// deferral (as before #355's switch step) spent the containing body's locals (PolymorphicClass.ReadBody:
-    /// "too many locals" with FooD's 20 cases inlined). The ids are 32-bit hashes, never dense enough for
-    /// Roslyn to emit an IL switch (a jump table) instead.
+    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes).
+    /// Switch directly on the sparse ids in both single reads and runs. Runner A/B 48732424952
+    /// (efa1ba59 against 16a88e11) rejected the perfect hash. In 9V45 / 7763 / Xeon / N2 order, sparse time
+    /// divided by hash time was 1.07 / 0.58 / 1.04 / 0.97 for PolymorphicFooArray and 0.75 / 0.56 / 0.80 /
+    /// 1.00 for PolymorphicFooShuffled. PolymorphicClass measured 1.06 / 0.61 / 1.05 / 0.97, ClassArray
+    /// 0.97 / 0.83 / 1.02 / 0.99, and Zoos and EventStream were near parity. The shuffled x64 results match
+    /// the earlier probe where indirect-branch mispredictions made the hash about 45% slower in random order
+    /// with 20 subtypes. That probe tied in fixed order.
+    /// Each case reading its own deep path, replacement and deferral (as before #355's switch step)
+    /// spent the containing body's locals (PolymorphicClass.ReadBody:
+    /// "too many locals" with FooD's 20 cases inlined).
     /// </summary>
     private static void EmitReadSubtype(CodeWriter w, string t, List<DispatchEntry> subtypes, string services)
     {
@@ -243,14 +246,8 @@ internal static class DispatchEmitter
         w.Open(ReadSubtype(t));
         w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
         w.Open();
-        w.Open("switch (id)");
-        for (int i = 0; i < subtypes.Count; i++)
-        {
-            // The subtype's name after the id: the ids alone do not say which type a case reads.
-            var s = subtypes[i];
-            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: __ReadExact{i}(ref reader, ref value, prefixChecked); return; // {Display(s.TypeName)}");
-        }
-        w.Close();
+        EmitReadSwitch(w, subtypes, "return;", (_, i) =>
+            w.Line($"__ReadExact{i}(ref reader, ref value, prefixChecked);"));
         w.Close();
         w.Line();
         w.Line(ReadOther(t, services) + ";");
@@ -500,21 +497,26 @@ internal static class DispatchEmitter
     private static void EmitRunReadSwitch(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype,
         string services, bool reuseCases)
     {
-        w.Open("switch (id)");
-        for (int i = 0; i < subtypes.Length; i++)
+        EmitReadSwitch(w, subtypes, "return true;", (subtype, i) =>
         {
-            var subtype = subtypes[i];
-            string id = subtype.TypeId.ToString(CultureInfo.InvariantCulture);
-            string name = Display(subtype.TypeName);
             if (reuseCases && i >= firstSubtype)
-            {
-                w.Line($"case {id}: __ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked); return true; // {name}");
-                continue;
-            }
-            w.Line($"case {id}: // {name}");
+                w.Line($"__ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked);");
+            else
+                EmitReadCase(w, subtype, t, services);
+        });
+    }
+
+    private static void EmitReadSwitch(CodeWriter w, IReadOnlyList<DispatchEntry> cases, string exit,
+        Action<DispatchEntry, int> emitBody)
+    {
+        w.Open("switch (id)");
+        for (int i = 0; i < cases.Count; i++)
+        {
+            var subtype = cases[i];
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
             using var indent = w.Indent();
-            EmitReadCase(w, subtype, t, services);
-            w.Line("return true;");
+            emitBody(subtype, i);
+            w.Line(exit);
         }
         w.Close();
     }
@@ -584,7 +586,7 @@ internal static class DispatchEmitter
             var entry = cases[i];
             string test = entry.Sealed ? $"value is {entry.TypeName} __exact{i}" : $"__header == __DispatchHeaders.Slot{i}";
             string value = entry.Sealed ? $"__exact{i}" : $"({entry.TypeName})value";
-            w.Line($"if ({test}) {{ __NinoSubtypeWrites.Write_{entry.Self}({value}, ref writer); return; }}");
+            w.Line($"if ({test}) {{ __NinoSubtypeWrites.{entry.SharedWriteName}({value}, ref writer); return; }}");
         }
 
         if (cacheHeaders)
@@ -598,7 +600,7 @@ internal static class DispatchEmitter
     private static void EmitSharedWrite(CodeWriter w, DispatchEntry entry, string services)
     {
         w.Line(GeneratedCode.NoInline);
-        string method = $"internal static void Write_{entry.Self}({entry.TypeName} value, ref {Core}Writer writer)";
+        string method = $"internal static void {entry.SharedWriteName}({entry.TypeName} value, ref {Core}Writer writer)";
         if (!entry.Flat)
         {
             w.Line($"{method} => {services}NinoObject.WriteExactShallow<{entry.TypeName}, {entry.FormatterName}>(value, ref writer);");

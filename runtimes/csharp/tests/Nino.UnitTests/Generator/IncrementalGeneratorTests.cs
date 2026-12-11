@@ -669,7 +669,7 @@ public class MadeList : System.Collections.Generic.List<Made> { }
                  {
                      "NinoType", "TopLevelCall", "ProjectFacts", "ClashingNames", "RegistryEntries",
                      "Usages", "FormatterRegistrations", "FactoryRegistrations", "GenericTypeRegistrations", "LayoutTypes",
-                     "ReferencedFunctionPointerFields", "FunctionPointerFields", "Dispatch",
+                     "ReferencedFunctionPointerFields", "FunctionPointerFields", "Dispatch", "ClosedDispatch",
                  })
         {
             // Every step runs the first time; a step whose inputs are all cached is not run (nor listed) again.
@@ -1143,6 +1143,37 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
             .Where(o => o.Reason != IncrementalStepRunReason.Cached).ToList();
         Assert.IsTrue(emitted.Count <= 3, $"{emitted.Count} outputs emitted: {string.Join(", ", emitted.Select(o => o.Reason))}");
         Assert.IsTrue(result.GeneratedSources.Any(s => s.HintName == $"NinoGen.Inc_{added}Formatter.g.cs"), added);
+    }
+
+    [TestMethod]
+    public void ClosedDispatchFollowsTheKnownRegistrationsAfterAnEdit()
+    {
+        var compilation = Create(("Types.cs", Usings + """
+            [NinoType] public abstract class Root { }
+            [NinoType] public sealed class Leaf<T> : Root { public T Value; }
+            [NinoType] public sealed class Holder { public Leaf<int> Item; }
+            public static class Uses
+            {
+                public static Root New() => new Leaf<string>();
+                public static System.Type Type() => typeof(Leaf<long>);
+                public static byte[] Write(Leaf<byte> value) => NinoSerializer.Serialize(value);
+            }
+            }
+            """));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator());
+        driver = driver.RunGenerators(compilation);
+        var source = DispatchSource(driver);
+        foreach (string type in new[] { "int", "string", "long", "byte" })
+            StringAssert.Contains(source, $"typeof(global::Inc.Leaf<{type}>)");
+        StringAssert.Contains(source, $"case {NinoTypeId.Compute("Inc.Leaf<System.String>")}:");
+
+        compilation = Edit(compilation, "Types.cs", "new Leaf<string>()", "new Leaf<double>()");
+        source = DispatchSource(driver.RunGenerators(compilation));
+        StringAssert.Contains(source, "typeof(global::Inc.Leaf<double>)");
+        Assert.IsFalse(source.Contains("typeof(global::Inc.Leaf<string>)"));
+
+        static string DispatchSource(GeneratorDriver driver) => driver.GetRunResult().Results[0].GeneratedSources
+            .Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
     }
 
     [TestMethod]

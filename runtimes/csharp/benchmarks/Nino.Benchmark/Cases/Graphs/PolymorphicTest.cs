@@ -16,7 +16,7 @@ namespace Nino.Benchmark;
 /// <c>[ProtoInclude]</c> (a nested message per level of the hierarchy), Google.Protobuf's messages of the same schema
 /// (a <c>oneof</c> per level, cases.proto) and System.Text.Json's <c>[JsonDerivedType]</c> (a <c>"$type"</c> property):
 /// one class holding 1,000 elements of 20 subtypes (one to nine levels below their base), an array of 1,000 such
-/// elements, an array of 100 classes holding 50 each, two arrays of 1,000 C# union values, one
+/// elements in rotating and shuffled order, an array of 100 classes holding 50 each, two arrays of 1,000 C# union values, one
 /// TypeScript writes as a plain union and one it tags (Nino only: no other library writes C# unions), and the 1,000
 /// elements of the array in an <c>ImmutableList</c> (a tree) and an <c>ImmutableStack</c> (linked nodes), which Nino
 /// gathers a chunk at a time into the base's run loop (Nino v4 only: the cases time the gather of class elements,
@@ -27,6 +27,7 @@ namespace Nino.Benchmark;
 [BenchClass(Buffer = "1024 * 1024")]
 [BenchCase("PolymorphicClass", Value = "PolymorphicInstance", Proto = "PolymorphicClassBase", Json = "PolymorphicClassBase")]
 [BenchCase("PolymorphicFooArray", Proto = "PolymorphicFooList", Json = "PolymorphicFooBaseArray")]
+[BenchCase("PolymorphicFooShuffled", Proto = "PolymorphicFooList", Json = "PolymorphicFooBaseArray")]
 [BenchCase("PolymorphicClassArray", Quick = true, Proto = "PolymorphicClassList", Json = "PolymorphicClassBaseArray")]
 [BenchCase("UnionArray", Libraries = "Nino", Builds = "v4")]
 [BenchCase("TaggedUnionArray", Libraries = "Nino", Builds = "v4")]
@@ -38,6 +39,7 @@ public partial class PolymorphicTest
     // The values, made before the generated static constructor makes their bytes, in this order.
     private static readonly PolymorphicClassBase PolymorphicInstance = CreateInstance();
     private static readonly PolymorphicFooBase[] PolymorphicFooArray = CreateFooArray();
+    private static readonly PolymorphicFooBase[] PolymorphicFooShuffled = CreateShuffledFooArray();
     private static readonly PolymorphicClassBase[] PolymorphicClassArray = CreateClassArray();
 #if !NINO_BENCH_V3
     private static readonly UnionValue[] UnionArray = CreateUnionArray();
@@ -67,6 +69,13 @@ public partial class PolymorphicTest
         var array = new PolymorphicFooBase[1000];
         for (int i = 0; i < 1000; i++)
             array[i] = Foo(i);
+        return array;
+    }
+
+    private static PolymorphicFooBase[] CreateShuffledFooArray()
+    {
+        var array = (PolymorphicFooBase[])PolymorphicFooArray.Clone();
+        BenchmarkRandom.Create().Shuffle(array);
         return array;
     }
 

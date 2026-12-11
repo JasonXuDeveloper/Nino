@@ -1,3 +1,4 @@
+using System.Globalization;
 using MemberGroups = Nino.Generator.Generation.Emit.RawBlock.MemberGroups;
 using MemberRange = Nino.Generator.Generation.Emit.RawBlock.MemberRange;
 using static Nino.Generator.Generation.Emit.MemberCode;
@@ -19,6 +20,40 @@ internal sealed partial class BodyEmitter
         }
 
         EmitPositionalWrites(RawBlock.Groups(OwnMembers));
+    }
+
+    private void EmitPolymorphicStringPrefix()
+    {
+        if (_m.Kind != FormatterKind.Polymorphic || Delegates || _m.Tolerant || _m.Keyed)
+            return;
+
+        var members = OwnMembers;
+        if (members.Count != 3 ||
+            members[0] is not { Raw.IsConstant: true, IsProperty: false, Access: MemberAccess.Direct } ||
+            members[1] is not { IsProperty: false, Access: MemberAccess.Direct } text ||
+            Formatter(text) != Core + "StringFormatter" ||
+            members[2] is not { Raw.IsConstant: true, IsProperty: false, Access: MemberAccess.Direct })
+            return;
+
+        // Direct fields have no getters to call before growing the writer. Use the same string reference for its
+        // bound and its payload, including the slack the SIMD encoder reserves.
+        string beforeSize = members[0].Raw!.Bytes.ToString(CultureInfo.InvariantCulture);
+        string afterSize = members[2].Raw!.Bytes.ToString(CultureInfo.InvariantCulture);
+        string fixedSize = (members[0].Raw!.Bytes + members[2].Raw!.Bytes).ToString(CultureInfo.InvariantCulture);
+        _w.Line($"string __text = {Get(_m, text, "value")};");
+        _w.Line($"ref byte __textItem = ref {CompilerServices}Unsafe.As<string, byte>(ref __text);");
+        _w.Line($"var __string = default({CoreCompilerServices}NinoUtf16Item);");
+        _w.Line("long __bound = __string.MaxSize(ref __textItem);");
+        _w.Line("ref byte __start = ref writer.UnsafeCursor(out int __available);");
+        _w.Open($"if (__bound + {fixedSize} <= __available)");
+        _w.Line(RawWrite(members[0], "__start", "0"));
+        _w.Line($"int __after = {beforeSize} + __string.WriteAt(ref {CompilerServices}Unsafe.Add(ref __start, {beforeSize}), (int)__bound, ref __textItem);");
+        _w.Line(RawWrite(members[2], "__start", "__after"));
+        _w.Line($"int __written = __after + {afterSize};");
+        _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref __start, __written), __available - __written);");
+        _w.Line("return;");
+        _w.Close();
+        _w.Line();
     }
 
     /// <summary>

@@ -108,6 +108,57 @@ namespace Nino.UnitTests
             public int D;
         }
 
+        [NinoType] public abstract class WideRoot { public int Value; }
+        [NinoType] public class WideA : WideRoot { }
+        [NinoType] public class WideB : WideA { }
+        [NinoType] public sealed class WideC : WideB { }
+        [NinoType] public sealed class WideD : WideRoot { }
+        [NinoType] public sealed class WideE : WideRoot { }
+        [NinoType] public sealed class WideF : WideRoot { }
+        [NinoType] public sealed class WideG : WideRoot { }
+        [NinoType] public sealed class WideH : WideRoot { }
+        [NinoType] public sealed class WideI : WideRoot { }
+        [NinoType] public sealed class WideGeneric<T> : WideB { public T Item; }
+
+        [TestMethod]
+        public void WideDispatchReadsKnownGenericAndNullSlots()
+        {
+            WideRoot[] values =
+            {
+                new WideA { Value = 1 }, new WideB { Value = 2 }, new WideC { Value = 3 },
+                new WideD { Value = 4 }, new WideE { Value = 5 }, new WideF { Value = 6 },
+                new WideG { Value = 7 }, new WideH { Value = 8 }, new WideI { Value = 9 },
+                null, new WideGeneric<int> { Value = 10, Item = 42 },
+            };
+
+            var bytes = NinoSerializer.Serialize(values);
+            var target = new WideRoot[values.Length];
+            var reused = new WideB();
+            target[1] = reused;
+            target[2] = new WideA();
+            target[9] = new WideC();
+            NinoDeserializer.Deserialize(bytes, ref target);
+
+            Assert.AreSame(reused, target[1]);
+            Assert.IsNull(target[9]);
+            Assert.AreEqual(42, ((WideGeneric<int>)target[10]).Item);
+            for (int i = 0; i < values.Length; i++)
+            {
+                Assert.AreEqual(values[i]?.GetType(), target[i]?.GetType());
+                Assert.AreEqual(values[i]?.Value, target[i]?.Value);
+            }
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        }
+
+        [TestMethod]
+        public void WideDispatchRejectsAnUnknownId()
+        {
+            var bytes = NinoSerializer.Serialize<WideRoot[]>(new WideRoot[] { new WideA { Value = 1 } });
+            BitConverter.GetBytes(0x5EED1200).CopyTo(bytes, sizeof(int));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot[]>(bytes));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot>(bytes.AsSpan(sizeof(int))));
+        }
+
         [TestMethod]
         public void MixedListWritesTheSameBytesBeforeAndAfterHeaderCapture()
         {

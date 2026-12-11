@@ -255,6 +255,28 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   the same list, bytes identical, the chain took 4.93 us in a fixed order and 4.84 shuffled, the virtual calls 5.15
   and 6.95 (LuminPack 4.40): the indirect call mispredicts once the order is mixed and the writer leaves registers
   across it (local x64, 13b9a7b3). LuminPack's lead is not its dispatch.
+- Switch directly on the sparse type ids in both single-value and run reads, at every hierarchy size. Runner A/B
+  48732424952 (efa1ba59 against 16a88e11) rejected the perfect-hash jump table. On 9V45 / 7763 / Xeon / N2, the
+  ratios of sparse time to hash time were 1.07 / 0.58 / 1.04 / 0.97 for `PolymorphicFooArray`, 0.75 / 0.56 /
+  0.80 / 1.00 for `PolymorphicFooShuffled`, 1.06 / 0.61 / 1.05 / 0.97 for `PolymorphicClass`, and 0.97 /
+  0.83 / 1.02 / 0.99 for `PolymorphicClassArray`. Zoos and EventStream were near parity. The shuffled x64
+  result matches the earlier 20-subtype probe, where indirect-branch mispredictions made the hash about 45% slower
+  in random order and it tied in fixed order. Keep both Foo orders in runner comparisons.
+- Reuse the closed generic registration set for an assembly's exact subtype cases. A local generic definition's
+  closed formatter uses the same wire id as its registration and the existing body helpers. Keep tracked types,
+  shared former-name ids, external formatters and unseen instantiations on the registry path. Capture explicit
+  constructions and `typeof` expressions through the existing registration syntax provider. EventStream's three
+  `Envelope<TEvent>` types then dispatch directly. In two alternating Arm64 Quick rounds against e8d12dd06, writes
+  fell from 12.38–12.53 to 11.08–11.36 µs and reads from 50.44–51.06 to 46.48–47.22 µs. Nino took 1.07x
+  LuminPack's write time and 0.89–0.92x its read time.
+- Keep the exact-type chain and the shared run loops for writes on the cursor-pairs baseline. In two alternating
+  Arm64 probe runs of the benchmark methods, a per-base open-addressed table using `GetType().TypeHandle.Value`
+  plus a dense switch took 1.18–1.22x the baseline time for
+  FooArray writes and 1.07–1.24x for ClassArray writes. Virtual writes injected into the benchmark's partial Foo
+  classes, with an exact-type guard for inherited overrides, took 1.61–1.62x and 1.68–1.80x respectively.
+  Emitting the dense write and read loops per large hierarchy gave mixed FooArray write results (0.89–1.07x)
+  and slowed ClassArray reads (1.02–1.03x). Touching the next object with `NinoPrefetch.At` in dense cursor runs
+  took 1.11x for FooArray writes and 0.98–1.06x for ClassArray writes.
 - Keep each non-flat subtype of a generated read switch a direct call (`__ReadExactN`, `NoInlining`, the reader by
   reference); never send them, with the slot-holds-another-type and too-deep cases, through one out-of-line complete
   read that takes the reader by value (`ReadSubtypeOutOfLine` through a constrained `INinoSubtypeDispatch` call).
