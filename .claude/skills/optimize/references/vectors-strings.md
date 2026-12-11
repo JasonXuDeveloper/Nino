@@ -312,6 +312,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   behind one outlined call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, inlined long widening
   grew `Reader.Decode` from 248 to 636 bytes and `ReadUtf8At` from 604 to 988. Keep the exact-length and
   strict decoding checks in both paths.
+  Keep the shared status and count check in `DecodeLongOrNonAscii`. In #355, an early return after a successful
+  equal-length ASCII conversion skipped the count comparison, but the Arm64 FullOpts helper grew from 368 to
+  372 bytes. Two alternating local Release probes against `f8d554873` measured 1.005 and 0.960 times the base
+  for `Utf8AsciiString1000`, with the 100,000-byte case at 0.522 and 1.080. The candidate was dropped.
 - Keep the runtime's long ASCII conversion on Arm64. A NEON check of four vectors followed by widening the
   same vectors gave SimpleClasses 22.75 µs and TolerantClasses 23.28 µs, against 21.21 µs and
   23.10 µs on the preceding candidate without that conversion. An outlined adjacent-field decoder with
@@ -321,6 +325,11 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
   strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
   TolerantClass probes.
+- Compare an AVX2 ASCII reader against the inlined BCL loop on the native CPU. The Haswell .NET 10 Tier1 baseline
+  at `f8d554873` already tests and widens each 32-byte vector in one pass, then handles the tail with narrower
+  reads and reports the count. The #355 candidate uses bounded overlapping vectors for the tail and loads each
+  short vector once for validation and widening. Its Arm64 FullOpts listings for 32 and 1,000 ASCII bytes differ
+  only in address relocations. Native x64 timing is pending.
 
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
