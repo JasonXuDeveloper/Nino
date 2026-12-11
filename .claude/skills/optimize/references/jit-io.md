@@ -81,6 +81,11 @@ Rules in short:
   Evidence: the standalone IL fell from 29 to 14 bytes and the x64 ReadyToRun body from 57 to 49 bytes, with the same
   Arm64 Tier 1 caller size; switching the portable slice to the byref form regressed the local 1-byte and 32 KiB
   probes. Byte output, failure cursor and steady-state allocations matched.
+- Keep the existing cursor advance after a fixed-size bounds check unless passing the loaded length down wins on
+  whole reads. Sharing that length in `ReadBlock`, `ReadElements` and `UnsafeRead` removed 21 length loads in
+  `PolymorphicFooBase.__ReadRun` (4,528 to 4,436 bytes, eight stack accesses on both sides, Arm64 Tier 1).
+  PolymorphicClassArray took 97.3 and 93.1 µs against 94.9 and 86.8 on the base in two local Quick runs.
+  SimpleClasses took 21.3 and 23.0 µs against 21.7 and 21.2. All 251 benchmark output files matched (#355).
 
 ## NinoArrayBufferWriter and short copies
 

@@ -97,13 +97,19 @@ namespace Nino.CodeGen
         private static void AppendSizes(StringBuilder sb, Shape s, string noReferences)
         {
             sb.Append("        // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.\n");
-            foreach (int i in s.Items)
-                sb.Append($"        private static readonly int Size{i} = {s.Call("ItemSize", i)}();\n");
-            for (int i = 2; i <= s.Arity; i++)
-                sb.Append($"        private static readonly int At{i} = {(i == 2 ? "Size1" : $"At{i - 1} + Size{i - 1}")};\n");
-            string anyVaries = string.Join(" || ", s.Items.Select(i => $"Size{i} < 0"));
-            string total = s.Arity == 1 ? "Size1" : $"At{s.Arity} + Size{s.Arity}";
-            sb.Append($"        private static readonly int Size = {anyVaries} ? -1 : {total};\n");
+            if (s.Arity == 1)
+            {
+                sb.Append($"        private static readonly int Size = {s.Call("ItemSize", 1)}();\n");
+            }
+            else
+            {
+                foreach (int i in s.Items)
+                    sb.Append($"        private static readonly int Size{i} = {s.Call("ItemSize", i)}();\n");
+                for (int i = 2; i <= s.Arity; i++)
+                    sb.Append($"        private static readonly int At{i} = {(i == 2 ? "Size1" : $"At{i - 1} + Size{i - 1}")};\n");
+                string anyVaries = string.Join(" || ", s.Items.Select(i => $"Size{i} < 0"));
+                sb.Append($"        private static readonly int Size = {anyVaries} ? -1 : At{s.Arity} + Size{s.Arity};\n");
+            }
             sb.Append("\n");
             sb.Append("        /// <summary>Whether every item is raw or a block: the items are written and read at their offsets in one block.</summary>\n");
             sb.Append("        private static bool Fixed\n");

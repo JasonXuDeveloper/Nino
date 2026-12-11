@@ -17,7 +17,7 @@
     {"id": "n", "filters": ["*.WorkloadTest.*CardBattleLog", "*.WorkloadTest.*IdleSave", "*.WorkloadTest.*RpcCall", "*.CollectionsTest.*NullableVec3s"]},
     {"id": "o", "filters": ["*.NullableTest.*NullableFields*"]},
     {"id": "p", "filters": ["*.NullableTest.*NullableObject*", "*.CollectionsTest.*NullableLongs", "*.CollectionsTest.*NullableInts"]},
-    {"id": "q", "filters": ["*.ExternalBufferTest.*", "*.BclTypesTest.*BitArray", "*.CollectionsTest.*TupleList", "*.CollectionsTest.*KeyValuePairs", "*.CollectionsTest.*ConcurrentDictionary"]},
+    {"id": "q", "filters": ["*.ExternalBufferTest.*", "*.BclTypesTest.*BitArray", "*.CollectionsTest.*TupleList", "*.CollectionsTest.*KeyValuePairs", "*.CollectionsTest.Nino*DateTimeOffsetTupleArray", "*.CollectionsTest.Nino*DateTimeOffsetTupleDictionary", "*.CollectionsTest.Nino*KeyValuePairsOfBlocks", "*.CollectionsTest.*ConcurrentDictionary"]},
     {"id": "r", "filters": ["*.NullableTest.*ManagedStruct*"]},
     {"id": "s", "filters": ["*.CollectionsTest.*NullableQueueInts", "*.CollectionsTest.*NullableHashSetInts", "*.CollectionsTest.*NullableLinkedListInts"]},
     {"id": "t", "filters": ["*.CollectionsTest.*NullableGridInts", "*.CollectionsTest.*NullableMemoryInts", "*.NullableTest.*RawNullable*"]},

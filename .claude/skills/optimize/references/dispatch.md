@@ -455,6 +455,10 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   element (4,044 bytes, 36 stack accesses); the advance at the top inlined it; the static two-argument `Read` one case
   more; the constant-size block copy all 20 (4,616 bytes, 7 stack accesses, as main's `ReadEach`). Out-of-line cases
   (`__ReadRunCaseN`, 1,264 bytes, 5) measured no faster than 13 inline (run 46290644362).
+- Keep the depth check inside the sparse read loop until moving it out shows a repeatable win. A trial moved it to
+  the run entry and sent deep runs to an outlined registry loop. In two alternated local Arm64 probes, the best
+  samples were 87.3 and 82.6 µs for PolymorphicClassArray, against 86.3 and 82.3 µs on the base. Zoos also stayed on
+  par at 55.7 and 55.3 µs against 55.5 and 55.4 µs (#355).
 - Write an array or a list of a polymorphic base through the base's generated loop (since #355 PR 3 the run loop
   above; before it `INinoFormatter<T>.WriteElements`, `DispatchEmitter.EmitWriteElements`): the chain of type checks
   inline in the loop, the writer in a local, the depth checked once before it. Why: written one element at a time through

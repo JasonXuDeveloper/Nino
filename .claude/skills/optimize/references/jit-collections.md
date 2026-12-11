@@ -342,6 +342,12 @@ Rules in short:
   Evidence: #355 step 4's first shape, `asm.py compare` against feat/storage-layer: `NinoDeserializeIntDictionary`
   260 -> 332 bytes and 3 -> 17 stack accesses, `SimpleClass.__ReadTop` 13 -> 69, `TolerantClass.__ReadBodyFreshInline`
   13 -> 101; with the block taken inline none of them is listed.
+  Extending fused decode and link to every Arm64 block regressed the scalar set probes. Minimum times in two
+  alternated local runs were 2.60 and 2.72 µs against 1.81 and 2.11 for HashSet, and 2.67 and 2.61 µs against
+  2.13 and 2.30 for RandomIntSet. PolymorphicClassArray also slowed from 77.8 and 79.6 µs to 84.9 and 89.3. The
+  local sample had identified the set read as a larger share of the Nino case than of the LuminPack case (#355).
+  Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
+  PolymorphicClassArray took 87.6 and 84.4 µs against 80.1 and 86.2, while RandomIntSet remained within 3%.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or

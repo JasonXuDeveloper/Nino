@@ -20,8 +20,7 @@ namespace Nino.Core
         where TF1 : struct, INinoFormatter<T1>
     {
         // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.
-        private static readonly int Size1 = NinoBlocks.ItemSize<T1, TF1>();
-        private static readonly int Size = Size1 < 0 ? -1 : Size1;
+        private static readonly int Size = NinoBlocks.ItemSize<T1, TF1>();
 
         /// <summary>Whether every item is raw or a block: the items are written and read at their offsets in one block.</summary>
         private static bool Fixed
@@ -114,8 +113,7 @@ namespace Nino.Core
         where TF1 : struct, INinoFormatter<T1>
     {
         // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.
-        private static readonly int Size1 = NinoBlocks.ItemSize<T1, TF1>();
-        private static readonly int Size = Size1 < 0 ? -1 : Size1;
+        private static readonly int Size = NinoBlocks.ItemSize<T1, TF1>();
 
         /// <summary>Whether every item is raw or a block: the items are written and read at their offsets in one block.</summary>
         private static bool Fixed

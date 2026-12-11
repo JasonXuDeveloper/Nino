@@ -245,6 +245,13 @@ public class CompositeBlockTests
         var dictionary = Enumerable.Range(0, 40).ToDictionary(i => i, i => (i * 3, Date(i)));
         var back = NinoDeserializer.Deserialize<Dictionary<int, (int, DateTimeOffset)>>(Bytes(dictionary));
         CollectionAssert.AreEquivalent(dictionary.ToList(), back.ToList());
+        var dates = Enumerable.Range(0, 40).ToDictionary(i => i * 3, Date);
+        var dateBytes = Bytes(dates);
+        CollectionAssert.AreEqual(OneByOne(dates), dateBytes);
+        var readDates = NinoDeserializer.Deserialize<Dictionary<int, DateTimeOffset>>(dateBytes);
+        Assert.AreEqual(dates.Count, readDates.Count);
+        foreach (var (key, value) in dates)
+            Assert.IsTrue(value.EqualsExact(readDates[key]), $"offset at key {key}");
         var set = new HashSet<(int, DateTimeOffset)>(Enumerable.Range(0, 40).Select(i => (i, Date(i))));
         CollectionAssert.AreEquivalent(set.ToList(),
             NinoDeserializer.Deserialize<HashSet<(int, DateTimeOffset)>>(Bytes(set)).ToList());
