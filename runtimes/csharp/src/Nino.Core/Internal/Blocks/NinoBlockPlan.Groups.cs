@@ -11,11 +11,12 @@ namespace Nino.Core.Internal
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool UsesTripletWords(int count) =>
-            Avx2.IsSupported && Unsafe.SizeOf<T>() == 12 && TripletWord >= 0 && count >= 24;
+            Avx512F.IsSupported && NinoSimd.Prefer512 && Unsafe.SizeOf<T>() == 12 && count >= 24 && TripletWord >= 0;
 
         private static int FindTripletWord()
         {
-            if (!Avx2.IsSupported || Unsafe.SizeOf<T>() != 12 || Size != sizeof(uint) || Map is not { Length: 3 } ||
+            if (!Avx512F.IsSupported || !NinoSimd.Prefer512 || Unsafe.SizeOf<T>() != 12 ||
+                Size != sizeof(uint) || Map is not { Length: 3 } ||
                 Map[1] != 0 || Map[2] != sizeof(uint) || (uint)Map[0] > 8 || (Map[0] & 3) != 0)
                 return -1;
             return Map[0] / sizeof(uint);
