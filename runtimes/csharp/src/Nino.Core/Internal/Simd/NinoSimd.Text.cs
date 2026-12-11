@@ -238,11 +238,55 @@ namespace Nino.Core.Internal
             if (((a | b) & Vector256.Create((ushort)0xFF00)) != Vector256<ushort>.Zero)
                 return false;
             // Every lane fits in a byte. Saturating pack avoids masking before the pack.
-            var packed = Avx2.IsSupported
-                ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
-                : Vector256.Narrow(a, b);
-            packed.StoreUnsafe(ref destination, offset);
+            PackNarrow32(a, b).StoreUnsafe(ref destination, offset);
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> PackNarrow32(Vector256<ushort> a, Vector256<ushort> b) => Avx2.IsSupported
+            ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
+            : Vector256.Narrow(a, b);
+
+        /// <summary>Writes complete 64-character ASCII groups. The first other group goes through the transcoder.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAscii64Groups(ref ushort source, ref byte destination, int length)
+        {
+            int remaining = length;
+            if (Avx512BW.IsSupported && Prefer512)
+            {
+                var mask = Vector512.Create((ushort)0xFF80);
+                while (remaining >= 64)
+                {
+                    var a = Vector512.LoadUnsafe(ref source);
+                    var b = Vector512.LoadUnsafe(ref source, 32);
+                    if (((a | b) & mask) != Vector512<ushort>.Zero)
+                        break;
+                    Avx512BW.ConvertToVector256Byte(a).StoreUnsafe(ref destination);
+                    Avx512BW.ConvertToVector256Byte(b).StoreUnsafe(ref destination, 32);
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    remaining -= 64;
+                }
+            }
+            else if (Avx2.IsSupported)
+            {
+                var mask = Vector256.Create((ushort)0xFF80);
+                while (remaining >= 64)
+                {
+                    var a = Vector256.LoadUnsafe(ref source);
+                    var b = Vector256.LoadUnsafe(ref source, 16);
+                    var c = Vector256.LoadUnsafe(ref source, 32);
+                    var d = Vector256.LoadUnsafe(ref source, 48);
+                    if ((((a | b) | (c | d)) & mask) != Vector256<ushort>.Zero)
+                        break;
+                    PackNarrow32(a, b).StoreUnsafe(ref destination);
+                    PackNarrow32(c, d).StoreUnsafe(ref destination, 32);
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    remaining -= 64;
+                }
+            }
+            return length - remaining;
         }
 
         // n >= 16, sixteen chars at a time, then the last sixteen again overlapping the previous.

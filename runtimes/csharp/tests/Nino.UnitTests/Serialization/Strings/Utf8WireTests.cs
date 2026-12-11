@@ -101,6 +101,27 @@ public class Utf8WireTests
     }
 
     [TestMethod]
+    public void WideAsciiGroupsPreserveSuffixesAndReservationBounds()
+    {
+        const byte sentinel = 0xCC;
+        foreach (int at in new[] { 63, 64, 65599, 65600 })
+        foreach (string suffix in new[] { "é", "😀", "é\ud800x\udc00" })
+        {
+            string value = new string('x', at) + suffix + new string('y', 65610 - at);
+            byte[] expected = Wire(value.Length, Encoding.UTF8.GetBytes(value));
+            CollectionAssert.AreEqual(expected, Write(value));
+
+            int capacity = Writer.Utf8MaxSize(value);
+            byte[] storage = new byte[capacity + 2];
+            storage[0] = storage[^1] = sentinel;
+            int written = Writer.WriteUtf8At(ref storage[1], capacity, value);
+            CollectionAssert.AreEqual(expected, storage.AsSpan(1, written).ToArray());
+            Assert.AreEqual(sentinel, storage[0]);
+            Assert.AreEqual(sentinel, storage[^1]);
+        }
+    }
+
+    [TestMethod]
     public void RoundTripsAtTheCountBounds()
     {
         foreach (var s in new[] { "a", "é", "ニ", "😀", "ニノ😀", "\0", "a\0b", new string('a', 1024), new string('ニ', 1025) })
