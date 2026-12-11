@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
@@ -18,10 +19,8 @@ namespace Nino.Immutable
     /// tree, instead of one builder <c>Add</c> at a time (each a walk down the tree and a rebalance): the classes below
     /// declare the fields of the collection and its nodes in their order, and so are laid out as they are, and are
     /// read and written through <see cref="Unsafe.As{T}(object)"/>. The tree is an AVL tree of hash buckets keyed by
-    /// the item's hash: sorted by hash, the items are its nodes in order, each bucket holding one item. Built only with
-    /// the default comparers, when no two hashes are equal (otherwise a bucket holds more than one item, or the data
-    /// holds a key twice) and no key is null; the builder handles everything else, and every collection when
-    /// <see cref="HashTrees.Usable"/> found another layout.
+    /// the item's hash. A set builds each bucket after validating its keys. A dictionary uses the builder for hash
+    /// collisions or null keys. Both use the builder when <see cref="HashTrees.Usable"/> finds another layout.
     /// </summary>
     internal static class HashTrees
     {
@@ -37,7 +36,7 @@ namespace Nino.Immutable
         /// keep the items of one hash in a list, which adding to costs a scan of it: keys built to share a hash (hash
         /// flooding) would make the read quadratic.
         /// </summary>
-        public static bool CheckCollisions(int[] hashes, Type collection)
+        public static bool CheckSortedCollisions(ReadOnlySpan<int> hashes, Type collection)
         {
             // One pass, as the check for equal hashes was: a run of equal ones is measured where it ends. A key may
             // find MaxHashCollisions others with its hash, as in a Dictionary bucket.
@@ -50,7 +49,7 @@ namespace Nino.Immutable
                 if (i - start > 1)
                 {
                     distinct = false;
-                    if (i - start > NinoEffectiveSettings.MaxHashCollisions + 1)
+                    if (i - start > (long)NinoEffectiveSettings.MaxHashCollisions + 1)
                         Flooded(collection);
                 }
 
@@ -60,7 +59,7 @@ namespace Nino.Immutable
             if (hashes.Length - start > 1)
             {
                 distinct = false;
-                if (hashes.Length - start > NinoEffectiveSettings.MaxHashCollisions + 1)
+                if (hashes.Length - start > (long)NinoEffectiveSettings.MaxHashCollisions + 1)
                     Flooded(collection);
             }
 
@@ -75,26 +74,26 @@ namespace Nino.Immutable
                 "or keys whose hash code is poor.");
 
         /// <summary>
-        /// <see cref="CheckCollisions(int[], Type)"/> for items about to be added to a builder one by one, where they
+        /// <see cref="CheckSortedCollisions(ReadOnlySpan{int}, Type)"/> for items about to be added to a builder one by one, where they
         /// were not built as a tree (the default comparer's hash codes, null's 0).
         /// </summary>
-        public static void CheckCollisions<T>(T[] items, Type collection)
+        public static void CheckCollisions<T>(ReadOnlySpan<T> items, Type collection)
         {
             var hashes = new int[items.Length];
             for (int i = 0; i < hashes.Length; i++)
                 hashes[i] = items[i] == null ? 0 : EqualityComparer<T>.Default.GetHashCode(items[i]);
             Array.Sort(hashes);
-            CheckCollisions(hashes, collection);
+            CheckSortedCollisions(hashes, collection);
         }
 
-        /// <summary>As <see cref="CheckCollisions{T}(T[], Type)"/>, for the keys of pairs.</summary>
-        public static void CheckCollisions<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, Type collection)
+        /// <summary>As <see cref="CheckCollisions{T}(ReadOnlySpan{T}, Type)"/>, for the keys of pairs.</summary>
+        public static void CheckCollisions<TKey, TValue>(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs, Type collection)
         {
             var hashes = new int[pairs.Length];
             for (int i = 0; i < hashes.Length; i++)
                 hashes[i] = pairs[i].Key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(pairs[i].Key);
             Array.Sort(hashes);
-            CheckCollisions(hashes, collection);
+            CheckSortedCollisions(hashes, collection);
         }
 
         private static bool Check()
@@ -120,7 +119,9 @@ namespace Nino.Immutable
             // newer versions, which older ones (Mono's) lack.
             var set = ImmutableHashSet.CreateRange(Enumerable.Range(0, 4).Select(i => (long)i | (long)i << 32).Append(5L).Append(7L));
             var dictionary = ImmutableDictionary<long, int>.Empty.AddRange(set.Select(item => new KeyValuePair<long, int>(item, (int)item + 1)));
-            return Walks(SetTree<long>.ItemsOf(set), set, set.Count) &&
+            var built = SetTree<long>.Create(new NinoTreeInput<long>(set.ToArray()));
+            return built.SequenceEqual(set) && built.Remove(0).SequenceEqual(set.Remove(0)) &&
+                   Walks(SetTree<long>.ItemsOf(set), set, set.Count) &&
                    Walks(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
         }
 
@@ -142,7 +143,7 @@ namespace Nino.Immutable
             var pairs = new KeyValuePair<string, int>[40];
             for (int i = 0; i < pairs.Length; i++)
                 pairs[i] = new KeyValuePair<string, int>("k" + i, i);
-            var built = DictionaryTree<string, int>.Create(pairs);
+            var built = DictionaryTree<string, int>.Create(pairs, pairs.Length, out _);
             if (built == null || built.Count != 40 || built.ContainsKey("k40"))
                 return false;
             for (int i = 0; i < 40; i++)
@@ -161,7 +162,7 @@ namespace Nino.Immutable
             var items = new string[40];
             for (int i = 0; i < items.Length; i++)
                 items[i] = "s" + i;
-            var built = SetTree<string>.Create(items);
+            var built = SetTree<string>.Create(new NinoTreeInput<string>(items));
             if (built == null || built.Count != 40 || built.Contains("s40"))
                 return false;
             for (int i = 0; i < 40; i++)
@@ -210,21 +211,26 @@ namespace Nino.Immutable
 
         /// <summary>
         /// The tree of <paramref name="items"/> under <paramref name="empty"/> (the collection's empty node, of the
-        /// type of all its nodes), or null when two of their <paramref name="hashes"/> are equal. Sorts both. More
+        /// type of all its nodes), or null when two of their <paramref name="hashes"/> are equal. Sorts both only when needed. More
         /// than <c>NinoSettings.MaxHashCollisions</c> items with one hash are invalid data
         /// (<see cref="HashTrees.CheckCollisions"/>).
         /// </summary>
         public static Node Build(TItem[] items, int[] hashes, Node empty, Type collection)
         {
-            if (hashes.Length != items.Length)
-                return null;
-            Array.Sort(hashes, items);
-            if (!HashTrees.CheckCollisions(hashes, collection))
-                return null;
-            // hashes is as long as items (checked above): every middle below is in both, read without bounds checks.
-            return Make(ref NinoUnsafe.GetArrayDataReference(items), ref NinoUnsafe.GetArrayDataReference(hashes), 0,
-                items.Length - 1, empty, ObjectTypes.TypeOf(empty));
+            if (!ImmutableCollections.Increasing(ref NinoUnsafe.GetArrayDataReference(hashes), hashes.Length))
+            {
+                Array.Sort(hashes, items, 0, hashes.Length);
+                if (!HashTrees.CheckSortedCollisions(hashes, collection))
+                    return null;
+            }
+
+            return BuildOrdered(new NinoTreeInput<TItem>(items.AsSpan(0, hashes.Length)), hashes, empty);
         }
+
+        public static Node BuildOrdered(NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, Node empty,
+            ReadOnlySpan<int> groups = default) =>
+            Make(in items, hashes, groups, 0, groups.IsEmpty ? hashes.Length : groups.Length, empty,
+                ObjectTypes.TypeOf(empty));
 
         /// <summary>
         /// The items under <paramref name="root"/> (subtrees ending at <paramref name="empty"/>) in the order the
@@ -330,21 +336,42 @@ namespace Nino.Immutable
             }
         }
 
-        private static Node Make(ref TItem items, ref int hashes, int low, int high, Node empty, IntPtr type)
+        private static Node Make(in NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, ReadOnlySpan<int> groups,
+            int start, int count, Node empty, IntPtr type)
         {
-            if (low > high)
+            if (count == 0)
                 return empty;
-            int middle = (low + high) >> 1;
-            var node = new Node();
+
+            int leftCount = (count - 1) >> 1;
+            int mid = start + leftCount;
+            int index = groups.IsEmpty ? mid : groups[mid];
+            var more = NoMore;
+            if (!groups.IsEmpty)
+            {
+                int end = mid + 1 == groups.Length ? hashes.Length : groups[mid + 1];
+                if (end > index + 1)
+                {
+                    // Appending in bucket order keeps the runtime's promotion order when the first value is removed.
+                    var bucket = ImmutableList.CreateBuilder<TItem>();
+                    for (int i = index + 1; i < end; i++)
+                        bucket.Add(items[i]);
+                    more = ListTree<TItem>.ViewOf(bucket.ToImmutable())._root;
+                }
+            }
+
+            Node left = leftCount == 0 ? empty : Make(in items, hashes, groups, start, leftCount, empty, type);
+            int rightCount = count - leftCount - 1;
+            Node right = rightCount == 0 ? empty : Make(in items, hashes, groups, mid + 1, rightCount, empty, type);
+            var node = new Node
+            {
+                _key = hashes[index],
+                _value = new Bucket { _firstValue = items[index], _additionalElements = more },
+                _frozen = true,
+                _left = left,
+                _right = right,
+                _height = (byte)(1 + Math.Max(left._height, right._height))
+            };
             ObjectTypes.Retype(node, type);
-            node._key = Unsafe.Add(ref hashes, middle);
-            node._value._firstValue = Unsafe.Add(ref items, middle);
-            node._value._additionalElements = NoMore;
-            node._frozen = true;
-            node._left = Make(ref items, ref hashes, low, middle - 1, empty, type);
-            node._right = Make(ref items, ref hashes, middle + 1, high, empty, type);
-            // Halves that differ by at most one item: heights that differ by at most one, as an AVL tree needs.
-            node._height = (byte)(1 + Math.Max(node._left._height, node._right._height));
             return node;
         }
     }
@@ -407,13 +434,15 @@ namespace Nino.Immutable
             HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(ViewOf(dictionary)._root, End);
 
         /// <summary>The dictionary of <paramref name="pairs"/> (sorted by hash), or null to build it the usual way.</summary>
-        public static ImmutableDictionary<TKey, TValue> Create(KeyValuePair<TKey, TValue>[] pairs)
+        public static ImmutableDictionary<TKey, TValue> Create(KeyValuePair<TKey, TValue>[] pairs, int count,
+            out bool checkedCollisions)
         {
+            checkedCollisions = false;
             var comparer = EqualityComparer<TKey>.Default;
-            var hashes = new int[pairs.Length];
+            var hashes = new int[count];
             // As long as pairs: written through a cursor, without a bounds check per pair.
             ref int hash = ref NinoUnsafe.GetArrayDataReference(hashes);
-            for (int i = 0; i < pairs.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var key = pairs[i].Key;
                 if (key == null)
@@ -421,6 +450,7 @@ namespace Nino.Immutable
                 Unsafe.Add(ref hash, i) = comparer.GetHashCode(key);
             }
 
+            checkedCollisions = true;
             var empty = ViewOf(ImmutableDictionary<TKey, TValue>.Empty);
             var root = HashTree<KeyValuePair<TKey, TValue>>.Build(pairs, hashes, empty._root,
                 typeof(ImmutableDictionary<TKey, TValue>));
@@ -428,7 +458,7 @@ namespace Nino.Immutable
                 return null;
             var view = new View();
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableDictionary<TKey, TValue>.Empty));
-            view._count = pairs.Length;
+            view._count = count;
             view._root = root;
             view._comparers = empty._comparers;
             return Unsafe.As<ImmutableDictionary<TKey, TValue>>(view);
@@ -456,29 +486,88 @@ namespace Nino.Immutable
         /// <summary>The items of <paramref name="set"/> in its enumerator's order, a chunk at a time.</summary>
         public static HashTree<T>.Items ItemsOf(ImmutableHashSet<T> set) => HashTree<T>.ItemsOf(ViewOf(set)._root, End);
 
-        /// <summary>The set of <paramref name="items"/> (sorted by hash), or null to build it the usual way.</summary>
-        public static ImmutableHashSet<T> Create(T[] items)
+        /// <summary>Hashes the elements once, then builds a tree from their buckets.</summary>
+        public static ImmutableHashSet<T> Create(NinoTreeInput<T> items)
         {
-            var comparer = EqualityComparer<T>.Default;
-            var hashes = new int[items.Length];
-            // As long as items: written through a cursor, without a bounds check per item.
-            ref int hash = ref NinoUnsafe.GetArrayDataReference(hashes);
-            for (int i = 0; i < items.Length; i++)
+            int count = items.Count;
+            int[] hashes = ArrayPool<int>.Shared.Rent(count);
+            try
             {
-                var item = items[i];
-                if (item == null)
-                    return null;
-                Unsafe.Add(ref hash, i) = comparer.GetHashCode(item);
-            }
+                bool ordered = true;
+                bool distinct = true;
+                int previous = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = items[i];
+                    int hash = item == null ? 0 : EqualityComparer<T>.Default.GetHashCode(item);
+                    hashes[i] = hash;
+                    if (i != 0)
+                    {
+                        ordered &= previous <= hash;
+                        distinct &= previous != hash;
+                    }
+                    previous = hash;
+                }
 
+                var keys = hashes.AsSpan(0, count);
+                if (!ordered)
+                {
+                    var aligned = new T[count];
+                    items.CopyTo(aligned);
+                    Array.Sort(hashes, aligned, 0, count);
+                    return CreateBuckets(new NinoTreeInput<T>(aligned), keys);
+                }
+
+                return distinct
+                    ? Publish(HashTree<T>.BuildOrdered(items, keys, End), count)
+                    : CreateBuckets(items, keys);
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(hashes);
+            }
+        }
+
+        private static ImmutableHashSet<T> CreateBuckets(NinoTreeInput<T> items, ReadOnlySpan<int> hashes)
+        {
+            if (HashTrees.CheckSortedCollisions(hashes, typeof(ImmutableHashSet<T>)))
+                return Publish(HashTree<T>.BuildOrdered(items, hashes, End), hashes.Length);
+
+            var groups = ArrayPool<int>.Shared.Rent(hashes.Length);
+            try
+            {
+                int groupCount = 0;
+                for (int start = 0; start < hashes.Length;)
+                {
+                    groups[groupCount++] = start;
+                    int end = start + 1;
+                    while (end < hashes.Length && hashes[end] == hashes[start])
+                    {
+                        T item = items[end];
+                        for (int prior = start; prior < end; prior++)
+                            if (EqualityComparer<T>.Default.Equals(items[prior], item))
+                                ImmutableCollections.DuplicateKey(typeof(ImmutableHashSet<T>));
+                        end++;
+                    }
+                    start = end;
+                }
+
+                var root = HashTree<T>.BuildOrdered(items, hashes, End, groups.AsSpan(0, groupCount));
+                return Publish(root, hashes.Length);
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(groups);
+            }
+        }
+
+        private static ImmutableHashSet<T> Publish(HashTree<T>.Node root, int count)
+        {
             var empty = ViewOf(ImmutableHashSet<T>.Empty);
-            var root = HashTree<T>.Build(items, hashes, empty._root, typeof(ImmutableHashSet<T>));
-            if (root == null)
-                return null;
             var view = new View();
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableHashSet<T>.Empty));
             view._equalityComparer = empty._equalityComparer;
-            view._count = items.Length;
+            view._count = count;
             view._root = root;
             view._hashBucketEqualityComparer = empty._hashBucketEqualityComparer;
             return Unsafe.As<ImmutableHashSet<T>>(view);
