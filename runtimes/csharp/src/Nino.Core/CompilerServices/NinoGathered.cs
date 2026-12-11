@@ -170,21 +170,27 @@ namespace Nino.Core.CompilerServices
             ref T at = ref MemoryMarshal.GetReference(chunk);
             object next = _node;
             int depth = _depth;
+            int filled = 0;
             while (true)
             {
-                if (next != path.End && !Walk(next, depth, ref at, ref path, ref nodes))
+                if (next != path.End)
                 {
-                    next = path.Next;
-                    depth = path.Top;
-                    break;
+                    filled = Walk(next, depth, ref at, filled, ref path, ref nodes);
+                    if (filled < 0)
+                    {
+                        filled = path.Filled;
+                        next = path.Next;
+                        depth = path.Top;
+                        break;
+                    }
                 }
 
                 next = path.End;
-                if (depth == 0 || path.Filled == path.Length)
+                if (depth == 0 || filled == path.Length)
                     break;
                 object top = path.Stack[--depth];
                 next = ObjectFields.At<object>(top, _right);
-                if (!nodes.Take(top, ref Unsafe.Add(ref at, path.Filled++)))
+                if (!nodes.Take(top, ref Unsafe.Add(ref at, filled++)))
                     break;
             }
 
@@ -193,7 +199,7 @@ namespace Nino.Core.CompilerServices
             _stack = path.Stack;
             if (depth > _deepest)
                 _deepest = depth;
-            return path.Filled;
+            return filled;
         }
 
         /// <summary>
@@ -210,45 +216,63 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// Walks the subtree under <paramref name="node"/> (not the end) in order into the chunk: true when it is done,
-        /// false when the chunk filled or a node ended the fill first, the rest saved (<see cref="Path.Next"/>, then
-        /// this frame's node and its ancestors' on the stack from <paramref name="depth"/> down).
+        /// Walks the subtree under <paramref name="node"/> in order. Returns the filled count, or -1 when the walk
+        /// suspends and saves the count, next node and ancestors in <paramref name="path"/>.
         /// </summary>
-        private static bool Walk<T, TNodes>(object node, int depth, ref T at, ref Path path, ref TNodes nodes)
+        private static int Walk<T, TNodes>(object node, int depth, ref T at, int filled, ref Path path, ref TNodes nodes)
             where TNodes : struct, INinoTreeNodes<T>
         {
+            object end = path.End;
+            int leftOffset = path.Left;
+            int rightOffset = path.Right;
+            int length = path.Length;
             do
             {
                 if (node == null || (uint)depth >= MaxDepth)
                     NinoThrow.ModifiedDuringWrite();
-                object left = ObjectFields.At<object>(node, path.Left);
-                if (left != path.End && !Walk(left, depth + 1, ref at, ref path, ref nodes))
+                object left = ObjectFields.At<object>(node, leftOffset);
+                bool leftSuspended = false;
+                if (left != end)
                 {
-                    path.Stack[depth] = node;
-                    return false;
+                    // A left leaf can be consumed here without opening a recursive frame.
+                    if (left != null && depth < MaxDepth - 1 && filled < length &&
+                        ObjectFields.At<object>(left, leftOffset) == end &&
+                        ObjectFields.At<object>(left, rightOffset) == end)
+                        leftSuspended = !nodes.Take(left, ref Unsafe.Add(ref at, filled++));
+                    else
+                    {
+                        filled = Walk(left, depth + 1, ref at, filled, ref path, ref nodes);
+                        if (filled < 0)
+                        {
+                            path.Stack[depth] = node;
+                            return -1;
+                        }
+                    }
                 }
 
-                if (path.Filled == path.Length)
+                if (leftSuspended || filled == length)
                 {
                     path.Save(depth, node);
+                    path.Filled = filled;
                     path.Top = depth + 1;
-                    path.Next = path.End;
-                    return false;
+                    path.Next = end;
+                    return -1;
                 }
 
-                object right = ObjectFields.At<object>(node, path.Right);
-                if (!nodes.Take(node, ref Unsafe.Add(ref at, path.Filled++)))
+                object right = ObjectFields.At<object>(node, rightOffset);
+                if (!nodes.Take(node, ref Unsafe.Add(ref at, filled++)))
                 {
                     path.Take();
+                    path.Filled = filled;
                     path.Top = depth;
                     path.Next = right;
-                    return false;
+                    return -1;
                 }
 
                 node = right;
-            } while (node != path.End);
+            } while (node != end);
 
-            return true;
+            return filled;
         }
 
         /// <summary>
