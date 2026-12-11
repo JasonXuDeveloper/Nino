@@ -62,10 +62,15 @@ namespace Nino.Benchmark;
 [BenchCase("ConcurrentDictionary")]
 [BenchCase("ImmutableArrayStrings", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ImmutableArrayPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentStackRaw", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentStackStrings", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentStackPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentStackReferencePairs", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListMixed", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListIntLong", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListLongInt", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("PriorityQueueMixed", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("PriorityQueueStrings", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ImmutableDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
@@ -90,6 +95,11 @@ public partial class CollectionsTest
     private static readonly ImmutableArray<PolymorphicFooBase> ImmutableArrayPolymorphic =
         Enumerable.Range(0, N).Select<int, PolymorphicFooBase>(i => i % 2 == 0 ? new FooA { Id = i } : new FooB { Id = i })
             .ToImmutableArray();
+    private static readonly ConcurrentStack<int> ConcurrentStackRaw = new(Enumerable.Range(0, N));
+    private static readonly ConcurrentStack<string> ConcurrentStackStrings = new(ImmutableArrayStrings);
+    private static readonly ConcurrentStack<PolymorphicFooBase> ConcurrentStackPolymorphic = new(ImmutableArrayPolymorphic);
+    private static readonly ConcurrentStack<(string, int)> ConcurrentStackReferencePairs =
+        new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i)));
     private static readonly Dictionary<int, PolymorphicFooBase> PolymorphicValues =
         Enumerable.Range(0, N).ToDictionary(i => i, i => ImmutableArrayPolymorphic[i]);
     private static readonly SortedDictionary<int, PolymorphicFooBase> SortedDictionaryPolymorphic =
@@ -106,6 +116,8 @@ public partial class CollectionsTest
         new(Enumerable.Range(0, N).ToDictionary(i => (long)i << 35, i => i * 3));
     private static readonly PriorityQueue<long, float> PriorityQueueMixed =
         new(Enumerable.Range(0, N).Select(i => ((long)i, (i * 7919 % 1009) * 0.5f)));
+    private static readonly PriorityQueue<string, int> PriorityQueueStrings =
+        new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i * 7919 % 1009)));
 #endif
     private static readonly KeyValuePair<int, int>[] KeyValuePairs = Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)).ToArray();
     private static readonly HashSet<int> HashSet = new(Enumerable.Range(0, N).Select(i => i * 3));
