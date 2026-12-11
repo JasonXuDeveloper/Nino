@@ -3,6 +3,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using Nino.Core.CompilerServices;
 
@@ -10,6 +11,122 @@ namespace Nino.Core.Internal
 {
     internal static partial class NinoSimd
     {
+        internal static bool HasThreeByteUtf8
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
+        }
+
+        /// <summary>Decodes a checked window of exactly three bytes per UTF-16 unit. False leaves a private result.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryDecodeThreeByteUtf8(ref byte source, ref ushort destination, int length)
+        {
+            if (Avx2.IsSupported)
+                return DecodeUtf8TriplesAvx2(ref source, ref destination, length);
+            if (Ssse3.IsSupported)
+                return DecodeUtf8TriplesSsse3(ref source, ref destination, length);
+            return AdvSimd.Arm64.IsSupported
+                ? DecodeUtf8TriplesArm64(ref source, ref destination, length)
+                : DecodeUtf8TriplesTail(ref source, ref destination, 0, length);
+        }
+
+        // Each little-endian uint holds a triple in reverse byte order, with the lead byte at bit 16.
+        private static Vector128<byte> Utf8Triples012 => Vector128.Create(
+            (byte)2, 1, 0, 128, 5, 4, 3, 128, 8, 7, 6, 128, 11, 10, 9, 128);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool DecodeUtf8TriplesAvx2(ref byte source, ref ushort destination, int length)
+        {
+            // Two overlapping windows cover 24 bytes. The high lane's first triple starts at index four.
+            var shuffle = Vector256.Create(Utf8Triples012, Vector128.Create(
+                (byte)6, 5, 4, 128, 9, 8, 7, 128, 12, 11, 10, 128, 15, 14, 13, 128));
+            var invalid = Vector256<uint>.Zero;
+            int at = 0;
+            for (; at <= length - 8; at += 8)
+            {
+                nuint offset = (uint)(at * 3);
+                var lanes = Vector256.Create(Vector128.LoadUnsafe(ref source, offset),
+                    Vector128.LoadUnsafe(ref source, offset + 8));
+                var bytes = Avx2.Shuffle(lanes, shuffle).AsUInt32();
+                var units = ((bytes & Vector256.Create(0x000F0000u)) >> 4) |
+                            ((bytes & Vector256.Create(0x00003F00u)) >> 2) |
+                            (bytes & Vector256.Create(0x3Fu));
+                invalid |= ((bytes & Vector256.Create(0x00F0C0C0u)) ^ Vector256.Create(0x00E08080u)) |
+                           Vector256.LessThan(units.AsInt32(), Vector256.Create(0x800)).AsUInt32() |
+                           Vector256.Equals(units & Vector256.Create(0xF800u), Vector256.Create(0xD800u));
+                Vector128.Narrow(units.GetLower(), units.GetUpper()).StoreUnsafe(ref destination, (uint)at);
+            }
+
+            return invalid == Vector256<uint>.Zero && (at == length ||
+                DecodeUtf8TriplesTail(ref source, ref destination, at, length));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool DecodeUtf8TriplesSsse3(ref byte source, ref ushort destination, int length)
+        {
+            var invalid = Vector128<uint>.Zero;
+            int at = 0;
+            // Six triples make the sixteen-byte load safe; each iteration consumes four.
+            for (; at <= length - 6; at += 4)
+            {
+                var bytes = Ssse3.Shuffle(Vector128.LoadUnsafe(ref source, (uint)(at * 3)), Utf8Triples012).AsUInt32();
+                var units = ((bytes & Vector128.Create(0x000F0000u)) >> 4) |
+                            ((bytes & Vector128.Create(0x00003F00u)) >> 2) |
+                            (bytes & Vector128.Create(0x3Fu));
+                invalid |= ((bytes & Vector128.Create(0x00F0C0C0u)) ^ Vector128.Create(0x00E08080u)) |
+                           Vector128.LessThan(units.AsInt32(), Vector128.Create(0x800)).AsUInt32() |
+                           Vector128.Equals(units & Vector128.Create(0xF800u), Vector128.Create(0xD800u));
+                Vector128.Narrow(units, Vector128<uint>.Zero).GetLower().StoreUnsafe(ref destination, (uint)at);
+            }
+
+            return invalid == Vector128<uint>.Zero && DecodeUtf8TriplesTail(ref source, ref destination, at, length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length)
+        {
+            // Index the first sixteen bytes in the low table and bytes 16 to 23 in the overlapping high table.
+            var tails = Vector128.Create((byte)2, 1, 5, 4, 8, 7, 11, 10, 14, 13, 25, 24, 28, 27, 31, 30);
+            var leads = Vector128.Create((byte)128, 0, 128, 3, 128, 6, 128, 9, 128, 12, 128, 15, 128, 26, 128, 29);
+            var invalid = Vector128<ushort>.Zero;
+            int at = 0;
+            for (; at <= length - 8; at += 8)
+            {
+                nuint offset = (uint)(at * 3);
+                var table = (Vector128.LoadUnsafe(ref source, offset), Vector128.LoadUnsafe(ref source, offset + 8));
+                var tail = AdvSimd.Arm64.VectorTableLookup(table, tails).AsUInt16();
+                var lead = AdvSimd.Arm64.VectorTableLookup(table, leads).AsUInt16();
+                var units = (lead << 4) | ((tail & Vector128.Create((ushort)0x3F00)) >> 2) |
+                            (tail & Vector128.Create((ushort)0x003F));
+                invalid |= ((tail & Vector128.Create((ushort)0xC0C0)) ^ Vector128.Create((ushort)0x8080)) |
+                           ((lead & Vector128.Create((ushort)0xF000)) ^ Vector128.Create((ushort)0xE000)) |
+                           Vector128.LessThan(units, Vector128.Create((ushort)0x800)) |
+                           Vector128.Equals(units & Vector128.Create((ushort)0xF800), Vector128.Create((ushort)0xD800));
+                units.StoreUnsafe(ref destination, (uint)at);
+            }
+
+            return invalid == Vector128<ushort>.Zero && (at == length ||
+                DecodeUtf8TriplesTail(ref source, ref destination, at, length));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool DecodeUtf8TriplesTail(ref byte source, ref ushort destination, int at, int length)
+        {
+            ref byte bytes = ref Unsafe.Add(ref source, (nint)(uint)(at * 3));
+            for (; at < length; at++, bytes = ref Unsafe.Add(ref bytes, 3))
+            {
+                uint a = bytes, b = Unsafe.Add(ref bytes, 1), c = Unsafe.Add(ref bytes, 2);
+                if ((a & 0xF0) != 0xE0 || (b & 0xC0) != 0x80 || (c & 0xC0) != 0x80)
+                    return false;
+                uint unit = ((a & 15) << 12) | ((b & 63) << 6) | (c & 63);
+                if (unit < 0x800 || (unit & 0xF800) == 0xD800)
+                    return false;
+                Unsafe.Add(ref destination, at) = (ushort)unit;
+            }
+
+            return true;
+        }
+
         /// <summary>
         /// <see cref="NinoStrings.SameLatin1"/> for 1 to 63 chars, using hardware-appropriate widening blocks and
         /// overlapping tails within the checked input. Fewer than eight chars use scalar widening.

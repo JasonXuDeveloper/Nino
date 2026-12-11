@@ -232,6 +232,80 @@ public class Utf8WireTests
     }
 
     [TestMethod]
+    public void ThreeByteRunsReadEveryBmpValue()
+    {
+        string expected = new string(Enumerable.Range(0x800, 0x10000 - 0x800)
+            .Where(i => i is < 0xD800 or >= 0xE000).Select(i => (char)i).ToArray());
+        byte[] wire = Wire(expected.Length, Encoding.UTF8.GetBytes(expected));
+        Assert.AreEqual(expected, Read(wire, out int position));
+        Assert.AreEqual(wire.Length, position);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ThreeByteRunsEndAtTheCheckedPayload()
+    {
+        for (int length = 8; length <= 45; length++)
+        {
+            string expected = new string(Enumerable.Range(0, length).Select(i => (char)(0x800 + i * 997)).ToArray());
+            byte[] data = Wire(length, Encoding.UTF8.GetBytes(expected));
+            ReadOnlySpan<byte> input = data;
+#if NET8_0_OR_GREATER
+            var guarded = GuardedMemory.AtEnd(data);
+            if (!guarded.IsEmpty)
+                input = guarded;
+#endif
+            var reader = new Reader(input);
+            Assert.AreEqual(expected, reader.ReadUtf8());
+            Assert.AreEqual(input.Length, reader.Position);
+
+            // Truncation leaves the original declared count intact whenever the header is present.
+            for (int available = 0; available < data.Length; available++)
+                Throws(data.AsSpan(0, available).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void ThreeByteRunsRejectInvalidLeadsAndContinuationsInEveryLaneAndTail()
+    {
+        const int length = 33;
+        byte[] data = Wire(length, Encoding.UTF8.GetBytes(new string('界', length)));
+        int start = data.Length - length * 3;
+        for (int offset = 0; offset < length * 3; offset++)
+        {
+            byte original = data[start + offset];
+            for (int b = 0; b <= byte.MaxValue; b++)
+            {
+                if (offset % 3 == 0 ? (b & 0xF0) == 0xE0 : (b & 0xC0) == 0x80)
+                    continue;
+                data[start + offset] = (byte)b;
+                Assert.ThrowsExactly<NinoDataException>(() => Read(data, out _));
+            }
+            data[start + offset] = original;
+        }
+    }
+
+    [TestMethod]
+    public void ThreeByteRunsRejectEveryOverlongAndSurrogateTriple()
+    {
+        const int length = 33;
+        byte[] payload = Encoding.UTF8.GetBytes(new string('界', length));
+        byte[] data = Wire(length, payload);
+        int start = data.Length - payload.Length;
+        foreach (var (lead, middleStart) in new[] { (0xE0, 0x80), (0xED, 0xA0) })
+        for (int middle = middleStart; middle < middleStart + 32; middle++)
+        for (int tail = 0x80; tail <= 0xBF; tail++)
+        {
+            int offset = ((middle * 64 + tail) % length) * 3;
+            data[start + offset] = (byte)lead;
+            data[start + offset + 1] = (byte)middle;
+            data[start + offset + 2] = (byte)tail;
+            Assert.ThrowsExactly<NinoDataException>(() => Read(data, out _));
+            Array.Copy(payload, offset, data, start + offset, 3);
+        }
+    }
+
+    [TestMethod]
     public void MalformedDataThrows()
     {
         // Truncated counts.
