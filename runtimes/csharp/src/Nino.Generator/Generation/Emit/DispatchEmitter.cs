@@ -12,7 +12,7 @@ namespace Nino.Generator.Generation.Emit;
 /// on write a chain of exact runtime type checks (one method table compare each), in <c>__WriteSubtype</c> and in the
 /// run cases; on read a switch on the type id whose cases read a subtype's body. The run loops live in Nino.Core,
 /// with generated entry points preserving the call boundaries. The deep path, a slot holding another type, null, and anything the
-/// dispatch does not know (subtypes in other assemblies, generic subtypes, tracked types), all through
+/// dispatch does not know (subtypes in other assemblies, unobserved generic instantiations, tracked types), all through
 /// <c>NinoSubtypes&lt;T&gt;</c>. A generic base dispatches each of its closed instances that subtypes here derive from
 /// in the same way.
 /// </summary>
@@ -44,12 +44,13 @@ internal static class DispatchEmitter
 
     private const string CompactServices = GeneratedCode.CompilerServicesPrefix;
 
-    public static string Emit(EquatableArray<DispatchEntry> entries, bool fileScoped)
+    public static string Emit(EquatableArray<DispatchEntry> entries, EquatableArray<DispatchEntry> closedTargets,
+        bool fileScoped)
     {
         // Subtypes by base type name, in entry order.
         var subtypesOf = new Dictionary<string, List<DispatchEntry>>();
         Dictionary<string, SortedSet<string>>? closedOf = null;
-        foreach (var e in entries)
+        foreach (var e in entries.Concat(closedTargets))
         {
             if (!e.IsTarget)
                 continue;
@@ -178,7 +179,7 @@ internal static class DispatchEmitter
         {
             w.Line("#if ENABLE_IL2CPP");
             w.Open("internal static class __NinoSubtypeWrites");
-            foreach (var entry in entries)
+            foreach (var entry in entries.Concat(closedTargets))
                 if (writeTargets.Contains(entry))
                     EmitSharedWrite(w, entry, services);
             w.Close();
@@ -643,7 +644,7 @@ internal static class DispatchEmitter
             var entry = cases[i];
             string test = entry.Sealed ? $"value is {entry.TypeName} __exact{i}" : $"__header == __DispatchHeaders.Slot{i}";
             string value = entry.Sealed ? $"__exact{i}" : $"({entry.TypeName})value";
-            w.Line($"if ({test}) {{ __NinoSubtypeWrites.Write_{entry.Self}({value}, ref writer); return; }}");
+            w.Line($"if ({test}) {{ __NinoSubtypeWrites.{entry.SharedWriteName}({value}, ref writer); return; }}");
         }
 
         if (cacheHeaders)
@@ -657,7 +658,7 @@ internal static class DispatchEmitter
     private static void EmitSharedWrite(CodeWriter w, DispatchEntry entry, string services)
     {
         w.Line(GeneratedCode.NoInline);
-        string method = $"internal static void Write_{entry.Self}({entry.TypeName} value, ref {Core}Writer writer)";
+        string method = $"internal static void {entry.SharedWriteName}({entry.TypeName} value, ref {Core}Writer writer)";
         if (!entry.Flat)
         {
             w.Line($"{method} => {services}NinoObject.WriteExactShallow<{entry.TypeName}, {entry.FormatterName}>(value, ref writer);");

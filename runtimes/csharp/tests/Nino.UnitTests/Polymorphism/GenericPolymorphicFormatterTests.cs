@@ -95,6 +95,18 @@ namespace Nino.UnitTests.GenericPolymorphism
     [NinoType(format: NinoFormat.VersionTolerant)] public abstract class SealedGenericBase { public int A; }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class SealedGenericLeaf<T> : SealedGenericBase { public T Value; }
 
+    [NinoType] public abstract class ClosedDispatchRoot { }
+    [NinoType] public sealed class ClosedDispatchLeaf<T> : ClosedDispatchRoot { public T Value; }
+    [NinoType] public abstract class ClosedDispatchGenericRoot<T> : ClosedDispatchRoot { }
+    public class ClosedDispatchOuter<TOuter>
+    {
+        [NinoType] public sealed class Leaf<TInner> : ClosedDispatchGenericRoot<TOuter>
+        {
+            public TOuter Outer;
+            public TInner Inner;
+        }
+    }
+
     [NinoType(format: NinoFormat.VersionTolerant)] public interface IGenericA<T> { }
     [NinoType(format: NinoFormat.VersionTolerant)] public interface IGenericB<T> : IGenericA<T> { }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class GenericInterfaceLeaf : IGenericB<int> { public int V; }
@@ -174,6 +186,59 @@ namespace Nino.UnitTests.GenericPolymorphism
     [TestClass]
     public class GenericPolymorphicFormatterTests
     {
+        [TestMethod]
+        public void ClosedSubtypeCasesKeepTheirWireIdsAndReuseMatchingSlots()
+        {
+            var number = new ClosedDispatchLeaf<int> { Value = 42 };
+            var text = new ClosedDispatchLeaf<string> { Value = "text" };
+            var nested = new ClosedDispatchOuter<int>.Leaf<string> { Outer = 7, Inner = "nested" };
+            ClosedDispatchRoot[] values = { number, text, nested, null };
+            foreach (var value in values.Take(3))
+            {
+                byte[] single = NinoSerializer.Serialize(value);
+                Assert.AreEqual(NinoTypeId.Of(value.GetType()), BitConverter.ToInt32(single, 0));
+            }
+
+            var same = new ClosedDispatchLeaf<int>();
+            var sameNested = new ClosedDispatchOuter<int>.Leaf<string>();
+            ClosedDispatchRoot[] target = { same, new ClosedDispatchLeaf<int>(), sameNested, text };
+            var bytes = NinoSerializer.Serialize(values);
+            NinoDeserializer.Deserialize(bytes, ref target);
+
+            Assert.AreSame(same, target[0]);
+            Assert.AreEqual(42, same.Value);
+            Assert.AreEqual("text", ((ClosedDispatchLeaf<string>)target[1]).Value);
+            Assert.AreSame(sameNested, target[2]);
+            Assert.AreEqual(7, sameNested.Outer);
+            Assert.AreEqual("nested", sameNested.Inner);
+            Assert.IsNull(target[3]);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+
+            ClosedDispatchGenericRoot<int>[] closedBase = { nested };
+            var closedResult = NinoDeserializer.Deserialize<ClosedDispatchGenericRoot<int>[]>(
+                NinoSerializer.Serialize(closedBase));
+            var closedLeaf = (ClosedDispatchOuter<int>.Leaf<string>)closedResult[0];
+            Assert.AreEqual(7, closedLeaf.Outer);
+            Assert.AreEqual("nested", closedLeaf.Inner);
+        }
+
+        [TestMethod]
+        public void RuntimeOnlyClosedSubtypeFallsBackToTheRegistry()
+        {
+            var type = typeof(ClosedDispatchLeaf<>).MakeGenericType(typeof(uint));
+            var field = type.GetField(nameof(ClosedDispatchLeaf<int>.Value));
+            var value = (ClosedDispatchRoot)Activator.CreateInstance(type);
+            field.SetValue(value, 123u);
+
+            var values = new ClosedDispatchRoot[] { new ClosedDispatchLeaf<int> { Value = 42 }, value };
+            var bytes = NinoSerializer.Serialize(values);
+            var target = NinoDeserializer.Deserialize<ClosedDispatchRoot[]>(bytes);
+            Assert.AreEqual(42, ((ClosedDispatchLeaf<int>)target[0]).Value);
+            Assert.AreEqual(type, target[1].GetType());
+            Assert.AreEqual(123u, (uint)field.GetValue(target[1]));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        }
+
         // Through TBase: the runtime type, the values and the bytes of a second write survive, and null stays null.
         private static TBase RoundTrip<TBase>(TBase value, Func<TBase, bool> check)
         {

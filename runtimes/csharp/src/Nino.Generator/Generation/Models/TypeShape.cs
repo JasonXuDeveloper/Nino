@@ -156,6 +156,9 @@ internal static class TypeRules
     public static bool DispatchesSubtypes(FormatterKind kind, bool trackReferences) =>
         !trackReferences && HasSubtypes(kind);
 
+    public static bool IsDispatchTarget(FormatterKind kind, bool trackReferences) =>
+        !trackReferences && kind is FormatterKind.Class or FormatterKind.SealedClass;
+
     /// <summary>Whether the formatter has a <c>__Top</c> twin (<see cref="TypeModel.HasTop"/>).</summary>
     public static bool HasTop(FormatterKind kind, bool generic, bool trackReferences, bool rawStruct, bool nests) =>
         !generic && !trackReferences && !rawStruct && !nests && kind == FormatterKind.SealedClass;

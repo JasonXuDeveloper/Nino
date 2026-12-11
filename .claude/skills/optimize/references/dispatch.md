@@ -269,6 +269,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   a fixed seed. In two alternating local Arm64 Quick rounds against 085ab3118, the hash took 0.97x baseline time
   for the rotating array and 0.93x and 0.99x for the shuffled one. The earlier random-order regression still
   needs a runner comparison for this form.
+- Reuse the closed generic registration set for an assembly's exact subtype cases. A local generic definition's
+  closed formatter uses the same wire id as its registration and the existing body helpers. Keep tracked types,
+  shared former-name ids, external formatters and unseen instantiations on the registry path. Capture explicit
+  constructions and `typeof` expressions through the existing registration syntax provider. EventStream's three
+  `Envelope<TEvent>` types then dispatch directly. In two alternating Arm64 Quick rounds against e8d12dd06, writes
+  fell from 12.38–12.53 to 11.08–11.36 µs and reads from 50.44–51.06 to 46.48–47.22 µs. Nino took 1.07x
+  LuminPack's write time and 0.89–0.92x its read time.
 - Keep the exact-type chain and the shared run loops for writes on the cursor-pairs baseline. In two alternating
   Arm64 probe runs of the benchmark methods, a per-base open-addressed table using `GetType().TypeHandle.Value`
   plus a dense switch took 1.18–1.22x the baseline time for

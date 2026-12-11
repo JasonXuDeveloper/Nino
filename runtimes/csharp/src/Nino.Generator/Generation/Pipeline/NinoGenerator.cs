@@ -46,12 +46,15 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         // register closed formatters so AOT platforms have them and generator-only formatters are found.
         var usages = calls.Where(static c => c.Usage != null).Select(static (c, _) => c.Usage!).Collect()
             .WithTrackingName("Usages");
+        var generics = Merge(usages, CollectAll(models, static m => m.Registrations.GenericTypes), static u => u.GenericTypes,
+            static all => all.OrderBy(g => g.TypeName, StringComparer.Ordinal))
+            .WithTrackingName("GenericTypeRegistrations");
         RegisterNesting(context, models, usages, enabled, fileScoped);
-        RegisterUsages(context, models, usages, project, enabled, fileScoped);
+        RegisterUsages(context, models, usages, generics, project, enabled, fileScoped);
 #if ROSLYN4_8
         RegisterInterceptors(context, models, calls, enabled);
 #endif
-        RegisterDispatch(context, models, enabled, fileScoped);
+        RegisterDispatch(context, models, generics, enabled, fileScoped);
         RegisterUnionWrites(context, models, enabled, fileScoped);
         RegisterRegistry(context, models, FunctionPointerFieldsOf(context, project), project, enabled, fileScoped);
     }
@@ -148,14 +151,19 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     /// <summary>
     /// The top-level NinoSerializer/NinoDeserializer calls that name a type (Serialize, Deserialize, GetFixedSize&lt;T&gt;,
     /// and the boxed methods and IsSupported given a typeof), bound once for what they register and (Roslyn 4.8+,
-    /// Serialize and Deserialize) how they are intercepted. Narrowed by syntax first (binding every Serialize call of
+    /// Serialize and Deserialize) how they are intercepted. Explicit constructions and typeof expressions naming
+    /// closed generic subtypes use the same registration stream. Narrowed by syntax first (binding every Serialize call of
     /// other libraries on each edit is not free), to the receivers that may name them: NinoSerializer or
     /// NinoDeserializer, an identifier (a using alias), or none (using static); the bound method decides.
     /// </summary>
     private static IncrementalValuesProvider<TopLevelCall> TopLevelCalls(IncrementalGeneratorInitializationContext context) =>
         context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => node is InvocationExpressionSyntax invocation && MayCallNino(invocation),
-                static (ctx, ct) => TransformCall(ctx, ct))
+                static (node, _) => node is InvocationExpressionSyntax invocation
+                    ? MayCallNino(invocation)
+                    : NamedUse(node) is { } type && MentionsGeneric(type),
+                static (ctx, ct) => ctx.Node is InvocationExpressionSyntax
+                    ? TransformCall(ctx, ct)
+                    : TransformNamedUse(ctx, ct))
             .WithTrackingName("TopLevelCall")
             .Where(static c => c != null)
             .Select(static (c, _) => c!);
@@ -169,6 +177,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     /// </summary>
     private static void RegisterUsages(IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<TypeModel>[] models, IncrementalValueProvider<ImmutableArray<UsageRegistration>> usages,
+        IncrementalValueProvider<EquatableArray<TypeRegistration>> generics,
         IncrementalValueProvider<ProjectFacts> project, IncrementalValueProvider<bool> enabled,
         IncrementalValueProvider<bool> fileScoped)
     {
@@ -181,10 +190,6 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         var factories = Merge(usages, CollectAll(models, static m => m.Registrations.Factories), static u => u.Factories,
             static all => all.OrderBy(f => f.TypeName, StringComparer.Ordinal))
             .WithTrackingName("FactoryRegistrations");
-        var generics = Merge(usages, CollectAll(models, static m => m.Registrations.GenericTypes), static u => u.GenericTypes,
-            static all => all.OrderBy(g => g.TypeName, StringComparer.Ordinal))
-            .WithTrackingName("GenericTypeRegistrations");
-
         // Structs whose layout the runtime measures: their field metadata is kept for NativeAOT (LayoutTypes), where
         // the compilation can name [DynamicDependency].
         var memberLayouts = CollectAll(models, static m => m.Registrations.LayoutTypes);
@@ -327,7 +332,8 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     /// through the registry.
     /// </summary>
     private static void RegisterDispatch(IncrementalGeneratorInitializationContext context,
-        IncrementalValuesProvider<TypeModel>[] models, IncrementalValueProvider<bool> enabled,
+        IncrementalValuesProvider<TypeModel>[] models, IncrementalValueProvider<EquatableArray<TypeRegistration>> generics,
+        IncrementalValueProvider<bool> enabled,
         IncrementalValueProvider<bool> fileScoped)
     {
         var dispatch = CollectAll(models, static m =>
@@ -347,11 +353,14 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
             .Select(static (x, _) => new EquatableArray<DispatchEntry>(
                 x.OfType<DispatchEntry>().Distinct().OrderBy(e => e.FormatterName, StringComparer.Ordinal)))
             .WithTrackingName("Dispatch");
-        context.RegisterImplementationSourceOutput(dispatch.Combine(enabled).Combine(fileScoped), static (spc, x) =>
+        var closed = generics.Select(static (all, _) => new EquatableArray<DispatchEntry>(
+                all.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct()))
+            .WithTrackingName("ClosedDispatch");
+        context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped), static (spc, x) =>
         {
-            var ((entries, on), scoped) = x;
+            var (((entries, closedTargets), on), scoped) = x;
             if (on)
-                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, scoped));
+                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped));
         });
     }
 
@@ -459,6 +468,20 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     private static TopLevelCall? TransformCall(GeneratorSyntaxContext ctx, CancellationToken ct) =>
         ModelCache.GetOrBuildCall(ctx, static (context, token) => BindCall(context, token),
             static (context, method, type, token) => BuildCall(context, method, type, token), ct);
+
+    private static TopLevelCall? TransformNamedUse(GeneratorSyntaxContext ctx, CancellationToken ct)
+    {
+        var type = ctx.SemanticModel.GetTypeInfo(NamedUse(ctx.Node)!, ct).Type;
+        if (type is not INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } named ||
+            !named.IsNinoType())
+            return null;
+
+        var facts = TypeFacts.For(ctx.SemanticModel.Compilation, ctx.SemanticModel.SyntaxTree.Options);
+        var usage = facts.TopLevelUsage(named);
+        return usage != null && usage.GenericTypes.Any(static g => g.ClosedDispatch != null)
+            ? new TopLevelCall(usage, null)
+            : null;
+    }
 
     private static TopLevelCall? BuildCall(GeneratorSyntaxContext ctx, IMethodSymbol method, ITypeSymbol type,
         CancellationToken ct)
