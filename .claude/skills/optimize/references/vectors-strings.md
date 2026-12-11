@@ -331,10 +331,19 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   the repeated pair. Outlining the prefix pass gave mixed long-write results and slowed the 1,000-char control
   in both rounds. The exports matched for both candidates. Check mixed suffixes and byte-count header boundaries
   when testing another implementation.
-  LuminPack's length-framed writer sends the first ASCII run through its own vector loop only where 256-bit vectors
-  are accelerated. It checks 64 UTF-16 units before packing and uses `Utf8.FromUtf16` for the suffix. Its Arm64
-  path calls `Utf8.FromUtf16` directly. A dedicated Nino loop checking 32 UTF-16 units per NEON step made the
+  Check the competitor's actual record before comparing its loop. `Utf8AsciiString100000` calls LuminPack with
+  its default UTF-16-length profile, which chooses a Latin-1 payload. The record is 100,005 bytes, with a presence
+  byte and a four-byte Latin-1 header. `TryNarrowLatin1Long` checks and packs 64 code units on AVX2 and 16 on Arm64.
+  In the separate opt-in UTF-8 profile, LuminPack checks 64 units per AVX2 batch with `Utf8.FromUtf16` for the suffix
+  and uses the transcoder directly on Arm64. A dedicated Nino loop checking 32 UTF-16 units per NEON step made the
   100,000-character local Arm64 write slower in both rounds, with identical bytes.
+- For the 100,000-character UTF-8 write, check the buffer and prefix before looking for extra passes. The reused
+  benchmark buffer has 1 MiB and the 300,010-byte reservation fits. Both canonical headers are already five bytes,
+  so the baseline transcodes once and never moves the payload. Its Arm64 runtime narrows 16 units per iteration.
+  Arm64 trials with `UZP1` batches of 64, `LD2`, and the ASCII API followed by the UTF-8 suffix did not repeat a
+  gain across the long case and the controls. The x64 candidate narrows 64 units per batch with AVX2 or AVX-512BW,
+  starts after an ASCII head that aligns the stores, and writes the two headers after transcoding. The checked
+  reservation proves both header widths and bounds the suffix. Native x64 timings are pending.
 - Keep the fixed Arm64 head and tail in the 33–63-character UTF-16 fallback with a known one-byte header. Putting the
   range in the shared UTF-16 writer slowed the 65-character control, including after reusing the small-copy
   dispatcher. The one-byte branch reduced M4 default-JIT medians by 27–36% across four pairs with first/last
