@@ -9,6 +9,18 @@ namespace Nino.Core.Internal
     // The AVX-512 group tables; the flags they follow (Groups, GroupWords) are in NinoBlockPlan.cs.
     internal static partial class NinoBlockPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool UsesTripletWords(int count) =>
+            Avx2.IsSupported && Unsafe.SizeOf<T>() == 12 && TripletWord >= 0 && count >= 24;
+
+        private static int FindTripletWord()
+        {
+            if (!Avx2.IsSupported || Unsafe.SizeOf<T>() != 12 || Size != sizeof(uint) || Map is not { Length: 3 } ||
+                Map[1] != 0 || Map[2] != sizeof(uint) || (uint)Map[0] > 8 || (Map[0] & 3) != 0)
+                return -1;
+            return Map[0] / sizeof(uint);
+        }
+
         /// <summary>
         /// The write groups of <see cref="GroupWords"/> values loaded from 64-byte boundaries
         /// (<see cref="NinoBlockCollections"/>.WriteAligned, Ice Lake): for each place of the group's first value in a

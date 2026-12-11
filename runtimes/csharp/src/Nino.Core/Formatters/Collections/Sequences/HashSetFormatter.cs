@@ -42,8 +42,9 @@ namespace Nino.Core
                 int size = Unsafe.SizeOf<T>();
                 ref byte destination = ref writer.ReserveCounted(count, size);
 #if NET8_0_OR_GREATER
-                // The group kernel is already outlined. Give it the dense payload directly, as from a span.
-                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups)
+                // These kernels already run out of line. Avoid a second frame between the reservation and the copy.
+                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups ||
+                    NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.UsesTripletWords(count))
                 {
                     WriteRawEntries(value, count, ref destination, size, inlinePacked: false);
                     return;

@@ -59,6 +59,12 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
+            if (NinoBlockPlan<T, TFormatter>.UsesTripletWords(count))
+            {
+                WriteTripletWords<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
+                return;
+            }
+
             if (X86Base.X64.IsSupported && Avx2.IsSupported && Unsafe.SizeOf<T>() == 8 && size == 5 &&
                 (uint)(count - MinCompactRun) <= MaxCompactRun - MinCompactRun && NinoBlockPlan<T, TFormatter>.Shuffles)
             {

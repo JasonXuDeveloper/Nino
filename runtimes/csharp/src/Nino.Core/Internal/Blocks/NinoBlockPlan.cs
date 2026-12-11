@@ -96,6 +96,11 @@ namespace Nino.Core.Internal
             return true;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>The selected word in a three-word stride, or -1 when the layout or ISA does not match.</summary>
+        internal static readonly int TripletWord = FindTripletWord();
+#endif
+
         /// <summary>
         /// The block offsets of the <c>bool</c>s of a block that reads move without
         /// <see cref="INinoFormatter{T}.ReadBlock"/> (as one copy where <see cref="IsMemory"/>, or by the vector

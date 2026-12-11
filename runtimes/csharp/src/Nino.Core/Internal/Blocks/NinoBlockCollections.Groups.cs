@@ -3,12 +3,66 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
     // The AVX-512 paths: whole groups by two-source permutes, aligned loads, pairs.
     internal static partial class NinoBlockCollections
     {
+        /// <summary>Extracts one aligned word from every three, loading each source vector once.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteTripletWords<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int word = NinoBlockPlan<T, TFormatter>.TripletWord;
+            if (Avx512F.IsSupported && NinoSimd.Prefer512 && count >= 16)
+            {
+                var indices = Vector512.Create(0u, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45) +
+                              Vector512.Create((uint)word);
+                var outer = Vector512.ConditionalSelect(Vector512.GreaterThan(indices, Vector512.Create(31u)),
+                    indices - Vector512.Create(16u), Vector512<uint>.Indices);
+                do
+                {
+                    ref uint input = ref Unsafe.As<byte, uint>(ref source);
+                    var first = Vector512.LoadUnsafe(ref input);
+                    var second = Vector512.LoadUnsafe(ref input, 16);
+                    var third = Vector512.LoadUnsafe(ref input, 32);
+                    var inner = Avx512F.PermuteVar16x32x2(first, indices, second);
+                    Avx512F.PermuteVar16x32x2(inner, outer, third).StoreUnsafe(ref Unsafe.As<byte, uint>(ref destination));
+                    source = ref Unsafe.Add(ref source, 192);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    count -= 16;
+                } while (count >= 16);
+            }
+
+            if (Avx2.IsSupported && count >= 8)
+            {
+                var indices = Vector256.Create(0, 3, 6, 9, 12, 15, 18, 21) + Vector256.Create(word);
+                do
+                {
+                    ref int input = ref Unsafe.As<byte, int>(ref source);
+                    // VPERMD uses the low three bits of each index. The blends select the vector that owns it.
+                    var first = Avx2.PermuteVar8x32(Vector256.LoadUnsafe(ref input), indices);
+                    var second = Avx2.PermuteVar8x32(Vector256.LoadUnsafe(ref input, 8), indices);
+                    var third = Avx2.PermuteVar8x32(Vector256.LoadUnsafe(ref input, 16), indices);
+                    var packed = word switch
+                    {
+                        0 => Avx2.Blend(Avx2.Blend(first, second, 0x38), third, 0xC0),
+                        1 => Avx2.Blend(Avx2.Blend(first, second, 0x18), third, 0xE0),
+                        _ => Avx2.Blend(Avx2.Blend(first, second, 0x1C), third, 0xE0),
+                    };
+                    packed.StoreUnsafe(ref Unsafe.As<byte, int>(ref destination));
+                    source = ref Unsafe.Add(ref source, 96);
+                    destination = ref Unsafe.Add(ref destination, 32);
+                    count -= 8;
+                } while (count >= 8);
+            }
+            ref byte value = ref Unsafe.Add(ref source, word * sizeof(uint));
+            for (int i = 0; i < count; i++)
+                NinoUnsafe.Write(ref destination, i * sizeof(uint), NinoUnsafe.Read<uint>(ref value, i * 12));
+        }
+
         /// <summary>
         /// The groups of <see cref="WriteAll{T, TFormatter}"/>, two or more (one is cheaper as single vectors than as a
         /// call): returns the values written. Not inlined, so its dynamic PGO profile is that of long runs only:
