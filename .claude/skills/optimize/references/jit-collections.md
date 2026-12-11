@@ -132,6 +132,19 @@ Rules in short:
   `CORINFO_HELP_CHECKED_ASSIGN_REF` for dynamic pushes. Using constant slots for the first 16 depths also lost.
   Keep the tree read-only throughout serialization: Morris traversal temporarily changes child links, which
   concurrent readers can observe.
+- Give fixed-width tree writes the verified layout's offsets as individual static readonly scalars. Tier 1 can
+  fold them into immediate field displacements. Pass the current and last reserved byte by managed reference,
+  and return the advanced cursor. Start at the last byte of the count header so both references stay inside the
+  reservation even for an empty tree. Check two slots before storing a left leaf and its parent.
+  Inline the item copy into the destination by reference. Returning it by value introduced two stack accesses
+  per store in the first Arm64 Tier 1 experiment. Measure recursion inlining separately from frame size.
+  For #355, `NoInlining` removed the duplicated loop but slowed the mutable dictionary write, and
+  `AggressiveOptimization` also slowed the mutable writes. The four-argument cursor with inlining enabled
+  retained immediate offsets and reduced the local Arm64 SortedSet frame from 112 to 64 bytes. With four
+  alternating pairs, LuminPack/Nino rose from 1.23–1.24 to 1.38–1.51 for SortedSet, 1.55–1.56 to 1.62–1.63 for
+  ImmutableSortedSet, and 1.97–2.03 to 2.14–2.29 for ImmutableSortedDictionary. SortedDictionary was mixed
+  (1.40–1.50 to 1.42–1.62), with Tier 1 showing both single and duplicated loops across dumps. Validate the
+  Haswell frame and loop separately. The 251 exported files matched `origin/feat/storage-layer`.
 
 - Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
