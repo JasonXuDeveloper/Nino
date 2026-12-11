@@ -26,8 +26,7 @@ namespace Nino.Core
                     WriteSorted(sorted, ref writer);
                     return true;
                 case SortedList<TKey, TValue> list when CollectionViews.SortedList:
-                    WriteSortedList(list, ref writer);
-                    return true;
+                    return TryWriteSortedList(list, ref writer);
                 case ConcurrentDictionary<TKey, TValue> concurrent:
                     WriteConcurrent(concurrent, ref writer);
                     return true;
@@ -175,8 +174,12 @@ namespace Nino.Core
         /// accesses (asm.py: SortedList&lt;int, int&gt;).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSortedList(SortedList<TKey, TValue> list, ref Writer writer)
+        private static bool TryWriteSortedList(SortedList<TKey, TValue> list, ref Writer writer)
         {
+#if NET9_0_OR_GREATER
+            if (!CollectionViews.CanUseSortedList<TKey, TValue>())
+                return false;
+#endif
             int count = CollectionFields.Size(list);
             TKey[] keys = CollectionFields.Keys(list);
             TValue[] values = CollectionFields.Values(list);
@@ -197,6 +200,7 @@ namespace Nino.Core
             else
                 NinoGather.Write<KeyValuePair<TKey, TValue>,
                     KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(zip, count, ref writer);
+            return true;
         }
 
         /// <summary>
@@ -415,7 +419,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
         {
-            if (!CollectionViews.SortedList || length == 0 ||
+            if (!CollectionViews.CanUseSortedList<TKey, TValue>() || length == 0 ||
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), reader.Remaining))
             {
                 var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);

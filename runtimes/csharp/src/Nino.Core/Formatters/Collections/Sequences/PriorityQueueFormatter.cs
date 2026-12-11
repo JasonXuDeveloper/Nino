@@ -41,7 +41,7 @@ namespace Nino.Core
         private static void Write(PriorityQueue<TElement, TPriority> value, ref Writer writer)
         {
 #if NET10_0_OR_GREATER
-            if (PriorityQueueHeap.Usable)
+            if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(value, ref writer);
                 return;
@@ -94,7 +94,7 @@ namespace Nino.Core
         private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
         {
 #if NET10_0_OR_GREATER
-            if (PriorityQueueHeap.Usable)
+            if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 // An existing queue's heap grown for them as enqueuing them would grow it (step by step, to the same
                 // capacity), unless it would take far more memory than the data.

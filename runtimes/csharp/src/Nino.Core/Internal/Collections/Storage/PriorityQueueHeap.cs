@@ -1,13 +1,27 @@
 #if NET10_0_OR_GREATER
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
     internal static class PriorityQueueHeap
     {
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+        internal static class Plan<TElement, TPriority>
+        {
+            internal static readonly bool Usable = PriorityQueueHeap.Usable && ObjectTypes.Passes(CheckFields);
+
+            private static bool CheckFields()
+            {
+                var queue = new PriorityQueue<TElement, TPriority>(2);
+                // The first enqueue touches the closed type's fields without invoking a priority comparer.
+                queue.Enqueue(default, default);
+                return Fields<TElement, TPriority>.Size(queue) == queue.Count &&
+                       Fields<TElement, TPriority>.Version(queue) == 1 &&
+                       Fields<TElement, TPriority>.Nodes(queue).Length == queue.EnsureCapacity(0);
+            }
+        }
 
         /// <summary>
         /// Writes the count and the queue's heap, its nodes as one run of pairs through the run loops (raw pairs and
@@ -91,11 +105,7 @@ namespace Nino.Core.Internal
                 queue.Enqueue(20 + i, i);
             var nodes = Fields<int, int>.Nodes(queue);
             if (nodes.Length != 8 || Fields<int, int>.Size(queue) != 8 || Fields<int, int>.Version(queue) != 8 ||
-                Unsafe.SizeOf<(int, int)>() != 8)
-                return false;
-
-            ref byte first = ref Unsafe.As<(int, int), byte>(ref nodes[0]);
-            if (NinoUnsafe.Read<int>(ref first) != 20 || NinoUnsafe.Read<int>(ref Unsafe.Add(ref first, 4)) != 0)
+                nodes[0] != (20, 0))
                 return false;
 
             queue.Enqueue(99, -1);

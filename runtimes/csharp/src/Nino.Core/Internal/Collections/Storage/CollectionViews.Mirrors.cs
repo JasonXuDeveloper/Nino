@@ -296,13 +296,15 @@ namespace Nino.Core.Internal
                     At(q, ref Fields<int>.Tail(q)), At(q, ref Fields<int>.Size(q)), At(q, ref Fields<int>.Version(q)));
             };
 
-            public static readonly Func<SortedListOffsets> SortedList = () =>
+            public static readonly Func<SortedListOffsets> SortedList = SortedListOf<int, int>;
+
+            public static SortedListOffsets SortedListOf<TKey, TValue>()
             {
-                var l = new SortedList<int, int>();
-                return new SortedListOffsets(At(l, ref Fields<int, int>.Keys(l)), At(l, ref Fields<int, int>.Values(l)),
-                    At(l, ref Fields<int, int>.Size(l)), At(l, ref Fields<int, int>.Version(l)),
-                    At(l, ref Fields<int, int>.Comparer(l)));
-            };
+                var list = new SortedList<TKey, TValue>();
+                return new SortedListOffsets(At(list, ref Fields<TKey, TValue>.Keys(list)),
+                    At(list, ref Fields<TKey, TValue>.Values(list)), At(list, ref Fields<TKey, TValue>.Size(list)),
+                    At(list, ref Fields<TKey, TValue>.Version(list)), At(list, ref Fields<TKey, TValue>.Comparer(list)));
+            }
 
             public static readonly Func<LinkedListOffsets> LinkedList = () =>
             {
@@ -310,6 +312,19 @@ namespace Nino.Core.Internal
                 return new LinkedListOffsets(At(l, ref Fields<int>.Head(l)), At(l, ref Fields<int>.Count(l)),
                     At(l, ref Fields<int>.Version(l)));
             };
+        }
+
+        internal static class SortedListPlan<TKey, TValue>
+        {
+            internal static readonly bool Usable = SortedList && ObjectTypes.Passes(Check);
+
+            private static bool Check()
+            {
+                // Use the typed fields to verify the offsets before any read through the shared layout.
+                var at = ByName.SortedListOf<TKey, TValue>();
+                return at.Keys == SortedListKeys && at.Values == SortedListValues && at.Size == SortedListSize &&
+                       at.Version == SortedListVersion && at.Comparer == SortedListComparer;
+            }
         }
 
         /// <summary>
