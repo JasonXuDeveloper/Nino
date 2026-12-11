@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -13,7 +14,7 @@ namespace Nino.Immutable
     /// <summary>
     /// The AVL trees of <c>ImmutableSortedDictionary&lt;TKey, TValue&gt;</c>, <c>ImmutableSortedSet&lt;T&gt;</c> and
     /// <c>ImmutableList&lt;T&gt;</c>: walked in order for a write by Nino.Core's one walk of every tree
-    /// (<see cref="NinoTreeWalk"/>, a chunk at a time through the gather), where their enumerators rent a stack of nodes
+    /// (<see cref="NinoTreeWalk"/>, directly for fixed elements and through the gather otherwise), where their enumerators rent a stack of nodes
     /// and check it per element; and the sorted ones built directly as their tree from items in order, as <see cref="HashTrees"/> builds the hash collections: Nino writes them in order,
     /// so the tree is built in one pass, without a sort (<c>ImmutableSortedSet.CreateRange</c>) or a tree in between
     /// (a <c>SortedDictionary</c>). Built only with the default comparers, when every item is greater than the one
@@ -170,6 +171,13 @@ namespace Nino.Immutable
             private NinoTreeWalk _nodes;
 
             public Pairs(NinoTreeWalk nodes) => _nodes = nodes;
+
+            public void Write<TFormatter>(int count, ref Writer writer)
+                where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>>
+            {
+                if (!_nodes.TryWriteFixed<KeyValuePair<TKey, TValue>, TFormatter, NodePairs>(default, count, ref writer))
+                    NinoGathered.Write<KeyValuePair<TKey, TValue>, TFormatter, Pairs>(this, count, ref writer);
+            }
 
             public int Fill(Span<KeyValuePair<TKey, TValue>> chunk)
             {

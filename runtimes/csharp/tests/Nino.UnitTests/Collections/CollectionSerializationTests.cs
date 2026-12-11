@@ -537,6 +537,18 @@ public class CollectionSerializationTests
         CollectionAssert.AreEqual(new[] { 99 }, stack.ToArray());
     }
 
+    [TestMethod]
+    public void DirectSortedSetWriteChecksTheVersionAfterGrowingTheBuffer()
+    {
+        if (SortedSetNodes.Layout == 0 || !CollectionViews.SortedSet)
+            Assert.Inconclusive("This runtime uses the enumerator for sorted sets.");
+
+        var set = new SortedSet<int> { 1, 2, 3 };
+        using var buffer = new NinoArrayBufferWriter(0, new RentCallbackPool(() => CollectionFields.Version(set)++));
+        Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(set, buffer));
+        Assert.AreEqual(0, buffer.WrittenCount);
+    }
+
     private sealed class RentCallbackPool : ArrayPool<byte>
     {
         private readonly Action _callback;

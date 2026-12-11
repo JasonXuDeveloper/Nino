@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -40,24 +41,32 @@ namespace Nino.Core
 
 
         /// <summary>
-        /// Walked out of its tree a chunk at a time (its enumerator keeps a stack of nodes and checks the version per
-        /// element), else through that enumerator. Out of line: inlined, the walk's setup took
+        /// Walked out of its tree where the layout is known, else through its enumerator. Out of line: inlined, the walk's setup took
         /// registers and stack from every caller (asm.py: SortedSet&lt;int&gt;'s write 55 to 76 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSorted(SortedSet<T> sorted, ref Writer writer)
         {
-            object root = SortedSetTrees.RootOf(sorted);
-            if (root != null)
+            if (SortedSetNodes.Layout != 0 && SortedSetTrees.CanFill(sorted))
             {
-                NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(SortedSetNodes<T>.Items(root), sorted.Count,
-                    ref writer);
+                WriteTree(sorted, ref writer);
             }
             else
             {
                 NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>>(
                     new(sorted.GetEnumerator()), sorted.Count, ref writer);
             }
+        }
+
+        /// <summary>Writes a verified red-black tree and checks its version around the complete walk.</summary>
+        internal static void WriteTree(SortedSet<T> tree, ref Writer writer)
+        {
+            ref int version = ref CollectionFields.Version(tree);
+            int before = Volatile.Read(ref version);
+            var items = SortedSetNodes<T>.Items(CollectionFields.Root(tree));
+            items.Write<TFormatter>(tree.Count, ref writer);
+            if (Volatile.Read(ref version) != before)
+                NinoThrow.ModifiedDuringWrite();
         }
 
         /// <summary>Walked along its ring of nodes a chunk at a time where its layout was checked, else its enumerator.

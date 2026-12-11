@@ -38,17 +38,15 @@ namespace Nino.Core
 
 
         /// <summary>
-        /// Walked out of its tree a chunk at a time, as a SortedSet is (BclCollections), else through its enumerator; out
-        /// of line, as there.
+        /// Walks the dictionary's backing red-black tree as for a set, or uses its enumerator on unknown layouts.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
-            object root = SortedSetTrees.RootOf(sorted);
-            if (root != null)
+            if (SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary)
             {
-                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoTreeItems<KeyValuePair<TKey, TValue>>>(SortedSetNodes<KeyValuePair<TKey, TValue>>.Items(root), sorted.Count, ref writer);
+                BclCollections<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>
+                    .WriteTree(CollectionFields.Set(sorted), ref writer);
             }
             else
             {

@@ -119,7 +119,7 @@ namespace Nino.Core.CompilerServices
     /// <summary>
     /// For Nino's own collections and packages (Nino.Immutable): a binary tree walked in order (a <c>SortedSet</c>'s
     /// red-black tree, the immutable collections' AVL trees) into a chunk of a gather at a time
-    /// (<see cref="NinoGathered"/>): the one walk of every tree, where each collection says only where a node's
+    /// (<see cref="NinoGathered"/>), or directly into a fixed-width reservation. A collection supplies where a node's
     /// children are (byte offsets, <see cref="OffsetOf"/>) and what its element is (<see cref="INinoTreeNodes{T}"/>);
     /// a subtree ends at null or at the tree's own empty node. Recursive, so the path to a node lives in the frames:
     /// only when a fill stops inside the tree is it saved, on a stack of nodes (a chunk of the gather's buffer of
@@ -159,6 +159,87 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>The byte offset of <paramref name="field"/>, a field of <paramref name="node"/>.</summary>
         public static int OffsetOf<TField>(object node, ref TField field) => ObjectFields.OffsetOf(node, ref field);
+
+        /// <summary>Writes a fresh tree walk directly to the writer when each node supplies one fixed-width element.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool TryWriteFixed<T, TFormatter, TNodes>(TNodes nodes, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+        {
+            var kind = NinoKind.Of<T, TFormatter>();
+            if (kind != NinoElementKind.Raw && kind != NinoElementKind.Block)
+                return false;
+
+            int size = NinoKind.Stride<T, TFormatter>();
+            ref byte destination = ref writer.ReserveCounted(count, size);
+            int written = _end == null
+                ? WriteFixed<T, TFormatter, TNodes, NullLeaf>(_node, MaxDepth, nodes, ref destination, count, 0)
+                : WriteFixed<T, TFormatter, TNodes, SentinelLeaf>(_node, MaxDepth, nodes, ref destination, count, 0);
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
+            return true;
+        }
+
+        private readonly struct NullLeaf { }
+        private readonly struct SentinelLeaf { }
+
+        private readonly int WriteFixed<T, TFormatter, TNodes, TLeaf>(object node, int depth, TNodes nodes,
+            ref byte destination, int count, int written)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+            where TLeaf : struct
+        {
+            int size = NinoKind.Stride<T, TFormatter>();
+            bool hasSentinel = typeof(TLeaf) == typeof(SentinelLeaf);
+            object end = hasSentinel ? _end : null;
+            nint leftOffset = _left, rightOffset = _right;
+            // Only the left edges create frames. The output count also bounds the right-hand loop.
+            if (depth == 0)
+                NinoThrow.ModifiedDuringWrite();
+            while (node != end)
+            {
+                if (hasSentinel && node == null)
+                    NinoThrow.ModifiedDuringWrite();
+
+                object left = ObjectFields.At<object>(node, leftOffset);
+                if (left != end)
+                {
+                    if ((!hasSentinel || left != null) && depth > 1 && ObjectFields.At<object>(left, leftOffset) == end &&
+                        ObjectFields.At<object>(left, rightOffset) == end)
+                        PutNode<T, TFormatter, TNodes>(left, nodes, ref destination, size, count, written++);
+                    else
+                        written = WriteFixed<T, TFormatter, TNodes, TLeaf>(left, depth - 1, nodes, ref destination, count, written);
+                }
+
+                PutNode<T, TFormatter, TNodes>(node, nodes, ref destination, size, count, written++);
+                node = ObjectFields.At<object>(node, rightOffset);
+            }
+
+            return written;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PutNode<T, TFormatter, TNodes>(object node, TNodes nodes,
+            ref byte destination, int size, int count, int written)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+        {
+            if (written == count)
+                NinoThrow.ModifiedDuringWrite();
+            if (NinoGather.InPlace<T, TFormatter>())
+            {
+                ref T slot = ref Unsafe.Add(ref Unsafe.As<byte, T>(ref destination), written);
+                if (!nodes.Take(node, ref slot))
+                    NinoThrow.ModifiedDuringWrite();
+            }
+            else
+            {
+                T item = default;
+                if (!nodes.Take(node, ref item))
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlocks.WriteItem<T, TFormatter>(in item, ref Unsafe.Add(ref destination, (nint)written * size));
+            }
+        }
 
         /// <summary>
         /// Fills <paramref name="chunk"/> with the elements of the next nodes in order (<paramref name="nodes"/>' take of
@@ -357,6 +438,14 @@ namespace Nino.Core.CompilerServices
             _item = item;
         }
 
+        /// <summary>Writes a tree directly when the formatter's elements have a fixed width.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!_nodes.TryWriteFixed<T, TFormatter, At>(new At(_item), count, ref writer))
+                NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
+        }
+
         /// <inheritdoc/>
         /// <remarks>
         /// Marked to inline: with the class branch the JIT judged it an unprofitable inline into the gather's write
@@ -391,7 +480,7 @@ namespace Nino.Core.CompilerServices
 
         private readonly struct At : INinoTreeNodes<T>
         {
-            private readonly int _offset;
+            private readonly nint _offset;
 
             public At(int offset) => _offset = offset;
 

@@ -21,9 +21,11 @@ namespace Nino.Core.Internal
 
         /// <summary>The field of type <typeparamref name="TField"/> at <paramref name="offset"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref TField At<TField>(object instance, int offset) =>
-            ref Unsafe.As<byte, TField>(ref Unsafe.AddByteOffset(ref Unsafe.As<RawObject>(instance).Data,
-                (IntPtr)offset));
+        public static ref TField At<TField>(object instance, int offset) => ref At<TField>(instance, (nint)offset);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref TField At<TField>(object instance, nint offset) =>
+            ref Unsafe.As<byte, TField>(ref Unsafe.AddByteOffset(ref Unsafe.As<RawObject>(instance).Data, offset));
 
         /// <summary>The offset of <paramref name="field"/>, a field of <paramref name="instance"/>.</summary>
         public static int OffsetOf<TField>(object instance, ref TField field) =>

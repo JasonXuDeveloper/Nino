@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 using static Nino.UnitTests.Rt;
 
 #nullable disable
@@ -197,7 +199,32 @@ public class SortedCollectionFastPathTests
         var dictionary = new SortedDictionary<int, int>(values, Comparer<int>.Create((a, b) => b.CompareTo(a)));
         using var buffer = OffsetWriter();
         NinoSerializer.Serialize(dictionary, buffer);
-        CollectionAssert.AreEqual(NinoSerializer.Serialize(dictionary.ToArray()), buffer.WrittenSpan.Slice(1).ToArray());
+        byte[] expected = NinoSerializer.Serialize(dictionary.ToArray());
+        CollectionAssert.AreEqual(expected, buffer.WrittenSpan.Slice(1).ToArray());
+
+        using var immutableBuffer = OffsetWriter();
+        NinoSerializer.Serialize(ImmutableSortedDictionary.CreateRange(dictionary.Comparer, dictionary), immutableBuffer);
+        CollectionAssert.AreEqual(expected, immutableBuffer.WrittenSpan.Slice(1).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(2)]
+    [DataRow(4)]
+    public void DirectSortedSetWriteRejectsACountDifferentFromItsTree(int count)
+    {
+        if (SortedSetNodes.Layout == 0 || !CollectionViews.SortedSet)
+            Assert.Inconclusive("This runtime uses the enumerator for sorted sets.");
+
+        var set = new SortedSet<int> { 1, 2, 3 };
+        CollectionFields.Count(set) = count;
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(set));
+        }
+        finally
+        {
+            CollectionFields.Count(set) = 3;
+        }
     }
 
     [TestMethod]
