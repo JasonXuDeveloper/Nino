@@ -106,6 +106,12 @@ internal static partial class ModelBuilder
                        !attr.Keyed && members.Skip(built.BaseMemberCount).Any(static m => m.Fresh && !m.IsString) &&
                        !members.Skip(built.BaseMemberCount).Any(static m => m.ReadsLoop) &&
                        ConstructsDefaults(type, ct),
+            FreshStringRead: kind == FormatterKind.Class && !trackReferences && shape.Format == NinoFormat.Positional &&
+                             !pooled && collection == null && !construction.Recreate &&
+                             construction.Factory.Length == 0 && construction.Creator.Length != 0 &&
+                             members.All(static m => !m.IsProperty && m.Access == MemberAccess.Direct &&
+                                                     (m.Raw != null || m.IsString)) &&
+                             members.Any(static m => m.IsString && m.Fresh) && ConstructsDefaults(type, ct),
             PublishesDeferrable: facts.Symbols.LayoutDeferrable,
             RawLayout: rawStruct ? RawLayout.Describe(type) : "",
             PrefetchBytes: prefetchBytes,

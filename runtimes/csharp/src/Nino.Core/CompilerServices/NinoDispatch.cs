@@ -13,7 +13,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>Writes a known exact type through the writer alone, for dense runs of non-raw bodies.</summary>
         bool TryWriteBody(TBase value, ref Writer writer) => false;
 
-        /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
+        /// <summary>Reads an id's body into its slot, or returns false without reading.</summary>
         bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
     }
 
@@ -79,6 +79,12 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
+            if (NinoObject.UseX64ReadPaths && run.Stride > 0)
+            {
+                ReadThroughLast<TBase, TCases>(run, ref reader, prefixSize);
+                return;
+            }
+
             ref byte entry = ref run.First;
             int stride = run.Stride;
             for (int left = run.Count; left > 0; left--)
@@ -91,6 +97,32 @@ namespace Nino.Core.CompilerServices
                     continue;
 
                 NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadThroughLast<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            int count = run.Count;
+            if (count <= 0)
+                return;
+
+            ref byte entry = ref run.First;
+            int stride = run.Stride;
+            // A strided run can start inside an entry. Keep the last live slot, so this byref stays in storage.
+            ref byte last = ref Unsafe.Add(ref entry, (nint)(count - 1) * stride);
+            while (true)
+            {
+                ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
+                int id = ReadTypeId(ref reader, prefixSize, out bool prefixChecked);
+                if (NinoObject.IsDeep(ref reader) || !default(TCases).TryRead(id, ref reader, ref value, prefixChecked))
+                    NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
+
+                if (Unsafe.AreSame(ref entry, ref last))
+                    return;
+                entry = ref NinoRun.Next(ref entry, stride);
             }
         }
 

@@ -29,6 +29,8 @@ namespace Top
     [NinoType] public sealed class Text { public string A; [NinoUtf8] public string B; }
     [NinoType] public sealed class Dates { public List<DateTime> A; }
     [NinoType] public sealed class Map { public Dictionary<int, string> A; }
+    [NinoType] public sealed class FreshMap { public string Label, Note; public Dictionary<int, string> Map; }
+    [NinoType] public class StringLeaf { public string First, Second, Third; public int Sequence; }
     [NinoType] public struct Pair { public int Id; public string Name; }
     [NinoType] public sealed class Big { public string A, B, C; }
     [NinoType] public struct Wide { public string A, B, C; }
@@ -210,6 +212,10 @@ namespace Top
                 Check<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(new Text { B = new string('é', 3000) }),
                 Check<Dates, NinoGen.Top_DatesFormatter.__Top, NinoGen.Top_DatesFormatter>(new Dates { A = new List<DateTime> { new DateTime(2020, 1, 2) } }),
                 Check<Map, NinoGen.Top_MapFormatter.__Top, NinoGen.Top_MapFormatter>(new Map { A = new Dictionary<int, string> { [1] = ""a"", [2] = null } }),
+                Check<FreshMap, NinoGen.Top_FreshMapFormatter.__Top, NinoGen.Top_FreshMapFormatter>(
+                    new FreshMap { Label = ""name"", Note = ""é"", Map = new Dictionary<int, string> { [1] = ""a"" } }),
+                Check<StringLeaf, NinoGen.Top_StringLeafFormatter, NinoGen.Top_StringLeafFormatter>(
+                    new StringLeaf { First = ""name"", Second = ""é"", Third = ""中文"", Sequence = 7 }),
                 Check<Big, NinoGen.Top_BigFormatter.__Top, NinoGen.Top_BigFormatter>(new Big { A = ""a"", C = ""ç"" }),
                 Check<Big, NinoGen.Top_BigFormatter.__Top, NinoGen.Top_BigFormatter>(null),
                 Check<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(
@@ -265,6 +271,14 @@ namespace Top
         // calls the regular body (skipping only the depth check).
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "struct __Top");
         StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "=> __WriteBodyInline(value, ref writer);");
+        string freshMap = sources["NinoGen.Top_FreshMapFormatter.g.cs"];
+        StringAssert.Contains(freshMap, "__IL.UseX64ReadPaths ? null : value;");
+        StringAssert.Contains(freshMap, "__IL.UseX64ReadPaths && __v.Map == null");
+        StringAssert.Contains(freshMap, "Deserialize(ref reader, ref __v.Map);");
+        string stringLeaf = sources["NinoGen.Top_StringLeafFormatter.g.cs"];
+        StringAssert.Contains(stringLeaf, "=> __ReadBody(ref reader, ref value);");
+        StringAssert.Contains(stringLeaf, "__IL.UseX64ReadPaths && value == null");
+        StringAssert.Contains(stringLeaf, "__fresh.First = reader.ReadString();");
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
         StringAssert.Contains(sources["NinoGen.Top_DatesFormatter.g.cs"], "UnmanagedListFormatter<global::System.DateTime>");
 #endif

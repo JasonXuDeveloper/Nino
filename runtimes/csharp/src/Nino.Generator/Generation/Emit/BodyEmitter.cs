@@ -189,9 +189,9 @@ internal sealed partial class BodyEmitter
             return $"internal static void __{name}Shallow({parameters})";
         }
 
-        // A read out of line, and called only through this instance method: the body is the method itself. Write
-        // bodies, and a read body that a twin shares, stay static, below.
-        if (!write && OutOfLine && !_m.InlineBody && !ReadTop)
+        // Exact non-sealed leaf calls can inline the forwarder and call the static body without a formatter receiver.
+        bool staticClassRead = _m.Kind == FormatterKind.Class && !_m.Depth.Nests && !_m.IsCollection;
+        if (!write && OutOfLine && !_m.InlineBody && !ReadTop && !staticClassRead)
         {
             _w.Line(_names.NoInline);
             return $"public void {name}({forwarded})";

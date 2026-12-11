@@ -11,6 +11,17 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoObject
     {
+        /// <summary>Whether the runtime should use the x64 read paths.</summary>
+        internal static bool UseX64ReadPaths
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#if NET8_0_OR_GREATER
+            get => System.Runtime.Intrinsics.X86.Sse2.X64.IsSupported;
+#else
+            get => false;
+#endif
+        }
+
         /// <summary>The first pointer-sized word of a non-null object on IL2CPP or CoreCLR.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -143,6 +154,14 @@ namespace Nino.Core.CompilerServices
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
             {
                 default(TFormatter).ReadBody(ref reader, ref slot);
+                return;
+            }
+
+            if (UseX64ReadPaths && reader.Depth == 0)
+            {
+                reader.Depth = 1;
+                default(TFormatter).ReadBody(ref reader, ref slot);
+                reader.ExitBody(0);
                 return;
             }
 
