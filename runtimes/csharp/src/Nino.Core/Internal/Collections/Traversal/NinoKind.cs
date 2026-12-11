@@ -100,10 +100,12 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// <see cref="INinoFormatter.HasCursor"/>: pairs whose runs the string run kernels move
+        /// <see cref="INinoFormatter.HasCursorRun"/>: pairs whose runs the string run kernels move
         /// (<see cref="NinoCursor.Own{T,TFormatter}"/>).
         /// </summary>
-        public static readonly bool Cursor = default(TFormatter).HasCursor;
+        public static readonly bool Cursor = default(TFormatter).HasCursorRun;
+
+        public static readonly bool CursorItem = default(TFormatter).HasCursorItem;
 
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>

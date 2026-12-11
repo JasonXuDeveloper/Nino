@@ -2,9 +2,12 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 namespace Nino.UnitTests
@@ -164,11 +167,11 @@ namespace Nino.UnitTests
         /// dictionary (the merge), and its data cut anywhere rejected.
         /// </summary>
         private static void Pairs<TKey, TValue, TKeyFormatter, TValueFormatter>(Func<int, TKey> key,
-            Func<int, TValue> value, int count, bool holes)
+            Func<int, TValue> value, int count, bool holes, bool cursor = true)
             where TKeyFormatter : struct, INinoFormatter<TKey>
             where TValueFormatter : struct, INinoFormatter<TValue>
         {
-            Assert.IsTrue(NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>());
+            Assert.AreEqual(cursor, NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>());
             var dictionary = new Dictionary<TKey, TValue>();
             for (int i = 0; i < count + (holes ? 3 : 0); i++)
                 dictionary[key(i)] = value(i);
@@ -216,11 +219,13 @@ namespace Nino.UnitTests
         /// its adds, and strings long enough to grow the buffer while the loop writes.
         /// </summary>
         [TestMethod]
-        public void EveryPairingTakesThePairLoop()
+        public void EveryStringAndRawPairingRoundTrips()
         {
             foreach (int count in new[] { 1, 3, 4, 40, 700 })
             foreach (bool holes in new[] { false, true })
             {
+                Pairs<int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>(i => i, i => i * 7, count,
+                    holes, cursor: false);
                 Pairs<string, int, StringFormatter, UnmanagedFormatter<int>>(i => "k" + i + Text(i), i => i, count,
                     holes);
                 Pairs<int, string, UnmanagedFormatter<int>, StringFormatter>(i => i, Text, count, holes);
@@ -451,7 +456,7 @@ namespace Nino.UnitTests
         /// pair: with strings in it, the element loop over the pair's cursor form. Their bytes are a dictionary's.
         /// </summary>
         [TestMethod]
-        public void SortedAndConcurrentPairsTakeTheElementLoop()
+        public void SortedConcurrentAndImmutablePairsTakeTheElementLoop()
         {
             var pairs = Enumerable.Range(0, 300).ToDictionary(i => "k" + i.ToString("D4"), Text);
             var sorted = new SortedDictionary<string, string>(pairs, StringComparer.Ordinal);
@@ -470,10 +475,63 @@ namespace Nino.UnitTests
                 NinoSerializer.Serialize(concurrent));
             CollectionAssert.AreEquivalent(concurrent.ToList(), read.ToList());
 
+            var immutable = ImmutableDictionary.CreateRange(pairs);
+            bytes = NinoSerializer.Serialize(immutable);
+            CollectionAssert.AreEqual(Expected<string, string, StringFormatter, StringFormatter>(immutable), bytes);
+            CollectionAssert.AreEquivalent(immutable.ToList(),
+                NinoDeserializer.Deserialize<ImmutableDictionary<string, string>>(bytes).ToList());
+
             Assert.IsTrue(NinoKind<KeyValuePairFormatter<string, string, StringFormatter, StringFormatter>>.Cursor);
             Assert.IsTrue(NinoKind<KeyValuePairFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>>.Cursor);
             Assert.IsFalse(NinoKind<KeyValuePairFormatter<string, RunTextKey, StringFormatter,
                 NinoGen.Nino_UnitTests_RunTextKeyFormatter>>.Cursor);
+        }
+
+        private readonly struct ComplementFormatter : INinoFormatter<int>
+        {
+            public bool HasCursorItem => true;
+            public bool Leaves => false;
+            public int RequiredWriteSpace => sizeof(int);
+
+            public void Serialize(int value, ref Writer writer) =>
+                default(UnmanagedFormatter<int>).Serialize(~value, ref writer);
+
+            public void Deserialize(ref Reader reader, ref int value)
+            {
+                default(UnmanagedFormatter<int>).Deserialize(ref reader, ref value);
+                value = ~value;
+            }
+
+            public long MaxSize(ref byte item) => sizeof(int);
+
+            public int WriteAt(ref byte destination, int available, ref byte item)
+            {
+                int encoded = ~Unsafe.As<byte, int>(ref item);
+                return default(NinoStructItem<int>).WriteAt(ref destination, available, ref Unsafe.As<int, byte>(ref encoded));
+            }
+
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                int read = default(NinoStructItem<int>).ReadAt(ref source, available, ref item, fresh);
+                ref int value = ref Unsafe.As<byte, int>(ref item);
+                value = ~value;
+                return read;
+            }
+        }
+
+        [TestMethod]
+        public void CustomCursorTakesTheElementAndPairLoops()
+        {
+            Assert.IsTrue(NinoCursor.Own<int, ComplementFormatter>());
+            int[] values = { 3, 42, -9 };
+            byte[] bytes = Write<int[], ArrayFormatter<int, ComplementFormatter>>(values);
+            CollectionAssert.AreEqual(values.Select(value => ~value).ToArray(),
+                NinoDeserializer.Deserialize<int[]>(bytes));
+            CollectionAssert.AreEqual(values, Read<int[], ArrayFormatter<int, ComplementFormatter>>(bytes));
+
+            Assert.IsTrue(NinoDictionary<int, int, ComplementFormatter, UnmanagedFormatter<int>>.CursorPairs);
+            Pairs<int, int, ComplementFormatter, UnmanagedFormatter<int>>(i => i, i => i + 42, 40, true);
+            Pairs<string, int, Utf8StringFormatter, ComplementFormatter>(i => "ж" + i, i => i + 42, 40, true);
         }
 
         [TestMethod]

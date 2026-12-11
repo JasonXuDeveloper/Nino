@@ -188,7 +188,7 @@ namespace Nino.Core.Internal
                 if (counted)
                     writer.WriteLength(length);
                 if (!row || count != 0)
-                    WriteStrings<T, TFormatter>(run, ref writer);
+                    WriteCursorRun<T, TFormatter>(run, ref writer);
 
                 return;
             }
@@ -368,13 +368,15 @@ namespace Nino.Core.Internal
         {
             int count = run.Count;
             ref T first = ref Unsafe.As<byte, T>(ref run.First);
+            // Test each fixed kind's readonly field directly. Through a local kind, the JIT can import
+            // the other branches before folding the kind and keep the caller's reader in memory.
             // Raw elements: one bounds check and one block copy (see Write). Values Nino checks (bools, Untrusted
             // mode's fields: NinoLayout<T>.CopiesAsIs false) take the checked copy, out of line
             // (NinoChecks.CopyValues): it never leaves a value the check rejects where anyone sees it, so every
             // collection reading raw values block-checks them (an ArraySegment, a Queue or an ImmutableArray of bools
             // read one by one before).
-            var kind = NinoKind.Of<T, TFormatter>();
-            if (kind == NinoElementKind.Raw)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
             {
                 ref byte destination = ref Unsafe.As<T, byte>(ref first);
                 ref byte source = ref TakeElements(ref reader, count, Unsafe.SizeOf<T>(), prechecked);
@@ -398,7 +400,8 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            if (kind == NinoElementKind.Slot)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot)
             {
                 // The kernels check the presence bytes and take the slots in one pass over the block.
                 if (count != 0)
@@ -407,12 +410,16 @@ namespace Nino.Core.Internal
             }
 
             // Blocks as one run, except in Untrusted mode where their fields need checks (ReadSize -1): one by one.
-            int block = NinoBlockCollections.ReadSize<T, TFormatter>();
-            if (kind == NinoElementKind.Block && block > 0)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Block)
             {
-                NinoBlockCollections.ReadAll<T, TFormatter>(ref TakeElements(ref reader, count, block, prechecked),
-                    ref first, count, block);
-                return;
+                int block = NinoBlockCollections.ReadSize<T, TFormatter>();
+                if (block > 0)
+                {
+                    NinoBlockCollections.ReadAll<T, TFormatter>(ref TakeElements(ref reader, count, block, prechecked),
+                        ref first, count, block);
+                    return;
+                }
             }
 
             // Empty collections (the leaves of a tree) skip the call and the copies of the reader in and out.
@@ -422,9 +429,10 @@ namespace Nino.Core.Internal
             // Strings and pairs holding them: the string run kernels, with the data and the bytes left, not the reader,
             // which stays in the caller's registers. Raw values and blocks that reach here are read one by one with
             // their checks, as before.
-            if (NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
+                !ShortFlatValues<T, TFormatter>(count))
             {
-                ReadStrings<T, TFormatter>(run, ref reader);
+                ReadCursorRun<T, TFormatter>(run, ref reader);
                 return;
             }
 
@@ -452,13 +460,15 @@ namespace Nino.Core.Internal
         /// serialized with their writers in memory).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteStrings<T, TFormatter>(scoped in NinoRun run, ref Writer writer)
+        private static void WriteCursorRun<T, TFormatter>(scoped in NinoRun run, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (NinoKind<TFormatter>.Flat)
                 default(TFormatter).WriteFlat(NinoRun.Unscoped(run), ref writer);
+            else if (NinoKind<TFormatter>.CursorItem)
+                NinoStringRuns.Write(run, default(TFormatter), ref writer);
             else
-                default(TFormatter).WriteStrings(run, ref writer);
+                default(TFormatter).WriteCursorRun(run, ref writer);
         }
 
         /// <summary>
@@ -466,6 +476,7 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
+            where TFormatter : struct, INinoFormatter
         {
             if (length != NoLength)
                 writer.WriteLength(length);
@@ -477,34 +488,22 @@ namespace Nino.Core.Internal
             {
                 Writer local = default;
                 writer.CopyCursorTo(ref local);
-                ref byte item = ref run.First;
-                int stride = run.Stride;
-                for (int strings = count; strings > 0; strings--, item = ref NinoRun.Next(ref item, stride))
-                {
-                    string value = Unsafe.As<byte, string>(ref item);
-                    if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-                        local.WriteUtf8(value);
-                    else
-                        local.Write(value);
-                }
+                NinoStringRuns.WriteOne(default(TFormatter), ref run.First, ref local);
+                if (count == ShortRunLimit)
+                    NinoStringRuns.WriteOne(default(TFormatter), ref NinoRun.Next(ref run.First, run.Stride), ref local);
                 local.CopyCursorTo(ref writer);
                 return;
             }
 
-            ulong left = NinoStringRuns.WriteFree<TFormatter>(run, ref writer.FreeSpace(out int available), available);
-            writer.Commit(available - (int)left);
-            int remaining = (int)(left >> 32);
-            if (remaining != 0)
-                NinoStringRuns.WriteFrom<TFormatter>(run, count - remaining, ref writer);
+            NinoStringRuns.Write(run, default(TFormatter), ref writer);
         }
 
-
         /// <summary>
-        /// As <see cref="WriteStrings{T,TFormatter}"/>, the read in place. The data and the bytes left go to the call,
+        /// As <see cref="WriteCursorRun{T,TFormatter}"/>, the read in place. The data and the bytes left go to the call,
         /// not the reader, which stays in the caller's registers.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadStrings<T, TFormatter>(scoped NinoRun run, ref Reader reader)
+        private static void ReadCursorRun<T, TFormatter>(scoped NinoRun run, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
             // A generated struct whose body is flat (#355): its chain of items, in place.
@@ -514,7 +513,7 @@ namespace Nino.Core.Internal
                 reader = ReadFlatValues<T, TFormatter>(in flatRun, reader);
             }
             else
-                reader.UnsafeAdvance(ReadStrings<T, TFormatter>(run, ref reader.Peek(), reader.Remaining));
+                reader.UnsafeAdvance(ReadCursorRun<T, TFormatter>(run, ref reader.Peek(), reader.Remaining));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -525,14 +524,14 @@ namespace Nino.Core.Internal
             return reader;
         }
 
-        /// <summary>The read of <see cref="ReadStrings{T,TFormatter}(NinoRun, ref Reader)"/> from the data at
+        /// <summary>The read of <see cref="ReadCursorRun{T,TFormatter}(NinoRun, ref Reader)"/> from the data at
         /// <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes read.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
+        private static int ReadCursorRun<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
             where TFormatter : struct, INinoFormatter<T> =>
-            typeof(T).IsValueType
-                ? default(TFormatter).ReadStrings(run, ref data, end)
-                : NinoStringRuns.Read<TFormatter>(run, ref data, end);
+            NinoCursor.FormatterItem<TFormatter>()
+                ? NinoStringRuns.Read(run, default(TFormatter), ref data, end, default(NinoStringRuns.InPlace))
+                : default(TFormatter).ReadCursorRun(run, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte TakeElements(ref Reader reader, int count, int stride, bool prechecked) =>
@@ -554,7 +553,16 @@ namespace Nino.Core.Internal
         private static Reader ReadEachValue<T, TFormatter>(scoped ref T item, int count, Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
+            ref byte first = ref Unsafe.As<T, byte>(ref item);
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue && NinoKind<TFormatter>.CursorItem)
+            {
+                var run = new NinoRun(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse);
+                reader.UnsafeAdvance(NinoStringRuns.Read(run, default(TFormatter), ref reader.Peek(),
+                    reader.Remaining, default(NinoStringRuns.InPlace)));
+            }
+            else
+                ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref reader);
             return reader;
         }
 

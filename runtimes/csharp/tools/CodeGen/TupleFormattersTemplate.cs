@@ -285,14 +285,14 @@ namespace Nino.CodeGen
             sb.Append("\n");
             sb.Append("        // A run of tuples whose every item is a string or moves beside one, a string among them, through the string\n");
             sb.Append("        // run kernels, one call per run.\n");
-            sb.Append("        bool INinoFormatter.HasCursor =>\n");
+            sb.Append("        bool INinoFormatter.HasCursorRun =>\n");
             sb.Append("            " + string.Join(" &&\n            ",
-                s.Items.Select(i => $"NinoItems.Part<{s.Type(i)}, TF{i}>()")) + ";\n");
+                s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()")) + ";\n");
             sb.Append("\n");
-            sb.Append("        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>\n");
+            sb.Append("        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>\n");
             sb.Append("            NinoItems.Write(run, Items, ref writer);\n");
             sb.Append("\n");
-            sb.Append("        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>\n");
+            sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append("            NinoItems.Read(run, Items, ref data, end);\n");
         }
 
@@ -311,12 +311,12 @@ namespace Nino.CodeGen
             const string items = "<T1, T2, TF1, TF2>";
             sb.Append("        // A run of tuples with a string among their items through the string run kernels, one call per run; a\n");
             sb.Append("        // polymorphic second item's run loop, the first written by it.\n");
-            sb.Append($"        bool INinoFormatter.HasCursor => {pairs}.Cursor{items}(Offset1, Offset2);\n");
+            sb.Append($"        bool INinoFormatter.HasCursorRun => {pairs}.Cursor{items}(Offset1, Offset2);\n");
             sb.Append("\n");
-            sb.Append("        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>\n");
+            sb.Append("        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>\n");
             sb.Append($"            {pairs}.Write{items}(run, Offset1, Offset2, ref writer);\n");
             sb.Append("\n");
-            sb.Append("        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>\n");
+            sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append($"            {pairs}.Read{items}(run, Offset1, Offset2, ref data, end);\n");
             sb.Append("\n");
             sb.Append($"        bool INinoFormatter.HasRunLoop => {pairs}.RunLoop{items}(Offset1, Offset2);\n");

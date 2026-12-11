@@ -92,12 +92,12 @@ namespace Nino.Core
         // runtime's pair is known (CollectionFields.PairLayout): a run with a string among the items through the string
         // run kernels (a list's, an array's, a sorted or concurrent dictionary's gathered), one call per run; a
         // polymorphic value's run loop, the keys written by it; a dropped pair's items recycled.
-        bool INinoFormatter.HasCursor => NinoItems.Cursor<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        bool INinoFormatter.HasCursorRun => NinoItems.Cursor<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
 
-        void INinoFormatter.WriteStrings(scoped in NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
 
-        int INinoFormatter.ReadStrings(scoped NinoRun run, ref byte data, int end) =>
+        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref data, end);
 
         bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);

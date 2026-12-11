@@ -4,18 +4,15 @@ using Nino.Core.CompilerServices;
 namespace Nino.Core.Internal
 {
     /// <summary>
-    /// The cursor form of a value's read and what takes it (#347): strings in the default encoding and UTF-8, raw
-    /// values and blocks read as one (<see cref="NinoRuns.ScattersItems{T,TFormatter}"/>), and pairs of them with a
-    /// string among them, read from a reference and the bytes left rather than through the reader, so a loop over many
-    /// values holds its data, position and end in registers. A run of them is moved by the string run kernels
-    /// (<see cref="NinoStringRuns"/>, #355), its items told apart here by JIT-time constants: a string by its
-    /// formatter's type, never a formatter member, which in code shared over a class would be an indirect call.
+    /// Selects the cursor representation of a value (#347). A formatter can supply the item directly. Raw,
+    /// fixed-size block and nullable slot formatters use the checked scalar item. A run moves either representation
+    /// with a constrained call and keeps the reader or writer in its driver.
     /// </summary>
     internal static class NinoCursor
     {
         /// <summary>
         /// Whether <typeparamref name="TFormatter"/>'s values are moved by the string run kernels: strings, or a
-        /// composite whose items are (<see cref="INinoFormatter.HasCursor"/>, <see cref="NinoKind{TFormatter}.Cursor"/>:
+        /// composite whose items are (<see cref="INinoFormatter.HasCursorRun"/>, <see cref="NinoKind{TFormatter}.Cursor"/>:
         /// a pair, <see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). A JIT-time
         /// constant everywhere. The member is internal, so of the formatters of classes only Nino.Core's two string
         /// formatters have it, and those are told by their types:
@@ -30,11 +27,11 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Own<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            typeof(T).IsValueType
-                ? RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
-                  NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue &&
-                  (NinoKind<TFormatter>.Cursor || NinoKind<TFormatter>.Flat)
-                : typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter);
+            FormatterItem<TFormatter>() ||
+            typeof(T).IsValueType &&
+            RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+            NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue &&
+            (NinoKind<TFormatter>.Cursor || NinoKind<TFormatter>.Flat);
 
         /// <summary>
         /// Reads into <paramref name="value"/> (a string, or a value read as one) the value at
@@ -49,20 +46,18 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             ref byte item = ref Unsafe.As<T, byte>(ref value);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Block)
-                return default(NinoValueItem<T, TFormatter>).ReadAt(ref source, available, ref item, false);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw)
-                return typeof(T) == typeof(bool)
-                    ? default(NinoBoolItem).ReadAt(ref source, available, ref item, false)
-                    : default(NinoStructItem<T>).ReadAt(ref source, available, ref item, false);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-                return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).ReadAt(ref source, available, ref item,
-                    false);
-            // A string, told by its formatter's type (a constant in code shared over a class too).
-            return typeof(TFormatter) == typeof(Utf8StringFormatter)
-                ? default(NinoUtf8Item).ReadAt(ref source, available, ref item, false)
-                : NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
+            if (NinoKind<TFormatter>.IsString)
+                return NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
+            if (FormatterItem<TFormatter>())
+                return default(TFormatter).ReadAt(ref source, available, ref item, fresh: false);
+            return default(NinoScalarCursor<T, TFormatter>).ReadAt(ref source, available, ref item, fresh: false);
         }
+
+        // The known formatter shapes fold even in a loop instantiated over a class. The optional capability
+        // is queried once per formatter type outside the loop.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool FormatterItem<TFormatter>() where TFormatter : struct, INinoFormatter =>
+            NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem;
 
         /// <summary>
         /// Whether a value is an item the string run kernels move beside a string without a string of its own: a value
@@ -72,7 +67,61 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Item<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            NinoRuns.ScattersItems<T, TFormatter>() ||
+            FormatterItem<TFormatter>() || NinoRuns.ScattersItems<T, TFormatter>() ||
             NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && Unsafe.SizeOf<T>() >= NinoKind.Stride<T, TFormatter>();
+    }
+
+    /// <summary>A raw value, block or slot uses its existing checked item implementation.</summary>
+    internal readonly struct NinoScalarCursor<T, TFormatter> : INinoItem
+        where TFormatter : struct, INinoFormatter<T>
+    {
+        public bool Leaves
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => false;
+        }
+
+        public int RequiredWriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Block
+                ? default(NinoValueItem<T, TFormatter>).RequiredWriteSpace
+                : Unsafe.SizeOf<T>();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public long MaxSize(ref byte item) => RequiredWriteSpace;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int WriteAt(ref byte destination, int available, ref byte item)
+        {
+            switch (NinoKind.Of<T, TFormatter>())
+            {
+                case NinoElementKind.Block:
+                    return default(NinoValueItem<T, TFormatter>).WriteAt(ref destination, available, ref item);
+                case NinoElementKind.Slot:
+                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).WriteAt(ref destination, available, ref item);
+                default:
+                    return typeof(T) == typeof(bool)
+                        ? default(NinoBoolItem).WriteAt(ref destination, available, ref item)
+                        : default(NinoStructItem<T>).WriteAt(ref destination, available, ref item);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        {
+            switch (NinoKind.Of<T, TFormatter>())
+            {
+                case NinoElementKind.Block:
+                    return default(NinoValueItem<T, TFormatter>).ReadAt(ref source, available, ref item, fresh);
+                case NinoElementKind.Slot:
+                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).ReadAt(ref source, available, ref item, fresh);
+                default:
+                    return typeof(T) == typeof(bool)
+                        ? default(NinoBoolItem).ReadAt(ref source, available, ref item, fresh)
+                        : default(NinoStructItem<T>).ReadAt(ref source, available, ref item, fresh);
+            }
+        }
     }
 }

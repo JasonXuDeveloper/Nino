@@ -155,7 +155,8 @@ namespace Nino.Core
         {
             if (!CollectionFields.Run(value, count, out var run))
                 WriteEnumerated(value, count, ref writer);
-            else if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>())
+            else if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() &&
+                     !CursorPairs)
                 NinoRuns.Write<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
                     count, ref writer);
             else if (NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
@@ -187,7 +188,8 @@ namespace Nino.Core
         {
             if (available < sizeof(int) || !CollectionFields.Run(value, count, out var run))
                 return -1;
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>())
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() &&
+                !CursorPairs)
             {
                 // NinoRuns.Write's block, its one capacity check against the free space.
                 int block = NinoKind.Stride<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>();
@@ -378,42 +380,45 @@ namespace Nino.Core
         private static void RefillEntries(Dictionary<TKey, TValue> dictionary, int before, int length,
             scoped Span<TKey> seen, ref Reader reader)
         {
-            int matched = 0;
-            if (CursorPairs)
-            {
-                // The merge in the cursor form, each key kept in seen and each value read over the one it maps to.
-                ulong read = MergeCursors(dictionary, ref MemoryMarshal.GetReference(seen), length, ref reader.Peek(),
-                    reader.Remaining);
-                reader.UnsafeAdvance((int)read);
-                matched = (int)(read >> 32);
-            }
-            else
+            bool cursor = CursorPairs;
+            ref byte data = ref (cursor ? ref reader.Peek() : ref Unsafe.NullRef<byte>());
+            int remaining = cursor ? reader.Remaining : 0;
+            ref TKey keys = ref MemoryMarshal.GetReference(seen);
+            int pos = 0, matched = 0;
             for (int i = 0; i < length; i++)
             {
                 TKey key = default;
-                default(TKeyFormatter).Deserialize(ref reader, ref key);
+                if (cursor)
+                    pos += NinoCursor.ReadAt<TKey, TKeyFormatter>(
+                        ref Unsafe.Add(ref data, (nint)(uint)pos), remaining - pos, ref key);
+                else
+                    default(TKeyFormatter).Deserialize(ref reader, ref key);
                 if (NinoUnsafe.IsNull(key))
                     NinoThrow.NullKey(dictionary);
-                seen[i] = key;
+                Unsafe.Add(ref keys, i) = key;
 #if NET8_0_OR_GREATER
                 // Reading the value never touches this dictionary, so the reference stays valid.
-                ref TValue slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
-                    dictionary, key, out bool exists);
-                if (exists)
-                    matched++;
-                else
+                ref TValue value = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary, key, out bool exists);
+                if (!exists)
                     Walked(dictionary, key);
-                default(TValueFormatter).Deserialize(ref reader, ref slot);
 #else
-                bool exists = dictionary.TryGetValue(key, out TValue item);
+                bool exists = dictionary.TryGetValue(key, out TValue value);
+#endif
                 if (exists)
                     matched++;
-                default(TValueFormatter).Deserialize(ref reader, ref item);
-                dictionary[key] = item;
+                if (cursor)
+                    pos += NinoCursor.ReadAt<TValue, TValueFormatter>(
+                        ref Unsafe.Add(ref data, (nint)(uint)pos), remaining - pos, ref value);
+                else
+                    default(TValueFormatter).Deserialize(ref reader, ref value);
+#if !NET8_0_OR_GREATER
+                dictionary[key] = value;
                 if (!exists)
                     Walked(dictionary, key);
 #endif
             }
+            if (cursor)
+                reader.UnsafeAdvance(pos);
 
             // Every key that was there before was read again, unless the data repeats a key: a repeated key
             // counts twice, so equal counts are only trusted when the keys come back in the same order.
@@ -608,10 +613,10 @@ namespace Nino.Core
         {
             // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() && CursorPairs)
+            if (CursorPairs)
             {
                 if (length != 0)
-                    reader.UnsafeAdvance(ReadStrings(dictionary, length, ref reader.Peek(), reader.Remaining,
+                    reader.UnsafeAdvance(ReadCursor(dictionary, length, ref reader.Peek(), reader.Remaining,
                         unpublished));
                 return;
             }
@@ -632,22 +637,22 @@ namespace Nino.Core
 
         // One outlined entry for allocation and fill. A rejected read leaves the caller's slot untouched.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadNewStrings(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+        internal static int ReadNewCursor(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
             if (NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString && HashTables.GuardsStringMaps)
                 return NinoDictionary.ReadNewGuardedStrings(ref Unsafe.As<Dictionary<TKey, TValue>, Dictionary<string, string>>(
                     ref dictionary), length, ref data, available);
-            return ReadNewStringEntries(ref dictionary, length, ref data, available);
+            return ReadNewCursorEntries(ref dictionary, length, ref data, available);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadNewStringEntries(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+        private static int ReadNewCursorEntries(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
             int capacity = Capacity(length, available);
             var created = CreateWithCapacity(capacity);
-            int read = length == 0 ? 0 : ReadFreshStringEntries(created, length, ref data, available, capacity == length);
+            int read = length == 0 ? 0 : ReadFreshCursorEntries(created, length, ref data, available, capacity == length);
             dictionary = created;
             return read;
         }
@@ -659,45 +664,45 @@ namespace Nino.Core
         /// dictionary type so a reference-type argument does not require a generic method lookup for each step.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadStrings(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end,
+        private static int ReadCursor(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end,
             bool unpublished) =>
             unpublished
-                ? ReadFreshStringEntries(dictionary, length, ref data, end, Capacity(length, end) == length)
-                : ReadExistingStringEntries(dictionary, length, ref data, end);
+                ? ReadFreshCursorEntries(dictionary, length, ref data, end, Capacity(length, end) == length)
+                : ReadExistingCursorEntries(dictionary, length, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadExistingStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+        private static int ReadExistingCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int end)
         {
             var table = new MapTable<TKey, TValue>(dictionary);
             if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
-                return AddStringEntries(table, length, ref data, end, insert: false, walk: false);
+                return AddCursorEntries(table, length, ref data, end, insert: false, walk: false);
             bool insert = table.CanInsert(length);
             return NinoEntries.ShouldFill(insert, length)
-                ? FillExistingStringEntries(table, length, ref data, end)
-                : AddStringEntries(table, length, ref data, end, insert, table.Walks);
+                ? FillExistingCursorEntries(table, length, ref data, end)
+                : AddCursorEntries(table, length, ref data, end, insert, table.Walks);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadFreshStringEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+        private static int ReadFreshCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int end, bool sizedForAll)
         {
             var table = new MapTable<TKey, TValue>(dictionary);
             if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
-                return AddStringEntries(table, length, ref data, end, insert: false, walk: false);
+                return AddCursorEntries(table, length, ref data, end, insert: false, walk: false);
 
             // Create gave the new table the default comparer and reserved every entry on this path.
             // A seeded comparer or clamped capacity still needs the instance check.
             bool insert = sizedForAll && !NinoLimits.Untrusted
-                ? FreshStringTableInserts
+                ? FreshCursorTableInserts
                 : table.CanInsert(length);
             if (NinoEntries.ShouldFill(insert, length))
-                return FillAndLinkStringEntries(table, length, ref data, end);
+                return FillAndLinkCursorEntries(table, length, ref data, end);
 
-            return AddFreshStringEntries(table, length, ref data, end, insert);
+            return AddFreshCursorEntries(table, length, ref data, end, insert);
         }
 
-        private static bool FreshStringTableInserts
+        private static bool FreshCursorTableInserts
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoKind<TValueFormatter>.Strings
@@ -706,16 +711,16 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int AddFreshStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
+        private static int AddFreshCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
             bool insert) =>
-            AddStringEntries(table, length, ref data, end, insert, table.Walks);
+            AddCursorEntries(table, length, ref data, end, insert, table.Walks);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int FillExistingStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        private static int FillExistingCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
         {
             try
             {
-                return FillAndLinkStringEntries(table, length, ref data, end);
+                return FillAndLinkCursorEntries(table, length, ref data, end);
             }
             catch
             {
@@ -725,7 +730,7 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FillAndLinkStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        private static int FillAndLinkCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
         {
             // The formatter binding proves the value type. A value-type key then has no shared-class argument in
             // the run or link kernel either.
@@ -763,7 +768,7 @@ namespace Nino.Core
         /// (<see cref="NinoStringRuns.KeyAdds{TValue}"/>), so that no call per pair is indirect.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int AddStringEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
+        private static int AddCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
             bool insert, bool walk)
         {
             var dictionary = table.Dictionary;
@@ -797,9 +802,30 @@ namespace Nino.Core
                 return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
                     NinoStringRuns.KeyAdds<TValue>>(run, KeyOffset, ValueOffset, ref data, end,
                     new NinoStringRuns.KeyAdds<TValue>(Unsafe.As<Dictionary<string, TValue>>(dictionary), insert, walk));
-            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
-                NinoStringRuns.ValueAdds<TKey>>(run, KeyOffset, ValueOffset, ref data, end,
-                new NinoStringRuns.ValueAdds<TKey>(Unsafe.As<Dictionary<TKey, string>>(dictionary), insert, walk));
+            if (NinoKind<TValueFormatter>.Strings)
+                return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter,
+                    NinoStringRuns.ValueAdds<TKey>>(run, KeyOffset, ValueOffset, ref data, end,
+                        new NinoStringRuns.ValueAdds<TKey>(Unsafe.As<Dictionary<TKey, string>>(dictionary), insert, walk));
+            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, CursorAdds>(
+                run, KeyOffset, ValueOffset, ref data, end, new CursorAdds(table, insert, walk));
+        }
+
+        private readonly struct CursorAdds : INinoRunStore
+        {
+            private readonly MapTable<TKey, TValue> _table;
+            private readonly bool _insert, _walk;
+
+            public CursorAdds(MapTable<TKey, TValue> table, bool insert, bool walk)
+            {
+                _table = table;
+                _insert = insert;
+                _walk = walk;
+            }
+
+            public bool OneSlot => true;
+
+            public void Stored(ref byte element) =>
+                _table.Add(ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref element), _insert, _walk);
         }
 
         private static int KeyOffset
@@ -824,50 +850,6 @@ namespace Nino.Core
             get => NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>();
         }
 
-        /// <summary>
-        /// <see cref="Refill"/>'s merge in the cursor form: <paramref name="length"/> pairs (not 0) from the data at
-        /// <paramref name="data"/> (<paramref name="end"/> bytes), each key stored starting at <paramref name="keys"/> and each
-        /// value read over the one it maps to (kept when the data holds the same, a string's chars), a key not there
-        /// before added with its bucket walked. Its key is read before its value's place is known, so the merge reads
-        /// the two items itself (<see cref="NinoCursor.ReadAt{T,TFormatter}"/>), the dictionary's own layer. Returns
-        /// the bytes read (low half) and the keys already there (high half).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong MergeCursors(Dictionary<TKey, TValue> dictionary, scoped ref TKey keys, int length, ref byte data,
-            int end)
-        {
-            int pos = 0, matched = 0;
-            for (int i = 0; i < length; i++)
-            {
-                TKey key = default;
-                pos += NinoCursor.ReadAt<TKey, TKeyFormatter>(ref Unsafe.Add(ref data, (nint)(uint)pos), end - pos,
-                    ref key);
-                if (NinoUnsafe.IsNull(key))
-                    NinoThrow.NullKey(dictionary);
-                Unsafe.Add(ref keys, i) = key;
-#if NET8_0_OR_GREATER
-                // Reading the value never touches this dictionary, so the reference stays valid.
-                ref TValue slot = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary, key, out bool exists);
-                if (exists)
-                    matched++;
-                else
-                    Walked(dictionary, key);
-                pos += NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref data, (nint)(uint)pos), end - pos,
-                    ref slot);
-#else
-                bool exists = dictionary.TryGetValue(key, out TValue item);
-                if (exists)
-                    matched++;
-                pos += NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref data, (nint)(uint)pos), end - pos,
-                    ref item);
-                dictionary[key] = item;
-                if (!exists)
-                    Walked(dictionary, key);
-#endif
-            }
-
-            return ((ulong)(uint)matched << 32) | (uint)pos;
-        }
     }
 
     internal static class NinoDictionary

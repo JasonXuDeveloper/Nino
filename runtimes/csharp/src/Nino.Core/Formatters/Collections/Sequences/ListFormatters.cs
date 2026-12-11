@@ -56,10 +56,10 @@ namespace Nino.Core
                 return;
             }
 
-            // Test the formatter types here so the JIT discards the unused path before importing its locals.
-            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
+            // Keep dense leaf reads straight into the list. Flat bodies keep their run driver.
+            if (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat)
             {
-                reader.UnsafeAdvance(ReadStrings(ref value, length, ref reader.Peek(), reader.Remaining, plain));
+                reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
                 return;
             }
 
@@ -67,7 +67,7 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadStrings(ref TList value, int length, ref byte data, int available, bool plain)
+        private static int ReadCursor(ref TList value, int length, ref byte data, int available, bool plain)
         {
             var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);

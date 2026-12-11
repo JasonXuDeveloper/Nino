@@ -36,7 +36,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
-            if (!typeof(T).IsValueType && !NinoKind<TFormatter>.Strings)
+            if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
                 ReadClassArray(ref value, length, ref reader);
                 return;

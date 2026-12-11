@@ -84,15 +84,14 @@ namespace Nino.Core
         private static void ReadPairs(ref TDictionary value, int length, ref Reader reader, bool plain)
         {
             // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
-            if (NinoKind<TKeyFormatter>.Strings || NinoKind<TValueFormatter>.Strings)
+            if (NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
             {
-                if (value == null && plain &&
-                    NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
-                    reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewStrings(
+                if (value == null && plain)
+                    reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewCursor(
                         ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
                         reader.Remaining));
                 else
-                    ReadStrings(ref value, length, ref reader, plain);
+                    ReadCursor(ref value, length, ref reader, plain);
                 return;
             }
 
@@ -100,7 +99,7 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadStrings(scoped ref TDictionary value, int length, ref Reader reader, bool plain)
+        private static void ReadCursor(scoped ref TDictionary value, int length, ref Reader reader, bool plain)
         {
             Reader copy = reader;
             Fill(ref value, length, ref copy, plain);

@@ -73,7 +73,7 @@ namespace Nino.Core.Internal
         /// <paramref name="table"/>, new or emptied: filled then linked where the table takes them (from
         /// <see cref="HashTables.FillFrom"/> on, the table left empty if the data is rejected part way), else each
         /// added. Returns the bytes read. Inlined into its callers' one out-of-line entry (NinoStringRuns.ReadSet, not
-        /// generic; NinoDictionary's ReadStrings): called from code shared over a class, a generic method of its own
+        /// generic; NinoDictionary's ReadCursor): called from code shared over a class, a generic method of its own
         /// took a runtime handle lookup there (asm.py: NinoDictionary.Read of string pairs 92 to 176 bytes).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

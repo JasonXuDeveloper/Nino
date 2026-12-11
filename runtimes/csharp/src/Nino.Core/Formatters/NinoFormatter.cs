@@ -17,8 +17,22 @@ namespace Nino.Core
     /// lookup per collection there).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public interface INinoFormatter
+    public interface INinoFormatter : INinoItem
     {
+        /// <summary>
+        /// Whether this formatter implements the cursor item directly. Its operations must use the same bytes as
+        /// Serialize and Deserialize and complete without the reader's or writer's context.
+        /// </summary>
+        bool HasCursorItem => false;
+
+        bool INinoItem.Leaves => false;
+        int INinoItem.RequiredWriteSpace => throw new NotSupportedException();
+        long INinoItem.MaxSize(ref byte item) => throw new NotSupportedException();
+        int INinoItem.WriteAt(ref byte destination, int available, ref byte item) =>
+            throw new NotSupportedException();
+        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            throw new NotSupportedException();
+
         /// <summary>
         /// What a value's body does, as <see cref="NinoBodyTraits"/> flags (a constant):
         /// <see cref="NinoBodyTraits.Nests"/> (the default: a formatter that says nothing may open class bodies),
@@ -137,31 +151,31 @@ namespace Nino.Core
 
         /// <summary>
         /// Whether the formatter's values are pairs of items the string run kernels move (false, the default):
-        /// <see cref="WriteStrings"/> and <see cref="ReadStrings"/> (<see cref="NinoStringRuns"/>, #355), which take the
+        /// <see cref="WriteCursorRun"/> and <see cref="ReadCursorRun"/> (<see cref="NinoStringRuns"/>, #355), which take the
         /// data and the bytes left rather than the writer or the reader, so their loops keep the data, position and end
         /// in registers. Strings themselves are told by their formatters' types, raw and block values by their kind.
         /// Nino.Core's alone (<see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). Called
         /// once.
         /// </summary>
-        internal bool HasCursor => false;
+        internal bool HasCursorRun => false;
 
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty; the count is the caller's) through the string run
         /// kernels (<see cref="NinoItems"/>): one call per run, so in
         /// code shared over a class only the call is indirect, never a value. The writer by reference. Called
-        /// only where <see cref="HasCursor"/> is true.
+        /// only where <see cref="HasCursorRun"/> is true.
         /// </summary>
-        internal void WriteStrings(scoped in NinoRun run, ref Writer writer) =>
-            NinoThrow.MissingCapability(null, nameof(WriteStrings));
+        internal void WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
+            NinoThrow.MissingCapability(null, nameof(WriteCursorRun));
 
         /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, every one in use) in place from the data at
         /// <paramref name="data"/> (<paramref name="end"/> bytes) through the string run kernels; returns the bytes
-        /// read. Called only where <see cref="HasCursor"/> is true.
+        /// read. Called only where <see cref="HasCursorRun"/> is true.
         /// </summary>
-        internal int ReadStrings(scoped NinoRun run, ref byte data, int end)
+        internal int ReadCursorRun(scoped NinoRun run, ref byte data, int end)
         {
-            NinoThrow.MissingCapability(null, nameof(ReadStrings));
+            NinoThrow.MissingCapability(null, nameof(ReadCursorRun));
             return 0;
         }
 
