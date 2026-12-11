@@ -119,6 +119,19 @@ Rules in short:
   1.51 for ImmutableSortedSet, and 1.98 for ImmutableSortedDictionary. The exported payloads matched. Check mutable
   tree versions across the reservation and walk, since growing the writer can call a custom pool. A synthetic
   string-set write stayed within 2% of the base; the ImmutableList<int> timing varied between rounds.
+- Bound every red-black output slot, or bound a known group of consecutive slots before writing it. A successful
+  left descent proves nothing about the length of the right chain, and a final count or version check comes too
+  late to protect the reservation. LuminPack's binary `WalkRedBlackValue` also checks output through its span
+  indexer. Its `WriteIntegerTree` belongs to the JSON writer.
+  Check a proven left leaf and its parent together, then join the common parent store. In four alternating local
+  Arm64 pairs, this moved SortedSet's LuminPack/Nino ratio from 1.216–1.217 to 1.227–1.232; SortedDictionary was
+  mixed. Packing the pair into a single scalar store gave no repeatable gain over the shared parent store.
+- Keep the left-leaf shortcut in the fixed write. Arm64 FullOpts already inlines `At.Take` into field loads and
+  stores from `WriteFixed`. A direct offset walker without the shortcut, including the version that reserves the
+  parent slot on descent, lost in both local A/B rounds. A 128-reference inline stack emitted
+  `CORINFO_HELP_CHECKED_ASSIGN_REF` for dynamic pushes. Using constant slots for the first 16 depths also lost.
+  Keep the tree read-only throughout serialization: Morris traversal temporarily changes child links, which
+  concurrent readers can observe.
 
 - Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
