@@ -564,4 +564,6 @@
 # done (run 48832671199): cpu='EPYC|Xeon|Neoverse' f8d55487 7bfb54cd 3 *DeserializeUtf8AsciiString* *DeserializeUtf8CjkString1000* *DeserializeSimpleClass* *DeserializeMediaContent* *DeserializeStackOverflowPage*
 # done (run 48845041860): cpu='EPYC|Xeon|Neoverse' 06b98861 e6d5780f 3 *Immutable* *DeserializeSortedSet* *DeserializeHashSet* *DeserializeStringSet*
 # done (run 48845041860): cpu='EPYC|Xeon|Neoverse' f8d55487 b446b88f 3 *SerializeHashSet* *SerializeRandomIntSet* *SerializeUtf8AsciiString* *SerializeSortedSet*
-cpu='EPYC|Xeon|Neoverse' 893f008f 9a82ce40 3 *SortedList* *PriorityQueue* *ConcurrentStack* *BlockingCollection* *ImmutableArray* *SortedDictionary*
+# done (run 48868841939): cpu='EPYC|Xeon|Neoverse' 893f008f 9a82ce40 3 *SortedList* *PriorityQueue* *ConcurrentStack* *BlockingCollection* *ImmutableArray* *SortedDictionary*
+cpu='EPYC|Xeon|Neoverse' f8d55487 222cc9ed 3 *DeserializeMediaContent* *DeserializeSimpleClass* *DeserializeNullableObjects* *DeserializePolymorphicClass* *DeserializeLogBatch* *DeserializeRpcCall* *DeserializeEventStream* *DeserializeZoos*
+cpu='EPYC|Xeon|Neoverse' f8d55487 fadf2b41 3 *SerializeSortedSet* *SerializeSortedDictionary* *SerializeFiveTuples* *SerializeIntLongPairs* *SerializeStackOverflowPage* *SerializeZoos* *SerializeRawNullables*
