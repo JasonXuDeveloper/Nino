@@ -17,8 +17,8 @@ def plan(shards):
 
 
 class ReportShardsTest(unittest.TestCase):
-    def test_v3_selection_matches_legacy_shards(self):
-        # Snapshot from the v3 binary's --list flat, bucketed by the legacy globs.
+    def test_v3_selection_matches_shard_fixture(self):
+        # Snapshot from the v3 binary's --list flat with the expected shard assignments.
         # Include unselected methods so the regression also catches widening.
         expected = defaultdict(set)
         fixture = HERE / "fixtures/v3-report-methods.txt"

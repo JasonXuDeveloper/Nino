@@ -39,6 +39,8 @@ partial class PolymorphicTest
     private static readonly P.PolymorphicClassBase PolymorphicClassProto;
     private static readonly byte[][] SerializedPolymorphicFooArray;
     private static readonly P.PolymorphicFooList PolymorphicFooArrayProto;
+    private static readonly byte[][] SerializedPolymorphicFooShuffled;
+    private static readonly P.PolymorphicFooList PolymorphicFooShuffledProto;
     private static readonly byte[][] SerializedPolymorphicClassArray;
     private static readonly P.PolymorphicClassList PolymorphicClassArrayProto;
     private static readonly byte[][] SerializedUnionArray;
@@ -68,6 +70,16 @@ partial class PolymorphicTest
         SerializedPolymorphicFooArray[5] = JsonSerializer.SerializeToUtf8Bytes(PolymorphicFooArray, CaseJson.Default.PolymorphicFooBaseArray);
         SerializedPolymorphicFooArray[9] = LuminPackBuffers.Bytes(PolymorphicFooArray, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SerializedPolymorphicFooShuffled = new byte[10][];
+        PolymorphicFooShuffledProto = P.PolymorphicFooList.Parser.ParseFrom(ProtobufModel.Serialize(PolymorphicFooShuffled));
+        SerializedPolymorphicFooShuffled[0] = MessagePackSerializer.Serialize(PolymorphicFooShuffled);
+        SerializedPolymorphicFooShuffled[1] = MemoryPackSerializer.Serialize(PolymorphicFooShuffled);
+        SerializedPolymorphicFooShuffled[2] = NinoSerializer.Serialize(PolymorphicFooShuffled);
+        SerializedPolymorphicFooShuffled[3] = ProtobufModel.Serialize(PolymorphicFooShuffled);
+        SerializedPolymorphicFooShuffled[4] = PolymorphicFooShuffledProto.ToByteArray();
+        SerializedPolymorphicFooShuffled[5] = JsonSerializer.SerializeToUtf8Bytes(PolymorphicFooShuffled, CaseJson.Default.PolymorphicFooBaseArray);
+        SerializedPolymorphicFooShuffled[9] = LuminPackBuffers.Bytes(PolymorphicFooShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         SerializedPolymorphicClassArray = new byte[10][];
         PolymorphicClassArrayProto = P.PolymorphicClassList.Parser.ParseFrom(ProtobufModel.Serialize(PolymorphicClassArray));
         SerializedPolymorphicClassArray[0] = MessagePackSerializer.Serialize(PolymorphicClassArray);
@@ -92,6 +104,7 @@ partial class PolymorphicTest
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicClass), SerializedPolymorphicClass[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooArray), SerializedPolymorphicFooArray[2]);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicClassArray), SerializedPolymorphicClassArray[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeUnionArray), SerializedUnionArray[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTaggedUnionArray), SerializedTaggedUnionArray[2]);
@@ -100,26 +113,32 @@ partial class PolymorphicTest
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClass), SerializedPolymorphicClass[1]);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[1]);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[1]);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[1]);
 
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicClass), SerializedPolymorphicClass[0]);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[0]);
+        BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[0]);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[0]);
 
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializePolymorphicClass), SerializedPolymorphicClass[3]);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializePolymorphicFooArray), SerializedPolymorphicFooArray[3]);
+        BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[3]);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializePolymorphicClassArray), SerializedPolymorphicClassArray[3]);
 
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializePolymorphicClass), SerializedPolymorphicClass[4]);
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializePolymorphicFooArray), SerializedPolymorphicFooArray[4]);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[4]);
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializePolymorphicClassArray), SerializedPolymorphicClassArray[4]);
 
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializePolymorphicClass), SerializedPolymorphicClass[5]);
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializePolymorphicFooArray), SerializedPolymorphicFooArray[5]);
+        BenchmarkPayloadRegistry.Register(nameof(JsonSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[5]);
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializePolymorphicClassArray), SerializedPolymorphicClassArray[5]);
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicClass), SerializedPolymorphicClass[9]);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[9]);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[9]);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[9]);
     }
 
@@ -252,6 +271,63 @@ partial class PolymorphicTest
     {
         _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(PolymorphicFooArray, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int NinoSerializePolymorphicFooShuffled()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PolymorphicFooShuffled, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int MemoryPackSerializePolymorphicFooShuffled()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicFooShuffled);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int MessagePackSerializePolymorphicFooShuffled()
+    {
+        _messagePackBuffer.ResetWrittenCount();
+        MessagePackSerializer.Serialize(_messagePackBuffer, PolymorphicFooShuffled);
+        return _messagePackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int ProtobufSerializePolymorphicFooShuffled()
+    {
+        _protobufStream.SetLength(0);
+        Serializer.Serialize(_protobufStream, PolymorphicFooShuffled);
+        return (int)_protobufStream.Length;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int GoogleProtobufSerializePolymorphicFooShuffled()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        PolymorphicFooShuffledProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int JsonSerializePolymorphicFooShuffled()
+    {
+        _jsonBuffer.ResetWrittenCount();
+        _jsonWriter.Reset(_jsonBuffer);
+        JsonSerializer.Serialize(_jsonWriter, PolymorphicFooShuffled, CaseJson.Default.PolymorphicFooBaseArray);
+        return _jsonBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int LuminPackSerializePolymorphicFooShuffled()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(PolymorphicFooShuffled, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
 
@@ -432,6 +508,50 @@ partial class PolymorphicTest
         return result;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] NinoDeserializePolymorphicFooShuffled()
+    {
+        return NinoDeserializer.Deserialize<PolymorphicFooBase[]>(SerializedPolymorphicFooShuffled[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] MemoryPackDeserializePolymorphicFooShuffled()
+    {
+        return MemoryPackSerializer.Deserialize<PolymorphicFooBase[]>(SerializedPolymorphicFooShuffled[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] MessagePackDeserializePolymorphicFooShuffled()
+    {
+        return MessagePackSerializer.Deserialize<PolymorphicFooBase[]>(SerializedPolymorphicFooShuffled[0]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] ProtobufDeserializePolymorphicFooShuffled()
+    {
+        return Serializer.Deserialize<PolymorphicFooBase[]>(new ReadOnlySpan<byte>(SerializedPolymorphicFooShuffled[3]));
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public P.PolymorphicFooList GoogleProtobufDeserializePolymorphicFooShuffled()
+    {
+        return P.PolymorphicFooList.Parser.ParseFrom(new ReadOnlySpan<byte>(SerializedPolymorphicFooShuffled[4]));
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] JsonDeserializePolymorphicFooShuffled()
+    {
+        return JsonSerializer.Deserialize(SerializedPolymorphicFooShuffled[5], CaseJson.Default.PolymorphicFooBaseArray);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] LuminPackDeserializePolymorphicFooShuffled()
+    {
+        PolymorphicFooBase[] result = default;
+        LuminPackSerializer.Deserialize(SerializedPolymorphicFooShuffled[9], ref result);
+        return result;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicClassArrayDeserialize")]
     public PolymorphicClassBase[] NinoDeserializePolymorphicClassArray()
     {
@@ -517,6 +637,7 @@ partial class PolymorphicTest
     // Serialized<Case>[slot]: the bytes each library reads (MemoryPack 1, Nino 2).
     private static readonly byte[][] SerializedPolymorphicClass;
     private static readonly byte[][] SerializedPolymorphicFooArray;
+    private static readonly byte[][] SerializedPolymorphicFooShuffled;
     private static readonly byte[][] SerializedPolymorphicClassArray;
 
     static PolymorphicTest()
@@ -529,16 +650,22 @@ partial class PolymorphicTest
         SerializedPolymorphicFooArray[1] = MemoryPackSerializer.Serialize(PolymorphicFooArray);
         SerializedPolymorphicFooArray[2] = NinoGen.Serializer.Serialize(PolymorphicFooArray);
 
+        SerializedPolymorphicFooShuffled = new byte[3][];
+        SerializedPolymorphicFooShuffled[1] = MemoryPackSerializer.Serialize(PolymorphicFooShuffled);
+        SerializedPolymorphicFooShuffled[2] = NinoGen.Serializer.Serialize(PolymorphicFooShuffled);
+
         SerializedPolymorphicClassArray = new byte[3][];
         SerializedPolymorphicClassArray[1] = MemoryPackSerializer.Serialize(PolymorphicClassArray);
         SerializedPolymorphicClassArray[2] = NinoGen.Serializer.Serialize(PolymorphicClassArray);
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicClass), SerializedPolymorphicClass[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooArray), SerializedPolymorphicFooArray[2]);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicClassArray), SerializedPolymorphicClassArray[2]);
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClass), SerializedPolymorphicClass[1]);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[1]);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooShuffled), SerializedPolymorphicFooShuffled[1]);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[1]);
     }
 
@@ -585,6 +712,22 @@ partial class PolymorphicTest
         return _memoryPackBuffer.WrittenCount;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int NinoSerializePolymorphicFooShuffled()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoGen.Serializer.Serialize(PolymorphicFooShuffled, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledSerialize")]
+    public int MemoryPackSerializePolymorphicFooShuffled()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicFooShuffled);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicClassArraySerialize")]
     public int NinoSerializePolymorphicClassArray()
     {
@@ -625,6 +768,19 @@ partial class PolymorphicTest
     public PolymorphicFooBase[] MemoryPackDeserializePolymorphicFooArray()
     {
         return MemoryPackSerializer.Deserialize<PolymorphicFooBase[]>(SerializedPolymorphicFooArray[1]);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] NinoDeserializePolymorphicFooShuffled()
+    {
+        NinoGen.Deserializer.Deserialize(SerializedPolymorphicFooShuffled[2], out PolymorphicFooBase[] ret);
+        return ret;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicFooShuffledDeserialize")]
+    public PolymorphicFooBase[] MemoryPackDeserializePolymorphicFooShuffled()
+    {
+        return MemoryPackSerializer.Deserialize<PolymorphicFooBase[]>(SerializedPolymorphicFooShuffled[1]);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicClassArrayDeserialize")]
