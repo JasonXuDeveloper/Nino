@@ -286,6 +286,9 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   `Narrow`, two 4-byte stores) instead of two shift-and-mask packs: AVX2, local Emerald Rapids, `RelicItem.__WriteBody`
   2,579 to 2,338 bytes, 5 and 7 chars in 0.8 of the time, the rest and the mixed `CharacterSaveData` write on par
   (`bd37cb27`). Arm64 keeps the words until measured.
+- Keep the scalar widening of 4 to 7 Latin-1 chars on Arm64. Widening two overlapping 4-byte loads in one vector
+  and storing its halves gave Zoos 53.8 and 57.1 µs in two alternated local probes against 55.5 and 55.4 µs on the
+  base. The vector form did not deliver a repeatable whole-read gain (#355).
 - Keep the mask-based range check in the narrowing loop. A direct unsigned vector comparison emitted `cmhi` on Arm64
   and slowed the 64-character probe. An Arm64-only maximum reduction emitted `umaxv` and shrank the hot writer from
   836 to 824 bytes, but the ASCII control was slower in all four reversed-order rounds. Its x64 composite helper also
