@@ -42,9 +42,10 @@ namespace Nino.Immutable
             // find MaxHashCollisions others with its hash, as in a Dictionary bucket.
             bool distinct = true;
             int start = 0;
+            ref int first = ref MemoryMarshal.GetReference(hashes);
             for (int i = 1; i < hashes.Length; i++)
             {
-                if (hashes[i] == hashes[i - 1])
+                if (Unsafe.Add(ref first, i) == Unsafe.Add(ref first, i - 1))
                     continue;
                 if (i - start > 1)
                 {
@@ -80,8 +81,12 @@ namespace Nino.Immutable
         public static void CheckCollisions<T>(ReadOnlySpan<T> items, Type collection)
         {
             var hashes = new int[items.Length];
+            ref var first = ref MemoryMarshal.GetReference(items);
             for (int i = 0; i < hashes.Length; i++)
-                hashes[i] = items[i] == null ? 0 : EqualityComparer<T>.Default.GetHashCode(items[i]);
+            {
+                var item = Unsafe.Add(ref first, i);
+                hashes[i] = item == null ? 0 : EqualityComparer<T>.Default.GetHashCode(item);
+            }
             Array.Sort(hashes);
             CheckSortedCollisions(hashes, collection);
         }
@@ -90,8 +95,12 @@ namespace Nino.Immutable
         public static void CheckCollisions<TKey, TValue>(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs, Type collection)
         {
             var hashes = new int[pairs.Length];
+            ref var first = ref MemoryMarshal.GetReference(pairs);
             for (int i = 0; i < hashes.Length; i++)
-                hashes[i] = pairs[i].Key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(pairs[i].Key);
+            {
+                var key = Unsafe.Add(ref first, i).Key;
+                hashes[i] = key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(key);
+            }
             Array.Sort(hashes);
             CheckSortedCollisions(hashes, collection);
         }
@@ -344,11 +353,12 @@ namespace Nino.Immutable
 
             int leftCount = (count - 1) >> 1;
             int mid = start + leftCount;
-            int index = groups.IsEmpty ? mid : groups[mid];
+            ref int firstGroup = ref MemoryMarshal.GetReference(groups);
+            int index = groups.IsEmpty ? mid : Unsafe.Add(ref firstGroup, mid);
             var more = NoMore;
             if (!groups.IsEmpty)
             {
-                int end = mid + 1 == groups.Length ? hashes.Length : groups[mid + 1];
+                int end = mid + 1 == groups.Length ? hashes.Length : Unsafe.Add(ref firstGroup, mid + 1);
                 if (end > index + 1)
                 {
                     // Appending in bucket order keeps the runtime's promotion order when the first value is removed.
@@ -364,7 +374,7 @@ namespace Nino.Immutable
             Node right = rightCount == 0 ? empty : Make(in items, hashes, groups, mid + 1, rightCount, empty, type);
             var node = new Node
             {
-                _key = hashes[index],
+                _key = Unsafe.Add(ref MemoryMarshal.GetReference(hashes), index),
                 _value = new Bucket { _firstValue = items[index], _additionalElements = more },
                 _frozen = true,
                 _left = left,
@@ -537,11 +547,12 @@ namespace Nino.Immutable
             try
             {
                 int groupCount = 0;
+                ref int firstHash = ref MemoryMarshal.GetReference(hashes);
                 for (int start = 0; start < hashes.Length;)
                 {
                     groups[groupCount++] = start;
                     int end = start + 1;
-                    while (end < hashes.Length && hashes[end] == hashes[start])
+                    while (end < hashes.Length && Unsafe.Add(ref firstHash, end) == Unsafe.Add(ref firstHash, start))
                     {
                         T item = items[end];
                         for (int prior = start; prior < end; prior++)

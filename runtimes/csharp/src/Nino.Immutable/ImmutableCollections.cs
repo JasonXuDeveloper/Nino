@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core;
 
@@ -53,8 +54,10 @@ namespace Nino.Immutable
         {
             try
             {
-                foreach (var pair in pairs)
+                ref var first = ref MemoryMarshal.GetReference(pairs);
+                for (int i = 0; i < pairs.Length; i++)
                 {
+                    var pair = Unsafe.Add(ref first, i);
                     int count = builder.Count;
                     builder.Add(pair.Key, pair.Value);
                     if (builder.Count == count)

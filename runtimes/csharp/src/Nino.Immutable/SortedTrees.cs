@@ -141,10 +141,11 @@ namespace Nino.Immutable
         public static ImmutableSortedDictionary<TKey, TValue> Create(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs)
         {
             var comparer = Comparer<TKey>.Default;
+            ref var first = ref MemoryMarshal.GetReference(pairs);
             for (int i = 0; i < pairs.Length; i++)
             {
-                var key = pairs[i].Key;
-                if (key == null || i != 0 && comparer.Compare(pairs[i - 1].Key, key) >= 0)
+                var key = Unsafe.Add(ref first, i).Key;
+                if (key == null || i != 0 && comparer.Compare(Unsafe.Add(ref first, i - 1).Key, key) >= 0)
                     return null;
             }
 
@@ -152,7 +153,7 @@ namespace Nino.Immutable
             var view = new View();
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedDictionary<TKey, TValue>.Empty));
             // Every middle below is in the array: read without a bounds check.
-            view._root = Make(ref MemoryMarshal.GetReference(pairs), 0, pairs.Length - 1, empty._root,
+            view._root = Make(ref first, 0, pairs.Length - 1, empty._root,
                 ObjectTypes.TypeOf(empty._root));
             view._count = pairs.Length;
             view._keyComparer = empty._keyComparer;
@@ -312,8 +313,9 @@ namespace Nino.Immutable
         /// <summary>The set of <paramref name="items"/>, or null to build it the usual way.</summary>
         public static ImmutableSortedSet<T> Create(ReadOnlySpan<T> items)
         {
-            foreach (var item in items)
-                if (item == null)
+            ref T first = ref MemoryMarshal.GetReference(items);
+            for (int i = 0; i < items.Length; i++)
+                if (Unsafe.Add(ref first, i) == null)
                     return null;
             var input = new NinoTreeInput<T>(items);
             return input.Increasing() ? CreateOrdered(input) : null;

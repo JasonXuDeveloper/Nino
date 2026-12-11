@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 
@@ -96,9 +97,10 @@ namespace Nino.Immutable
             // Added one by one: a hash shared by many items is checked first (hash flooding).
             HashTrees.CheckCollisions(items, typeof(ImmutableHashSet<T>));
             var builder = ImmutableHashSet.CreateBuilder<T>();
-            foreach (var item in items)
+            ref T first = ref MemoryMarshal.GetReference(items);
+            for (int i = 0; i < items.Length; i++)
             {
-                if (!builder.Add(item))
+                if (!builder.Add(Unsafe.Add(ref first, i)))
                     ImmutableCollections.DuplicateKey(typeof(ImmutableHashSet<T>));
             }
 

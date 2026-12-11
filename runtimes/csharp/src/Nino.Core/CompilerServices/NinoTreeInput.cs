@@ -69,8 +69,15 @@ namespace Nino.Core.CompilerServices
         public T this[int index]
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _wire.IsEmpty ? _items[index] : NinoUnsafe.Read<T>(ref MemoryMarshal.GetReference(
-                _wire.Slice(checked(index * Unsafe.SizeOf<T>()), Unsafe.SizeOf<T>())));
+            get
+            {
+                if (!_wire.IsEmpty)
+                    return NinoUnsafe.Read<T>(ref MemoryMarshal.GetReference(
+                        _wire.Slice(checked(index * Unsafe.SizeOf<T>()), Unsafe.SizeOf<T>())));
+
+                // Slice checks the index: the span's own indexer is missing on Mono's netstandard facade.
+                return MemoryMarshal.GetReference(_items.Slice(index, 1));
+            }
         }
 
         /// <summary>Copies the items into aligned storage.</summary>
