@@ -410,6 +410,19 @@ Rules in short:
   local sample had identified the set read as a larger share of the Nino case than of the LuminPack case (#355).
   Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
   PolymorphicClassArray took 87.6 and 84.4 µs against 80.1 and 86.2, while RandomIntSet remained within 3%.
+- Scatter only the mapped value words when the next pass initializes the hash and link fields. On Arm64, a
+  four-word scalar batch for single-word maps of 12-byte entries raised local LuminPack/Nino from 0.84–0.85 to
+  0.88–0.89 for HashSet and from about 0.84 to 0.86–0.88 for RandomIntSet in two alternating pairs (#355). The
+  `st3` trial, which also wrote both zero words, slowed the sequential set. Keep the ordinary block scatter
+  for layouts requiring validation and keep the shared link so duplicate rejection and collision limits apply.
+  LuminPack's generated integer-set reader fuses decode and linking. It uses the 64-bit fast modulo and rejects
+  neither duplicate values nor long collision chains in that loop. It retains the first equal value.
+- Keep the guarded string set's typed scratch and inlined add. LuminPack's generated string-set reader decodes
+  into entry values, then rebuilds buckets with the set's comparer, retaining the first duplicate. CoreCLR's
+  public add preserves the non-randomized default comparer and its collision-triggered switch. Outlining the
+  guarded add, including by-value passing, lost on local Arm64. Calling `Encoding.Latin1.GetString` for short
+  payloads lost in both StringSet rounds. Loading directly into a vector register for short widening gave mixed
+  timings, as did moving the capacity reservation into the set constructor and bypassing insert eligibility.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
