@@ -285,7 +285,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Narrow 4 to 7 chars on x64 as one vector of the two overlapping 4-char words (`Vector128.Create(head, tail)`,
   `Narrow`, two 4-byte stores) instead of two shift-and-mask packs: AVX2, local Emerald Rapids, `RelicItem.__WriteBody`
   2,579 to 2,338 bytes, 5 and 7 chars in 0.8 of the time, the rest and the mixed `CharacterSaveData` write on par
-  (`bd37cb27`). Arm64 keeps the words until measured.
+  (`bd37cb27`).
+- Pack the same 4- to 7-character Latin-1 words with Arm64 `UZP1` after the shared range check. Zoos' generated
+  dispatch uses the cursor's flat body and reaches this string item for short names. Two local Arm64 repeats
+  took LuminPack/Nino from 1.33–1.35 to 1.40–1.42 with matching exported bytes.
 - Keep the scalar widening of 4 to 7 Latin-1 chars on Arm64. Widening two overlapping 4-byte loads in one vector
   and storing its halves gave Zoos 53.8 and 57.1 µs in two alternated local probes against 55.5 and 55.4 µs on the
   base. The vector form did not deliver a repeatable whole-read gain (#355).

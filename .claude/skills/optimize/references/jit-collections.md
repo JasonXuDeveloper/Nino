@@ -73,6 +73,12 @@ Rules in short:
   bytes matched.
   Outlining the oversized flat dispatch body with the cursor passed by value also gave no repeatable improvement
   for StackOverflowPage or Zoos, and PolymorphicClassArray slowed slightly in both Arm64 rounds.
+- Advance the cursor with `Reserve` before an unchecked scalar store. The store can then use the returned reference
+  without forcing position and capacity reloads after it. In the local Arm64 comparison with LuminPack, this took
+  StackOverflowPage from 0.89 to 0.92–0.94 while the other object cases were near parity with their baselines. Both
+  libraries' generated writers already batch the page's fixed fields after the list. The scalar reservation also
+  serves the type ids in Nino's dense polymorphic run. The Arm64 FullOpts question body shrank from 8,540 to
+  8,480 bytes with the final combined changes.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second

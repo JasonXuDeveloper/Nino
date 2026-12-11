@@ -181,6 +181,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   took 10% longer than the base despite identical bytes.
   Splitting the masked copy's width dispatch and folding off the foreign ISA table lookup did not reduce
   `RawNullables` write time in either local Arm64 round.
+  The generated LuminPack writer uses a native storage tag for this 40-byte layout on Arm64, so its inner path
+  copies the lanes. Nino clears the padding and absent payloads. Bumping source and destination references per
+  five-vector mask period instead of indexing them gave mixed times in the focused Arm64 rerun.
 
 - Permute the flags into each 128-bit lane before shuffling 24-byte raw nullable slots on AVX2-only hosts (#306).
   A 96-byte period uses two `vpermq` and one `vperm2i128`, then one `vpshufb` and `vpsignb` per vector. That is
