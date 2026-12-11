@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -469,14 +471,35 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         ModelCache.GetOrBuildCall(ctx, static (context, token) => BindCall(context, token),
             static (context, method, type, token) => BuildCall(context, method, type, token), ct);
 
+    private static readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<string, bool>> SourceTypeNames = new();
+
+    private static bool HasSourceType(Compilation compilation, string name, CancellationToken ct)
+    {
+        var names = SourceTypeNames.GetValue(compilation, static _ => new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
+        if (names.TryGetValue(name, out bool found))
+            return found;
+
+        found = compilation.ContainsSymbolsWithName(name, SymbolFilter.Type, ct);
+        names.TryAdd(name, found);
+        return found;
+    }
+
     private static TopLevelCall? TransformNamedUse(GeneratorSyntaxContext ctx, CancellationToken ct)
     {
-        var type = ctx.SemanticModel.GetTypeInfo(NamedUse(ctx.Node)!, ct).Type;
+        var syntax = NamedUse(ctx.Node)!;
+        var compilation = ctx.SemanticModel.Compilation;
+        // Only definitions declared here can have a local dispatch body. Roslyn's source declaration
+        // name index excludes ordinary BCL constructions before GetTypeInfo binds the expression.
+        if (InheritedCandidates.SimpleName(syntax) is not { } name ||
+            !HasSourceType(compilation, name, ct))
+            return null;
+
+        var type = ctx.SemanticModel.GetTypeInfo(syntax, ct).Type;
         if (type is not INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } named ||
             !named.IsNinoType())
             return null;
 
-        var facts = TypeFacts.For(ctx.SemanticModel.Compilation, ctx.SemanticModel.SyntaxTree.Options);
+        var facts = TypeFacts.For(compilation, ctx.SemanticModel.SyntaxTree.Options);
         var usage = facts.TopLevelUsage(named);
         return usage != null && usage.GenericTypes.Any(static g => g.ClosedDispatch != null)
             ? new TopLevelCall(usage, null)

@@ -46,6 +46,12 @@ are defined in [measuring.md](measuring.md).
 - Share top-level usage registrations by bound type within `TypeFacts`, and keep binding and interceptor locations per
   call. Repeated calls in the unit test project rebuild the same closed-generic, layout and nesting registrations
   without that cache.
+- Filter explicit generic constructions and `typeof` expressions with Roslyn's source type name index before
+  `GetTypeInfo`, caching each answer for the compilation's lifetime. A closed dispatch target needs a local
+  formatter, so a name missing from the source declarations cannot contribute a case. In local Arm64
+  GeneratorBenchmark runs with 8,000 ordinary collection constructions and type expressions, member edits took
+  98–105 ms at e8d12dd06, 164–168 ms at 9989da9f9 and 107–111 ms with the cached filter. Querying Roslyn on
+  every occurrence still took 148–155 ms in the first comparison. The filter preserved all 69,942 generated lines.
 
 ## Model dependencies and reuse across edits
 
