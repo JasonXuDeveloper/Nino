@@ -43,6 +43,8 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 - Keep the existing top-level writer for fixed-width arrays. The #355 trial reserved the final buffer slice with
   the sized formatter and advanced the buffer after writing. On local Arm64 the 1,000 byte/int pairs were mixed
   and the 1,000 int/long pairs slowed in both rounds, with identical wire bytes.
+  Skipping the alignment search for writes up to 512 bytes helped the 32 int/long pairs locally, but the byte/int
+  control lost ground against LuminPack in both Arm64 rounds. The bytes matched.
 
 - Write a runtime's strided entries (a `HashSet<T>`'s or `Dictionary<K, V>`'s entry array) through the block path
   (the storage elements, `NinoSetEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value, at their offsets in the

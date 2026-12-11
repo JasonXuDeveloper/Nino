@@ -331,6 +331,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   the repeated pair. Outlining the prefix pass gave mixed long-write results and slowed the 1,000-char control
   in both rounds. The exports matched for both candidates. Check mixed suffixes and byte-count header boundaries
   when testing another implementation.
+  LuminPack's length-framed writer sends the first ASCII run through its own vector loop only where 256-bit vectors
+  are accelerated. It checks 64 UTF-16 units before packing and uses `Utf8.FromUtf16` for the suffix. Its Arm64
+  path calls `Utf8.FromUtf16` directly. A dedicated Nino loop checking 32 UTF-16 units per NEON step made the
+  100,000-character local Arm64 write slower in both rounds, with identical bytes.
 - Keep the fixed Arm64 head and tail in the 33–63-character UTF-16 fallback with a known one-byte header. Putting the
   range in the shared UTF-16 writer slowed the 65-character control, including after reusing the small-copy
   dispatcher. The one-byte branch reduced M4 default-JIT medians by 27–36% across four pairs with first/last
