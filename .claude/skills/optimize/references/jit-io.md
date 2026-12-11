@@ -251,3 +251,19 @@ Why multi-segment input is copied rather than read in place is in [jit.md](jit.m
 - Keep `Span.CopyTo` for direct two-segment payloads even when disjointness is known. Why: `NinoUnsafe.Copy` made all
   measured sizes slower across both load orders. Evidence: it grew the Arm64 two-segment method from 1,796 to 2,196
   bytes.
+
+## Polymorphic scalar and string prefixes
+
+- Check the space for the positional scalar–string–scalar prefix of an abstract base once when all three fields
+  fit. Snapshot the string once and keep the encoder's full bound, including SIMD slack. If it does not fit, write
+  the fields separately so growth and maximum buffer sizes retain their usual behavior. LuminPack's generated
+  Envelope also groups this prefix using `ReserveRecord`, then calls the event formatter and the string dictionary
+  writer. The generated event middle types on both sides already use short exact-type chains. The first helper
+  prototype wrote EventStream in 10.01–10.29 µs locally on Arm64. The final form emits the existing writer and string
+  item primitives without adding to the public runtime API. Against 9989da9f9 it went from 12.34 to 10.57 µs
+  (LuminPack 11.52 µs). Envelope was the only generated formatter to change in the benchmark assembly.
+  In six alternating follow-up runs the median time was 0.99x baseline for LogBatch and 1.01x for MediaContent.
+- Keep the current event dispatch and string pair kernel. In the Arm64 EventStream probes, a literal closed subtype
+  id, forced inlining of small abstract dispatches, and a concrete dense string dictionary loop gave no repeatable
+  EventStream win. The dense dictionary variant took 1.03–1.06x baseline time for LogBatch. An Arm64
+  `MaxAcross`/`UnzipEven` variant for 8–16 character strings took 1.08–1.11x baseline time for MediaContent.

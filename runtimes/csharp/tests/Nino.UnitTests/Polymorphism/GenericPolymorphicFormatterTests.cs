@@ -95,7 +95,13 @@ namespace Nino.UnitTests.GenericPolymorphism
     [NinoType(format: NinoFormat.VersionTolerant)] public abstract class SealedGenericBase { public int A; }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class SealedGenericLeaf<T> : SealedGenericBase { public T Value; }
 
-    [NinoType] public abstract class ClosedDispatchRoot { }
+    [NinoType]
+    public abstract class ClosedDispatchRoot
+    {
+        public long Sequence;
+        public string Stream;
+        public long Timestamp;
+    }
     [NinoType] public sealed class ClosedDispatchLeaf<T> : ClosedDispatchRoot { public T Value; }
     [NinoType] public abstract class ClosedDispatchGenericRoot<T> : ClosedDispatchRoot { }
     public class ClosedDispatchOuter<TOuter>
@@ -237,6 +243,29 @@ namespace Nino.UnitTests.GenericPolymorphism
             Assert.AreEqual(type, target[1].GetType());
             Assert.AreEqual(123u, (uint)field.GetValue(target[1]));
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        }
+
+        [TestMethod]
+        public void PolymorphicStringPrefixMatchesSeparateWritesWhenTheBufferGrows()
+        {
+            foreach (int capacity in new[] { 1, 512 })
+            foreach (string text in new[] { null, "", "orders-42", "café", new string('漢', 80) })
+            {
+                ClosedDispatchRoot value = new ClosedDispatchLeaf<int>
+                    { Sequence = 21, Stream = text, Timestamp = 34, Value = 55 };
+                using var actual = new NinoArrayBufferWriter(capacity);
+                NinoSerializer.Serialize(value, actual);
+
+                using var expected = new NinoArrayBufferWriter(1);
+                var writer = new Writer(expected);
+                writer.UnsafeWrite(NinoTypeId.Of(value.GetType()));
+                writer.UnsafeWrite(value.Sequence);
+                writer.Write(text);
+                writer.UnsafeWrite(value.Timestamp);
+                writer.UnsafeWrite(55);
+                writer.Flush();
+                CollectionAssert.AreEqual(expected.WrittenSpan.ToArray(), actual.WrittenSpan.ToArray());
+            }
         }
 
         // Through TBase: the runtime type, the values and the bytes of a second write survive, and null stays null.

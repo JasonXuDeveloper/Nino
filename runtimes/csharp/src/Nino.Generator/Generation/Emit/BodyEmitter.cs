@@ -414,6 +414,7 @@ internal sealed partial class BodyEmitter
         // Inlined so the writer/reader state stays in registers across levels, as if the members were written inline.
         _w.Line(_names.Inline);
         _w.Open(Signature.WriteMembers(T));
+        EmitPolymorphicStringPrefix();
         EmitMemberWrites();
         _w.Close();
         _w.Line();
