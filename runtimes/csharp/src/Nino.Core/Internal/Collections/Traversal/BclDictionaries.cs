@@ -186,8 +186,10 @@ namespace Nino.Core
             if ((uint)count > (uint)keys.Length || (uint)count > (uint)values.Length)
                 NinoThrow.ModifiedDuringWrite();
             // The packed wire pair need not have the CLR pair's padding or field order.
-            int stride = Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
+            int keySize = Unsafe.SizeOf<TKey>(), valueSize = Unsafe.SizeOf<TValue>();
+            int stride = keySize + valueSize;
             if (CanonicalRawItems && !NinoLayout<TKey>.HasPadding && !NinoLayout<TValue>.HasPadding &&
+                NinoSimd.PrefersPackedPairWrite(keySize, valueSize) &&
                 (long)count * stride <= int.MaxValue - NinoWire.LengthSize)
             {
                 ref byte target = ref writer.ReserveCounted(count, stride);
@@ -242,7 +244,8 @@ namespace Nino.Core
                 ref TValue value = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_values), _at);
                 ref var pair = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
                 _at += count;
-                if (NinoGather.InPlace<KeyValuePair<TKey, TValue>,
+                if (NinoSimd.PrefersPackedPairWrite(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>()) &&
+                    NinoGather.InPlace<KeyValuePair<TKey, TValue>,
                         KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
                 {
                     NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
