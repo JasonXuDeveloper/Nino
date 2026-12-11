@@ -30,7 +30,7 @@ namespace Nino.Core.Internal
                 var indices = Vector512.Create(0u, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45) +
                               Vector512.Create((uint)word);
                 var outer = Vector512.ConditionalSelect(Vector512.GreaterThan(indices, Vector512.Create(31u)),
-                    indices - Vector512.Create(16u), Vector512<uint>.Indices);
+                    indices - Vector512.Create(16u), Vector512.Create(0u, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
                 do
                 {
                     ref uint input = ref Unsafe.As<byte, uint>(ref source);
