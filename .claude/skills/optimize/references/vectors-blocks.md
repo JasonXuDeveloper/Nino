@@ -40,6 +40,14 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   both rounds. For the remaining x64 HashSet gap, check the plan's source-vector count before changing the caller.
   `GroupMasks` accepts two source vectors per output, while LuminPack 2.0.0-rc.3 compacts a 12-byte stride into
   four-byte values using three source vectors and two cascaded dword permutes on AVX-512.
+- For a block map that selects one aligned word from a 12-byte stride, the x64 candidate loads three whole vectors
+  and compacts them without alignment setup or overlapping loads. AVX2 uses three dword permutes and two blends;
+  AVX-512 uses two two-source dword permutes. Count it from the inlined call site: the supplied Haswell Tier 1
+  listing at `f8d554873` has 64 instructions through the call to `WriteRaw`, then 25 through its call to `Lanes`.
+  With a nonzero alignment skip of `k` entries, `Lanes` takes `50 + 9k` instructions through the first payload
+  store. Its steady loop uses 13 instructions per eight values, including four source reads. Native x64 timing
+  for the candidate is pending. Keep the existing Arm64 lane kernel: the `ld3` and four-way scalar trials both lost
+  to it in alternating Arm64 runs, with identical exported bytes.
 - Keep the existing top-level writer for fixed-width arrays. The #355 trial reserved the final buffer slice with
   the sized formatter and advanced the buffer after writing. On local Arm64 the 1,000 byte/int pairs were mixed
   and the 1,000 int/long pairs slowed in both rounds, with identical wire bytes.
