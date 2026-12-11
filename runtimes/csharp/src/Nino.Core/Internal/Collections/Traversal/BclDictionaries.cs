@@ -390,7 +390,13 @@ namespace Nino.Core
                 if (CollectionViews.SortedDictionary && !HasNullKey(pairs, length))
                 {
                     var set = CollectionFields.Set(dictionary);
-                    if (SortedSetTrees.Fill(set, pairs, length) == length)
+                    // The tree's comparer is a wrapper over the keys. Go straight to the default key
+                    // comparison for value keys, so the JIT can inline it.
+                    bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 &&
+                                    ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default)
+                        ? SortedSetTrees.IncreasingDefaultKeys(pairs, length)
+                        : null;
+                    if (SortedSetTrees.Fill(set, pairs, length, ordered) == length)
                         return;
                     set.Clear();
                 }
