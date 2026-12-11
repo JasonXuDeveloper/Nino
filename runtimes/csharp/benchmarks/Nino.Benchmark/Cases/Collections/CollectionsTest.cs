@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using MemoryPack;
 using Nino.Benchmark.Workloads;
@@ -59,6 +60,13 @@ namespace Nino.Benchmark;
 [BenchCase("SortedDictionary")]
 [BenchCase("SortedList")]
 [BenchCase("ConcurrentDictionary")]
+[BenchCase("ImmutableArrayStrings", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableArrayPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("SortedListMixed", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("PriorityQueueMixed", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("SortedDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Order = "case")]
 [NinoJob]
@@ -75,6 +83,23 @@ public partial class CollectionsTest
         DateTimeOffsetTupleArray.ToDictionary(item => item.Item1);
     private static readonly KeyValuePair<int, (int, bool)>[] KeyValuePairsOfBlocks = Enumerable.Range(0, N)
         .Select(i => new KeyValuePair<int, (int, bool)>(i, (i * 7, i % 3 == 0))).ToArray();
+    private static readonly ImmutableArray<string> ImmutableArrayStrings =
+        Enumerable.Range(0, N).Select(i => "member " + i).ToImmutableArray();
+    private static readonly ImmutableArray<PolymorphicFooBase> ImmutableArrayPolymorphic =
+        Enumerable.Range(0, N).Select<int, PolymorphicFooBase>(i => i % 2 == 0 ? new FooA { Id = i } : new FooB { Id = i })
+            .ToImmutableArray();
+    private static readonly Dictionary<int, PolymorphicFooBase> PolymorphicValues =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => ImmutableArrayPolymorphic[i]);
+    private static readonly SortedDictionary<int, PolymorphicFooBase> SortedDictionaryPolymorphic =
+        new(PolymorphicValues);
+    private static readonly ConcurrentDictionary<int, PolymorphicFooBase> ConcurrentDictionaryPolymorphic =
+        new(PolymorphicValues);
+    private static readonly ImmutableDictionary<int, PolymorphicFooBase> ImmutableDictionaryPolymorphic =
+        ImmutableDictionary.CreateRange(PolymorphicValues);
+    private static readonly SortedList<short, long> SortedListMixed =
+        new(Enumerable.Range(0, N).ToDictionary(i => (short)i, i => (long)i * 3001));
+    private static readonly PriorityQueue<long, float> PriorityQueueMixed =
+        new(Enumerable.Range(0, N).Select(i => ((long)i, (i * 7919 % 1009) * 0.5f)));
 #endif
     private static readonly KeyValuePair<int, int>[] KeyValuePairs = Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)).ToArray();
     private static readonly HashSet<int> HashSet = new(Enumerable.Range(0, N).Select(i => i * 3));
