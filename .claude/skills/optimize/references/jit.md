@@ -357,6 +357,13 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Locals, listing size and arithmetic
 
+- Keep the generated offsets of multi-item tuples until a whole-run check supports removing them. A #348
+  cleanup removed the `At2` fields and cached the formatter's size in the block plan. In two local Arm64 Quick
+  runs, `DeserializeFiveTuples100000` moved from 444–450 µs to 2,541–2,708 µs. Removing the plan cache alone
+  made the read bimodal at 431 and 2,456 µs in targeted runs. Keep the one-item size simplification separate.
+- Keep the dictionary entry's existing write boundaries unless both forms measure well. Routing its writer through
+  the same public `WriteFixed` method as its block writer took 0.77–0.79 µs for `SerializeDateTimeOffsetTupleDictionary`
+  against 0.66–0.68 µs on the base in two local Arm64 Quick runs (#348).
 - Scope a captured local inside the branch that needs its closure. Why: the then netstandard2.0 `Lazy<T>` formatter
   (`a792e149`) previously allocated before the presence check; moving the local into the present branch removed that
   null-path allocation on Arm64 and x64 listings. A late helper with a large generic local would move that value onto

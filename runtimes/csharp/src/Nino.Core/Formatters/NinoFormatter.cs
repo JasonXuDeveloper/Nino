@@ -249,8 +249,8 @@ namespace Nino.Core
         void WriteFixed(in T value, ref byte destination) => NinoThrow.MissingCapability(typeof(T), nameof(WriteFixed));
 
         /// <summary>
-        /// Values a collection moves as blocks of <see cref="FixedSize"/> bytes, or null (the default): value tuples
-        /// and pairs of raw items, generated <c>[NinoType]</c> structs of a fixed size that are not raw. A collection
+        /// Values a collection moves as blocks of <see cref="FixedSize"/> bytes, or null (the default):
+        /// <see cref="DateTimeOffset"/>, tuples and pairs of raw or block items, and generated fixed-size structs. A collection
         /// of them reserves or bounds-checks its whole block once and writes (<see cref="WriteFixed"/>) or reads
         /// (<see cref="ReadBlock"/>) each value at its position with no check of its own; where the map says where each
         /// byte of a block lies in a value's memory, several values at a time by vector shuffles and permutes. A map

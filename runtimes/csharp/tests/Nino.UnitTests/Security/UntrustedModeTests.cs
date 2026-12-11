@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
+using Nino.Core.Internal;
 using Nino.UnitTests.Subset.RawNullables;
 
 namespace Nino.UnitTests;
@@ -131,6 +132,9 @@ public class UntrustedModeTests
     [TestMethod]
     public void EntriesOfSetsAndDictionariesAreChecked() =>
         SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedEntries));
+
+    [TestMethod]
+    public void NestedBlocksAreChecked() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedNestedBlocks));
 
     [TestMethod]
     public void TrailingBytesAreInvalid() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedTrailing));
@@ -580,6 +584,34 @@ public static partial class SettingsProbes
                 if (Fails<Dictionary<long, bool>>(With(bools, 4 + 9 * i + 8, 3), $"{n}: Dictionary<long, bool> {i}") is { } c)
                     return c;
             }
+        }
+
+        return "ok";
+    }
+
+    public static string UntrustedNestedBlocks(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        var map = NinoBlockPlan<(Guid, (DateTime, bool)), ValueTupleFormatter<Guid, (DateTime, bool),
+            UnmanagedFormatter<Guid>, ValueTupleFormatter<DateTime, bool, UnmanagedFormatter<DateTime>,
+                UnmanagedFormatter<bool>>>>.Description;
+        if (map?.Checked != true || map.Bools?.SequenceEqual(new[] { 24 }) != true)
+            return "nested DateTime or bool check missing from block map";
+
+        var values = Enumerable.Range(0, 33)
+            .Select(i => (Guid.Empty, (new DateTime(637_000_000_000_000_000 + i), i % 2 == 0))).ToArray();
+        var data = NinoSerializer.Serialize(values);
+        if (!values.SequenceEqual(NinoDeserializer.Deserialize<(Guid, (DateTime, bool))[]>(data)))
+            return "valid nested tuple blocks";
+
+        foreach (int index in new[] { 0, 16, 32 })
+        {
+            int item = sizeof(int) + index * 25;
+            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 24, 2), $"nested bool at {index}") is { } flag)
+                return flag;
+            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 16, BitConverter.GetBytes(BadTicks)),
+                    $"nested DateTime at {index}") is { } ticks)
+                return ticks;
         }
 
         return "ok";

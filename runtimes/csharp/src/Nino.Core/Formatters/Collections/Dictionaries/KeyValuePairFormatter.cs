@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -52,13 +48,8 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        // Its fields are private: found by marking each item's bytes.
         NinoBlockMap INinoFormatter<KeyValuePair<TKey, TValue>>.BlockMap() => Fixed
-            ? new NinoBlockMap()
-                .Item<TKey, TKeyFormatter>(NinoBlocks.Find(Unsafe.SizeOf<TKey>(),
-                    () => new KeyValuePair<TKey, TValue>(NinoBlocks.Marked<TKey>(), default)))
-                .Item<TValue, TValueFormatter>(NinoBlocks.Find(Unsafe.SizeOf<TValue>(),
-                    () => new KeyValuePair<TKey, TValue>(default, NinoBlocks.Marked<TValue>())))
+            ? new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
             : null;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
