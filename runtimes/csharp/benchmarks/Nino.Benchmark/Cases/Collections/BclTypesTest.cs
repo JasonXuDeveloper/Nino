@@ -7,6 +7,9 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
 #if !NINO_BENCH_V3
+using BenchmarkDotNet.Attributes;
+using LuminPack;
+using Nino.Core;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -109,6 +112,99 @@ public partial class BclTypesTest
     private static readonly ImmutableStack<int> ImmutableStackValue = ImmutableStack.CreateRange(Enumerable.Range(0, N));
     private static readonly ImmutableDictionary<int, int> ImmutableDictionaryValue = ImmutableDictionary.CreateRange(Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)));
     private static readonly ImmutableSortedDictionary<int, int> ImmutableSortedDictionaryValue = ImmutableSortedDictionary.CreateRange(Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)));
+
+#if !NINO_BENCH_V3
+    private const int VaryingCount = 16;
+
+    private sealed class VaryingInputs
+    {
+        private readonly byte[][] _nino = new byte[VaryingCount][];
+        private readonly byte[][] _lumin = new byte[VaryingCount][];
+        private int _ninoAt, _luminAt;
+
+        public static VaryingInputs Create<T>(Func<int, T> fixture, Func<T, byte[]> nino,
+            LuminPackBuffers.Write<T> lumin)
+        {
+            var inputs = new VaryingInputs();
+            for (int i = 0; i < VaryingCount; i++)
+            {
+                var value = fixture(i * N);
+                inputs._nino[i] = nino(value);
+                inputs._lumin[i] = LuminPackBuffers.Bytes(value, lumin);
+            }
+            return inputs;
+        }
+
+        public byte[] NextNino() => _nino[_ninoAt++ & (VaryingCount - 1)];
+        public byte[] NextLumin() => _lumin[_luminAt++ & (VaryingCount - 1)];
+    }
+
+    private VaryingInputs _varyingHashSet, _varyingSortedSet, _varyingDictionary, _varyingSortedDictionary;
+
+    partial void OnSetup()
+    {
+        _varyingHashSet = VaryingInputs.Create(start => ImmutableHashSet.CreateRange(Enumerable.Range(start, N)),
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
+        _varyingSortedSet = VaryingInputs.Create(start => ImmutableSortedSet.CreateRange(Enumerable.Range(start, N)),
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
+        _varyingDictionary = VaryingInputs.Create(start => ImmutableDictionary.CreateRange(VaryingPairs(start)),
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
+        _varyingSortedDictionary = VaryingInputs.Create(start => ImmutableSortedDictionary.CreateRange(VaryingPairs(start)),
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
+    }
+
+    private static IEnumerable<KeyValuePair<int, int>> VaryingPairs(int start) =>
+        Enumerable.Range(start, N).Select(i => new KeyValuePair<int, int>(i, i * 7));
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetVaryingDeserialize")]
+    public object NinoDeserializeImmutableHashSetVarying() =>
+        NinoDeserializer.Deserialize<ImmutableHashSet<int>>(_varyingHashSet.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableHashSetVaryingDeserialize")]
+    public object LuminPackDeserializeImmutableHashSetVarying()
+    {
+        ImmutableHashSet<int> result = null;
+        LuminPackSerializer.Deserialize(_varyingHashSet.NextLumin(), ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetVaryingDeserialize")]
+    public object NinoDeserializeImmutableSortedSetVarying() =>
+        NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(_varyingSortedSet.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableSortedSetVaryingDeserialize")]
+    public object LuminPackDeserializeImmutableSortedSetVarying()
+    {
+        ImmutableSortedSet<int> result = null;
+        LuminPackSerializer.Deserialize(_varyingSortedSet.NextLumin(), ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryVaryingDeserialize")]
+    public object NinoDeserializeImmutableDictionaryVarying() =>
+        NinoDeserializer.Deserialize<ImmutableDictionary<int, int>>(_varyingDictionary.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableDictionaryVaryingDeserialize")]
+    public object LuminPackDeserializeImmutableDictionaryVarying()
+    {
+        ImmutableDictionary<int, int> result = null;
+        LuminPackSerializer.Deserialize(_varyingDictionary.NextLumin(), ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryVaryingDeserialize")]
+    public object NinoDeserializeImmutableSortedDictionaryVarying() =>
+        NinoDeserializer.Deserialize<ImmutableSortedDictionary<int, int>>(_varyingSortedDictionary.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableSortedDictionaryVaryingDeserialize")]
+    public object LuminPackDeserializeImmutableSortedDictionaryVarying()
+    {
+        ImmutableSortedDictionary<int, int> result = null;
+        LuminPackSerializer.Deserialize(_varyingSortedDictionary.NextLumin(), ref result);
+        return result;
+    }
+
+#endif
 
     private static BlockingCollection<int> MakeBlockingCollection()
     {
