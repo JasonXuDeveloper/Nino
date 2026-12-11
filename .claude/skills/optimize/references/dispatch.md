@@ -255,20 +255,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   the same list, bytes identical, the chain took 4.93 us in a fixed order and 4.84 shuffled, the virtual calls 5.15
   and 6.95 (LuminPack 4.40): the indirect call mispredicts once the order is mixed and the writer leaves registers
   across it (local x64, 13b9a7b3). LuminPack's lead is not its dispatch.
-- Keep the sparse id switch for small hierarchies. For larger hierarchies, search for a multiplicative perfect hash
-  with at most four slots per subtype and check the complete id in each case before reading its body. Empty slots and
-  id mismatches use the registry. On the #355 cursor-pairs baseline (085ab3118, local Arm64, .NET 11, two Quick runs),
-  Foo's 20 ids occupied a 32-slot IL switch in both the single-value dispatch and the run cases. FooArray reads fell
-  from 7.88–8.06 to 7.58–7.62 µs, with Nino taking 0.47x MemoryPack's time and 0.65–0.69x LuminPack's. The
-  final two ClassArray Quick runs read in 82.22–91.96 µs (baseline 90.47–97.83 µs) and took 0.55–0.61x
-  MemoryPack's time and 0.96–1.10x LuminPack's. ClassArray writes took 0.12–0.13x MemoryPack's time and 0.93–0.94x
-  LuminPack's. FooArray writes in the alternating probe took 0.14–0.15x and 0.96x, respectively. Zoos read at
-  0.60x MemoryPack and 0.89–0.96x LuminPack and wrote at 0.14–0.15x and 0.68–0.71x.
-  Zoos writes took 1.02–1.06x the baseline time in Quick and 0.88–0.97x in two alternating follow-up rounds.
-  Measure both Foo orders on runners. `PolymorphicFooShuffled` shuffles a copy of the same 1,000 elements with
-  a fixed seed. In two alternating local Arm64 Quick rounds against 085ab3118, the hash took 0.97x baseline time
-  for the rotating array and 0.93x and 0.99x for the shuffled one. The earlier random-order regression still
-  needs a runner comparison for this form.
+- Switch directly on the sparse type ids in both single-value and run reads, at every hierarchy size. Runner A/B
+  48732424952 (efa1ba59 against 16a88e11) rejected the perfect-hash jump table. On 9V45 / 7763 / Xeon / N2, the
+  ratios of sparse time to hash time were 1.07 / 0.58 / 1.04 / 0.97 for `PolymorphicFooArray`, 0.75 / 0.56 /
+  0.80 / 1.00 for `PolymorphicFooShuffled`, 1.06 / 0.61 / 1.05 / 0.97 for `PolymorphicClass`, and 0.97 /
+  0.83 / 1.02 / 0.99 for `PolymorphicClassArray`. Zoos and EventStream were near parity. The shuffled x64
+  result matches the earlier 20-subtype probe, where indirect-branch mispredictions made the hash about 45% slower
+  in random order and it tied in fixed order. Keep both Foo orders in runner comparisons.
 - Reuse the closed generic registration set for an assembly's exact subtype cases. A local generic definition's
   closed formatter uses the same wire id as its registration and the existing body helpers. Keep tracked types,
   shared former-name ids, external formatters and unseen instantiations on the registry path. Capture explicit

@@ -24,9 +24,6 @@ internal static class DispatchEmitter
     /// <summary>The most types a run loop tests that is marked to inline into the collection's write.</summary>
     private const int MaxInlinedRunLoop = 8;
 
-    /// <summary>Beyond this size, keep the id switch and bound the generator's search cost.</summary>
-    private const int MaxHashedReadCases = 64;
-
     /// <summary>The fewest values of a flat root's run its run loop hands to the flat kernels (EmitWriteFlat).</summary>
     private const int FlatRunLength = 16;
 
@@ -231,18 +228,17 @@ internal static class DispatchEmitter
     /// the rest goes to the registry (<c>NinoSubtypes.DeserializeOther</c>): a body too deep, null or an id the
     /// switch does not know after the switch, a slot holding another type from the case. Each case returning
     /// whether it read, with the registry once after the switch, cost the out-of-line cases their tail call (a
-    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes). Large hierarchies can use a
-    /// dense switch over the occupied slots of a perfect hash. Each case checks its full id before reading.
-    /// The earlier dense-switch probe read 20 randomly ordered subtypes about 45% slower than the sparse switch
-    /// and tied in fixed order. The indirect jump mispredicted where the sparse switch's conditional branches
-    /// mostly did not. The hash executed one more instruction on x64 and three fewer on Arm64. On cursor-pairs
-    /// (085ab3118), local Arm64 Quick runs with the new hash read PolymorphicFooArray in 7.58–7.62 µs against
-    /// 7.88–8.06 µs. Its i % 20 rotation repeats a pattern the indirect predictor can learn. On the same Arm64
-    /// setup, PolymorphicFooShuffled read 8.18–8.65 µs with the hash and 8.75–8.81 µs without it over two
-    /// alternating Quick rounds. Keep both orders in runner comparisons.
+    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes).
+    /// Switch directly on the sparse ids in both single reads and runs. Runner A/B 48732424952
+    /// (efa1ba59 against 16a88e11) rejected the perfect hash. In 9V45 / 7763 / Xeon / N2 order, sparse time
+    /// divided by hash time was 1.07 / 0.58 / 1.04 / 0.97 for PolymorphicFooArray and 0.75 / 0.56 / 0.80 /
+    /// 1.00 for PolymorphicFooShuffled. PolymorphicClass measured 1.06 / 0.61 / 1.05 / 0.97, ClassArray
+    /// 0.97 / 0.83 / 1.02 / 0.99, and Zoos and EventStream were near parity. The shuffled x64 results match
+    /// the earlier probe where indirect-branch mispredictions made the hash about 45% slower in random order
+    /// with 20 subtypes. That probe tied in fixed order.
     /// Each case reading its own deep path, replacement and deferral (as before #355's switch step)
     /// spent the containing body's locals (PolymorphicClass.ReadBody:
-    /// "too many locals" with FooD's 20 cases inlined). Small hierarchies switch directly on the sparse ids.
+    /// "too many locals" with FooD's 20 cases inlined).
     /// </summary>
     private static void EmitReadSubtype(CodeWriter w, string t, List<DispatchEntry> subtypes, string services)
     {
@@ -507,76 +503,22 @@ internal static class DispatchEmitter
                 w.Line($"__ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked);");
             else
                 EmitReadCase(w, subtype, t, services);
-        }, useHash: !reuseCases);
+        });
     }
 
     private static void EmitReadSwitch(CodeWriter w, IReadOnlyList<DispatchEntry> cases, string exit,
-        Action<DispatchEntry, int> emitBody, bool useHash = true)
+        Action<DispatchEntry, int> emitBody)
     {
-        var hash = useHash ? FindReadHash(cases) : default;
-        w.Open(hash.Multiplier == 0
-            ? "switch (id)"
-            : $"switch (unchecked((uint)id * {hash.Multiplier.ToString(CultureInfo.InvariantCulture)}u) >> {hash.Shift})");
+        w.Open("switch (id)");
         for (int i = 0; i < cases.Count; i++)
         {
             var subtype = cases[i];
-            int id = subtype.TypeId;
-            int slot = hash.Multiplier == 0 ? id : (int)(unchecked((uint)id * hash.Multiplier) >> hash.Shift);
-            w.Line($"case {slot.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
             using var indent = w.Indent();
-            if (hash.Multiplier != 0)
-                w.Line($"if (id != {id.ToString(CultureInfo.InvariantCulture)}) break;");
             emitBody(subtype, i);
             w.Line(exit);
         }
         w.Close();
-    }
-
-    private static (uint Multiplier, int Shift) FindReadHash(IReadOnlyList<DispatchEntry> cases)
-    {
-        if (cases.Count <= MaxInlinedRunLoop || cases.Count > MaxHashedReadCases)
-            return default;
-
-        int shift = 32;
-        int slots = 1;
-        while (slots < cases.Count)
-        {
-            slots <<= 1;
-            shift--;
-        }
-
-        // Each attempt marks its slots with its own stamp, so an unsuccessful attempt never clears the array.
-        var seen = new int[4 * cases.Count];
-        uint multiplier = 0;
-        int attempt = 0;
-        while (slots <= seen.Length)
-        {
-            for (int candidate = 0; candidate < 4096; candidate++)
-            {
-                // The odd increment visits distinct multipliers without a random seed.
-                multiplier = unchecked(multiplier + 0x9E3779B9u);
-                if (multiplier == 0)
-                    continue;
-
-                attempt++;
-                int i = 0;
-                for (; i < cases.Count; i++)
-                {
-                    uint slot = unchecked((uint)cases[i].TypeId * multiplier) >> shift;
-                    if (seen[slot] == attempt)
-                        break;
-                    seen[slot] = attempt;
-                }
-
-                if (i == cases.Count)
-                    return (multiplier, shift);
-            }
-
-            slots <<= 1;
-            shift--;
-        }
-
-        return default;
     }
 
     private static void EmitReadCase(CodeWriter w, DispatchEntry s, string t, string services)
