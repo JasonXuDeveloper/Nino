@@ -146,6 +146,8 @@ partial class CollectionsTest
     private static readonly byte[] NinoImmutableArrayStringsBytes;
     private static readonly byte[] NinoImmutableArrayPolymorphicBytes;
     private static readonly byte[] NinoSortedListMixedBytes;
+    private static readonly byte[] NinoSortedListIntLongBytes;
+    private static readonly byte[] NinoSortedListLongIntBytes;
     private static readonly byte[] NinoPriorityQueueMixedBytes;
     private static readonly byte[] NinoSortedDictionaryPolymorphicBytes;
     private static readonly byte[] NinoConcurrentDictionaryPolymorphicBytes;
@@ -346,6 +348,10 @@ partial class CollectionsTest
 
         NinoSortedListMixedBytes = NinoSerializer.Serialize(SortedListMixed);
 
+        NinoSortedListIntLongBytes = NinoSerializer.Serialize(SortedListIntLong);
+
+        NinoSortedListLongIntBytes = NinoSerializer.Serialize(SortedListLongInt);
+
         NinoPriorityQueueMixedBytes = NinoSerializer.Serialize(PriorityQueueMixed);
 
         NinoSortedDictionaryPolymorphicBytes = NinoSerializer.Serialize(SortedDictionaryPolymorphic);
@@ -449,6 +455,8 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayStrings), NinoImmutableArrayStringsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayPolymorphic), NinoImmutableArrayPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListMixed), NinoSortedListMixedBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListIntLong), NinoSortedListIntLongBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListLongInt), NinoSortedListLongIntBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePriorityQueueMixed), NinoPriorityQueueMixedBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedDictionaryPolymorphic), NinoSortedDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentDictionaryPolymorphic), NinoConcurrentDictionaryPolymorphicBytes.Length);
@@ -2169,6 +2177,34 @@ partial class CollectionsTest
     public SortedList<short, long> NinoDeserializeSortedListMixed()
     {
         return NinoDeserializer.Deserialize<SortedList<short, long>>(NinoSortedListMixedBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListIntLongSerialize")]
+    public int NinoSerializeSortedListIntLong()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedListIntLong, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListIntLongDeserialize")]
+    public SortedList<int, long> NinoDeserializeSortedListIntLong()
+    {
+        return NinoDeserializer.Deserialize<SortedList<int, long>>(NinoSortedListIntLongBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListLongIntSerialize")]
+    public int NinoSerializeSortedListLongInt()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedListLongInt, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListLongIntDeserialize")]
+    public SortedList<long, int> NinoDeserializeSortedListLongInt()
+    {
+        return NinoDeserializer.Deserialize<SortedList<long, int>>(NinoSortedListLongIntBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueMixedSerialize")]

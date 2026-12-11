@@ -63,6 +63,8 @@ namespace Nino.Benchmark;
 [BenchCase("ImmutableArrayStrings", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ImmutableArrayPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListMixed", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("SortedListIntLong", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("SortedListLongInt", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("PriorityQueueMixed", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
@@ -98,6 +100,10 @@ public partial class CollectionsTest
         ImmutableDictionary.CreateRange(PolymorphicValues);
     private static readonly SortedList<short, long> SortedListMixed =
         new(Enumerable.Range(0, N).ToDictionary(i => (short)i, i => (long)i * 3001));
+    private static readonly SortedList<int, long> SortedListIntLong =
+        new(Enumerable.Range(0, N).ToDictionary(i => i * 3, i => (long)i << 35));
+    private static readonly SortedList<long, int> SortedListLongInt =
+        new(Enumerable.Range(0, N).ToDictionary(i => (long)i << 35, i => i * 3));
     private static readonly PriorityQueue<long, float> PriorityQueueMixed =
         new(Enumerable.Range(0, N).Select(i => ((long)i, (i * 7919 % 1009) * 0.5f)));
 #endif
