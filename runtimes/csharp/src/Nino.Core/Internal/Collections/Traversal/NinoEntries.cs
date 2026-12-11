@@ -367,11 +367,11 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoHashTable<CollectionFields.SetEntry<T>, SetTable<T>>.LinkBlock<TFormatter>(int count,
             scoped ref byte source, int size) =>
-            HashTables.LinkBlock<T, CollectionFields.SetEntry<T>, TFormatter>(_set, count, ref source, size, 0);
+            HashTables.LinkBlock<T, CollectionFields.SetEntry<T>, TFormatter>(_set, count, ref source, size);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoHashTable<T, SetTable<T>>.LinkBlock<TFormatter>(int count, scoped ref byte source, int size) =>
-            HashTables.LinkBlock<T, T, TFormatter>(_set, count, ref source, size, CollectionFields.SetEntry<T>.ValueOffset);
+            HashTables.LinkBlock<T, T, TFormatter>(_set, count, ref source, size);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Unlink() => HashTables.Unlink(_set);

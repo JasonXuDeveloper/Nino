@@ -269,7 +269,11 @@ says which CPUs and cases moved.
   published, spans, `Memory`, rings from 0, multi-dimensional arrays, lookups), `NinoEntries` fills the new
   entries of a set or a dictionary (each entry the element: raw items and blocks scattered by `ReadAll` through the
   storage element's block map, in Untrusted mode too where `ReadSize` keeps the checks; strings through the string run kernels; others value
-  by value), and `HashTables.Link` links them. A polymorphic base's values go
+  by value), and `HashTables.Link` links them. Specialize the link loop with value-type parameters for set or map,
+  filled entries or a wire block, and FastMod or remainder. Select the modulo loop once per table and check non-empty
+  buckets out of line before publishing the bucket head. Passing these choices as runtime arguments into the #355 Haswell
+  Tier1 loop left a decode test and a multiplier test per entry, a variable stride, and stack stores for the key and
+  hash (`RandomIntSet`). A polymorphic base's values go
   through its generated `WriteRun`, whose body is Nino.Core's pieces with the base's compare chain inside (a step
   carried into a Core loop lost: dispatch.md). A composite carries `NinoBodyTraits.Dispatches` where an item's
   formatter does (`NinoBlocks.Dispatches`: pairs, tuples, generated generic structs). Strings, UTF-8 strings and composites

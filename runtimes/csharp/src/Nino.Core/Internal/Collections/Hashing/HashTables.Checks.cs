@@ -34,7 +34,7 @@ namespace Nino.Core.Internal
             var entries = Entries(set);
             for (int i = 0; i < values.Length; i++)
                 entries[i].Value = values[i];
-            Link<long, long>(set, SetFields, true, values.Length, mask, bias);
+            Link<long, long, SetEntries>(set, SetFields, values.Length, mask, bias);
             if (set.Count != values.Length)
                 return false;
             int index = 0;
@@ -69,7 +69,7 @@ namespace Nino.Core.Internal
                 entries[i].Value = i;
             }
 
-            Link<long, int>(dictionary, MapFields, false, keys.Length, mask, bias);
+            Link<long, int, MapEntries>(dictionary, MapFields, keys.Length, mask, bias);
             if (dictionary.Count != keys.Length)
                 return false;
             int index = 0;

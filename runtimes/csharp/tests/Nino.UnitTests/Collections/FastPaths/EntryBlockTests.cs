@@ -104,9 +104,20 @@ public class EntryBlockTests
             if (n > 1)
             {
                 // The last key the same as the first.
-                Rejected<Dictionary<long, bool>>(With(data, 4 + 9 * (n - 1), BitConverter.GetBytes(0L)), "key");
+                var reusedMap = Rejected<Dictionary<long, bool>>(
+                    With(data, 4 + 9 * (n - 1), BitConverter.GetBytes(0L)), "key");
+                Assert.IsFalse(reusedMap.ContainsKey(0));
+                NinoDeserializer.Deserialize(data, ref reusedMap);
+                Assert.AreEqual(n, reusedMap.Count);
+                Assert.IsTrue(reusedMap[0]);
+
                 var ints = NinoSerializer.Serialize(new HashSet<int>(Enumerable.Range(0, n)));
-                Rejected<HashSet<int>>(With(ints, 4 + 4 * (n - 1), BitConverter.GetBytes(0)), "value");
+                var reusedSet = Rejected<HashSet<int>>(
+                    With(ints, 4 + 4 * (n - 1), BitConverter.GetBytes(0)), "value");
+                Assert.IsFalse(reusedSet.Contains(0));
+                NinoDeserializer.Deserialize(ints, ref reusedSet);
+                Assert.AreEqual(n, reusedSet.Count);
+                Assert.IsTrue(reusedSet.Contains(0));
             }
 
             var counted = NinoSerializer.Serialize(new HashSet<int>(Enumerable.Range(0, n)));
@@ -115,12 +126,13 @@ public class EntryBlockTests
     }
 
     // Rejected as a new collection, and read into an existing one, which is then empty and usable.
-    private static void Rejected<TCollection>(byte[] data, string what) where TCollection : class, new()
+    private static TCollection Rejected<TCollection>(byte[] data, string what) where TCollection : class, new()
     {
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TCollection>(data), what);
         var existing = new TCollection();
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref existing), what);
         Assert.AreEqual(0, Count(existing), what);
+        return existing;
     }
 
     private static int Count(object collection) => ((System.Collections.IEnumerable)collection).Cast<object>().Count();
