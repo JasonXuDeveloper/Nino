@@ -255,6 +255,25 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   the same list, bytes identical, the chain took 4.93 us in a fixed order and 4.84 shuffled, the virtual calls 5.15
   and 6.95 (LuminPack 4.40): the indirect call mispredicts once the order is mixed and the writer leaves registers
   across it (local x64, 13b9a7b3). LuminPack's lead is not its dispatch.
+- Keep the sparse id switch for small hierarchies. For larger hierarchies, search for a multiplicative perfect hash
+  with at most four slots per subtype and check the complete id in each case before reading its body. Empty slots and
+  id mismatches use the registry. On the #355 cursor-pairs baseline (085ab3118, local Arm64, .NET 11, two Quick runs),
+  Foo's 20 ids occupied a 32-slot IL switch in both the single-value dispatch and the run cases. FooArray reads fell
+  from 7.88–8.06 to 7.58–7.62 µs, with Nino taking 0.47x MemoryPack's time and 0.65–0.69x LuminPack's. The
+  final two ClassArray Quick runs read in 82.22–91.96 µs (baseline 90.47–97.83 µs) and took 0.55–0.61x
+  MemoryPack's time and 0.96–1.10x LuminPack's. ClassArray writes took 0.12–0.13x MemoryPack's time and 0.93–0.94x
+  LuminPack's. FooArray writes in the alternating probe took 0.14–0.15x and 0.96x, respectively. Zoos read at
+  0.60x MemoryPack and 0.89–0.96x LuminPack and wrote at 0.14–0.15x and 0.68–0.71x.
+  Zoos writes took 1.02–1.06x the baseline time in Quick and 0.88–0.97x in two alternating follow-up rounds.
+  The earlier x64 random-order result still needs a runner comparison for this form.
+- Keep the exact-type chain and the shared run loops for writes on the cursor-pairs baseline. In two alternating
+  Arm64 probe runs of the benchmark methods, a per-base open-addressed table using `GetType().TypeHandle.Value`
+  plus a dense switch took 1.18–1.22x the baseline time for
+  FooArray writes and 1.07–1.24x for ClassArray writes. Virtual writes injected into the benchmark's partial Foo
+  classes, with an exact-type guard for inherited overrides, took 1.61–1.62x and 1.68–1.80x respectively.
+  Emitting the dense write and read loops per large hierarchy gave mixed FooArray write results (0.89–1.07x)
+  and slowed ClassArray reads (1.02–1.03x). Touching the next object with `NinoPrefetch.At` in dense cursor runs
+  took 1.11x for FooArray writes and 0.98–1.06x for ClassArray writes.
 - Keep each non-flat subtype of a generated read switch a direct call (`__ReadExactN`, `NoInlining`, the reader by
   reference); never send them, with the slot-holds-another-type and too-deep cases, through one out-of-line complete
   read that takes the reader by value (`ReadSubtypeOutOfLine` through a constrained `INinoSubtypeDispatch` call).

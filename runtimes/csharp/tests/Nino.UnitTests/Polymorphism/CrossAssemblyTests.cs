@@ -91,4 +91,25 @@ public class CrossAssemblyTests
         Assert.AreEqual(3, typed.Extra);
         Assert.AreEqual("m", typed.More);
     }
+
+    [TestMethod]
+    public void PolymorphicArrayDispatchesAcrossAssemblies()
+    {
+        SubsetClassWithPrivateField[] values =
+        {
+            new SubsetClassWithPrivateField { Id = 1, Name = "base" },
+            new CrossAssemblyInherited2 { Id = 2, Name = "derived", Extra = 3, More = "extra" },
+            null,
+        };
+        var bytes = NinoSerializer.Serialize(values);
+        var read = NinoDeserializer.Deserialize<SubsetClassWithPrivateField[]>(bytes);
+        Assert.AreEqual(typeof(SubsetClassWithPrivateField), read[0].GetType());
+        Assert.AreEqual("base", read[0].Name);
+        var derived = (CrossAssemblyInherited2)read[1];
+        Assert.AreEqual("derived", derived.Name);
+        Assert.AreEqual(3, derived.Extra);
+        Assert.AreEqual("extra", derived.More);
+        Assert.IsNull(read[2]);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(read));
+    }
 }

@@ -24,6 +24,9 @@ internal static class DispatchEmitter
     /// <summary>The most types a run loop tests that is marked to inline into the collection's write.</summary>
     private const int MaxInlinedRunLoop = 8;
 
+    /// <summary>Beyond this size, keep the id switch and bound the generator's search cost.</summary>
+    private const int MaxHashedReadCases = 64;
+
     /// <summary>The fewest values of a flat root's run its run loop hands to the flat kernels (EmitWriteFlat).</summary>
     private const int FlatRunLength = 16;
 
@@ -227,15 +230,11 @@ internal static class DispatchEmitter
     /// the rest goes to the registry (<c>NinoSubtypes.DeserializeOther</c>): a body too deep, null or an id the
     /// switch does not know after the switch, a slot holding another type from the case. Each case returning
     /// whether it read, with the registry once after the switch, cost the out-of-line cases their tail call (a
-    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes). The switch compiles to a
-    /// binary search of conditional branches. Measured against a dense switch through a perfect hash of the ids
-    /// (a multiplication, a shift and an indirect jump through a table) and the registry (an indirect call):
-    /// with 20 subtypes in random order the hash read about 45% slower, since the indirect jump mispredicts
-    /// where the conditional branches mostly do not, and in a fixed order it was equal; it executes one
-    /// instruction more on x64 and three fewer on ARM64. Each case reading its own deep path, replacement and
+    /// call, a test and a frame; __NinoDispatch0.__ReadSubtype 207 to 331 bytes). Large hierarchies can use a
+    /// dense switch over the occupied slots of a perfect hash. Each case checks its full id before reading.
+    /// Each case reading its own deep path, replacement and
     /// deferral (as before #355's switch step) spent the containing body's locals (PolymorphicClass.ReadBody:
-    /// "too many locals" with FooD's 20 cases inlined). The ids are 32-bit hashes, never dense enough for
-    /// Roslyn to emit an IL switch (a jump table) instead.
+    /// "too many locals" with FooD's 20 cases inlined). Small hierarchies switch directly on the sparse ids.
     /// </summary>
     private static void EmitReadSubtype(CodeWriter w, string t, List<DispatchEntry> subtypes, string services)
     {
@@ -243,14 +242,8 @@ internal static class DispatchEmitter
         w.Open(ReadSubtype(t));
         w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
         w.Open();
-        w.Open("switch (id)");
-        for (int i = 0; i < subtypes.Count; i++)
-        {
-            // The subtype's name after the id: the ids alone do not say which type a case reads.
-            var s = subtypes[i];
-            w.Line($"case {s.TypeId.ToString(CultureInfo.InvariantCulture)}: __ReadExact{i}(ref reader, ref value, prefixChecked); return; // {Display(s.TypeName)}");
-        }
-        w.Close();
+        EmitReadSwitch(w, subtypes, "return;", (_, i) =>
+            w.Line($"__ReadExact{i}(ref reader, ref value, prefixChecked);"));
         w.Close();
         w.Line();
         w.Line(ReadOther(t, services) + ";");
@@ -500,23 +493,82 @@ internal static class DispatchEmitter
     private static void EmitRunReadSwitch(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype,
         string services, bool reuseCases)
     {
-        w.Open("switch (id)");
-        for (int i = 0; i < subtypes.Length; i++)
+        EmitReadSwitch(w, subtypes, "return true;", (subtype, i) =>
         {
-            var subtype = subtypes[i];
-            string id = subtype.TypeId.ToString(CultureInfo.InvariantCulture);
-            string name = Display(subtype.TypeName);
             if (reuseCases && i >= firstSubtype)
-            {
-                w.Line($"case {id}: __ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked); return true; // {name}");
-                continue;
-            }
-            w.Line($"case {id}: // {name}");
+                w.Line($"__ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked);");
+            else
+                EmitReadCase(w, subtype, t, services);
+        }, useHash: !reuseCases);
+    }
+
+    private static void EmitReadSwitch(CodeWriter w, IReadOnlyList<DispatchEntry> cases, string exit,
+        Action<DispatchEntry, int> emitBody, bool useHash = true)
+    {
+        var hash = useHash ? FindReadHash(cases) : default;
+        w.Open(hash.Multiplier == 0
+            ? "switch (id)"
+            : $"switch (unchecked((uint)id * {hash.Multiplier.ToString(CultureInfo.InvariantCulture)}u) >> {hash.Shift})");
+        for (int i = 0; i < cases.Count; i++)
+        {
+            var subtype = cases[i];
+            int id = subtype.TypeId;
+            int slot = hash.Multiplier == 0 ? id : (int)(unchecked((uint)id * hash.Multiplier) >> hash.Shift);
+            w.Line($"case {slot.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
             using var indent = w.Indent();
-            EmitReadCase(w, subtype, t, services);
-            w.Line("return true;");
+            if (hash.Multiplier != 0)
+                w.Line($"if (id != {id.ToString(CultureInfo.InvariantCulture)}) break;");
+            emitBody(subtype, i);
+            w.Line(exit);
         }
         w.Close();
+    }
+
+    private static (uint Multiplier, int Shift) FindReadHash(IReadOnlyList<DispatchEntry> cases)
+    {
+        if (cases.Count <= MaxInlinedRunLoop || cases.Count > MaxHashedReadCases)
+            return default;
+
+        int shift = 32;
+        int slots = 1;
+        while (slots < cases.Count)
+        {
+            slots <<= 1;
+            shift--;
+        }
+
+        // Each attempt marks its slots with its own stamp, so an unsuccessful attempt never clears the array.
+        var seen = new int[4 * cases.Count];
+        uint multiplier = 0;
+        int attempt = 0;
+        while (slots <= seen.Length)
+        {
+            for (int candidate = 0; candidate < 4096; candidate++)
+            {
+                // The odd increment visits distinct multipliers without a random seed.
+                multiplier = unchecked(multiplier + 0x9E3779B9u);
+                if (multiplier == 0)
+                    continue;
+
+                attempt++;
+                int i = 0;
+                for (; i < cases.Count; i++)
+                {
+                    uint slot = unchecked((uint)cases[i].TypeId * multiplier) >> shift;
+                    if (seen[slot] == attempt)
+                        break;
+                    seen[slot] = attempt;
+                }
+
+                if (i == cases.Count)
+                    return (multiplier, shift);
+            }
+
+            slots <<= 1;
+            shift--;
+        }
+
+        return default;
     }
 
     private static void EmitReadCase(CodeWriter w, DispatchEntry s, string t, string services)
