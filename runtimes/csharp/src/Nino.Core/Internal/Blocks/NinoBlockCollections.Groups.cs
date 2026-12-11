@@ -10,6 +10,15 @@ namespace Nino.Core.Internal
     // The AVX-512 paths: whole groups by two-source permutes, aligned loads, pairs.
     internal static partial class NinoBlockCollections
     {
+        // Two complete groups fit exactly. Use both once, without searching for an aligned start.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteTwoGroups<T, TFormatter>(ref byte source, ref byte destination, int group, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            WriteGroup<T, TFormatter>(ref source, ref destination, 0, size);
+            WriteGroup<T, TFormatter>(ref source, ref destination, group, size);
+        }
+
         /// <summary>Extracts one aligned word from every three, loading each source vector once.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteTripletWords<T, TFormatter>(ref byte source, ref byte destination, int count)

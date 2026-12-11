@@ -15,9 +15,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void UnsafeWrite<T>(T value)
         {
-            int size = Unsafe.SizeOf<T>();
-            NinoUnsafe.Write(ref Ensure(size), value);
-            Skip(size);
+            NinoUnsafe.Write(ref Reserve(Unsafe.SizeOf<T>()), value);
         }
 
         /// <summary>

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -59,6 +60,16 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
+            if (Avx512F.IsSupported && NinoBlockPlan<T, TFormatter>.Groups)
+            {
+                int group = NinoBlockPlan<T, TFormatter>.Group;
+                if (count == 2 * group && NinoBlockPlan<T, TFormatter>.LastGroup(count) == group)
+                {
+                    WriteTwoGroups<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, group, size);
+                    return;
+                }
+            }
+
             if (NinoBlockPlan<T, TFormatter>.UsesTripletWords(count))
             {
                 WriteTripletWords<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
@@ -286,6 +297,25 @@ namespace Nino.Core.Internal
                     destination = ref Unsafe.Add(ref destination, size);
                 }
             }
+            else if (write && AdvSimd.Arm64.IsSupported)
+            {
+                // A pair of loads and stores copies a whole value. Keep the final store within the reservation.
+                while (count > 2)
+                {
+                    CopyArmPrefixBlock(ref source, ref destination);
+                    CopyArmPrefixBlock(ref Unsafe.Add(ref source, 32), ref Unsafe.Add(ref destination, size));
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 2 * size);
+                    count -= 2;
+                }
+                if (count > 1)
+                {
+                    CopyArmPrefixBlock(ref source, ref destination);
+                    source = ref Unsafe.Add(ref source, 32);
+                    destination = ref Unsafe.Add(ref destination, size);
+                    count--;
+                }
+            }
             var mask = NinoBlockPlan<T, TFormatter>.PrefixTail;
             do
             {
@@ -299,6 +329,15 @@ namespace Nino.Core.Internal
                 source = ref Unsafe.Add(ref source, write ? 32 : size);
                 destination = ref Unsafe.Add(ref destination, write ? size : 32);
             } while (!wide && --count != 0);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyArmPrefixBlock(ref byte source, ref byte destination)
+        {
+            var first = Vector128.LoadUnsafe(ref source);
+            var second = Vector128.LoadUnsafe(ref source, 16);
+            first.StoreUnsafe(ref destination);
+            second.StoreUnsafe(ref destination, 16);
         }
 #endif
 
