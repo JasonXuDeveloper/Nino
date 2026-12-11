@@ -83,6 +83,10 @@ partial class CollectionsTest
     private static readonly byte[] MessagePackTupleListBytes;
     private static readonly byte[] ProtobufTupleListBytes;
     private static readonly byte[] LuminPackTupleListBytes;
+    private static readonly byte[] NinoDateTimeOffsetTupleListBytes;
+    private static readonly byte[] NinoDateTimeOffsetTupleArrayBytes;
+    private static readonly byte[] NinoDateTimeOffsetTupleDictionaryBytes;
+    private static readonly byte[] NinoKeyValuePairsOfBlocksBytes;
     private static readonly byte[] NinoKeyValuePairsBytes;
     private static readonly byte[] MemoryPackKeyValuePairsBytes;
     private static readonly byte[] MessagePackKeyValuePairsBytes;
@@ -254,6 +258,14 @@ partial class CollectionsTest
         ProtobufTupleListBytes = ProtobufModel.Serialize(TupleList);
         LuminPackTupleListBytes = LuminPackBuffers.Bytes(TupleList, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoDateTimeOffsetTupleListBytes = NinoSerializer.Serialize(DateTimeOffsetTupleList);
+
+        NinoDateTimeOffsetTupleArrayBytes = NinoSerializer.Serialize(DateTimeOffsetTupleArray);
+
+        NinoDateTimeOffsetTupleDictionaryBytes = NinoSerializer.Serialize(DateTimeOffsetTupleDictionary);
+
+        NinoKeyValuePairsOfBlocksBytes = NinoSerializer.Serialize(KeyValuePairsOfBlocks);
+
         NinoKeyValuePairsBytes = NinoSerializer.Serialize(KeyValuePairs);
         MemoryPackKeyValuePairsBytes = MemoryPackSerializer.Serialize(KeyValuePairs);
         MessagePackKeyValuePairsBytes = MessagePackSerializer.Serialize(KeyValuePairs);
@@ -397,6 +409,10 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableDecimals), NinoNullableDecimalsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableVec3s), NinoNullableVec3sBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTupleList), NinoTupleListBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDateTimeOffsetTupleList), NinoDateTimeOffsetTupleListBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDateTimeOffsetTupleArray), NinoDateTimeOffsetTupleArrayBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDateTimeOffsetTupleDictionary), NinoDateTimeOffsetTupleDictionaryBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeKeyValuePairsOfBlocks), NinoKeyValuePairsOfBlocksBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeKeyValuePairs), NinoKeyValuePairsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeHashSet), NinoHashSetBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeRandomIntSet), NinoRandomIntSetBytes);
@@ -1234,6 +1250,62 @@ partial class CollectionsTest
         List<(int, long)> result = default;
         LuminPackSerializer.Deserialize(LuminPackTupleListBytes, ref result);
         return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleListSerialize")]
+    public int NinoSerializeDateTimeOffsetTupleList()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DateTimeOffsetTupleList, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleListDeserialize")]
+    public List<(int, DateTimeOffset)> NinoDeserializeDateTimeOffsetTupleList()
+    {
+        return NinoDeserializer.Deserialize<List<(int, DateTimeOffset)>>(NinoDateTimeOffsetTupleListBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleArraySerialize")]
+    public int NinoSerializeDateTimeOffsetTupleArray()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DateTimeOffsetTupleArray, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleArrayDeserialize")]
+    public (int, DateTimeOffset)[] NinoDeserializeDateTimeOffsetTupleArray()
+    {
+        return NinoDeserializer.Deserialize<(int, DateTimeOffset)[]>(NinoDateTimeOffsetTupleArrayBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleDictionarySerialize")]
+    public int NinoSerializeDateTimeOffsetTupleDictionary()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DateTimeOffsetTupleDictionary, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DateTimeOffsetTupleDictionaryDeserialize")]
+    public Dictionary<int, (int, DateTimeOffset)> NinoDeserializeDateTimeOffsetTupleDictionary()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, (int, DateTimeOffset)>>(NinoDateTimeOffsetTupleDictionaryBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("KeyValuePairsOfBlocksSerialize")]
+    public int NinoSerializeKeyValuePairsOfBlocks()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(KeyValuePairsOfBlocks, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("KeyValuePairsOfBlocksDeserialize")]
+    public KeyValuePair<int, (int, bool)>[] NinoDeserializeKeyValuePairsOfBlocks()
+    {
+        return NinoDeserializer.Deserialize<KeyValuePair<int, (int, bool)>[]>(NinoKeyValuePairsOfBlocksBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("KeyValuePairsSerialize")]

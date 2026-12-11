@@ -44,6 +44,10 @@ namespace Nino.Benchmark;
 [BenchCase("NullableVec3s", Quick = true, MemoryPackValue = "{Case}AsSafeNullable", ProtobufValue = "{Case}Protobuf",
     NinoNullableValue = "{Case}AsNinoNullable", NullableForms = true, Proto = "OptionalVec3List", Json = "NullableVec3Array")]
 [BenchCase("TupleList")]
+[BenchCase("DateTimeOffsetTupleList", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("DateTimeOffsetTupleArray", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("DateTimeOffsetTupleDictionary", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("KeyValuePairsOfBlocks", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("KeyValuePairs")]
 [BenchCase("HashSet", Quick = true)]
 [BenchCase("RandomIntSet")]
@@ -62,6 +66,16 @@ public partial class CollectionsTest
 {
     private const int N = 1000;
     private static readonly List<(int, long)> TupleList = Enumerable.Range(0, N).Select(i => (i, (long)i * 31)).ToList();
+#if !NINO_BENCH_V3
+    private static readonly List<(int, DateTimeOffset)> DateTimeOffsetTupleList = Enumerable.Range(0, N)
+        .Select(i => (i, new DateTimeOffset(637_000_000_000_000_000 + i * 1_000_003L,
+            TimeSpan.FromMinutes((i % 29 - 14) * 30)))).ToList();
+    private static readonly (int, DateTimeOffset)[] DateTimeOffsetTupleArray = DateTimeOffsetTupleList.ToArray();
+    private static readonly Dictionary<int, (int, DateTimeOffset)> DateTimeOffsetTupleDictionary =
+        DateTimeOffsetTupleArray.ToDictionary(item => item.Item1);
+    private static readonly KeyValuePair<int, (int, bool)>[] KeyValuePairsOfBlocks = Enumerable.Range(0, N)
+        .Select(i => new KeyValuePair<int, (int, bool)>(i, (i * 7, i % 3 == 0))).ToArray();
+#endif
     private static readonly KeyValuePair<int, int>[] KeyValuePairs = Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)).ToArray();
     private static readonly HashSet<int> HashSet = new(Enumerable.Range(0, N).Select(i => i * 3));
     // The Go, Rust and TypeScript benchmarks' sets: 1,000 distinct non-negative ints in no order, and "member 0" to
