@@ -417,6 +417,17 @@ Rules in short:
   for layouts requiring validation and keep the shared link so duplicate rejection and collision limits apply.
   LuminPack's generated integer-set reader fuses decode and linking. It uses the 64-bit fast modulo and rejects
   neither duplicate values nor long collision chains in that loop. It retains the first equal value.
+- For raw sets whose elements are read as-is, that pass `CanInsert`, and that have a FastMod multiplier, calculate two bucket
+  addresses at a time and link the values in input order. Read the second head only after linking the first
+  value, since both may share a bucket. Count collisions in the same walk as the value comparisons and skip
+  that walk for an empty bucket. The Arm64 version that calculated and linked one value at a time lowered
+  LuminPack/Nino from 0.87–0.89 to 0.63–0.65. The two-value version with an entry cursor raised it from
+  0.86 to 1.02–1.03 for HashSet and from 0.85–0.86 to 1.15–1.16 for RandomIntSet in two alternating pairs.
+  Use the default comparer directly for the value hash and equality. A hash-code precheck before equality
+  added a load and a branch and reduced RandomIntSet to 1.07–1.09 on local Arm64. The value comparison
+  retained the register comparison for `int` and kept the local ratios near 1.02 and 1.15 without a
+  type-specific gate. In the 1,000-element synthetic probes, `long` and a small equatable struct improved
+  in both pairs. `Guid` and a long-backed enum were mixed.
 - Keep the guarded string set's typed scratch and inlined add. LuminPack's generated string-set reader decodes
   into entry values, then rebuilds buckets with the set's comparer, retaining the first duplicate. CoreCLR's
   public add preserves the non-randomized default comparer and its collision-triggered switch. Outlining the
