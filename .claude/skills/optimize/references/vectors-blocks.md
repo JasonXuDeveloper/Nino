@@ -35,6 +35,15 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Permutes and lane groups
 
+- Keep the short alignment search when the group is small. Replacing `FirstAligned` with a modular inverse in
+  #355 shortened two 1,000-entry HashSet writes on local Arm64, but the 32-item int/long pair control slowed in
+  both rounds. For the remaining x64 HashSet gap, check the plan's source-vector count before changing the caller.
+  `GroupMasks` accepts two source vectors per output, while LuminPack 2.0.0-rc.3 compacts a 12-byte stride into
+  four-byte values using three source vectors and two cascaded dword permutes on AVX-512.
+- Keep the existing top-level writer for fixed-width arrays. The #355 trial reserved the final buffer slice with
+  the sized formatter and advanced the buffer after writing. On local Arm64 the 1,000 byte/int pairs were mixed
+  and the 1,000 int/long pairs slowed in both rounds, with identical wire bytes.
+
 - Write a runtime's strided entries (a `HashSet<T>`'s or `Dictionary<K, V>`'s entry array) through the block path
   (the storage elements, `NinoSetEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value, at their offsets in the
   entry; `NinoMemoryItem` for slots moved as their memory; `NinoRuns.Write`, read by `NinoEntries`), never one

@@ -325,6 +325,12 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.
+- Keep the shared UTF-8 transcoder for long writes until an ASCII prefix path wins on repeats (#355). LuminPack
+  2.0.0-rc.3 narrows validated blocks in one pass and transcodes only the suffix. Using `Ascii.FromUtf16` starting
+  at 1,024 chars made the 100,000-char write 11–13% faster in the first two local Arm64 rounds and gave no gain in
+  the repeated pair. Outlining the prefix pass gave mixed long-write results and slowed the 1,000-char control
+  in both rounds. The exports matched for both candidates. Check mixed suffixes and byte-count header boundaries
+  when testing another implementation.
 - Keep the fixed Arm64 head and tail in the 33–63-character UTF-16 fallback with a known one-byte header. Putting the
   range in the shared UTF-16 writer slowed the 65-character control, including after reusing the small-copy
   dispatcher. The one-byte branch reduced M4 default-JIT medians by 27–36% across four pairs with first/last

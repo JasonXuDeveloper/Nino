@@ -46,6 +46,10 @@ Rules in short:
   For a raw set with an AVX-512 group plan, inline the layout check at the caller and call the existing packed
   dispatcher directly. `SetEntry<NinoNullable<int>>` keeps the same 16-byte stride, 8-byte block and permute
   masks as main 5eeb4560. The new compact 8-to-5 paths and prefix paths do not apply.
+  Keep the dense nullable slot reservation in the pack-and-normalize helper. Moving that reservation into the
+  caller took `NullableHashSetInts` from 366 ns to 332/319 ns in two isolated local Arm64 rounds (#355), but the
+  gain did not repeat in the combined build or in its focused rerun. Arm64 FullOpts grew the benchmark entry
+  from 572 to 828 bytes as the layout probe and reservation moved into it. The exported bytes matched.
   Put the single-write offset on the initialized block plan. A nested lazy static kept a static-base helper
   and the unreachable word-store path in the Tier1 write of dense 8-byte values.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
@@ -59,6 +63,9 @@ Rules in short:
 - Keep the outlined nested write for null items until an inline null bypass shows a gain. Against 03384a01
   on Arm64, a null header emitted ahead of the nested call left StackOverflowPage on par in two Quick runs:
   Nino/MemoryPack averaged 0.5849 on both builds (Nino 8.57–8.70 µs before, 8.53–8.70 µs with the bypass).
+- Keep `NinoObject.WriteDeep` inline in its callers. Outlining the deep-class path in #355 did not improve the
+  StackOverflowPage write in either alternating local Arm64 round and gave mixed results for Zoos. The exported
+  bytes matched.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
@@ -83,6 +90,15 @@ Rules in short:
   `NinoRuns.Write<Image>` (22 stack accesses with it, 14 after).
 
 ## Empty collections and shared helpers
+
+- Carry the number of written items in and out of each recursive tree traversal frame. Save the count and the
+  continuation only when the chunk fills or a node suspends it. In two alternating local Arm64 rounds (#355),
+  this moved SortedSet from 0.56–0.57 to 0.80 against LuminPack, SortedDictionary from 0.67–0.68 to 0.91,
+  and ImmutableSortedSet from 0.85 to 1.10 (LuminPack time divided by Nino time). All exported bytes matched.
+  Take a left leaf without opening a recursive frame when the current chunk and depth have room, and save the
+  parent when the leaf ends the fill. Two further rounds moved the same ratios to 0.85–0.86, 0.96–0.97 and 1.19.
+  Read the child offsets, end sentinel and chunk length once per recursive frame. This removes loads of the
+  continuation state from the node loop and brought the ratios to 0.90, 1.06–1.07 and 1.30 in the follow-up.
 
 - Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
