@@ -163,19 +163,24 @@ namespace Nino.Immutable
 
         /// <summary>The pairs of <paramref name="dictionary"/> in order, a chunk at a time (<see cref="NinoTreeWalk"/>).</summary>
         public static Pairs PairsOf(ImmutableSortedDictionary<TKey, TValue> dictionary) =>
-            new(new NinoTreeWalk(ViewOf(dictionary)._root, End, LeftAt, RightAt));
+            new(ViewOf(dictionary)._root);
 
         /// <summary>The pairs of its nodes, in order.</summary>
         internal struct Pairs : INinoGatherSource<KeyValuePair<TKey, TValue>>
         {
             private NinoTreeWalk _nodes;
+            private readonly Node _root;
 
-            public Pairs(NinoTreeWalk nodes) => _nodes = nodes;
+            public Pairs(Node root)
+            {
+                _nodes = new NinoTreeWalk(root, End, LeftAt, RightAt);
+                _root = root;
+            }
 
             public void Write<TFormatter>(int count, ref Writer writer)
                 where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>>
             {
-                if (!_nodes.TryWriteFixed<KeyValuePair<TKey, TValue>, TFormatter, NodePairs>(default, count, ref writer))
+                if (!NinoTreeWalk.TryWriteFixedNodes<KeyValuePair<TKey, TValue>, TFormatter, NodePairs>(_root, count, ref writer))
                     NinoGathered.Write<KeyValuePair<TKey, TValue>, TFormatter, Pairs>(this, count, ref writer);
             }
 
@@ -189,14 +194,25 @@ namespace Nino.Immutable
         }
 
         /// <summary>A node's key and value, which it keeps as two fields, made into its pair.</summary>
-        private struct NodePairs : INinoTreeNodes<KeyValuePair<TKey, TValue>>
+        private readonly struct NodePairs : INinoTreeNodes<KeyValuePair<TKey, TValue>>,
+            INinoFixedTreeNodes<KeyValuePair<TKey, TValue>>
         {
+            public object EmptyNode => End;
+            public nint LeftOffset => LeftAt;
+            public nint RightOffset => RightAt;
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public bool Take(object node, ref KeyValuePair<TKey, TValue> item)
             {
+                CopyItem(node, ref item);
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void CopyItem(object node, ref KeyValuePair<TKey, TValue> item)
+            {
                 var pair = Unsafe.As<Node>(node);
                 item = new KeyValuePair<TKey, TValue>(pair._key, pair._value);
-                return true;
             }
         }
 
@@ -266,8 +282,21 @@ namespace Nino.Immutable
         /// <summary>The empty node under every leaf.</summary>
         public static readonly ListNode<T> End = ViewOf(ImmutableList<T>.Empty)._root;
 
-        /// <summary>The items of <paramref name="list"/> in order.</summary>
-        public static NinoTreeItems<T> Items(ImmutableList<T> list) => ListNode<T>.Items(ViewOf(list)._root, End);
+        public static void Write<TFormatter>(ImmutableList<T> list, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var root = ViewOf(list)._root;
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, list.Count, ref writer))
+                ListNode<T>.Items(root, End).Write<TFormatter>(list.Count, ref writer);
+        }
+
+        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
+        {
+            public object EmptyNode => End;
+            public nint LeftOffset => ListNode<T>.LeftAt;
+            public nint RightOffset => ListNode<T>.RightAt;
+            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
+        }
     }
 
     /// <summary><c>ImmutableSortedSet&lt;T&gt;</c> as a tree (<see cref="SortedTrees"/>).</summary>
@@ -307,8 +336,21 @@ namespace Nino.Immutable
 
         private static readonly ListNode<T> End = ViewOf(ImmutableSortedSet<T>.Empty)._root;
 
-        /// <summary>The items of <paramref name="set"/> in order.</summary>
-        public static NinoTreeItems<T> Items(ImmutableSortedSet<T> set) => ListNode<T>.Items(ViewOf(set)._root, End);
+        public static void Write<TFormatter>(ImmutableSortedSet<T> set, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var root = ViewOf(set)._root;
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, set.Count, ref writer))
+                ListNode<T>.Items(root, End).Write<TFormatter>(set.Count, ref writer);
+        }
+
+        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
+        {
+            public object EmptyNode => End;
+            public nint LeftOffset => ListNode<T>.LeftAt;
+            public nint RightOffset => ListNode<T>.RightAt;
+            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
+        }
 
         private static ListNode<T> Make(ref T items, int low, int high, ListNode<T> empty, IntPtr type)
         {

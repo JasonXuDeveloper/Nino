@@ -29,7 +29,7 @@ namespace Nino.Immutable
             // Its tree walked in order a chunk at a time (SortedTrees), each chunk written by Nino.Core's run loops (raw
             // elements as one block): its enumerator rents a stack and checks it per element. Else that enumerator.
             if (SortedTrees.Usable)
-                ListTree<T>.Items(value).Write<TFormatter>(value.Count, ref writer);
+                ListTree<T>.Write<TFormatter>(value, ref writer);
             else
                 NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableList<T>.Enumerator>>(
                     new(value.GetEnumerator()), value.Count, ref writer);

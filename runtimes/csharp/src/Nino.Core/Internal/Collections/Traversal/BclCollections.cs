@@ -8,6 +8,15 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
+    /// <summary>The verified node offsets exposed as scalars for the JIT's fixed-width writer.</summary>
+    internal static class SortedSetWriteOffsets<T>
+    {
+        private static readonly SortedSetNodes.NodeOffsets Offsets = SortedSetNodes.Offsets<T>(SortedSetNodes.Layout);
+        public static readonly nint Left = Offsets.Left;
+        public static readonly nint Right = Offsets.Right;
+        public static readonly nint Item = Offsets.Item;
+    }
+
     /// <summary>
     /// <see cref="CollectionFormatter{TCollection,T,TFormatter}"/> for the runtime's own collections (and types derived
     /// from them): each one through its own methods, or its fields where <see cref="CollectionViews"/> checked their
@@ -63,10 +72,23 @@ namespace Nino.Core
         {
             ref int version = ref CollectionFields.Version(tree);
             int before = Volatile.Read(ref version);
-            var items = SortedSetNodes<T>.Items(CollectionFields.Root(tree));
-            items.Write<TFormatter>(tree.Count, ref writer);
+            object root = CollectionFields.Root(tree);
+            int count = tree.Count;
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, count, ref writer))
+                SortedSetNodes<T>.Items(root).Write<TFormatter>(count, ref writer);
             if (Volatile.Read(ref version) != before)
                 NinoThrow.ModifiedDuringWrite();
+        }
+
+        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
+        {
+            public object EmptyNode => null;
+            public nint LeftOffset => SortedSetWriteOffsets<T>.Left;
+            public nint RightOffset => SortedSetWriteOffsets<T>.Right;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void CopyItem(object node, ref T item) =>
+                item = ObjectFields.At<T>(node, SortedSetWriteOffsets<T>.Item);
         }
 
         /// <summary>Walked along its ring of nodes a chunk at a time where its layout was checked, else its enumerator.
