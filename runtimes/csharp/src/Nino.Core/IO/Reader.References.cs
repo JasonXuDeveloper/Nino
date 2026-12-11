@@ -38,26 +38,22 @@ namespace Nino.Core
             index = 0;
             if (head == NinoWire.NewReference)
             {
-                index = BeginReference();
+                index = BeginReference(_context ??= NinoReadContext.Rent());
                 return true;
             }
 
             if (head == NinoWire.NullReference)
-                NinoRecycler.Discard(ref value);
+                NinoRecycler.DiscardReference(ref value);
             else
-                value = GetReference<T>(head);
+                value = GetReference<T>(_context?.Refs, head);
             return false;
         }
 
-        private int BeginReference()
-        {
-            var context = _context ??= NinoReadContext.Rent();
-            return (context.Refs ??= NinoReferenceReadTable.Rent()).Begin();
-        }
+        private static int BeginReference(NinoReadContext context) =>
+            (context.Refs ??= NinoReferenceReadTable.Rent()).Begin();
 
-        private T GetReference<T>(int index) where T : class
+        private static T GetReference<T>(NinoReferenceReadTable refs, int index) where T : class
         {
-            var refs = _context?.Refs;
             if (refs == null)
                 NinoThrow.InvalidReference(index);
             var obj = refs.Get(index);

@@ -628,8 +628,18 @@ namespace Nino.Core
                 : new Dictionary<TKey, TValue>(capacity);
 
         // One outlined entry for allocation and fill. A rejected read leaves the caller's slot untouched.
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadNewStrings(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int available)
+        {
+            if (NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString && HashTables.GuardsStringMaps)
+                return NinoDictionary.ReadNewGuardedStrings(ref Unsafe.As<Dictionary<TKey, TValue>, Dictionary<string, string>>(
+                    ref dictionary), length, ref data, available);
+            return ReadNewStringEntries(ref dictionary, length, ref data, available);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadNewStringEntries(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
             int capacity = Capacity(length, available);
@@ -754,6 +764,10 @@ namespace Nino.Core
             bool insert, bool walk)
         {
             var dictionary = table.Dictionary;
+            if (!insert && !walk && NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString)
+                return NinoItems.ReadGuardedStrings(Unsafe.As<Dictionary<string, string>>(dictionary), length,
+                    ref data, end);
+
             // A pair of strings uses a non-generic local in the kernel; mixed pairs use the entry's layout.
             CollectionFields.MapEntry<TKey, TValue> entry = default;
             var run = new NinoRun(ref Unsafe.As<CollectionFields.MapEntry<TKey, TValue>, byte>(ref entry), length, 0,
@@ -850,6 +864,20 @@ namespace Nino.Core
             }
 
             return ((ulong)(uint)matched << 32) | (uint)pos;
+        }
+    }
+
+    internal static class NinoDictionary
+    {
+        // Close the allocation and fill over the types established by the two string formatters.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int ReadNewGuardedStrings(ref Dictionary<string, string> dictionary, int count, ref byte data,
+            int available)
+        {
+            var created = NinoDictionary<string, string, StringFormatter, StringFormatter>.Create(count, available);
+            int read = count == 0 ? 0 : NinoItems.ReadGuardedStrings(created, count, ref data, available);
+            dictionary = created;
+            return read;
         }
     }
 }

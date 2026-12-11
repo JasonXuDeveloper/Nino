@@ -238,7 +238,11 @@ namespace Nino.Core.CompilerServices
         {
             if (NinoLimits.Untrusted || value == null || !NinoPrefetch.Long<TFormatter>(value.Count) ||
                 !NinoPrefetch.Read<T, TFormatter>(data, value))
+#if NET8_0_OR_GREATER
+                Deserialize<List<T>, ListFormatter<T, TFormatter>>(data, ref value);
+#else
                 Deserialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(data, ref value);
+#endif
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -392,7 +396,11 @@ namespace Nino.Core.CompilerServices
             if (data.IsSingleSegment)
                 DeserializePrefetched<T, TFormatter>(data.First.Span, ref value);
             else
+#if NET8_0_OR_GREATER
+                DeserializeSegments<List<T>, ListFormatter<T, TFormatter>>(data, ref value);
+#else
                 DeserializeSegments<List<T>, ListFormatter<List<T>, T, TFormatter>>(data, ref value);
+#endif
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

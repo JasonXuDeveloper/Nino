@@ -81,15 +81,26 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
-- Route ordinary class runs to the same `NinoRuns.ReadEach` as ordinary values. Pass large cursor structs by
+- Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
   on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
-  Keep the dictionary formatter's cold string refill by value until that edge can carry only the cursor:
-  taking a reader copy by reference there moved SimpleClass's Arm64 `__ReadTop` from 30 to 98 stack accesses.
-  Put only flat and polymorphic run
-  dispatch in `ReadClassRun`. The #355 x64 listing split the pooled leaf and log-event loops out of
+  Check SimpleClass's Arm64 `__ReadTop` when outlining the dictionary formatter's string refill: an earlier
+  ref-reader shape moved it from 30 to 98 stack accesses. Keep the nonempty reference-array read's allocation,
+  reuse and run together behind one call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, the
+  inlined array preparation duplicated the run call at four sites. The #355 x64 listing split the pooled leaf and log-event loops out of
   `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
-  `ReadEach` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+  `ReadClassElements` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
+  `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
+  fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
+  payload. The old branch exposed the eligibility check and both fill paths in the dictionary formatter.
+- Pass the plain-collection fact from the exact formatter. Shared list allocation and dictionary reads at
+  `47d641d4` still called `CORINFO_HELP_GET_NONGCSTATIC_BASE` on Haswell. Select an exact list formatter
+  after resolving the original registration so an open user formatter keeps its priority. Keep the
+  derived-type lookup on the allocation path.
+- Keep short reference reads on the existing run path. In runner A/B 48580888958 the short-inline experiment
+  `608eaeca` put SimpleClasses at 0.85 of main on 9V74, TolerantClasses at 0.88 on 7763, and MediaContent
+  and StackOverflowPage at 0.90–0.92. The branch reverted it in `09e04768`.
 - Keep dictionary cursor dispatch on the dictionary's closed formatter type. Use the string type supplied by
   the formatter binding in the fill and link kernels; for a value-type key the kernel can then have a fully
   known instantiation. The Linux x64 listing at `34a1357b` showed 53 stack accesses in `ReadNewStrings`
@@ -99,9 +110,16 @@ Rules in short:
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
   them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
   Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
-- Give the outlined string-list reader the input reference and length. It prepares the same list and hands its
-  span to the string kernel directly. MediaContent previously copied the full reader into that helper and back,
-  even though its string run consumes only the cursor.
+  Retesting a limit of two against `d1e5a66c` on Arm64 Quick gave MediaContent 111.6 ns
+  (Nino/MemoryPack 0.663), against a baseline repeat of 106.4 ns (0.632).
+- Keep the signed length test before collection preparation. Folding it into the unsigned payload check for
+  one-byte minima gave MediaContent 106.9 ns (0.638), against 106.4 ns (0.632) on `d1e5a66c`.
+- Give string-list reads the input reference and length. Inline the dense list's existing decoder loop when
+  restoring the main read path. At `af22ff40`, MediaContent had a list wrapper and a loop call for Persons.
+  Inlining only the wrapper took 116.2 ns versus 116.4 ns in the local Quick run. After inlining the fresh
+  string decoder, inlining the shared list loop brought 108.6 ns to 106.4–106.7 ns with MemoryPack at
+  167.5–168.1 ns and 952 B allocated throughout. Local Arm64 evidence. Keep the outlined loop for the other
+  storage shapes, and check the callers on the runners.
 - Write the zero count of an empty raw dictionary without entering its out-of-line pair loop, keeping the reservation
   shared with non-empty dictionaries. Evidence: the Arm64 probe saved about 7–9 ns on empty dictionaries at both output
   offsets, with the non-empty controls on par. Arm64 only; x64 unmeasured.
@@ -291,6 +309,13 @@ Rules in short:
   stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
   47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
   combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
+  Close the fresh, guarded default-string map over `Dictionary<string, string>`. Use the existing single-slot
+  cursor and guarded add. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
+  (0.624), and closing allocation too gave 89.12 µs (0.612), against `d1e5a66c` at 94.03 µs (0.646).
+  The final alternating pair was 93.57 to 91.54 µs; MemoryPack moved from 145.57 to 155.18 µs, so use the
+  direct times to qualify the size of the observed gain.
+  The default-capacity proof for fresh raw block maps did not give a repeatable class-read gain:
+  SimpleClasses was 21.64 µs (0.625), and TolerantClasses 23.45 µs (0.532 with a noisy MemoryPack control).
   Keep reset and recycle work out of the caller's frame, where it contributed 19 stack accesses in
   `PooledNode.__ReadBodyShallow` (main 13).
 
