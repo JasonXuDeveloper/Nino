@@ -208,6 +208,7 @@ public class SortedCollectionFastPathTests
     }
 
     [TestMethod]
+    [DataRow(1)]
     [DataRow(2)]
     [DataRow(4)]
     public void DirectSortedSetWriteRejectsACountDifferentFromItsTree(int count)
@@ -217,9 +218,14 @@ public class SortedCollectionFastPathTests
 
         var set = new SortedSet<int> { 1, 2, 3 };
         CollectionFields.Count(set) = count;
+        using var buffer = new NinoArrayBufferWriter(32);
+        const byte sentinel = 0xCC;
+        int end = (count + 1) * sizeof(int);
+        buffer.Buffer[end] = sentinel;
         try
         {
-            Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(set));
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(set, buffer));
+            Assert.AreEqual(sentinel, buffer.Buffer[end]);
         }
         finally
         {

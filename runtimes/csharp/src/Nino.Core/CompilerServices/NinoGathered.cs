@@ -206,12 +206,22 @@ namespace Nino.Core.CompilerServices
                 {
                     if ((!hasSentinel || left != null) && depth > 1 && ObjectFields.At<object>(left, leftOffset) == end &&
                         ObjectFields.At<object>(left, rightOffset) == end)
-                        PutNode<T, TFormatter, TNodes>(left, nodes, ref destination, size, count, written++);
-                    else
-                        written = WriteFixed<T, TFormatter, TNodes, TLeaf>(left, depth - 1, nodes, ref destination, count, written);
+                    {
+                        // The leaf and its parent are consecutive on the wire. Check the two slots together.
+                        if (count - written < 2)
+                            NinoThrow.ModifiedDuringWrite();
+                        PutNode<T, TFormatter, TNodes>(left, nodes, ref destination, size, written++);
+                        goto WriteParent;
+                    }
+
+                    written = WriteFixed<T, TFormatter, TNodes, TLeaf>(left, depth - 1, nodes, ref destination, count, written);
                 }
 
-                PutNode<T, TFormatter, TNodes>(node, nodes, ref destination, size, count, written++);
+                if (written == count)
+                    NinoThrow.ModifiedDuringWrite();
+
+            WriteParent:
+                PutNode<T, TFormatter, TNodes>(node, nodes, ref destination, size, written++);
                 node = ObjectFields.At<object>(node, rightOffset);
             }
 
@@ -220,12 +230,10 @@ namespace Nino.Core.CompilerServices
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void PutNode<T, TFormatter, TNodes>(object node, TNodes nodes,
-            ref byte destination, int size, int count, int written)
+            ref byte destination, int size, int written)
             where TFormatter : struct, INinoFormatter<T>
             where TNodes : struct, INinoTreeNodes<T>
         {
-            if (written == count)
-                NinoThrow.ModifiedDuringWrite();
             if (NinoGather.InPlace<T, TFormatter>())
             {
                 ref T slot = ref Unsafe.Add(ref Unsafe.As<byte, T>(ref destination), written);
