@@ -165,6 +165,13 @@ public class SortedListFastPathTests
     {
     }
 
+    public struct RawTwelve : IComparable<RawTwelve>
+    {
+        public int A, B, C;
+
+        public int CompareTo(RawTwelve other) => A.CompareTo(other.A);
+    }
+
     /// <summary>
     /// The one write and read of every raw pair (#350): keys and values of different sizes, with and without padding,
     /// enum and float keys (NaN orders first under the default comparer), at every length around the vector widths,
@@ -178,9 +185,19 @@ public class SortedListFastPathTests
         Check<long, int>(i => (long)i << 33, i => -i);
         Check<byte, int>(i => (byte)i, i => i * 3);
         Check<int, long>(i => -i * 5, i => (long)i << 40);
+        Check<int, double>(i => i * 7, i => i / 3.0);
+        Check<int, Guid>(i => i * 3, i => new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
+        Check<Guid, int>(i => new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), i => -i);
+        Check<int, RawTwelve>(i => i, i => new RawTwelve { A = i, B = i * 5, C = -i });
+        Check<RawTwelve, long>(i => new RawTwelve { A = i, B = -i, C = 5 }, i => (long)i << 32);
         Check<Rank, Rank>(i => (Rank)(i - 20), i => (Rank)i);
+        Check<Rank, long>(i => (Rank)(i - 20), i => -(long)i);
         Check<float, double>(i => i == 0 ? float.NaN : i * 0.5f - 3, i => i / 3.0);
         Check<ulong, ulong>(i => ((ulong)(uint)i << 60) + (uint)i, i => ulong.MaxValue - (ulong)i);
+#if NET8_0_OR_GREATER
+        Check<Int128, int>(i => ((Int128)(i / 3 - 15) << 68) | (uint)(i % 3), i => i * 7);
+        Check<UInt128, long>(i => ((UInt128)(uint)(i / 3) << 96) | (uint)(i % 3), i => -i);
+#endif
 
         // Pairs whose memory is their wire form but hold a bool are checked, never split as they lie.
         var flags = new SortedList<byte, bool>();
@@ -209,6 +226,105 @@ public class SortedListFastPathTests
                 NinoDeserializer.Deserialize(bytes, ref reversed);
                 CollectionAssert.AreEqual(list.Keys.Reverse().ToArray(), reversed.Keys.ToArray(), name);
                 CollectionAssert.AreEqual(list.Values.Reverse().ToArray(), reversed.Values.ToArray(), name);
+
+                if (count < 2)
+                    continue;
+                var unsorted = list.Reverse().ToArray();
+                CollectionAssert.AreEqual(list.ToArray(),
+                    NinoDeserializer.Deserialize<SortedList<TKey, TValue>>(NinoSerializer.Serialize(unsorted)).ToArray(),
+                    name);
+                unsorted[count / 2] = unsorted[count / 2 - 1];
+                Assert.ThrowsExactly<NinoDataException>(() =>
+                    NinoDeserializer.Deserialize<SortedList<TKey, TValue>>(NinoSerializer.Serialize(unsorted)), name);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void SortedListUsesFloatingPointComparerOrder()
+    {
+        Check(float.NaN, float.NegativeInfinity, -0f, +0f, float.PositiveInfinity, i => (float)i);
+        Check(double.NaN, double.NegativeInfinity, -0.0, +0.0, double.PositiveInfinity, i => (double)i);
+
+        static void Check<T>(T nan, T min, T negativeZero, T positiveZero, T max, Func<int, T> number)
+        {
+            var list = new SortedList<T, int> { [nan] = 1, [min] = 2, [negativeZero] = 3, [max] = 4 };
+            for (int i = 1; i <= 64; i++)
+            {
+                list.Add(number(-i), -i);
+                list.Add(number(i), i);
+            }
+
+            byte[] bytes = NinoSerializer.Serialize(list);
+            CollectionAssert.AreEqual(list.ToArray(), NinoDeserializer.Deserialize<SortedList<T, int>>(bytes).ToArray());
+            byte[] reverse = NinoSerializer.Serialize(list.Reverse().ToArray());
+            CollectionAssert.AreEqual(list.ToArray(), NinoDeserializer.Deserialize<SortedList<T, int>>(reverse).ToArray());
+
+            foreach (T duplicate in new[] { nan, positiveZero })
+            {
+                var pairs = list.ToList();
+                pairs.Insert(list.IndexOfKey(duplicate) + 1, new KeyValuePair<T, int>(duplicate, 5));
+                Assert.ThrowsExactly<NinoDataException>(() =>
+                    NinoDeserializer.Deserialize<SortedList<T, int>>(NinoSerializer.Serialize(pairs.ToArray())));
+            }
+        }
+    }
+
+    [TestMethod]
+    public void PackedPairsMoveEveryCommonSizeAtUnalignedOffsets()
+    {
+        CheckKeys<byte>();
+        CheckKeys<short>();
+        CheckKeys<int>();
+        CheckKeys<long>();
+        CheckKeys<Guid>();
+        CheckKeys<RawTwelve>();
+
+        static void CheckKeys<TKey>() where TKey : unmanaged
+        {
+            Check<TKey, byte>();
+            Check<TKey, short>();
+            Check<TKey, int>();
+            Check<TKey, long>();
+            Check<TKey, Guid>();
+            Check<TKey, RawTwelve>();
+        }
+
+        static void Check<TKey, TValue>() where TKey : unmanaged where TValue : unmanaged
+        {
+            foreach (int count in new[] { 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 65 })
+            {
+                int a = System.Runtime.CompilerServices.Unsafe.SizeOf<TKey>();
+                int b = System.Runtime.CompilerServices.Unsafe.SizeOf<TValue>();
+                var keys = new TKey[count];
+                var values = new TValue[count];
+                var keyBytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(keys.AsSpan());
+                var valueBytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan());
+                for (int i = 0; i < keyBytes.Length; i++)
+                    keyBytes[i] = (byte)(173 + i * 37);
+                for (int i = 0; i < valueBytes.Length; i++)
+                    valueBytes[i] = (byte)(239 + i * 41);
+
+                var packed = new byte[2 + count * (a + b)];
+                packed.AsSpan().Fill(0xA5);
+                var expected = (byte[])packed.Clone();
+                for (int i = 0; i < count; i++)
+                {
+                    int at = 1 + i * (a + b);
+                    keyBytes.Slice(i * a, a).CopyTo(expected.AsSpan(at, a));
+                    valueBytes.Slice(i * b, b).CopyTo(expected.AsSpan(at + a, b));
+                }
+
+                Nino.Core.Internal.NinoSimd.MovePairs(ref keys[0], ref values[0], ref packed[1], count, split: false);
+                string shape = $"{a}+{b} count={count}";
+                CollectionAssert.AreEqual(expected, packed, shape);
+                var readKeys = new TKey[count];
+                var readValues = new TValue[count];
+                Nino.Core.Internal.NinoSimd.MovePairs(ref readKeys[0], ref readValues[0], ref packed[1], count, split: true);
+                CollectionAssert.AreEqual(keyBytes.ToArray(),
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(readKeys.AsSpan()).ToArray(), shape);
+                CollectionAssert.AreEqual(valueBytes.ToArray(),
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(readValues.AsSpan()).ToArray(), shape);
             }
         }
     }

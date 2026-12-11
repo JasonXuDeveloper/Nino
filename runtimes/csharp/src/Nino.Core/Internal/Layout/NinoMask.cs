@@ -713,7 +713,7 @@ namespace Nino.Core.Internal
         private static void And<TVector>(ref byte destination, ref byte source, nuint offset, ref byte mask, nuint m)
             where TVector : struct
         {
-            if (typeof(TVector) == typeof(Vector256<byte>))
+            if (Unsafe.SizeOf<TVector>() == 32)
                 (Vector256.LoadUnsafe(ref source, offset) & Vector256.LoadUnsafe(ref mask, m))
                     .StoreUnsafe(ref destination, offset);
             else
@@ -728,7 +728,7 @@ namespace Nino.Core.Internal
         {
             var lanes = default(TLanes);
             nuint d = (nuint)lanes.Distance;
-            if (typeof(TVector) == typeof(Vector256<byte>))
+            if (Unsafe.SizeOf<TVector>() == 32)
             {
                 var absent = lanes.Absent(Vector256.LoadUnsafe(ref source, offset - d));
                 var kept = Vector256.LoadUnsafe(ref source, offset) & Vector256.LoadUnsafe(ref mask, m);
@@ -839,7 +839,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static TVector Load<TVector>(ref byte table, nuint m) where TVector : struct
         {
-            if (typeof(TVector) == typeof(Vector256<byte>))
+            if (Unsafe.SizeOf<TVector>() == 32)
             {
                 var v = Vector256.LoadUnsafe(ref table, m);
                 return Unsafe.As<Vector256<byte>, TVector>(ref v);
@@ -855,7 +855,7 @@ namespace Nino.Core.Internal
             TVector b) where TVector : struct where TLanes : struct, ILaneWidth where TOp : struct, ILaneOp
         {
             nuint d = (nuint)default(TLanes).Distance;
-            if (typeof(TVector) == typeof(Vector256<byte>))
+            if (Unsafe.SizeOf<TVector>() == 32)
                 default(TOp).Apply<TLanes>(Vector256.LoadUnsafe(ref source, offset),
                         Vector256.LoadUnsafe(ref source, offset - d), Unsafe.As<TVector, Vector256<byte>>(ref a),
                         Unsafe.As<TVector, Vector256<byte>>(ref b))

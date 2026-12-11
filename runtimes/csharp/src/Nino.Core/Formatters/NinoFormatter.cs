@@ -529,6 +529,10 @@ namespace Nino.Core
         /// possible. Code specialized for the element type, with its own reader.
         /// </summary>
         System.Array Read(System.ReadOnlySpan<byte> data, System.Array existing);
+
+        /// <summary>Reads a checked raw payload split across two spans, reusing the array when safe.</summary>
+        bool TryReadSegments(System.ReadOnlySpan<byte> left, System.ReadOnlySpan<byte> right, int count,
+            ref System.Array existing);
     }
 
     /// <summary>

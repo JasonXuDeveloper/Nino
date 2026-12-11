@@ -24,73 +24,33 @@ namespace Nino.Core.Internal
             data.Start.GetObject() is ReadOnlySequenceSegment<byte> first &&
             ReferenceEquals(first.Next, data.End.GetObject());
 
-        /// <summary>Reads a complete byte array whose header and payload fit in two segments.</summary>
-        public static bool TryReadByteArray(in ReadOnlySequence<byte> data, long length, ref byte[] value)
+        /// <summary>Reads a complete raw array whose header and payload fit in two segments.</summary>
+        public static bool TryReadRawArray(in ReadOnlySequence<byte> data, long length, INinoRawArrayFormatter formatter,
+            ref Array value)
         {
-            if (NinoRawArray<byte[]>.Formatter is not UnmanagedArrayFormatter<byte>)
-                return false;
-
             var position = data.Start;
             if (!data.TryGet(ref position, out var first))
                 return false;
             if (first.Length < NinoWire.LengthSize)
-                return TryReadSplitByteArray(data, position, first, length, ref value);
+                return TryReadSplitArray(data, position, first, length, formatter, ref value);
             if (!data.TryGet(ref position, out var second) || position.GetObject() != null ||
                 (long)first.Length + second.Length != length)
                 return false;
             var prefix = first.Span;
             int count = NinoUnsafe.Read<int>(ref MemoryMarshal.GetReference(prefix));
-            if (count <= 0 || (long)count + NinoWire.LengthSize != length || NinoLimits.TooLong(count))
+            if (!FitsRawArray(count, formatter.ElementSize, length))
                 return false;
 
-            return CopyByteArray(prefix.Slice(NinoWire.LengthSize), second.Span, count, ref value);
+            return formatter.TryReadSegments(prefix.Slice(NinoWire.LengthSize), second.Span, count, ref value);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool CopyByteArray(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count, ref byte[] value)
-        {
-            if (value != null)
-            {
-                if (value.Length != count)
-                    return ReplaceByteArray(left, right, count, ref value);
-                if (left.Overlaps(value) || right.Overlaps(value))
-                    return false;
-            }
-
-            var array = value ?? NinoUnsafe.NewArray<byte>(count, uninitialized: true);
-            CopyPayload(left, right, array);
-            value = array;
-            return true;
-        }
+        private static bool FitsRawArray(int count, int size, long length) =>
+            count > 0 && length <= int.MaxValue && (long)count * size + NinoWire.LengthSize == length &&
+            !NinoLimits.TooLong(count);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool ReplaceByteArray(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count,
-            ref byte[] value)
-        {
-            // Recycling may mutate the input. The regular path snapshots it before invoking callbacks.
-            if (NinoRecycler<byte>.MayRecycle || NinoRecycler<byte[]>.MayRecycle)
-                return false;
-
-            var replacement = NinoUnsafe.NewArray<byte>(count, uninitialized: true);
-            CopyPayload(left, right, replacement);
-            value = replacement;
-            return true;
-        }
-
-        // The callers checked that the array does not overlap either span, and that the two fill it. CopyToNew, as the
-        // raw array reads: the array is new (often uninitialized) or one the caller keeps.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void CopyPayload(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, byte[] array)
-        {
-            ref byte destination = ref NinoUnsafe.GetArrayDataReference(array);
-            NinoUnsafe.CopyToNew(ref destination, ref MemoryMarshal.GetReference(left), (uint)left.Length);
-            NinoUnsafe.CopyToNew(ref Unsafe.Add(ref destination, left.Length), ref MemoryMarshal.GetReference(right),
-                (uint)right.Length);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryReadSplitByteArray(in ReadOnlySequence<byte> data, SequencePosition position,
-            ReadOnlyMemory<byte> first, long length, ref byte[] value)
+        private static bool TryReadSplitArray(in ReadOnlySequence<byte> data, SequencePosition position,
+            ReadOnlyMemory<byte> first, long length, INinoRawArrayFormatter formatter, ref Array value)
         {
             if (length < NinoWire.LengthSize || !data.TryGet(ref position, out var second) ||
                 position.GetObject() != null || (long)first.Length + second.Length != length)
@@ -112,10 +72,10 @@ namespace Nino.Core.Internal
             };
             if (!BitConverter.IsLittleEndian)
                 count = BinaryPrimitives.ReverseEndianness(count);
-            if (count <= 0 || (long)count + NinoWire.LengthSize != length || NinoLimits.TooLong(count))
+            if (!FitsRawArray(count, formatter.ElementSize, length))
                 return false;
 
-            return CopyByteArray(default, right.Slice(rest), count, ref value);
+            return formatter.TryReadSegments(default, right.Slice(rest), count, ref value);
         }
 
         /// <summary>

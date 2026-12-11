@@ -94,6 +94,36 @@ namespace Nino.Core
             return value;
         }
 
+        bool INinoRawArrayFormatter.TryReadSegments(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count,
+            ref Array existing)
+        {
+            if (!NinoLayout<T>.CopiesAsIs || NinoLayout<T>.HasPadding)
+                return false;
+
+            var array = Unsafe.As<T[]>(existing);
+            if (array == null || array.Length != count)
+            {
+                // Recycling can mutate the original input. The regular path snapshots it first.
+                if (array != null && (NinoRecycler<T>.MayRecycle || NinoRecycler<T[]>.MayRecycle))
+                    return false;
+                array = NinoUnsafe.NewArray<T>(count, uninitialized: true);
+            }
+
+            ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
+            if (ReferenceEquals(array, existing))
+            {
+                var bytes = MemoryMarshal.CreateSpan(ref destination, left.Length + right.Length);
+                if (left.Overlaps(bytes) || right.Overlaps(bytes))
+                    return false;
+            }
+
+            NinoUnsafe.CopyToNew(ref destination, ref MemoryMarshal.GetReference(left), (uint)left.Length);
+            NinoUnsafe.CopyToNew(ref Unsafe.Add(ref destination, left.Length), ref MemoryMarshal.GetReference(right),
+                (uint)right.Length);
+            existing = array;
+            return true;
+        }
+
         /// <summary>The bytes of <see cref="Deserialize"/>, into a new array (null for null).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T[] ReadNew(ReadOnlySpan<byte> data)
