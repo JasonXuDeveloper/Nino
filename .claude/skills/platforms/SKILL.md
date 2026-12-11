@@ -26,13 +26,15 @@ build of Nino.Core, Mono).
   calls a method that does not exist at run time (`MissingMethodException`); a member left out fails at the library's
   compile time instead, and can be added later without a break. Evidence: rc.10's async Stream overloads were
   `ValueTask` and left out of the then netstandard2.0 build (no `ValueTask` there) rather than typed `Task`.
-- In Nino.Core, never index a `ReadOnlySpan<T>` (`span[i]`, or `foreach`, which the compiler lowers to the indexer):
+- In every package shipping a .NET Standard build, including Nino.Core and Nino.Immutable, never index a
+  `ReadOnlySpan<T>` (`span[i]`, or `foreach`, which the compiler lowers to the indexer):
   take `ref MemoryMarshal.GetReference(span)` and `Unsafe.Add`. Why: the netstandard2.1 build calls the indexer with
   `modreq(InAttribute)` on its `ref readonly` return, and stock Mono 6.8's mscorlib (Ubuntu's `mono-complete`)
   declares it without one, so the call throws `MissingMethodException` there. Evidence: rc.11, the first Mono run of
   the netstandard2.1 build, failed 27 `Around<(...)>[]` cases in `Writer.WriteUnmanagedRaw` and would have failed
-  `NinoSequences`' header read; find such calls with `monodis Nino.Core.dll | grep 'ReadOnlySpan`1.*get_Item'`.
-  `Span<T>`'s indexer returns a plain `ref` and is safe.
+  `NinoSequences`' header read. PR #532 reproduced the same exception in Mono's Runtime internals job while
+  reading immutable sets and dictionaries. Check each built DLL with `monodis` or `ilspycmd -il` and search for
+  a ``ReadOnlySpan`1`` indexer reference (`::get_Item`). `Span<T>`'s indexer returns a plain `ref` and is safe.
 - Under NativeAOT, emit every instruction a run-time plan leads to as that set's own intrinsic, under its own
   `X.IsSupported` test in the method that uses it (`if (Ssse3.IsSupported) return Ssse3.Shuffle(...)`), and give the
   test a fallback that is not a call. Why: ILC compiles x64 for SSE2 and emits a later set only behind its test (a
