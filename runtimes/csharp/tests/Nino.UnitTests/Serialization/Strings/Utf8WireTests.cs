@@ -101,6 +101,35 @@ public class Utf8WireTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void EqualCountsValidateEveryByteAtVectorBoundaries()
+    {
+        foreach (int length in new[] { 15, 16, 17, 31, 32, 33, 127, 128, 129, 143, 144, 145 })
+        {
+            string expected = new string(Enumerable.Range(0, length).Select(i => (char)(i % 95 + 32)).ToArray());
+            byte[] data = Wire(length, Encoding.ASCII.GetBytes(expected));
+            ReadOnlySpan<byte> input = data;
+#if NET8_0_OR_GREATER
+            var guarded = GuardedMemory.AtEnd(data);
+            if (!guarded.IsEmpty)
+                input = guarded;
+#endif
+            var reader = new Reader(input);
+            Assert.AreEqual(expected, reader.ReadUtf8());
+            Assert.AreEqual(data.Length, reader.Position);
+
+            int start = data.Length - length;
+            for (int i = start; i < data.Length; i++)
+            {
+                byte ascii = data[i];
+                data[i] = 0x80;
+                Throws(data);
+                data[i] = ascii;
+            }
+        }
+    }
+
+    [TestMethod]
     public void RoundTripsAtTheCountBounds()
     {
         foreach (var s in new[] { "a", "é", "ニ", "😀", "ニノ😀", "\0", "a\0b", new string('a', 1024), new string('ニ', 1025) })
