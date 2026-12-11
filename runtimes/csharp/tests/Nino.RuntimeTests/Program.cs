@@ -245,7 +245,9 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
 #if NET10_0_OR_GREATER
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentStackNodes`1", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews+SortedListPlan`2", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap+Plan`2", "Usable"),
 #endif
         (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.HashTrees", "Usable"),
         (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.SortedTrees", "Usable"),
@@ -321,7 +323,9 @@ public static class Program
                 continue;
             var type = assembly.GetType(typeName);
             if (type?.IsGenericTypeDefinition == true)
-                type = type.MakeGenericType(typeof(int)); // ConcurrentStack<int> below exercises the raw node path.
+                type = type.GetGenericArguments().Length == 1
+                    ? type.MakeGenericType(typeof(int)) // ConcurrentStack<int> exercises the raw node path.
+                    : type.MakeGenericType(typeof(long), typeof(float)); // Mixed-size keys and values or priorities.
             var field = type?.GetField(fieldName,
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             object found = field?.GetValue(null);

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
+using System.Numerics;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
@@ -14,19 +15,6 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool CanInterleave<T>(int count) where T : unmanaged =>
             count >= Vector128<T>.Count && (AdvSimd.Arm64.IsSupported || Sse2.IsSupported);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool TryInterleave<T, TZip, TKey, TValue>(TKey[] first, TValue[] second, ref byte target,
-            int count) where T : unmanaged where TZip : struct, IZip<T>
-        {
-            if (typeof(TKey) != typeof(T) || typeof(TValue) != typeof(T) ||
-                !CanInterleave<T>(count))
-                return false;
-
-            InterleaveBest<T, TZip>(ref Unsafe.As<TKey, T>(ref NinoUnsafe.GetArrayDataReference(first)),
-                ref Unsafe.As<TValue, T>(ref NinoUnsafe.GetArrayDataReference(second)), ref target, count);
-            return true;
-        }
 
         /// <summary>Interleaves two checked raw arrays into one little-endian block of pairs.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -90,7 +78,7 @@ namespace Nino.Core.Internal
             where T : unmanaged where TZip : struct, IZip<T>
         {
             int pairSize = 2 * Unsafe.SizeOf<T>();
-            if (Avx512F.IsSupported && (typeof(T) != typeof(short) || Avx512BW.IsSupported) &&
+            if (Avx512F.IsSupported && (Unsafe.SizeOf<T>() != 2 || Avx512BW.IsSupported) &&
                 count >= Vector512<T>.Count * 2 && Prefer512)
             {
                 int widePairs = count & -Vector512<T>.Count;
@@ -251,16 +239,6 @@ namespace Nino.Core.Internal
                 Avx512F.PermuteVar8x64x2(a, indices, b);
         }
 
-        // The caller has checked the full block of pairs.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool AreStrictlyIncreasingInt32(ref byte source, int count)
-        {
-            if (count >= 32 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
-                return AreStrictlyIncreasingInt32Vector(ref source, count);
-
-            return IncreasingInt32Tail(ref Unsafe.Add(ref source, 8), count - 1, NinoUnsafe.Read<int>(ref source));
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool CanSplitOrderedPairs(int count) => AdvSimd.Arm64.IsSupported && count >= 32;
 
@@ -323,68 +301,6 @@ namespace Nino.Core.Internal
 
                 Unsafe.Add(ref first, i) = previous = key;
                 Unsafe.Add(ref second, i) = NinoUnsafe.Read<T>(ref Unsafe.Add(ref pair, Unsafe.SizeOf<T>()));
-            }
-
-            return true;
-        }
-
-        // Compare four adjacent keys at a time, carrying the previous group across the boundary.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool AreStrictlyIncreasingInt32Vector(ref byte source, int count)
-        {
-            var previous = Vector128.Create(NinoUnsafe.Read<int>(ref source));
-            source = ref Unsafe.Add(ref source, 8);
-            count--;
-            if (HasArm64)
-            {
-                // Two native vectors, one reduction to a scalar condition.
-                while (count >= 8)
-                {
-                    var first = LoadEvenInt32(ref source, 0);
-                    var second = LoadEvenInt32(ref source, 32);
-                    var increasing = Vector128.GreaterThan(first, PrecedingInt32(first, previous))
-                        & Vector128.GreaterThan(second, PrecedingInt32(second, first));
-                    if (increasing != Vector128.Create(-1))
-                        return false;
-
-                    previous = second;
-                    source = ref Unsafe.Add(ref source, 64);
-                    count -= 8;
-                }
-            }
-            while (count >= 4)
-            {
-                var keys = LoadEvenInt32(ref source, 0);
-                if (!Vector128.GreaterThanAll(keys, PrecedingInt32(keys, previous)))
-                    return false;
-
-                previous = keys;
-                source = ref Unsafe.Add(ref source, 32);
-                count -= 4;
-            }
-
-            return IncreasingInt32Tail(ref source, count, previous.GetElement(3));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<int> LoadEvenInt32(ref byte source, nuint offset) =>
-            EvenInt32(Vector128.LoadUnsafe(ref source, offset).AsInt32(),
-                Vector128.LoadUnsafe(ref source, offset + 16).AsInt32());
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<int> PrecedingInt32(Vector128<int> keys, Vector128<int> previous) =>
-            AdvSimd.Arm64.IsSupported ? AdvSimd.ExtractVector128(previous, keys, 3)
-                : Ssse3.AlignRight(keys.AsByte(), previous.AsByte(), 12).AsInt32();
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool IncreasingInt32Tail(ref byte source, int count, int previous)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                int key = NinoUnsafe.Read<int>(ref Unsafe.Add(ref source, i * 8));
-                if (key <= previous)
-                    return false;
-                previous = key;
             }
 
             return true;
@@ -483,26 +399,396 @@ namespace Nino.Core.Internal
             AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.UnzipOdd(a, b)
                 : Sse.Shuffle(a.AsSingle(), b.AsSingle(), 0xDD).AsInt32();
 
-#else
-        /// <summary>Interleaves full vectors from checked, canonical four-byte arrays without padding.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int TryInterleave32<TKey, TValue>(ref TKey keys, ref TValue values, ref byte target, int count)
-        {
-            if (count < NinoKernelHook.MinInterleave || !IsPackedLane32<TKey>() || !IsPackedLane32<TValue>())
-                return 0;
-
-            return NinoKernelHook.TryInterleave32(ref Unsafe.As<TKey, int>(ref keys),
-                ref Unsafe.As<TValue, int>(ref values), ref target, count);
-        }
-
 #endif
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool IsPackedLane32<T>() => Unsafe.SizeOf<T>() == 4 && PackedLane32<T>.Value;
-
-        private static class PackedLane32<T>
+        /// <summary>Combines or separates two tightly packed arrays. The caller proves the element layouts.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void MovePairs<TKey, TValue>(ref TKey keys, ref TValue values, ref byte pairs, int count,
+            bool split)
         {
-            internal static readonly bool Value = typeof(T).IsPrimitive || !NinoLayout<T>.HasPadding;
+            if (count == 0)
+                return;
+
+            int keySize = Unsafe.SizeOf<TKey>();
+            int valueSize = Unsafe.SizeOf<TValue>();
+            ref byte key = ref Unsafe.As<TKey, byte>(ref keys);
+            ref byte value = ref Unsafe.As<TValue, byte>(ref values);
+#if NET8_0_OR_GREATER
+            if (keySize == valueSize)
+            {
+                if (split && keySize == 4 && CanInterleave<int>(count))
+                {
+                    DeinterleaveInt32(ref pairs, ref Unsafe.As<byte, int>(ref key), ref Unsafe.As<byte, int>(ref value), count);
+                    return;
+                }
+
+                if (!split && TryZipEqual(ref key, ref value, ref pairs, count, keySize))
+                    return;
+            }
+
+            if (keySize <= 16 && valueSize <= 16 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
+            {
+                var plan = PairLayout<TKey, TValue>.Plan;
+                if (count >= plan.Count)
+                {
+                    int moved = MovePairBlocks(ref key, ref value, ref pairs, count, plan, split);
+                    key = ref Unsafe.Add(ref key, moved * keySize);
+                    value = ref Unsafe.Add(ref value, moved * valueSize);
+                    pairs = ref Unsafe.Add(ref pairs, moved * (keySize + valueSize));
+                    count -= moved;
+                }
+            }
+#else
+            if (!split && keySize == 4 && valueSize == 4 && count >= NinoKernelHook.MinInterleave)
+            {
+                int moved = NinoKernelHook.TryInterleave32(ref Unsafe.As<byte, int>(ref key),
+                    ref Unsafe.As<byte, int>(ref value), ref pairs, count);
+                key = ref Unsafe.Add(ref key, moved * 4);
+                value = ref Unsafe.Add(ref value, moved * 4);
+                pairs = ref Unsafe.Add(ref pairs, moved * 8);
+                count -= moved;
+            }
+#endif
+            for (int i = 0; i < count; i++)
+            {
+                ref byte pairedValue = ref Unsafe.Add(ref pairs, keySize);
+                if (split)
+                {
+                    Unsafe.CopyBlockUnaligned(ref key, ref pairs, (uint)keySize);
+                    Unsafe.CopyBlockUnaligned(ref value, ref pairedValue, (uint)valueSize);
+                }
+                else
+                {
+                    Unsafe.CopyBlockUnaligned(ref pairs, ref key, (uint)keySize);
+                    Unsafe.CopyBlockUnaligned(ref pairedValue, ref value, (uint)valueSize);
+                }
+
+                key = ref Unsafe.Add(ref key, keySize);
+                value = ref Unsafe.Add(ref value, valueSize);
+                pairs = ref Unsafe.Add(ref pairs, keySize + valueSize);
+            }
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryZipEqual(ref byte key, ref byte value, ref byte pairs, int count, int size)
+        {
+            if (size == 4 && CanInterleave<int>(count))
+                InterleaveBest<int, Zip32>(ref Unsafe.As<byte, int>(ref key), ref Unsafe.As<byte, int>(ref value),
+                    ref pairs, count);
+            else if (size == 2 && CanInterleave<short>(count))
+                InterleaveBest<short, Zip16>(ref Unsafe.As<byte, short>(ref key), ref Unsafe.As<byte, short>(ref value),
+                    ref pairs, count);
+            else if (size == 8 && CanInterleave<long>(count))
+                InterleaveBest<long, Zip64>(ref Unsafe.As<byte, long>(ref key), ref Unsafe.As<byte, long>(ref value),
+                    ref pairs, count);
+            else
+                return false;
+
+            return true;
+        }
+
+        private static class PairLayout<TKey, TValue>
+        {
+            internal static readonly PairPlan Plan = PairPlan.For(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>());
+        }
+
+        private sealed class PairPlan
+        {
+            private static readonly PairPlan[] BySize = new PairPlan[16 * 16];
+
+            internal readonly int Count, KeyBytes, ValueBytes;
+            internal readonly ShuffleVector[] Zip, Keys, Values;
+            internal readonly Vector128<byte>[] ZipThree, SplitThree;
+
+            internal static PairPlan For(int keySize, int valueSize)
+            {
+                ref PairPlan slot = ref BySize[(keySize - 1) * 16 + valueSize - 1];
+                var plan = System.Threading.Volatile.Read(ref slot);
+                if (plan != null)
+                    return plan;
+
+                plan = new PairPlan(keySize, valueSize);
+                return System.Threading.Interlocked.CompareExchange(ref slot, plan, null) ?? plan;
+            }
+
+            private PairPlan(int keySize, int valueSize)
+            {
+                int stride = keySize + valueSize;
+                // Both source streams and the output end on vector boundaries, so no load or store needs padding.
+                Count = 16 / NinoLanes.Gcd(16, NinoLanes.Gcd(keySize, valueSize));
+                KeyBytes = Count * keySize;
+                ValueBytes = Count * valueSize;
+                if (AdvSimd.Arm64.IsSupported && KeyBytes + ValueBytes == 48)
+                {
+                    ZipThree = Three(PackedSource);
+                    SplitThree = Three(i => i < KeyBytes ? KeySource(i) : ValueSource(i - KeyBytes));
+                    return;
+                }
+
+                Zip = Map(KeyBytes + ValueBytes, KeyBytes, ValueBytes, PackedSource);
+                Keys = Map(KeyBytes, KeyBytes + ValueBytes, 0, KeySource);
+                Values = Map(ValueBytes, KeyBytes + ValueBytes, 0, ValueSource);
+
+                int PackedSource(int i)
+                {
+                    int item = i / stride;
+                    int within = i % stride;
+                    return within < keySize ? item * keySize + within
+                        : KeyBytes + item * valueSize + within - keySize;
+                }
+
+                int KeySource(int i) => i / keySize * stride + i % keySize;
+                int ValueSource(int i) => i / valueSize * stride + keySize + i % valueSize;
+            }
+
+            private static Vector128<byte>[] Three(System.Func<int, int> from)
+            {
+                var result = new Vector128<byte>[3];
+                for (int i = 0; i < 48; i++)
+                    result[i / 16] = result[i / 16].WithElement(i % 16, (byte)from(i));
+                return result;
+            }
+
+            private static ShuffleVector[] Map(int bytes, int firstBytes, int secondBytes, System.Func<int, int> from)
+            {
+                var vectors = new ShuffleVector[bytes / 16];
+                for (int i = 0; i < vectors.Length; i++)
+                {
+                    var parts = new System.Collections.Generic.List<ShufflePart>();
+                    for (int lane = 0; lane < 16; lane++)
+                    {
+                        int source = from(i * 16 + lane);
+                        bool second = source >= firstBytes;
+                        int offset = second ? source - firstBytes : source;
+                        int at = 0;
+                        for (; at < parts.Count; at++)
+                        {
+                            var candidate = parts[at];
+                            if (candidate.Second == second && (uint)(offset - candidate.Offset) < 16)
+                                break;
+                        }
+
+                        if (at == parts.Count)
+                        {
+                            int end = second ? secondBytes : firstBytes;
+                            // Anchor the final window inside the block even if only its last byte is needed.
+                            parts.Add(new ShufflePart(System.Math.Min(offset, end - 16), second,
+                                Vector128.Create(byte.MaxValue)));
+                        }
+
+                        var part = parts[at];
+                        parts[at] = new ShufflePart(part.Offset, second,
+                            part.Mask.WithElement(lane, (byte)(offset - part.Offset)));
+                    }
+
+                    vectors[i] = new ShuffleVector(parts.ToArray());
+                }
+
+                return vectors;
+            }
+        }
+
+        private readonly struct ShufflePart(int offset, bool second, Vector128<byte> mask)
+        {
+            internal readonly int Offset = offset;
+            internal readonly bool Second = second;
+            internal readonly Vector128<byte> Mask = mask;
+        }
+
+        private readonly struct ShuffleVector
+        {
+            internal readonly ShufflePart[] Parts;
+            internal readonly Vector128<byte> Table;
+
+            internal ShuffleVector(ShufflePart[] parts)
+            {
+                Parts = parts;
+                Table = parts.Length == 2
+                    ? Vector128.ConditionalSelect(Vector128.Equals(parts[0].Mask, Vector128.Create(byte.MaxValue)),
+                        parts[1].Mask + Vector128.Create((byte)16), parts[0].Mask)
+                    : default;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int MovePairBlocks(ref byte key, ref byte value, ref byte pairs, int count, PairPlan plan,
+            bool split)
+        {
+            if (AdvSimd.Arm64.IsSupported && plan.ZipThree != null)
+                return MoveThreePairVectors(ref key, ref value, ref pairs, count, plan, split);
+
+            int moved = 0;
+            int blockCount = plan.Count;
+            for (; count - moved >= blockCount; moved += blockCount)
+            {
+                if (split)
+                {
+                    ShufflePairs(ref pairs, ref pairs, ref key, plan.Keys);
+                    ShufflePairs(ref pairs, ref pairs, ref value, plan.Values);
+                }
+                else
+                    ShufflePairs(ref key, ref value, ref pairs, plan.Zip);
+
+                key = ref Unsafe.Add(ref key, plan.KeyBytes);
+                value = ref Unsafe.Add(ref value, plan.ValueBytes);
+                pairs = ref Unsafe.Add(ref pairs, plan.KeyBytes + plan.ValueBytes);
+            }
+
+            return moved;
+        }
+
+        /// <summary>A 48-byte block fits one Arm64 table. Select the three source and destination lanes once.</summary>
+        private static int MoveThreePairVectors(ref byte key, ref byte value, ref byte pairs, int count,
+            PairPlan plan, bool split)
+        {
+            bool oneKeyVector = plan.KeyBytes == 16;
+            ref byte middle = ref (oneKeyVector ? ref value : ref Unsafe.Add(ref key, 16));
+            ref byte last = ref (oneKeyVector ? ref Unsafe.Add(ref value, 16) : ref value);
+            ref byte input0 = ref (split ? ref pairs : ref key);
+            ref byte input1 = ref (split ? ref Unsafe.Add(ref pairs, 16) : ref middle);
+            ref byte input2 = ref (split ? ref Unsafe.Add(ref pairs, 32) : ref last);
+            ref byte output0 = ref (split ? ref key : ref pairs);
+            ref byte output1 = ref (split ? ref middle : ref Unsafe.Add(ref pairs, 16));
+            ref byte output2 = ref (split ? ref last : ref Unsafe.Add(ref pairs, 32));
+            int middleStride = oneKeyVector ? plan.ValueBytes : plan.KeyBytes;
+            int inputStride0 = split ? 48 : plan.KeyBytes;
+            int inputStride1 = split ? 48 : middleStride;
+            int inputStride2 = split ? 48 : plan.ValueBytes;
+            int outputStride0 = split ? plan.KeyBytes : 48;
+            int outputStride1 = split ? middleStride : 48;
+            int outputStride2 = split ? plan.ValueBytes : 48;
+            var masks = split ? plan.SplitThree : plan.ZipThree;
+            var mask0 = masks[0];
+            var mask1 = masks[1];
+            var mask2 = masks[2];
+            int moved = 0;
+            int blockCount = plan.Count;
+            for (; count - moved >= blockCount; moved += blockCount)
+            {
+                var table = (Vector128.LoadUnsafe(ref input0), Vector128.LoadUnsafe(ref input1),
+                    Vector128.LoadUnsafe(ref input2));
+                AdvSimd.Arm64.VectorTableLookup(table, mask0).StoreUnsafe(ref output0);
+                AdvSimd.Arm64.VectorTableLookup(table, mask1).StoreUnsafe(ref output1);
+                AdvSimd.Arm64.VectorTableLookup(table, mask2).StoreUnsafe(ref output2);
+                input0 = ref Unsafe.Add(ref input0, inputStride0);
+                input1 = ref Unsafe.Add(ref input1, inputStride1);
+                input2 = ref Unsafe.Add(ref input2, inputStride2);
+                output0 = ref Unsafe.Add(ref output0, outputStride0);
+                output1 = ref Unsafe.Add(ref output1, outputStride1);
+                output2 = ref Unsafe.Add(ref output2, outputStride2);
+            }
+
+            return moved;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ShufflePairs(ref byte first, ref byte second, ref byte target, ShuffleVector[] vectors)
+        {
+            foreach (var vector in vectors)
+            {
+                var parts = vector.Parts;
+                var firstPart = LoadPart(ref first, ref second, parts[0]);
+                Vector128<byte> packed;
+                if (AdvSimd.Arm64.IsSupported && parts.Length == 2)
+                    packed = AdvSimd.Arm64.VectorTableLookup(
+                        (firstPart, LoadPart(ref first, ref second, parts[1])), vector.Table);
+                else
+                {
+                    packed = NinoBlockPlan<byte, UnmanagedFormatter<byte>>.Shuffle(firstPart, parts[0].Mask);
+                    for (int i = 1; i < parts.Length; i++)
+                        packed |= NinoBlockPlan<byte, UnmanagedFormatter<byte>>.Shuffle(
+                            LoadPart(ref first, ref second, parts[i]), parts[i].Mask);
+                }
+
+                packed.StoreUnsafe(ref target);
+                target = ref Unsafe.Add(ref target, 16);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> LoadPart(ref byte first, ref byte second, in ShufflePart part) =>
+            Vector128.LoadUnsafe(ref (part.Second ? ref second : ref first), (nuint)part.Offset);
+
+        /// <summary>Checks adjacent keys under the numeric default comparer. NaNs compare less than numbers.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool IncreasingKeys<T>(ref T first, int count)
+            where T : unmanaged, System.IComparable<T>
+        {
+            int i = 1;
+            bool floating = typeof(T) == typeof(float) || typeof(T) == typeof(double);
+            if (Vector.IsHardwareAccelerated)
+            {
+                int lanes = Vector<T>.Count;
+                for (; i <= count - lanes; i += lanes)
+                {
+                    var previous = Unsafe.ReadUnaligned<Vector<T>>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i - 1)));
+                    var next = Unsafe.ReadUnaligned<Vector<T>>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i)));
+                    var ordered = Vector.GreaterThan(next, previous);
+                    if (floating)
+                        ordered |= Vector.Equals(next, next) & ~Vector.Equals(previous, previous);
+                    if (Vector.AsVectorByte(ordered) != new Vector<byte>(byte.MaxValue))
+                        return false;
+                }
+            }
+
+            for (; i < count; i++)
+                if (Unsafe.Add(ref first, i).CompareTo(Unsafe.Add(ref first, i - 1)) <= 0)
+                    return false;
+            return true;
+        }
+
+        /// <summary>Compares two adjacent 128-bit keys per step, using an unsigned low word.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool? IncreasingWideKeys<T>(ref T first, int count, bool signed)
+            where T : unmanaged, System.IComparable<T>
+        {
+            if ((!AdvSimd.Arm64.IsSupported && !Sse42.IsSupported) ||
+                !(signed ? WideIntegerLayout.Signed : WideIntegerLayout.Unsigned))
+                return null;
+
+            ref ulong words = ref Unsafe.As<T, ulong>(ref first);
+            int i = 1;
+            for (; i < count - 1; i += 2)
+            {
+                var a = Vector128.LoadUnsafe(ref words, (nuint)(i - 1) * 2);
+                var b = Vector128.LoadUnsafe(ref words, (nuint)i * 2);
+                var c = Vector128.LoadUnsafe(ref words, (nuint)(i + 1) * 2);
+                var beforeHigh = HighWords(a, b);
+                var afterHigh = HighWords(b, c);
+                var greater = signed
+                    ? Vector128.GreaterThan(afterHigh.AsInt64(), beforeHigh.AsInt64()).AsUInt64()
+                    : Vector128.GreaterThan(afterHigh, beforeHigh);
+                greater |= Vector128.Equals(afterHigh, beforeHigh) & Vector128.GreaterThan(LowWords(b, c), LowWords(a, b));
+                if (greater != Vector128.Create(ulong.MaxValue))
+                    return false;
+            }
+
+            return i >= count || Unsafe.Add(ref first, i).CompareTo(Unsafe.Add(ref first, i - 1)) > 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ulong> HighWords(Vector128<ulong> a, Vector128<ulong> b) =>
+            AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.UnzipOdd(a, b) : Sse2.UnpackHigh(a, b);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ulong> LowWords(Vector128<ulong> a, Vector128<ulong> b) =>
+            AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.UnzipEven(a, b) : Sse2.UnpackLow(a, b);
+
+        private static class WideIntegerLayout
+        {
+            internal static readonly bool Signed = LowFirst(-((System.Int128)3 << 64) + 7, ulong.MaxValue - 2);
+            internal static readonly bool Unsigned = LowFirst(((System.UInt128)3 << 64) + 7, 3);
+
+            private static bool LowFirst<T>(T value, ulong high) where T : unmanaged
+            {
+                if (Unsafe.SizeOf<T>() != 16)
+                    return false;
+                ref ulong first = ref Unsafe.As<T, ulong>(ref value);
+                return first == 7 && Unsafe.Add(ref first, 1) == high;
+            }
+        }
+#endif
+
     }
 }

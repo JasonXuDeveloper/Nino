@@ -275,10 +275,11 @@ CollectionViews.cs           field layouts of List, Stack, Queue, LinkedList, Ha
                              how a set and a dictionary mark free entries (SetFree, MapFree)
 CollectionViews.Mirrors.cs   the candidates: mirror classes per runtime, the fields by name (UnsafeAccessor, net10.0)
 CollectionViews.Checks.cs    the startup checks of each candidate against an instance with known contents
-ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots for raw writes, startup-checked
+ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots, startup-checked for each element layout
 ListAccess.cs                a List<T>'s elements as a span (CollectionsMarshal, its fields, or copies)
-PriorityQueueHeap.cs         a .NET 10 PriorityQueue's heap as one run of pairs, written and read in place for any
-                             element and priority (Write, Adopt: published once in heap order)
+PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs, written and read in place for any
+                             element and priority (Write, Adopt: published once in heap order); verified offsets
+                             on .NET 8/9, typed accessors on .NET 10+
 SortedSetNodes.cs            SortedSet<T> red-black trees built in one pass (SortedSetTrees, node layouts), and walked in
                              order a chunk at a time for the gather (Items, through NinoTreeWalk)
 NinoCollectionViews.cs       reads into the backing storage shared by Queue and Stack formatters
