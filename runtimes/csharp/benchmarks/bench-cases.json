@@ -51,6 +51,8 @@
     {"class":"CollectionsTest","case":"ImmutableArrayStrings","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"ImmutableArrayPolymorphic","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"SortedListMixed","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
+    {"class":"CollectionsTest","case":"SortedListIntLong","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
+    {"class":"CollectionsTest","case":"SortedListLongInt","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"PriorityQueueMixed","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"SortedDictionaryPolymorphic","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"ConcurrentDictionaryPolymorphic","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
