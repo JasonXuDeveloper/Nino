@@ -1,6 +1,9 @@
-#if NET10_0_OR_GREATER
+#if NET8_0_OR_GREATER
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+#if !NET10_0_OR_GREATER
+using System.Reflection;
+#endif
 
 namespace Nino.Core.Internal
 {
@@ -116,12 +119,41 @@ namespace Nino.Core.Internal
 
         private static class Fields<TElement, TPriority>
         {
+#if NET10_0_OR_GREATER
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nodes")]
             internal static extern ref (TElement, TPriority)[] Nodes(PriorityQueue<TElement, TPriority> queue);
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
             internal static extern ref int Size(PriorityQueue<TElement, TPriority> queue);
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_version")]
             internal static extern ref int Version(PriorityQueue<TElement, TPriority> queue);
+#else
+            private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            private static readonly int NodesOffset;
+            private static readonly int SizeOffset;
+            private static readonly int VersionOffset;
+
+            // .NET 8/9 lack generic UnsafeAccessor. Prove the offsets on the closed queue before using them.
+            static Fields()
+            {
+                var queue = new PriorityQueue<TElement, TPriority>();
+                var type = typeof(PriorityQueue<TElement, TPriority>);
+                NodesOffset = ObjectFields.OffsetOfField<(TElement, TPriority)[]>(queue, type.GetField("_nodes", Flags));
+                SizeOffset = ObjectFields.OffsetOfField<int>(queue, type.GetField("_size", Flags));
+                VersionOffset = ObjectFields.OffsetOfField<int>(queue, type.GetField("_version", Flags));
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref (TElement, TPriority)[] Nodes(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<(TElement, TPriority)[]>(queue, NodesOffset);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref int Size(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<int>(queue, SizeOffset);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref int Version(PriorityQueue<TElement, TPriority> queue) =>
+                ref ObjectFields.At<int>(queue, VersionOffset);
+#endif
         }
     }
 }

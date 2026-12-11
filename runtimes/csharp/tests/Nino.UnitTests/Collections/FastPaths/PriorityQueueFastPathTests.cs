@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 using static Nino.UnitTests.Rt;
 using static Nino.UnitTests.CollectionFastPathFixtures;
 
@@ -83,11 +84,27 @@ public class PriorityQueueFastPathTests
         }
     }
 
-#if NET8_0
+    [TestMethod]
+    public void PriorityQueueUsesTheCheckedHeapForReferencePairs()
+    {
+        Assert.IsTrue(PriorityQueueHeap.Plan<string, string>.Usable);
+        var queue = new PriorityQueue<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < 17; i++)
+            queue.Enqueue(i.ToString(), (16 - i).ToString("D2"));
+
+        var expected = queue.UnorderedItems.ToArray();
+        byte[] bytes = NinoSerializer.Serialize(queue);
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(expected), bytes);
+
+        var target = new PriorityQueue<string, string>(StringComparer.Ordinal);
+        NinoDeserializer.Deserialize(bytes, ref target);
+        CollectionAssert.AreEqual(expected, target.UnorderedItems.ToArray());
+    }
+
     [TestMethod]
     public void PriorityQueueFallbackEnqueuesInWireOrderAndRejectsTruncation()
     {
-        // The .NET 8 build always enqueues through the formatter's fallback.
+        // These pairs violate heap order, so even a queue with a checked layout enqueues them in wire order.
         Check(10, 20, 30, 40, 50);
         Check("ten", "twenty", "thirty", "forty", "fifty");
 
@@ -122,6 +139,5 @@ public class PriorityQueueFastPathTests
             }
         }
     }
-#endif
 }
 #endif
