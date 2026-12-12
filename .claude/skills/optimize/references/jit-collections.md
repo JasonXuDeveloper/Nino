@@ -455,6 +455,16 @@ Rules in short:
   and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
   both string encodings.
 
+- Keep the freshly decoded key and value in locals for CoreCLR's default-encoded string dictionary read.
+  Both 8422ee43d and 3973cf235 already used `ReadNewGuardedStrings` and the public `TryAdd` path. The
+  set-only batched linker therefore cannot explain the 9V45 runner regression in 49003092000. Linux x64-v4
+  cross-compilation emitted identical instructions for both commits' allocation entry, guarded pair helper and
+  1,196-byte decode-and-add loop. The direct loop is 1,176 bytes in that build and keeps the
+  same null-key, duplicate and bounds checks. Alternating local Arm64 medians moved from 17.41–17.78 µs
+  to 16.50–16.57 µs against 3973cf235. The alternating final build against feat took 16.79–17.02 µs
+  for `StringDictionary` and 8.18–8.30 µs for `StringSet`, against 17.53–17.58 and 11.68–12.44 µs.
+  Allocations matched. The Zen 5 throughput comparison needs the runner.
+
 - Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
   reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
   store directly, without the table's fill eligibility call. The 1,000 two-entry inventories took 44–45 µs
