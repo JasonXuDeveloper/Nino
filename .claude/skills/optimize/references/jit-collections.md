@@ -87,6 +87,13 @@ Rules in short:
   `Ascii.FromUtf16` path, and the Arm64 Tier 1 capture did not include the long Latin-1 fallback. Grouping
   medium strings into wider narrow passes and replacing the 16-character pack with `uzp1` gave no repeatable
   page win. The generated reservation boundary is in `BodyEmitter.Writes.cs`.
+  Capture direct string fields once and test the whole positional or keyed run against the free cursor,
+  accounting for each string kernel's header and store slack. Include raw nullable maxima and commit only
+  the bytes written. Keep getter calls and custom formatters at their original boundaries. Outline the
+  incremental-growth fallback: on Arm64, inlining it made Question's Tier 1 WriteMembers grow from 6,228
+  to 7,192 bytes. Outlining it brought the body to 4,324 bytes and ShallowUser's from 3,128 to 2,052.
+  In two alternating Arm64 pairs, LuminPack/Nino moved from 0.91–0.92 to 0.95–0.96 for StackOverflowPage
+  and from 0.95–0.98 to 1.07–1.08 for MediaContent. All exported bytes matched.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
