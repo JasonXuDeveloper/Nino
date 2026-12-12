@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Nino.Core;
@@ -37,10 +38,44 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableList<T> value)
         {
-            // Read as a T[] (raw elements as one block) and built from it in one pass: a builder would insert and
-            // rebalance its tree for every element.
-            var array = ImmutableCollections.Read<T, TFormatter>(ref reader);
-            value = array == null ? null : ImmutableList.CreateRange(array);
+            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+                value = ReadRaw(ref reader);
+                return;
+            }
+
+            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
+            if (items == null)
+            {
+                value = null;
+                return;
+            }
+
+            try
+            {
+                value = SortedTrees.Usable
+                    ? ListTree<T>.Create(new NinoTreeInput<T>(items.AsSpan(0, count)))
+                    : ImmutableList.CreateRange(new ArraySegment<T>(items, 0, count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableList<T> ReadRaw(ref Reader reader)
+        {
+            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
+            if (count <= 0)
+                return count == 0 ? ImmutableList<T>.Empty : null;
+            if (ImmutableReadCache<ImmutableList<T>>.Find(payload) is { } cached)
+                return cached;
+
+            var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
+            var built = SortedTrees.Usable ? ListTree<T>.Create(input) : ImmutableList.CreateRange(input.ToArray());
+            return ImmutableReadCache<ImmutableList<T>>.Remember(payload, built);
+        }
+
     }
 }

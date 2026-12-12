@@ -18,6 +18,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using BenchmarkDotNet.Attributes;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;

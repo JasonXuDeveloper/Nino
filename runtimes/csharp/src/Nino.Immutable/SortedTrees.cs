@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -52,6 +53,10 @@ namespace Nino.Immutable
             var list = ImmutableList.CreateRange(Enumerable.Range(0, 3).Select(i => "s" + i.ToString(CultureInfo.InvariantCulture))).Insert(0, "z").Add("y").Insert(2, "x");
             for (int i = 0; i < 40; i++)
                 list = list.Add("n" + i.ToString(CultureInfo.InvariantCulture));
+            var built = ListTree<string>.Create(new NinoTreeInput<string>(list.ToArray()));
+            if (!built.SequenceEqual(list) || !built.Add("last").RemoveAt(0).SequenceEqual(list.Skip(1).Append("last")))
+                return false;
+
             var walked = new List<string>();
             Walk(ListTree<string>.ViewOf(list)._root, walked);
             if (walked.Count != list.Count || ListTree<string>.ViewOf(list)._root._count != list.Count)
@@ -133,13 +138,14 @@ namespace Nino.Immutable
         public static View ViewOf(ImmutableSortedDictionary<TKey, TValue> dictionary) => Unsafe.As<View>(dictionary);
 
         /// <summary>The dictionary of <paramref name="pairs"/>, or null to build it the usual way.</summary>
-        public static ImmutableSortedDictionary<TKey, TValue> Create(KeyValuePair<TKey, TValue>[] pairs)
+        public static ImmutableSortedDictionary<TKey, TValue> Create(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs)
         {
             var comparer = Comparer<TKey>.Default;
+            ref var first = ref MemoryMarshal.GetReference(pairs);
             for (int i = 0; i < pairs.Length; i++)
             {
-                var key = pairs[i].Key;
-                if (key == null || i != 0 && comparer.Compare(pairs[i - 1].Key, key) >= 0)
+                var key = Unsafe.Add(ref first, i).Key;
+                if (key == null || i != 0 && comparer.Compare(Unsafe.Add(ref first, i - 1).Key, key) >= 0)
                     return null;
             }
 
@@ -147,7 +153,7 @@ namespace Nino.Immutable
             var view = new View();
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedDictionary<TKey, TValue>.Empty));
             // Every middle below is in the array: read without a bounds check.
-            view._root = Make(ref NinoUnsafe.GetArrayDataReference(pairs), 0, pairs.Length - 1, empty._root,
+            view._root = Make(ref first, 0, pairs.Length - 1, empty._root,
                 ObjectTypes.TypeOf(empty._root));
             view._count = pairs.Length;
             view._keyComparer = empty._keyComparer;
@@ -258,6 +264,34 @@ namespace Nino.Immutable
         /// <summary>The empty node under every leaf.</summary>
         public static readonly ListNode<T> End = ViewOf(ImmutableList<T>.Empty)._root;
 
+        public static ImmutableList<T> Create(NinoTreeInput<T> items)
+        {
+            if (items.Count == 0)
+                return ImmutableList<T>.Empty;
+            var view = new View { _root = BuildNodes(in items, 0, items.Count, ObjectTypes.TypeOf(End)) };
+            ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableList<T>.Empty));
+            return Unsafe.As<ImmutableList<T>>(view);
+        }
+
+        public static ListNode<T> BuildNodes(in NinoTreeInput<T> items, int start, int count, IntPtr type)
+        {
+            int leftCount = count >> 1;
+            int rightCount = count - leftCount - 1;
+            var left = leftCount == 0 ? End : BuildNodes(in items, start, leftCount, type);
+            var right = rightCount == 0 ? End : BuildNodes(in items, start + leftCount + 1, rightCount, type);
+            var node = new ListNode<T>
+            {
+                _key = items[start + leftCount],
+                _frozen = true,
+                _left = left,
+                _right = right,
+                _height = (byte)(1 + Math.Max(left._height, right._height)),
+                _count = count
+            };
+            ObjectTypes.Retype(node, type);
+            return node;
+        }
+
         /// <summary>The items of <paramref name="list"/> in order.</summary>
         public static NinoTreeItems<T> Items(ImmutableList<T> list) => ListNode<T>.Items(ViewOf(list)._root, End);
     }
@@ -277,45 +311,78 @@ namespace Nino.Immutable
         public static View ViewOf(ImmutableSortedSet<T> set) => Unsafe.As<View>(set);
 
         /// <summary>The set of <paramref name="items"/>, or null to build it the usual way.</summary>
-        public static ImmutableSortedSet<T> Create(T[] items)
+        public static ImmutableSortedSet<T> Create(ReadOnlySpan<T> items)
         {
-            var comparer = Comparer<T>.Default;
+            ref T first = ref MemoryMarshal.GetReference(items);
             for (int i = 0; i < items.Length; i++)
-            {
-                var item = items[i];
-                if (item == null || i != 0 && comparer.Compare(items[i - 1], item) >= 0)
+                if (Unsafe.Add(ref first, i) == null)
                     return null;
-            }
+            var input = new NinoTreeInput<T>(items);
+            return input.Increasing() ? CreateOrdered(input) : null;
+        }
 
-            var empty = ViewOf(ImmutableSortedSet<T>.Empty);
-            var view = new View();
+        public static ImmutableSortedSet<T> CreateOrdered(NinoTreeInput<T> items)
+        {
+            var view = new View
+            {
+                _root = items.Count == 0 ? End : Make(in items, 0, items.Count, End, ObjectTypes.TypeOf(End)),
+                _comparer = ViewOf(ImmutableSortedSet<T>.Empty)._comparer
+            };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedSet<T>.Empty));
-            // Every middle below is in the array: read without a bounds check.
-            view._root = Make(ref NinoUnsafe.GetArrayDataReference(items), 0, items.Length - 1, empty._root,
-                ObjectTypes.TypeOf(empty._root));
-            view._comparer = empty._comparer;
             return Unsafe.As<ImmutableSortedSet<T>>(view);
         }
 
         private static readonly ListNode<T> End = ViewOf(ImmutableSortedSet<T>.Empty)._root;
 
+#if NET10_0_OR_GREATER
+        // Bind to the real constructor on runtimes that support translated private reference signatures.
+        // A changed signature leaves the already checked mirror path available.
+        private static class RuntimeNode
+        {
+            private const string NodeType =
+                "System.Collections.Immutable.ImmutableSortedSet`1+Node[[!0]], System.Collections.Immutable";
+            public static readonly bool Usable = ObjectTypes.Passes(Check);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+            [return: UnsafeAccessorType(NodeType)]
+            public static extern object Create(T key, [UnsafeAccessorType(NodeType)] object left,
+                [UnsafeAccessorType(NodeType)] object right, bool frozen);
+
+            private static bool Check()
+            {
+                var node = Create(default, End, End, true);
+                if (node.GetType() != End.GetType())
+                    return false;
+
+                var view = Unsafe.As<ListNode<T>>(node);
+                return view._left == End && view._right == End && view._height == 1 && view._count == 1 && view._frozen;
+            }
+        }
+#endif
+
         /// <summary>The items of <paramref name="set"/> in order.</summary>
         public static NinoTreeItems<T> Items(ImmutableSortedSet<T> set) => ListNode<T>.Items(ViewOf(set)._root, End);
 
-        private static ListNode<T> Make(ref T items, int low, int high, ListNode<T> empty, IntPtr type)
+        private static ListNode<T> Make(in NinoTreeInput<T> items, int start, int count, ListNode<T> empty, IntPtr type)
         {
-            if (low > high)
-                return empty;
-            int middle = (low + high) >> 1;
-            var node = new ListNode<T>();
+            int leftCount = (count - 1) >> 1;
+            int rightCount = count - leftCount - 1;
+            var left = leftCount == 0 ? empty : Make(in items, start, leftCount, empty, type);
+            var right = rightCount == 0 ? empty : Make(in items, start + leftCount + 1, rightCount, empty, type);
+#if NET10_0_OR_GREATER
+            if (RuntimeNode.Usable)
+                return Unsafe.As<ListNode<T>>(RuntimeNode.Create(items[start + leftCount], left, right, true));
+#endif
+            var node = new ListNode<T>
+            {
+                _key = items[start + leftCount],
+                _frozen = true,
+                _left = left,
+                _right = right,
+                _height = (byte)(1 + Math.Max(left._height, right._height)),
+                _count = count
+            };
             ObjectTypes.Retype(node, type);
-            node._key = Unsafe.Add(ref items, middle);
-            node._frozen = true;
-            node._left = Make(ref items, low, middle - 1, empty, type);
-            node._right = Make(ref items, middle + 1, high, empty, type);
-            // As SortedDictionaryTree's; each node also counts the items under it (for the indexer).
-            node._height = (byte)(1 + Math.Max(node._left._height, node._right._height));
-            node._count = high - low + 1;
             return node;
         }
     }

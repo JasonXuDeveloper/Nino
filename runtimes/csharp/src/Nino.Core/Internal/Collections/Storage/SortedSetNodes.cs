@@ -1,13 +1,16 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-#if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
 #endif
 using Nino.Core.CompilerServices;
+using Nino.Core.Internal;
+
+// Nino.Immutable uses the same checked wire runs and runtime layout probes as the mutable trees.
 
 namespace Nino.Core.Internal
 {
@@ -36,22 +39,20 @@ namespace Nino.Core.Internal
             if (SortedSetNodes.Layout != 0 && count != 0)
             {
                 var comparer = set.Comparer;
-                bool ordered = Increasing(items, count, comparer);
+                bool ordered = new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
                 if (!ordered)
                 {
                     // Out of order (another comparer wrote them): sorted here, as the set's constructor would sort a
                     // copy. None is dropped, so a caller that reads the items again still sees every one twice that
                     // was (a dictionary's repeated key is invalid data).
                     Array.Sort(items, 0, count, comparer);
-                    ordered = Increasing(items, count, comparer);
+                    ordered = new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
                 }
 
                 if (ordered)
                 {
                     // In order and none twice (as Nino writes them): the tree is built from them as they are.
-                    CollectionFields.Root(set) = SortedSetNodes<T>.Build(items, count);
-                    CollectionFields.Count(set) = count;
-                    CollectionFields.Version(set)++;
+                    Publish(set, new NinoTreeInput<T>(items.AsSpan(0, count)));
                     return count;
                 }
             }
@@ -64,8 +65,16 @@ namespace Nino.Core.Internal
             return built.Count;
         }
 
+        /// <summary>Publishes a complete tree from a validated run in the set's comparer order.</summary>
+        public static void Publish<T>(SortedSet<T> set, NinoTreeInput<T> items)
+        {
+            CollectionFields.Root(set) = SortedSetNodes<T>.Build(items);
+            CollectionFields.Count(set) = items.Count;
+            CollectionFields.Version(set)++;
+        }
+
         /// <summary>
-        /// The root of <paramref name="set"/>'s tree, to copy its items out of (<see cref="SortedSetNodes{T}.CopyTo"/>),
+        /// The root of <paramref name="set"/>'s tree, to copy its items out of (<see cref="SortedSetNodes{T}.Items"/>),
         /// or null to copy them with the set's own <c>CopyTo</c> (an unknown layout, or a view of another set). Out of
         /// line, as the copy is: inlined, its checks keep the writer in memory.
         /// </summary>
@@ -80,17 +89,7 @@ namespace Nino.Core.Internal
                 ? CollectionFields.Root(CollectionFields.Set(dictionary))
                 : null;
 
-        /// <remarks><paramref name="count"/> is at most the array's length (Fill's callers rent it for them).</remarks>
-        private static bool Increasing<T>(T[] items, int count, IComparer<T> comparer)
-        {
-            // Indexed from the first item, without a bounds check per item. An index, not a cursor: a cursor bumped
-            // around the comparer's call was kept on the stack.
-            ref T first = ref NinoUnsafe.GetArrayDataReference(items);
-            for (int i = 1; i < count; i++)
-                if (comparer.Compare(Unsafe.Add(ref first, i - 1), Unsafe.Add(ref first, i)) >= 0)
-                    return false;
-            return true;
-        }
+
     }
 
     /// <summary>
@@ -125,8 +124,7 @@ namespace Nino.Core.Internal
         public static readonly int Layout = ObjectTypes.Usable && CollectionViews.SortedSet ? Find() : 0;
 
         /// <summary>
-        /// Where the fields of a node are: its item, left and right children, and color (red: 1). A class, not a
-        /// struct: <see cref="Make{T}"/> passes it down its recursion as one reference.
+        /// Where the fields of a node are: its item, left and right children, and color (red: 1).
         /// </summary>
         internal sealed class NodeOffsets
         {
@@ -195,38 +193,41 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The root of the red-black tree of <c>items[0..count)</c> (in order, none twice, count not 0), its nodes in
-        /// <paramref name="layout"/> at the offsets <paramref name="at"/> (<see cref="Offsets{T}"/>), of the type
-        /// <paramref name="type"/> (<see cref="TypeOfNodes{T}"/>).
+        /// Builds a red-black tree from a nonempty, strictly ordered run.
         /// </summary>
-        public static object Build<T>(T[] items, int count, int layout, NodeOffsets at, IntPtr type)
+        public static object Build<T>(NinoTreeInput<T> items, int layout, IntPtr type)
         {
-            // Halves that differ by at most one item: every leaf is on the last level or the one above it. The last
-            // level is red, the others black: every path from the root to a missing child passes as many black nodes,
-            // and no red node has a red child. A single node, the root, stays black.
-            int last = 0;
-            for (int n = count; n > 1; n >>= 1)
-                last++;
-            // count is at most the array's length: every middle below is in it, read without a bounds check.
-            return Make(ref NinoUnsafe.GetArrayDataReference(items), 0, count - 1, 0, last == 0 ? -1 : last, layout,
-                at, type);
+            // Only the deepest level is red. Every root-to-leaf path crosses equally many black nodes.
+            int red = 0;
+            for (int n = items.Count; n > 1; n >>= 1)
+                red++;
+            return Make(in items, 0, items.Count, red == 0 ? -1 : red, layout, type);
         }
 
-        private static object Make<T>(ref T items, int low, int high, int depth, int red, int layout, NodeOffsets at,
-            IntPtr type)
+        private static object Make<T>(in NinoTreeInput<T> items, int start, int count, int red, int layout, IntPtr type)
         {
-            if (low > high)
-                return null;
-            int middle = (low + high) >> 1;
-            object node = layout == 1 ? new NodeCore<T>() : new NodeFramework<T>();
+            int leftCount = (count - 1) >> 1;
+            int rightCount = count - leftCount - 1;
+            object left = leftCount == 0 ? null : Make(in items, start, leftCount, red - 1, layout, type);
+            object right = rightCount == 0 ? null : Make(in items, start + leftCount + 1, rightCount,
+                red - 1, layout, type);
+            T item = items[start + leftCount];
+            object node = layout == 1
+                ? new NodeCore<T>
+                {
+                    Item = item,
+                    Left = Unsafe.As<NodeCore<T>>(left),
+                    Right = Unsafe.As<NodeCore<T>>(right),
+                    Color = red == 0 ? (byte)1 : (byte)0
+                }
+                : new NodeFramework<T>
+                {
+                    Item = item,
+                    Left = Unsafe.As<NodeFramework<T>>(left),
+                    Right = Unsafe.As<NodeFramework<T>>(right),
+                    IsRed = red == 0
+                };
             ObjectTypes.Retype(node, type);
-            ObjectFields.At<T>(node, at.Item) = Unsafe.Add(ref items, middle);
-            ObjectFields.At<object>(node, at.Left) =
-                Make(ref items, low, middle - 1, depth + 1, red, layout, at, type);
-            ObjectFields.At<object>(node, at.Right) =
-                Make(ref items, middle + 1, high, depth + 1, red, layout, at, type);
-            if (depth == red)
-                ObjectFields.At<byte>(node, at.Color) = 1;
             return node;
         }
 
@@ -237,7 +238,7 @@ namespace Nino.Core.Internal
             for (int i = 0; i < items.Length; i++)
                 items[i] = "s" + (i + 10).ToString(CultureInfo.InvariantCulture);
             var set = new SortedSet<string>(StringComparer.Ordinal);
-            CollectionFields.Root(set) = Build(items, items.Length, layout, Offsets<string>(layout),
+            CollectionFields.Root(set) = Build(new NinoTreeInput<string>(items), layout,
                 TypeOfNodes<string>());
             CollectionFields.Count(set) = items.Length;
             CollectionFields.Version(set)++;
@@ -278,9 +279,9 @@ namespace Nino.Core.Internal
             SortedSetNodes.Layout != 0 ? SortedSetNodes.Offsets<T>(SortedSetNodes.Layout) : null;
         private static readonly IntPtr Type = SortedSetNodes.Layout != 0 ? SortedSetNodes.TypeOfNodes<T>() : IntPtr.Zero;
 
-        /// <summary>The root of the red-black tree of <c>items[0..count)</c> (in order, none twice, count not 0).</summary>
-        public static object Build(T[] items, int count) =>
-            SortedSetNodes.Build(items, count, SortedSetNodes.Layout, At, Type);
+        /// <summary>The root of the red-black tree of the ordered items.</summary>
+        public static object Build(NinoTreeInput<T> items) =>
+            SortedSetNodes.Build(items, SortedSetNodes.Layout, Type);
 
         /// <summary>
         /// The items under <paramref name="root"/> in order, walked into the chunks of a gather

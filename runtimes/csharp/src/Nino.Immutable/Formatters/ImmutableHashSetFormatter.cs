@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 
@@ -44,33 +46,61 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableHashSet<T> value)
         {
-            var array = ImmutableCollections.Read<T, TFormatter>(ref reader);
-            if (array == null)
+            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+                value = ReadRaw(ref reader);
+                return;
+            }
+
+            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
+            if (items == null)
             {
                 value = null;
                 return;
             }
 
-            value = Build(array);
+            try
+            {
+                value = Build(items.AsSpan(0, count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableHashSet<T> ReadRaw(ref Reader reader)
+        {
+            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
+            if (count <= 0)
+                return count == 0 ? ImmutableHashSet<T>.Empty : null;
+            if (ImmutableReadCache<ImmutableHashSet<T>>.Find(payload) is { } cached)
+                return cached;
+
+            var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
+            var built = HashTrees.Usable ? SetTree<T>.Create(input) : Build(input.ToArray());
+            return ImmutableReadCache<ImmutableHashSet<T>>.Remember(payload, built);
         }
 
         // Built as its tree where it can be (HashTrees), else added one by one to a builder (CreateRange enumerates
         // through IEnumerable<T>); out of line.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableHashSet<T> Build(T[] items)
+        private static ImmutableHashSet<T> Build(ReadOnlySpan<T> items)
         {
             // Empty: the shared instance, which a builder would return too, without allocating one.
             if (items.Length == 0)
                 return ImmutableHashSet<T>.Empty;
-            if (HashTrees.Usable && SetTree<T>.Create(items) is { } set)
-                return set;
+            if (HashTrees.Usable)
+                return SetTree<T>.Create(new NinoTreeInput<T>(items));
 
             // Added one by one: a hash shared by many items is checked first (hash flooding).
             HashTrees.CheckCollisions(items, typeof(ImmutableHashSet<T>));
             var builder = ImmutableHashSet.CreateBuilder<T>();
-            foreach (var item in items)
+            ref T first = ref MemoryMarshal.GetReference(items);
+            for (int i = 0; i < items.Length; i++)
             {
-                if (!builder.Add(item))
+                if (!builder.Add(Unsafe.Add(ref first, i)))
                     ImmutableCollections.DuplicateKey(typeof(ImmutableHashSet<T>));
             }
 
