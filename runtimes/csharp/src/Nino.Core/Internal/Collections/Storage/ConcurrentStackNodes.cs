@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using System.Threading;
 using Nino.Core.CompilerServices;
 
@@ -32,10 +33,15 @@ namespace Nino.Core.Internal
         public static bool TryWrite<TFormatter>(ConcurrentStack<T> stack, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
+            // x64: a contiguous snapshot feeds a single cursor-item run, where the reverse gather rents and clears
+            // chunks and splits the run between them (A/B 48868841939: strings 10-13% slower on AMD and Emerald
+            // Rapids through the nodes, faster only on Granite Rapids and Arm64).
+            if (X86Base.IsSupported && !typeof(T).IsValueType && NinoKind<TFormatter>.CursorItem)
+                return false;
             if (!Usable)
                 return false;
 
-            // Push publishes new nodes, and pop and clear only replace the head. Both passes see this one chain.
+            // Push publishes new nodes, and pop and clear only replace the head.
             var head = Volatile.Read(ref Unsafe.As<StackView>(stack).Head);
             if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw)
             {
@@ -43,6 +49,7 @@ namespace Nino.Core.Internal
                 return true;
             }
 
+            // Only raw writes count before writing the chain backwards into the reservation.
             long length = 0;
             for (var node = head; node != null; node = node.Next)
                 length++;

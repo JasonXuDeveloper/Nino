@@ -159,6 +159,11 @@ queues](#priority-queues).
   actual addresses around 64 KiB. Uncontrolled timings showed large outliers, while the fixed-alignment A/B medians
   stayed within 4%. Bytes matched with SIMD on and off, and the real project's 582 generated files were identical
   (`c0025a12`).
+- Prefer typed staging and shared block packing for mixed-width writes unless the Arm64 group fits a three-vector
+  table. On runner A/B 48868841939, mixed 4+8 and 8+4 writes with the generic shuffle were 0.39–0.48x on x64 and
+  2.47–2.49x with the three-vector table on Neoverse-N2. A mixed 2+8 write was 0.72x on Neoverse-N2: its group
+  needs five output vectors and takes the generic mask walk. Select the write path from field widths and hardware
+  before reserving the output. Keep the measured read paths separate.
 - Finish a 16- or 32-bit remainder with the last whole 128-bit vector, overlapping a prefix already written by the
   narrow or wide loop. End the vector at the last pair. Write a 64-bit remainder directly because it contains only one
   pair. The scalar cursor experiment was flat. Sharing a helper with the main loop left a Tier 0 call per vector and
@@ -213,3 +218,8 @@ queues](#priority-queues).
   `ConcurrentQueue` than its enumerator into a rented array (4,200 ns for 1,000 `int?` against 3,760 for the
   element-by-element write it replaced; `ToArray` 5,000; `CopyTo` does not say how many it copied; not sizing by
   `Count` 4,500): the queue's own snapshot is the cost.
+- Keep the checked node walk for nonraw `ConcurrentStack<T>` writes on profiles where reverse gather pays.
+  It walks the chain once. Hoisting its cursor to remove one per-node checked GC write barrier lost in both local
+  Arm64 runs for polymorphic elements and pairs containing references. Use the contiguous public snapshot for
+  cursor-item references on every x64: in A/B 48868841939 the node walk lost 10-13% for strings on AMD and the
+  Xeon Platinum 8573C and won only on the Xeon 6975P (Granite Rapids); a CPU-model gate for one runner was not kept.
