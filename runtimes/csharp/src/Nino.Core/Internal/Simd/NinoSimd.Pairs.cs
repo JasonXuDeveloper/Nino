@@ -444,6 +444,13 @@ namespace Nino.Core.Internal
                     return;
             }
 
+            if (split && !AdvSimd.Arm64.IsSupported)
+            {
+                // Outside the fixed 4+4 kernel, the mask plan reloads inputs and walks part arrays for each vector.
+                SplitPairsScalar<TKey, TValue>(ref key, ref value, ref pairs, count);
+                return;
+            }
+
             if (keySize <= 16 && valueSize <= 16 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
             {
                 var plan = PairLayout<TKey, TValue>.Plan;
@@ -488,6 +495,40 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SplitPair(ref byte key, ref byte value, ref byte pair, int keySize, int valueSize)
+        {
+            Unsafe.CopyBlockUnaligned(ref key, ref pair, (uint)keySize);
+            Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pair, keySize), (uint)valueSize);
+        }
+
+        // Each pair layout supplies constant copy sizes and offsets, even when this loop stays out of line.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SplitPairsScalar<TKey, TValue>(ref byte key, ref byte value, ref byte pairs, int count)
+        {
+            int keySize = Unsafe.SizeOf<TKey>();
+            int valueSize = Unsafe.SizeOf<TValue>();
+            int stride = keySize + valueSize;
+            while (count >= 4)
+            {
+                SplitPair(ref key, ref value, ref pairs, keySize, valueSize);
+                SplitPair(ref Unsafe.Add(ref key, keySize), ref Unsafe.Add(ref value, valueSize),
+                    ref Unsafe.Add(ref pairs, stride), keySize, valueSize);
+                SplitPair(ref Unsafe.Add(ref key, 2 * keySize), ref Unsafe.Add(ref value, 2 * valueSize),
+                    ref Unsafe.Add(ref pairs, 2 * stride), keySize, valueSize);
+                SplitPair(ref Unsafe.Add(ref key, 3 * keySize), ref Unsafe.Add(ref value, 3 * valueSize),
+                    ref Unsafe.Add(ref pairs, 3 * stride), keySize, valueSize);
+                key = ref Unsafe.Add(ref key, 4 * keySize);
+                value = ref Unsafe.Add(ref value, 4 * valueSize);
+                pairs = ref Unsafe.Add(ref pairs, 4 * stride);
+                count -= 4;
+            }
+
+            for (int i = 0; i < count; i++)
+                SplitPair(ref Unsafe.Add(ref key, i * keySize), ref Unsafe.Add(ref value, i * valueSize),
+                    ref Unsafe.Add(ref pairs, i * stride), keySize, valueSize);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool TryZipEqual(ref byte key, ref byte value, ref byte pairs, int count, int size)
         {
