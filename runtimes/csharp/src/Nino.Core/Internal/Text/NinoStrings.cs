@@ -112,6 +112,8 @@ namespace Nino.Core.Internal
             {
                 if (n > 16)
                 {
+                    if (HasArm64 && BitConverter.IsLittleEndian && (uint)(length - 64) < 32768 - 64)
+                        return WriteLatin1Header16Arm64(ref destination, ref chars, length);
                     if (Vector256.IsHardwareAccelerated && (uint)(length - 32) < 32)
                         return WriteMedium256(ref destination, ref chars, n);
                     return WriteLong(ref destination, ref chars, length);
@@ -209,6 +211,21 @@ namespace Nino.Core.Internal
 
             destination = (byte)(length * 2 + 1);
             return 1 + (int)length;
+        }
+#endif
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static int WriteLatin1Header16Arm64(ref byte destination, ref char chars, int length)
+        {
+            ref byte body = ref Unsafe.Add(ref destination, 3);
+            if (System.Text.Ascii.FromUtf16(MemoryMarshal.CreateReadOnlySpan(ref chars, length),
+                    MemoryMarshal.CreateSpan(ref body, length), out int written) != System.Buffers.OperationStatus.Done &&
+                !NarrowAfterAscii(ref Unsafe.As<char, ushort>(ref chars), ref body, (uint)length, written))
+                return WriteUtf16(ref destination, ref chars, length);
+            destination = Header16;
+            NinoUnsafe.Write(ref destination, 1, (ushort)(length * 2 + 1));
+            return length + 3;
         }
 #endif
 

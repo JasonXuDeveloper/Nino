@@ -46,6 +46,9 @@ public class StringEncodingTests
             yield return new string('é', length - 1) + '中';
             yield return "é中" + new string('é', length - 2);
         }
+        string asciiPrefix = new string('x', 512);
+        yield return asciiPrefix + 'é' + asciiPrefix;
+        yield return asciiPrefix + 'é' + asciiPrefix + '中';
     }
 
     /// <summary>The header at the start of <paramref name="bytes"/>, and the bytes it takes.</summary>

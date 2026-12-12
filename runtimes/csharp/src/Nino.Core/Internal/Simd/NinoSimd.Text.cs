@@ -142,15 +142,19 @@ namespace Nino.Core.Internal
                     System.Buffers.OperationStatus.Done)
                     return true;
 
-                if (Unsafe.Add(ref source, written) > 0xFF)
-                    return false;
-
-                nuint start = Math.Min((nuint)written, n - 16);
-                source = ref Unsafe.Add(ref source, (nint)start);
-                destination = ref Unsafe.Add(ref destination, (nint)start);
-                n -= start;
+                return NarrowAfterAscii(ref source, ref destination, n, written);
             }
             return NarrowRemainder(ref source, ref destination, n);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool NarrowAfterAscii(ref ushort source, ref byte destination, nuint n, int written)
+        {
+            if (Unsafe.Add(ref source, written) > 0xFF)
+                return false;
+            nuint start = Math.Min((nuint)written, n - 16);
+            return NarrowRemainder(ref Unsafe.Add(ref source, (nint)start),
+                ref Unsafe.Add(ref destination, (nint)start), n - start);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
