@@ -207,6 +207,40 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Narrowing (writes)
 
+- For the default string encoding's x64 runs of 64–511 chars, use the unaligned ASCII prefix kernel before
+  the Latin-1 remainder. CoreLib's .NET 10 path already checks and packs in one pass: its entry compares the
+  span lengths, pins them and probes four chars, then selects a width. Its AVX2 and AVX-512 loops start with
+  one or two half-vector stores to align the destination before the steady loop and drain the tail afterwards.
+  Both loops have one rejection branch and one loop branch per complete output group. The Nino candidate
+  keeps those two branches, uses one bounded overlapping last group instead of a scalar drain, and reuses
+  the Latin-1 remainder from the failed group's start. AVX2 packs and fixes the four 64-bit lanes. AVX-512BW
+  under `Prefer512` fixes the eight lanes. At 512 or more chars use CoreLib. Runner 48956062772 showed the
+  all-length candidate helping StackOverflowPage while regressing 1,000 chars on two AMD runners and
+  100,000 chars on four x64 runners. In a bounded Arm64 proxy with unaligned output, the direct loop took
+  47% of CoreLib time at 64 chars, 79% at 512 and 94–98% at 768–1,000. The cutoff is conservative and the
+  proxy does not establish an x64 crossover. An aligned/unrolled replacement has no native data yet.
+  Keep the AVX-512BW+VL masked path for 1–16 chars. On SSE2, saturating pack is valid for both bounded
+  short load shapes (4–7 and 8–16) after the high-byte test, and writes the head and tail at their own offsets.
+  The test admits all Latin-1, including non-ASCII. With SSE2 alone a full speculative load is unsafe for
+  the shortest strings, and a 16-byte store cannot be assumed to fit those shorter reservations.
+- Use one string load and one length for the default writer's capacity bound and the encoding. The default
+  string-run kernel does the same without a second string getter or span construction. Leave the
+  one-byte header and bounded 4–7 and 8–16 char load shapes in place. The checked AsciiWords fixture here
+  has 1,000 strings of 8–40 chars and 24,478 chars total. LuminPack emits 28,482 bytes, consistent with a
+  4-byte collection header, one 4-byte record header per string and Latin-1 payloads. Nino emits 25,482.
+  The Arm64 string-run listing closes over `StringFormatter`; covering only `NinoUtf16Item` missed the list
+  case. With both built-in default string items using the same local and length, AsciiWords shortened from
+  2.05–2.06 to 2.00–2.01 µs and MixedStrings from 1.72–1.74 to 1.63 µs in two alternating Arm64 pairs.
+  Native x64 measurements are still needed for the short path.
+
+- On Arm64, write the three-byte UTF-16 length record header directly when the char count is 64–32,767.
+  Keep the runtime's single-pass `Ascii.FromUtf16` and resume the Latin-1 check at its reported stop.
+  A unit above Latin-1 still takes the full UTF-16 copy. StackOverflowPage moved from 0.96–0.99 to
+  0.99–1.00 against LuminPack in two local pairs, with the 1,000-character ASCII control at 26.5 ns
+  against 27.0–27.6 ns. Inlining the general long-record dispatcher regressed the page. An Arm64
+  32-char Latin-1 loop won on the page, but regressed the 1,000- and 100,000-character ASCII controls
+  when warmed after it. Measurements of the 1,000-character case alone did not reproduce the same gap.
+
 - Continue Latin-1 narrowing at the prefix written by `Ascii.FromUtf16`, overlapping the final vector if needed. When
   the first unwritten character exceeds Latin-1, take the UTF-16 path immediately. For 32–63 chars, call an outlined
   256-bit writer directly without the ASCII setup. Check the first and last 32-char windows and write the header only
@@ -285,7 +319,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Narrow 4 to 7 chars on x64 as one vector of the two overlapping 4-char words (`Vector128.Create(head, tail)`,
   `Narrow`, two 4-byte stores) instead of two shift-and-mask packs: AVX2, local Emerald Rapids, `RelicItem.__WriteBody`
   2,579 to 2,338 bytes, 5 and 7 chars in 0.8 of the time, the rest and the mixed `CharacterSaveData` write on par
-  (`bd37cb27`). Arm64 keeps the words until measured.
+  (`bd37cb27`).
+- Pack the same 4- to 7-character Latin-1 words with Arm64 `UZP1` after the shared range check. Zoos' generated
+  dispatch uses the cursor's flat body and reaches this string item for short names. Two local Arm64 repeats
+  took LuminPack/Nino from 1.33–1.35 to 1.40–1.42 with matching exported bytes.
 - Keep the scalar widening of 4 to 7 Latin-1 chars on Arm64. Widening two overlapping 4-byte loads in one vector
   and storing its halves gave Zoos 53.8 and 57.1 µs in two alternated local probes against 55.5 and 55.4 µs on the
   base. The vector form did not deliver a repeatable whole-read gain (#355).
@@ -361,6 +398,25 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.
+- Keep the shared UTF-8 transcoder for long writes until an ASCII prefix path wins on repeats (#355). LuminPack
+  2.0.0-rc.3 narrows validated blocks in one pass and transcodes only the suffix. Using `Ascii.FromUtf16` starting
+  at 1,024 chars made the 100,000-char write 11–13% faster in the first two local Arm64 rounds and gave no gain in
+  the repeated pair. Outlining the prefix pass gave mixed long-write results and slowed the 1,000-char control
+  in both rounds. The exports matched for both candidates. Check mixed suffixes and byte-count header boundaries
+  when testing another implementation.
+  Check the competitor's actual record before comparing its loop. `Utf8AsciiString100000` calls LuminPack with
+  its default UTF-16-length profile, which chooses a Latin-1 payload. The record is 100,005 bytes, with a presence
+  byte and a four-byte Latin-1 header. `TryNarrowLatin1Long` checks and packs 64 code units on AVX2 and 16 on Arm64.
+  In the separate opt-in UTF-8 profile, LuminPack checks 64 units per AVX2 batch with `Utf8.FromUtf16` for the suffix
+  and uses the transcoder directly on Arm64. A dedicated Nino loop checking 32 UTF-16 units per NEON step made the
+  100,000-character local Arm64 write slower in both rounds, with identical bytes.
+- For the 100,000-character UTF-8 write, check the buffer and prefix before looking for extra passes. The reused
+  benchmark buffer has 1 MiB and the 300,010-byte reservation fits. Both canonical headers are already five bytes,
+  so the baseline transcodes once and never moves the payload. Its Arm64 runtime narrows 16 units per iteration.
+  Arm64 trials with `UZP1` batches of 64, `LD2`, and the ASCII API followed by the UTF-8 suffix did not repeat a
+  gain across the long case and the controls. The x64 candidate narrows 64 units per batch with AVX2 or AVX-512BW,
+  starts after an ASCII head that aligns the stores, and writes the two headers after transcoding. The checked
+  reservation proves both header widths and bounds the suffix. Native x64 timings are pending.
 - Keep the fixed Arm64 head and tail in the 33–63-character UTF-16 fallback with a known one-byte header. Putting the
   range in the shared UTF-16 writer slowed the 65-character control, including after reusing the small-copy
   dispatcher. The one-byte branch reduced M4 default-JIT medians by 27–36% across four pairs with first/last

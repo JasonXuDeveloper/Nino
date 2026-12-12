@@ -32,8 +32,7 @@ namespace Nino.Immutable
         {
             // Its tree walked in order a chunk at a time (SortedTrees), as ImmutableList<T>'s, else its enumerator.
             if (SortedTrees.Usable)
-                NinoGathered.Write<T, TFormatter, NinoTreeItems<T>>(SortedSetTree<T>.Items(value), value.Count,
-                    ref writer);
+                SortedSetTree<T>.Write<TFormatter>(value, ref writer);
             else
                 NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableSortedSet<T>.Enumerator>>(
                     new(value.GetEnumerator()), value.Count, ref writer);

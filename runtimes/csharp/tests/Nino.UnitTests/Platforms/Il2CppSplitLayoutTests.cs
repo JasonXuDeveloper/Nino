@@ -174,6 +174,81 @@ public class Il2CppSplitLayoutTests
     }
 
     [TestMethod]
+    [DataRow("Packed")]
+    [DataRow("Explicit")]
+    public void BoundedNullableRunsMatchMemberWritesWithMeasuredOffsets(string kind)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Runtime.InteropServices;
+            using Nino.Core;
+            using Nino.Core.CompilerServices;
+
+            namespace SplitGuard;
+
+            [StructLayout(LayoutKind.Sequential, Pack = 4)]
+            public struct Packed { public int A; public long B; }
+            [StructLayout(LayoutKind.Explicit, Size = 12)]
+            public struct Explicit
+            {
+                [FieldOffset(0)] public int A;
+                [FieldOffset(4)] public long B;
+            }
+
+            [NinoType]
+            public class PackedHolder { public Packed? Value; public int Marker; public List<int> Tail; }
+            [NinoType]
+            public class ExplicitHolder { public Explicit? Value; public int Marker; public List<int> Tail; }
+
+            public static class Calls
+            {
+                public static byte[][] Packed()
+                {
+                    // Simulate a runtime whose measured offsets differ from its canonical layout.
+                    NinoLayoutOffsets.Register<Packed>(8, 0);
+                    if (NinoBlockCheck.ReadsAsIs<Packed>()) throw new InvalidOperationException();
+                    var holder = new PackedHolder { Value = new Packed { A = -8, B = 0x1122334455667788 }, Marker = 7 };
+                    using var buffer = new NinoArrayBufferWriter(128);
+                    var writer = new Writer(buffer);
+                    default(NinoGen.SplitGuard_PackedHolderFormatter).WriteBody(holder, ref writer);
+                    writer.Flush();
+                    return new[] { buffer.WrittenSpan.ToArray(), WriteMembers(holder.Value) };
+                }
+
+                public static byte[][] Explicit()
+                {
+                    NinoLayoutOffsets.Register<Explicit>(8, 0);
+                    if (NinoBlockCheck.ReadsAsIs<Explicit>()) throw new InvalidOperationException();
+                    var holder = new ExplicitHolder { Value = new Explicit { A = -8, B = 0x1122334455667788 }, Marker = 7 };
+                    using var buffer = new NinoArrayBufferWriter(128);
+                    var writer = new Writer(buffer);
+                    default(NinoGen.SplitGuard_ExplicitHolderFormatter).WriteBody(holder, ref writer);
+                    writer.Flush();
+                    return new[] { buffer.WrittenSpan.ToArray(), WriteMembers(holder.Value) };
+                }
+
+                private static byte[] WriteMembers<T>(T? value) where T : unmanaged
+                {
+                    using var buffer = new NinoArrayBufferWriter(128);
+                    var writer = new Writer(buffer);
+                    writer.Write(value);
+                    writer.UnsafeWrite(7);
+                    writer.WriteNullLength();
+                    writer.Flush();
+                    return buffer.WrittenSpan.ToArray();
+                }
+            }
+            """;
+        var compilation = TestCompilation.Create("SplitGuard" + kind, new[] { source });
+        CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        var assembly = TestCompilation.EmitAndLoad(output);
+        var bytes = (byte[][])assembly.GetType("SplitGuard.Calls").GetMethod(kind).Invoke(null, null);
+        CollectionAssert.AreEqual(bytes[1], bytes[0]);
+    }
+
+    [TestMethod]
     public void TheGeneratorRegistersSplitStructsItSees()
     {
         const string source = """

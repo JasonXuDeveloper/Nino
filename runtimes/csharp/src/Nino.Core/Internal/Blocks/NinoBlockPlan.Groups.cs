@@ -2,6 +2,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace Nino.Core.Internal
@@ -9,6 +10,23 @@ namespace Nino.Core.Internal
     // The AVX-512 group tables; the flags they follow (Groups, GroupWords) are in NinoBlockPlan.cs.
     internal static partial class NinoBlockPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool UsesTripletWords(int count) =>
+            Avx512F.IsSupported && NinoSimd.Prefer512 && Unsafe.SizeOf<T>() == 12 && count >= 24 && TripletWord >= 0;
+
+        private static int FindTripletWord()
+        {
+            bool supported = Avx512F.IsSupported && NinoSimd.Prefer512;
+#if NET10_0_OR_GREATER
+            supported |= AdvSimd.Arm64.IsSupported;
+#endif
+            if (!supported || Unsafe.SizeOf<T>() != 12 ||
+                Size != sizeof(uint) || Map is not { Length: 3 } ||
+                Map[1] != 0 || Map[2] != sizeof(uint) || (uint)Map[0] > 8 || (Map[0] & 3) != 0)
+                return -1;
+            return Map[0] / sizeof(uint);
+        }
+
         /// <summary>
         /// The write groups of <see cref="GroupWords"/> values loaded from 64-byte boundaries
         /// (<see cref="NinoBlockCollections"/>.WriteAligned, Ice Lake): for each place of the group's first value in a

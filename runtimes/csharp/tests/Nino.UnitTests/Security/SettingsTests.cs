@@ -173,19 +173,23 @@ public static partial class SettingsProbes
         byte[] Bytes<T>(T value) => NinoSerializer.Serialize(value);
         var map4 = Bytes(Keys(4).ToDictionary(k => k, k => 1));
         var set4 = Bytes(Keys(4).ToHashSet());
+        var ints4 = Bytes(HashFloodingTests.CollidingInts(4));
         var map5 = Bytes(Keys(5).ToDictionary(k => k, k => 1));
         var set5 = Bytes(Keys(5).ToHashSet());
+        var ints5 = Bytes(HashFloodingTests.CollidingInts(5));
         var names5 = Bytes(Keys(5).ToDictionary(k => k, k => "v"));
         var objects5 = Bytes(Enumerable.Range(0, 5).ToDictionary(i => new FloodKey { Id = i * 7 }, i => i));
         var spread = Bytes(Enumerable.Range(0, 1000).ToHashSet());
         if (NinoDeserializer.Deserialize<Dictionary<long, int>>(map4).Count != 4 ||
             NinoDeserializer.Deserialize<HashSet<long>>(set4).Count != 4 ||
+            NinoDeserializer.Deserialize<HashSet<int>>(ints4).Count != 4 ||
             NinoDeserializer.Deserialize<HashSet<int>>(spread).Count != 1000)
             return "keys within the limit were not read";
         var existing = Keys(5).ToDictionary(k => k, k => -1);
         return Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, int>>(map5), "raw pairs") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize(map5, ref existing), "raw refill") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<long>>(set5), "raw set") ??
+               Throws<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<int>>(ints5), "raw int set") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, string>>(names5),
                    "string values") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<FloodKey, int>>(objects5),

@@ -39,8 +39,12 @@ namespace Nino.Core.Internal
         /// <summary>The most bytes <see cref="Write"/> writes for <paramref name="value"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int MaxSize(string value) =>
+            value == null ? 1 : MaxSize(value.Length);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int MaxSize(int length) =>
             // A string has fewer than 2^30 chars, so this does not overflow.
-            value == null ? 1 : MaxHeaderSize + value.Length * sizeof(char) + ShortSlack;
+            MaxHeaderSize + length * sizeof(char) + ShortSlack;
 
         /// <summary>
         /// Bytes reserved past a string's longest form: 12 where a string of up to 16 chars is written as one 16-byte
@@ -69,8 +73,16 @@ namespace Nino.Core.Internal
                 return 1;
             }
 
-            return WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), value.Length);
+            return WriteNonNull(ref destination, value, value.Length);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteNonNull(ref byte destination, string value, int length) =>
+#if NET8_0_OR_GREATER
+            WriteChars(ref destination, ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+#else
+            WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), length);
+#endif
 
         /// <summary>
         /// Writes the <paramref name="length"/> chars at <paramref name="chars"/> like a string of them, at
@@ -112,6 +124,8 @@ namespace Nino.Core.Internal
             {
                 if (n > 16)
                 {
+                    if (HasArm64 && BitConverter.IsLittleEndian && (uint)(length - 64) < 32768 - 64)
+                        return WriteLatin1Header16Arm64(ref destination, ref chars, length);
                     if (Vector256.IsHardwareAccelerated && (uint)(length - 32) < 32)
                         return WriteMedium256(ref destination, ref chars, n);
                     return WriteLong(ref destination, ref chars, length);
@@ -212,13 +226,45 @@ namespace Nino.Core.Internal
         }
 #endif
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static int WriteLatin1Header16Arm64(ref byte destination, ref char chars, int length)
+        {
+            ref byte body = ref Unsafe.Add(ref destination, 3);
+            if (System.Text.Ascii.FromUtf16(MemoryMarshal.CreateReadOnlySpan(ref chars, length),
+                    MemoryMarshal.CreateSpan(ref body, length), out int written) != System.Buffers.OperationStatus.Done &&
+                !NarrowAfterAscii(ref Unsafe.As<char, ushort>(ref chars), ref body, (uint)length, written))
+                return WriteUtf16(ref destination, ref chars, length);
+            destination = Header16;
+            NinoUnsafe.Write(ref destination, 1, (ushort)(length * 2 + 1));
+            return length + 3;
+        }
+#endif
+
         // 64 chars or more: the header's size depends on the length only (2n and 2n + 1 take as many bytes).
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int WriteLonger(ref byte destination, ref char chars, int length)
         {
             uint header = (uint)length * 2;
             int start = HeaderSize(header);
-            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
+            ref byte body = ref Unsafe.Add(ref destination, start);
+            bool narrowed;
+#if NET8_0_OR_GREATER
+            // The unaligned kernel wins on the page's shorter records. Large strings benefit from CoreLib's
+            // aligned stores, and the 1,000-char case regressed on Zen 3 and Zen 4.
+            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512)
+            {
+                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
+                int written = System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512
+                    ? NarrowAsciiAvx512(ref source, ref body, length)
+                    : NarrowAsciiAvx2(ref source, ref body, length);
+                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
+            }
+            else
+#endif
+                narrowed = Narrow(ref chars, ref body, (uint)length);
+
+            if (!narrowed)
                 return WriteUtf16(ref destination, ref chars, length);
             WriteHeader(ref destination, header + 1);
             return start + length;

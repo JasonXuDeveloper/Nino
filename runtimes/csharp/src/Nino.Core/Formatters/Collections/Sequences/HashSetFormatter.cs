@@ -42,8 +42,9 @@ namespace Nino.Core
                 int size = Unsafe.SizeOf<T>();
                 ref byte destination = ref writer.ReserveCounted(count, size);
 #if NET8_0_OR_GREATER
-                // The group kernel is already outlined. Give it the dense payload directly, as from a span.
-                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups)
+                // These kernels already run out of line. Avoid a second frame between the reservation and the copy.
+                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups ||
+                    NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.UsesTripletWords(count))
                 {
                     WriteRawEntries(value, count, ref destination, size, inlinePacked: false);
                     return;
@@ -159,29 +160,37 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinHashedSize<T, TFormatter>(), out int length))
                 return;
 
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
-            // Sized for the elements, unless its entries would take far more memory than the data (large elements,
-            // strings among them: a null or empty one takes one byte): then it grows as they are added.
-            int capacity = Unsafe.SizeOf<T>() + NinoElements.HashSlot > NinoElements.Amplification &&
-                           NinoKind<T, TFormatter>.HeavyHashed
-                ? NinoElements.Capacity(length, Unsafe.SizeOf<T>() + NinoElements.HashSlot, reader.Remaining)
-                : length;
             TSet set;
-            if (value == null && typeof(TSet) == typeof(HashSet<T>) && !NinoLimits.Untrusted)
+#if NETSTANDARD2_1 || NET8_0_OR_GREATER
+            // Only presize here for the staged path. The raw path prepares its set as before.
+            if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
+                !NinoLimits.Untrusted)
             {
-                set = value = (TSet)new HashSet<T>(capacity);
+                set = value = (TSet)new HashSet<T>(Capacity(length, reader.Remaining));
+                if (length == 0)
+                    return;
             }
             else
+#endif
             {
                 set = GetEmptySet(ref value);
-                if (length != 0)
-                    set.EnsureCapacity(capacity);
-            }
-#else
-            var set = GetEmptySet(ref value);
+                if (length == 0)
+                    return;
+
+#if NETSTANDARD2_1 || NET8_0_OR_GREATER
+                set.EnsureCapacity(Capacity(length, reader.Remaining));
 #endif
-            if (length == 0)
+            }
+
+            if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&
+                NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Blocks)
+            {
+                ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
+                if (!HashTables.TryLinkRawSet(set, length, ref source))
+                    NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>
+                        .AddBlock(new SetTable<T>(set), ref source, length);
                 return;
+            }
 
             if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
             {
@@ -220,6 +229,14 @@ namespace Nino.Core
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Read(
                     new SetTable<T>(set), length, ref reader);
         }
+
+        // Large elements can have a short wire representation. Size their hashed storage against the bytes left.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Capacity(int length, int remaining) =>
+            Unsafe.SizeOf<T>() + NinoElements.HashSlot > NinoElements.Amplification &&
+            NinoKind<T, TFormatter>.HeavyHashed
+                ? NinoElements.Capacity(length, Unsafe.SizeOf<T>() + NinoElements.HashSlot, remaining)
+                : length;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static TSet GetEmptySet(ref TSet value)

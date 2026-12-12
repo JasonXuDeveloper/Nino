@@ -91,6 +91,10 @@ internal readonly struct RawBlock
 
         public MemberRange Current { get; private set; }
 
+        internal MemberRange Remaining => members.Slice(_next - Current.Count, members.Count - _next + Current.Count);
+
+        internal void Consume(int count) => _next += count - Current.Count;
+
         public MemberGroups GetEnumerator() => this;
 
         public bool MoveNext()

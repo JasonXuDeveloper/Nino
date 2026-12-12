@@ -16,7 +16,18 @@ namespace Nino.Core
         /// </summary>
         // Inlined, with the encoding out of line taking values (see WriteUtf8).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(string value) => Skip(NinoStrings.Write(ref Ensure(NinoStrings.MaxSize(value)), value));
+        public void Write(string value)
+        {
+            if (value == null)
+            {
+                Reserve(1) = NinoStrings.NullHeader;
+                return;
+            }
+
+            int length = value.Length;
+            ref byte destination = ref Ensure(NinoStrings.MaxSize(length));
+            Skip(NinoStrings.WriteNonNull(ref destination, value, length));
+        }
 
         /// <summary>Longest string encoded before the byte count's header width is known.</summary>
         private const int Utf8WorstCaseMaxChars = 1024;
@@ -42,7 +53,7 @@ namespace Nino.Core
             int maxBytes = Utf8Capacity(value);
             // Room for the worst case; only the bytes written (counts included) are kept.
             ref byte dst = ref Ensure(Utf8HeaderSlack + maxBytes);
-            Skip(EncodeUtf8(value, ref dst, maxBytes));
+            Skip(EncodeReservedUtf8(value, ref dst, maxBytes));
         }
 
         /// <summary>
@@ -89,6 +100,17 @@ namespace Nino.Core
             if (available < Utf8HeaderSlack || available - Utf8HeaderSlack < value.Length)
                 NinoThrow.ModifiedDuringWrite();
             int capacity = (int)Math.Min((long)value.Length * 3, available - Utf8HeaderSlack);
+            return EncodeReservedUtf8(value, ref destination, capacity);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int EncodeReservedUtf8(string value, ref byte destination, int capacity)
+        {
+#if NET8_0_OR_GREATER
+            // Capacity is at most three bytes per UTF-16 unit, so this also proves the wide char count.
+            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && capacity > 3 * ushort.MaxValue)
+                return EncodeUtf8WithWideHeaders(value, ref destination, capacity);
+#endif
             return EncodeUtf8(value, ref destination, capacity);
         }
 
@@ -162,6 +184,44 @@ namespace Nino.Core
         }
 
 #if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe int EncodeUtf8WithWideHeaders(string value, ref byte destination, int capacity)
+        {
+            // A UTF-8 payload is at least as long as its UTF-16 code unit count. Both headers are five bytes.
+            var source = value.AsSpan();
+            ref byte payload = ref Unsafe.Add(ref destination, Utf8HeaderSlack);
+            int written = 0;
+            if (value[0] < 0x80)
+            {
+                int length = Math.Min(source.Length, capacity);
+                // Align the stores of the 64-byte groups. The address only chooses the head length, so a GC
+                // move cannot affect correctness.
+                nuint misalignment = (nuint)Unsafe.AsPointer(ref payload) & 63;
+                int head = Math.Min((int)((64 - misalignment) & 63), length);
+                if (head == 0 || Ascii.FromUtf16(source.Slice(0, head),
+                        MemoryMarshal.CreateSpan(ref payload, head), out written) == System.Buffers.OperationStatus.Done)
+                {
+                    ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
+                    written += NinoSimd.NarrowAscii64Groups(ref Unsafe.Add(ref chars, written),
+                        ref Unsafe.Add(ref payload, written), length - written);
+                }
+            }
+            if (written != source.Length)
+            {
+                int ascii = written;
+                var status = System.Text.Unicode.Utf8.FromUtf16(source.Slice(ascii),
+                    MemoryMarshal.CreateSpan(ref Unsafe.Add(ref payload, ascii), capacity - ascii),
+                    out int consumed, out written, replaceInvalidSequences: false);
+                written += ascii;
+                if (status != System.Buffers.OperationStatus.Done)
+                    written = EncodeUtf8Replacing(value, ref payload, capacity, ascii + consumed, written);
+            }
+
+            NinoStrings.WriteHeader(ref destination, (uint)source.Length + 1);
+            NinoStrings.WriteHeader(ref Unsafe.Add(ref destination, NinoStrings.MaxHeaderSize), (uint)written);
+            return Utf8HeaderSlack + written;
+        }
+
         /// <summary>Finishes the UTF-8 suffix after strict encoding stops at an unpaired surrogate.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int EncodeUtf8Replacing(string value, ref byte destination, int capacity, int consumed, int written) =>

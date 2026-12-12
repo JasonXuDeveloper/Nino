@@ -46,6 +46,9 @@ public class StringEncodingTests
             yield return new string('é', length - 1) + '中';
             yield return "é中" + new string('é', length - 2);
         }
+        string asciiPrefix = new string('x', 512);
+        yield return asciiPrefix + 'é' + asciiPrefix;
+        yield return asciiPrefix + 'é' + asciiPrefix + '中';
     }
 
     /// <summary>The header at the start of <paramref name="bytes"/>, and the bytes it takes.</summary>
@@ -274,14 +277,21 @@ public class StringEncodingTests
     [DoNotParallelize]
     public void WritesReadOnlyTheStringAndWriteOnlyTheReservation()
     {
-        for (int length = 0; length <= 80; length++)
+        foreach (int length in Enumerable.Range(0, 81).Concat(new[] { 95, 96, 97, 127, 128, 129, 511, 512, 513, 1000 }))
         {
             var ascii = new string(Enumerable.Range(0, length).Select(i => (char)('a' + i % 26)).ToArray());
             var variants = new List<string> { ascii };
             if (length > 0)
                 variants.Add(ascii.Substring(0, length - 1) + 'ÿ');
-            for (int at = 0; at < length; at++)
+            var positions = length <= 80
+                ? Enumerable.Range(0, length)
+                : new[] { 0, 31, 32, 63, 64, length - 1 };
+            foreach (int at in positions)
+            {
                 variants.Add(ascii.Substring(0, at) + 'Ā' + ascii.Substring(at + 1));
+                if (length > 80)
+                    variants.Add(ascii.Substring(0, at) + 'ÿ' + ascii.Substring(at + 1));
+            }
             foreach (var s in variants)
             {
                 var expected = NinoSerializer.Serialize(s);

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 #nullable disable
@@ -47,10 +49,62 @@ public class EntryBlockTests
             Pairs(n, i => i, i => (i, (long)-i));
             Pairs(n, i => (long)i, i => i % 3 == 0);
             Values(n, i => i * 13);
+            Values(n, i => 0x8000_0000u + (uint)i * 13);
             Values(n, i => (long)i << 20);
             Values(n, i => new Guid(i, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
             Values(n, i => (i, (short)-i));
         }
+    }
+
+    [TestMethod]
+    public void TripletWordPackingKeepsEveryLaneInOrder()
+    {
+        CheckTripletWords<byte>(0);
+        CheckTripletWords<ushort>(1);
+        CheckTripletWords<uint>(2);
+    }
+
+    private static void CheckTripletWords<TWord>(int word) where TWord : unmanaged
+    {
+        foreach (int count in new[] { 23, 24, 25, 31, 32, 33, 1000, 1001 })
+        {
+            var source = new (uint, uint, uint)[count];
+            var expected = new uint[count];
+            for (int i = 0; i < count; i++)
+            {
+                uint value = 0x8000_0000u + (uint)i * 3;
+                source[i] = (value, value + 1, value + 2);
+                expected[i] = value + (uint)word;
+            }
+
+            byte[] output = new byte[count * sizeof(uint) + 2];
+            output[0] = output[^1] = 0xCC;
+            NinoBlockCollections.WriteAll<(uint, uint, uint), TripletFormatter<TWord>>(ref output[1], ref source[0], count,
+                sizeof(uint));
+            for (int i = 0; i < count; i++)
+                Assert.AreEqual(expected[i], NinoUnsafe.Read<uint>(ref output[1], i * sizeof(uint)), $"offset {word}, item {i}");
+            Assert.AreEqual((byte)0xCC, output[0]);
+            Assert.AreEqual((byte)0xCC, output[^1]);
+        }
+    }
+
+    private readonly struct TripletFormatter<TWord> : INinoFormatter<(uint, uint, uint)> where TWord : unmanaged
+    {
+        private static readonly int Word = Unsafe.SizeOf<TWord>() == 1 ? 0 : Unsafe.SizeOf<TWord>() == 2 ? 1 : 2;
+        private static readonly int Offset = NinoBlocks.Find(sizeof(uint), () => Word switch
+        {
+            0 => (uint.MaxValue, 0u, 0u),
+            1 => (0u, uint.MaxValue, 0u),
+            _ => (0u, 0u, uint.MaxValue),
+        });
+
+        public int FixedSize => sizeof(uint);
+        public NinoBlockMap BlockMap() => new NinoBlockMap().Bytes(Offset, 0, sizeof(uint));
+        public void Serialize((uint, uint, uint) value, ref Writer writer) => writer.Write(GetWord(value));
+        public void WriteFixed(in (uint, uint, uint) value, ref byte destination) => NinoUnsafe.Write(ref destination, GetWord(value));
+        public void Deserialize(ref Reader reader, ref (uint, uint, uint) value) => throw new NotSupportedException();
+
+        private static uint GetWord((uint, uint, uint) value) => Word == 0 ? value.Item1 : Word == 1 ? value.Item2 : value.Item3;
     }
 
     // A dictionary writes what a list of its pairs writes, whole and with entries freed, and reads back the same

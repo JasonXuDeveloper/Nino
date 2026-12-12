@@ -105,6 +105,7 @@ public class CompositeBlockTests
     public void ShortPaddedTupleRunsKeepTheirPackedBytes()
     {
         CheckPackedRuns(i => ((byte)(i + 17), i * 0x10001));
+        CheckPackedRuns(i => (i * 0x10001, i * 0x100010001L));
         CheckPackedRuns(i => (1.5, i * 0x10001L, -2.25, 3.75f, (byte)i));
     }
 

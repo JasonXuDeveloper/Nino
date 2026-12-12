@@ -96,6 +96,11 @@ namespace Nino.Core.Internal
             return true;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>The selected word in a three-word stride, or -1 when the layout or ISA does not match.</summary>
+        internal static readonly int TripletWord = FindTripletWord();
+#endif
+
         /// <summary>
         /// The block offsets of the <c>bool</c>s of a block that reads move without
         /// <see cref="INinoFormatter{T}.ReadBlock"/> (as one copy where <see cref="IsMemory"/>, or by the vector
@@ -140,12 +145,6 @@ namespace Nino.Core.Internal
 
         /// <summary>Moves the final block vector to offset 16 in memory, filling its trailing padding with zero.</summary>
         public static readonly Vector128<byte> PrefixTail = IsPrefix ? BuildPrefixTail() : default;
-
-        /// <summary>Clears trailing padding in the second vector of a full-width prefix load.</summary>
-        internal static readonly Vector128<byte> PrefixKeep = IsPrefix && AdvSimd.Arm64.IsSupported
-            ? Vector128.LessThan(Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
-                Vector128.Create((byte)(Size - 16)))
-            : default;
 
         private static Vector128<byte> BuildPrefixTail()
         {
