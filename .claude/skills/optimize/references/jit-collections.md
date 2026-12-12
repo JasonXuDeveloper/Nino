@@ -10,6 +10,13 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- For a presized CoreCLR string set with the default comparer, decode into the checked value slots, then hash
+  in pairs and link with the comparer stored in the table. Validate the layout against entries and buckets the
+  runtime filled so the startup probe works under a low collision limit. When the data repeats a value, keep the
+  linked prefix, clear the remaining slots and reject the read. Other eligible non-block set fills share the
+  paired hash pass. Local Arm64 StringSet medians at bdcc1ee90 were 10.84–11.57 µs on the base, 8.10–8.25 µs
+  on the candidate and 8.86–8.99 µs for LuminPack 2.0.0-rc.3 in the final alternating sample. A separate
+  width comparison gave 8.34–8.55 µs for pairs and 8.38–8.65 µs for four hashes, so the pair loop was kept.
 - Split string-set reads with the same values and order in each library's own wire format before tuning string
   allocation or widening. On local Arm64 at a29e8dcf5 with LuminPack 2.0.0-rc.3, pooled medians for the
   1,000-element `StringSet` case (three processes,

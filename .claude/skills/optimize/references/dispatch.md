@@ -32,6 +32,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   On the separate 1,000-element `PolymorphicFooArray`, Nino took about 6.5 µs against LuminPack's 9.6 µs and both
   allocated 76,024 B. The full graph measures subtype dispatch together with a list, dictionary and int set
   per outer element. Both emitter candidates were dropped.
+- Read a four-byte raw key and a polymorphic type id from one bounded block when filling checked dictionary
+  entries. The generated value formatter opts in through its metadata, so older and custom formatters keep
+  their per-pair read. The usual link pass still checks the keys. On local Arm64 at bdcc1ee90, removing
+  `PolymorphicClassArray.Map1` reduced the Nino/LuminPack gap by 2.05–3.19 µs across three processes. Removing
+  the int set reduced it by 1.13–1.90 µs. With only `Map1` populated, the combined read changed process medians
+  from 15.30–15.38 µs to 13.39–13.45 µs, with LuminPack at 12.62–12.83 µs. The allocation was unchanged.
+  Directly linking in-range integral hashes into empty buckets gave no repeatable whole-graph gain and was dropped.
 - Keep IL2CPP write dispatch out of line and share each concrete subtype or closed union case's writer within the
   generated assembly. Use the existing value-by-value run entry so collections reach the same subtype chain. Bind
   sealed or boxed-value matches directly through an `is` pattern. This keeps the dispatch free of subtype body
