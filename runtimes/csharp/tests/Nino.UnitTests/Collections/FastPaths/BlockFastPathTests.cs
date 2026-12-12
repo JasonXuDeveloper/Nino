@@ -54,7 +54,7 @@ public class BlockFastPathTests
     [DoNotParallelize]
     public void PrefixReadStopsAtTheLastBlock()
     {
-        foreach (int count in new[] { 1, 2, 32, 64, 65, 1000, 1001 })
+        foreach (int count in new[] { 1, 2, 7, 8, 9, 32, 33, 63, 64, 65, 1000, 1001 })
         {
             var values = Enumerable.Range(0, count).Select(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i))
                 .ToArray();
