@@ -207,6 +207,19 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Narrowing (writes)
 
+- For the default string encoding's x64 runs of 64 or more chars, try the unaligned ASCII prefix kernel before
+  the Latin-1 remainder. CoreLib's .NET 10 path already checks and packs in one pass: its entry compares the
+  span lengths, pins them and probes four chars, then selects a width. Its AVX2 and AVX-512 loops start with
+  one or two half-vector stores to align the destination before the steady loop and drain the tail afterwards.
+  Both loops have one rejection branch and one loop branch per complete output group. The Nino candidate
+  keeps those two branches, uses one bounded overlapping last group instead of a scalar drain, and reuses
+  the Latin-1 remainder from the failed group's start. AVX2 packs and fixes the four 64-bit lanes. AVX-512BW
+  under `Prefer512` fixes the eight lanes. Native x64 measurements are pending.
+  Keep the AVX-512BW+VL masked path for 1–16 chars. On SSE2, saturating pack is valid for both bounded
+  short load shapes (4–7 and 8–16) after the high-byte test, and writes the head and tail at their own offsets.
+  The test admits all Latin-1, including non-ASCII. With SSE2 alone a full speculative load is unsafe for
+  the shortest strings, and a 16-byte store cannot be assumed to fit those shorter reservations.
+
 - On Arm64, write the three-byte UTF-16 length record header directly when the char count is 64–32,767.
   Keep the runtime's single-pass `Ascii.FromUtf16` and resume the Latin-1 check at its reported stop.
   A unit above Latin-1 still takes the full UTF-16 copy. StackOverflowPage moved from 0.96–0.99 to
