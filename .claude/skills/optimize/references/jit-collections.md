@@ -79,6 +79,14 @@ Rules in short:
   libraries' generated writers already batch the page's fixed fields after the list. The scalar reservation also
   serves the type ids in Nino's dense polymorphic run. The Arm64 FullOpts question body shrank from 8,540 to
   8,480 bytes with the final combined changes.
+- Check mixed record boundaries in the generated StackOverflowPage writers. LuminPack combines the bounds of
+  adjacent strings into one reservation, including Question's title and body and ShallowUser's enum and two
+  URLs. Nino already combines consecutive fixed fields and emits individual writes for the strings and
+  nullable members. Both descend through typed list formatters, and LuminPack checks its buffer per list element.
+  Check the taken string path before tuning a kernel. The page's long ASCII HTML takes the runtime's
+  `Ascii.FromUtf16` path, and the Arm64 Tier 1 capture did not include the long Latin-1 fallback. Grouping
+  medium strings into wider narrow passes and replacing the 16-character pack with `uzp1` gave no repeatable
+  page win. The generated reservation boundary is in `BodyEmitter.Writes.cs`.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second

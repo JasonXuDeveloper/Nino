@@ -35,6 +35,14 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Permutes and lane groups
 
+- Check the actual short read loop before adding an array fast path. Arm64 Tier 1 for `FiveTuples32` has one
+  payload-length check, the normal small-array allocation, then `CopyPrefix`'s 128-bit loop. A separate
+  block-array entry regressed; passing the checked count in place of recovering the array length gave mixed
+  results. Within the Arm64 prefix loop, mask two full trailing loads at a time when a further value keeps
+  both loads in bounds. The last one or two values use the bounded shuffle and still zero all padding.
+  `FiveTuples32` read 34–36 ns against 35–40 ns over four alternating local pairs. `FiveTuples1000` still
+  takes its longer block path. The LuminPack format copies 32-byte values while Nino expands 29-byte records.
+
 - Keep the short alignment search when the group is small. Replacing `FirstAligned` with a modular inverse in
   #355 shortened two 1,000-entry HashSet writes on local Arm64, but the 32-item int/long pair control slowed in
   both rounds. For the remaining x64 HashSet gap, check the plan's source-vector count before changing the caller.
