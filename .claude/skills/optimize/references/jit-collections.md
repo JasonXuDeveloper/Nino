@@ -94,6 +94,10 @@ Rules in short:
   to 7,192 bytes. Outlining it brought the body to 4,324 bytes and ShallowUser's from 3,128 to 2,052.
   In two alternating Arm64 pairs, LuminPack/Nino moved from 0.91–0.92 to 0.95–0.96 for StackOverflowPage
   and from 0.95–0.98 to 1.07–1.08 for MediaContent. All exported bytes matched.
+  Prove each nullable payload's runtime layout and width before its direct store. `NinoUnsafe.WriteValue`
+  clears padding in the host layout. The ordinary nullable formatter still performs the canonical conversion
+  when measured offsets differ, including IL2CPP split layouts. The 2022.3 player in #536 caught the missing
+  proof in both layout holders, and the CoreCLR regression simulates the mismatched offsets.
   Empty the string contents while retaining the class graph, list lengths and null fields to separate the
   record loop from string work. On Arm64, the full page took Nino 7.95–8.02 µs and LuminPack 7.64–7.71 µs.
   With strings empty, it took 3.58–3.66 and 4.15–4.28 µs. Making all nullable fields present or absent
