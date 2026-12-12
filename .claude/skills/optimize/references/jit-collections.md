@@ -455,15 +455,15 @@ Rules in short:
   and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
   both string encodings.
 
-- Keep the freshly decoded key and value in locals for CoreCLR's default-encoded string dictionary read.
-  Both 8422ee43d and 3973cf235 already used `ReadNewGuardedStrings` and the public `TryAdd` path. The
-  set-only batched linker therefore cannot explain the 9V45 runner regression in 49003092000. Linux x64-v4
-  cross-compilation emitted identical instructions for both commits' allocation entry, guarded pair helper and
-  1,196-byte decode-and-add loop. The direct loop is 1,176 bytes in that build and keeps the
-  same null-key, duplicate and bounds checks. Alternating local Arm64 medians moved from 17.41–17.78 µs
-  to 16.50–16.57 µs against 3973cf235. The alternating final build against feat took 16.79–17.02 µs
-  for `StringDictionary` and 8.18–8.30 µs for `StringSet`, against 17.53–17.58 and 11.68–12.44 µs.
-  Allocations matched. The Zen 5 throughput comparison needs the runner.
+- When outlining a collection read loop, check whether Tier 1 inlines the BCL insertion into its new frame.
+  `NoInlining` on the loop controls its callers. The JIT can still inline `Dictionary.TryInsert`, including
+  resize, array allocation and write barriers, and spill the decoder's locals. After #537, the native Haswell
+  listing of `NinoItems.ReadGuardedStrings` grew from 85 to 3,687 bytes and from 8 to 138 stack accesses.
+  Restore the typed scratch pair and the shared run for CoreCLR's default-encoded string dictionary read.
+  In AVX2 x64 cross-JIT Tier 1, both 8422ee43d and the restored method are 155 bytes with 18 stack accesses.
+  Keeping the standalone loop and outlining `AddUnique` cut that loop to 225 bytes with 36 stack accesses,
+  but its Arm64 medians were 17.63–19.50 µs against 17.39–17.93 µs for the base. The restored run took
+  17.40–17.62 µs against 17.27–17.62 µs at 8422ee43d, with identical allocations.
 
 - Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
   reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
