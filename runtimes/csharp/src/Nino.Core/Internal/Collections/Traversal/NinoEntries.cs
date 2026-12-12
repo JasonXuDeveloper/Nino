@@ -30,7 +30,7 @@ namespace Nino.Core.Internal
         NinoRun Run(int count);
 
         /// <summary>Links the first <paramref name="count"/> entries a fill wrote (<see cref="HashTables"/>).</summary>
-        void Link(int count);
+        void Link(int count, bool decodedEach = false);
 
         /// <summary>Decodes a short wire block into the empty entries as their buckets are linked.</summary>
         void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
@@ -285,8 +285,11 @@ namespace Nino.Core.Internal
         private static void FillAndLinkEach(TTable table, int length, ref Reader reader)
         {
             var run = table.Run(length);
-            NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
-            table.Link(length);
+            if (NinoKind<TFormatter>.ReadRuns)
+                default(TFormatter).ReadRun(in run, ref reader);
+            else
+                NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
+            table.Link(length, decodedEach: true);
         }
     }
 
@@ -362,7 +365,13 @@ namespace Nino.Core.Internal
             CollectionFields.Run(HashTables.Entries(_set), count).Items(CollectionFields.SetEntry<T>.ValueOffset);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Link(int count) => HashTables.Link(_set, count);
+        public void Link(int count, bool decodedEach = false)
+        {
+            if (decodedEach)
+                HashTables.LinkSetValues(_set, count);
+            else
+                HashTables.Link(_set, count);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoHashTable<CollectionFields.SetEntry<T>, SetTable<T>>.LinkBlock<TFormatter>(int count,
@@ -428,7 +437,7 @@ namespace Nino.Core.Internal
         public NinoRun Run(int count) => CollectionFields.Run(HashTables.Entries(_dictionary), count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Link(int count) => HashTables.Link(_dictionary, count);
+        public void Link(int count, bool decodedEach = false) => HashTables.Link(_dictionary, count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)

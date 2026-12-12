@@ -133,6 +133,8 @@ internal static class DispatchEmitter
             if (e.TypeParameterList.Length == 0)
             {
                 var own = Subtypes(subtypesOf, e.TypeName, e.TypeId);
+                if (own is { Count: > 0 })
+                    w.Line("[global::System.CodeDom.Compiler.GeneratedCode(\"Nino.Generator.KeyedReadRun\", \"1\")]");
                 w.Open($"partial struct {e.Self}");
                 EmitBase(w, e.TypeName, own, services, closedForm: false, e, runLoop: true, writeTargets);
                 w.Close();

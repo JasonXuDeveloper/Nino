@@ -124,9 +124,9 @@ namespace Nino.Core.Internal
 
         internal readonly struct HashOffsets
         {
-            public readonly int Entries, Bound, Version, Buckets, FastMod, Count;
+            public readonly int Entries, Bound, Version, Buckets, FastMod, Count, Comparer;
 
-            public HashOffsets(int entries, int bound, int version, int buckets, int fastMod, int count)
+            public HashOffsets(int entries, int bound, int version, int buckets, int fastMod, int count, int comparer = -1)
             {
                 Entries = entries;
                 Bound = bound;
@@ -134,6 +134,7 @@ namespace Nino.Core.Internal
                 Buckets = buckets;
                 FastMod = fastMod;
                 Count = count;
+                Comparer = comparer;
             }
         }
 
@@ -327,13 +328,13 @@ namespace Nino.Core.Internal
             {
                 var m = new HashSetCore64();
                 return new HashOffsets(At(m, ref m._entries), At(m, ref m._count), At(m, ref m._version),
-                    At(m, ref m._buckets), At(m, ref m._fastModMultiplier), At(m, ref m._count));
+                    At(m, ref m._buckets), At(m, ref m._fastModMultiplier), At(m, ref m._count), At(m, ref m._comparer));
             },
             () =>
             {
                 var m = new HashSetCore32();
                 return new HashOffsets(At(m, ref m._entries), At(m, ref m._count), At(m, ref m._version),
-                    At(m, ref m._buckets), -1, At(m, ref m._count));
+                    At(m, ref m._buckets), -1, At(m, ref m._count), At(m, ref m._comparer));
             },
             () =>
             {

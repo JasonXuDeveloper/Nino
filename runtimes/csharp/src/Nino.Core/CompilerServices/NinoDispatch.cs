@@ -79,19 +79,53 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
+            if (run.Key != NinoRun.NoKey)
+                ReadKeyedRun<TBase, TCases>(in run, ref reader, prefixSize);
+            else
+                ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadKeyedRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase> =>
+            ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
             ref byte entry = ref run.First;
             int stride = run.Stride;
+            int key = run.Key;
             for (int left = run.Count; left > 0; left--)
             {
                 ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
+                ref byte current = ref entry;
                 // Import the advance before the cases can exhaust the JIT's locals budget.
                 entry = ref NinoRun.Next(ref entry, stride);
-                int id = ReadTypeId(ref reader, prefixSize, out bool prefixChecked);
+                int id;
+                bool prefixChecked;
+                if (keyed)
+                    id = ReadKeyAndTypeId(ref current, key, ref reader, prefixSize, out prefixChecked);
+                else
+                    id = ReadTypeId(ref reader, prefixSize, out prefixChecked);
                 if (!NinoObject.IsDeep(ref reader) && default(TCases).TryRead(id, ref reader, ref value, prefixChecked))
                     continue;
 
                 NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadKeyAndTypeId(ref byte entry, int key, ref Reader reader, int prefixSize,
+            out bool prefixChecked)
+        {
+            prefixChecked = prefixSize != 0 && HasDispatchPrefix(ref reader, prefixSize + sizeof(int));
+            ref byte pair = ref reader.ReadDispatchPrefix(2 * sizeof(int), prefixChecked);
+            Unsafe.WriteUnaligned(ref NinoRun.KeyAddress(ref entry, key), Unsafe.ReadUnaligned<int>(ref pair));
+            return NinoUnsafe.Read<int>(ref Unsafe.Add(ref pair, sizeof(int)));
         }
 
         /// <summary>Reads the id and reports whether the generated switch's largest fixed prefix is also in bounds.</summary>

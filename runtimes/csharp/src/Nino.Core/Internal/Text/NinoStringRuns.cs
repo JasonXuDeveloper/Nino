@@ -256,9 +256,37 @@ namespace Nino.Core.Internal
         /// bytes read. Not generic: a set of strings is code shared over its element, and this is its one call.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static int ReadSet(HashSet<string> set, int length, ref byte data, int end, bool utf8) =>
-            NinoEntries.ReadCursor<string, SetTable<string>, SetCursor>(new SetTable<string>(set), length, ref data, end,
-                new SetCursor(utf8));
+        public static int ReadSet(HashSet<string> set, int length, ref byte data, int end, bool utf8)
+        {
+            var table = new SetTable<string>(set);
+            var cursor = new SetCursor(utf8);
+            return HashTables.CanFillStringSet(set, length)
+                ? FillStringSet(table, length, ref data, end, cursor)
+                : NinoEntries.ReadCursor<string, SetTable<string>, SetCursor>(table, length, ref data, end, cursor);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int FillStringSet(SetTable<string> table, int count, ref byte data, int end, SetCursor cursor)
+        {
+            var entries = CollectionFields.Run(HashTables.Entries(table.Set), count)
+                .Items(CollectionFields.SetEntry<string>.ValueOffset);
+            int read;
+            bool unique;
+            try
+            {
+                read = cursor.Fill(in entries, ref data, end);
+                unique = HashTables.LinkStringSet(table.Set, count);
+            }
+            catch
+            {
+                table.Unlink();
+                throw;
+            }
+
+            if (!unique)
+                NinoThrow.DuplicateKey(table.Set.GetType());
+            return read;
+        }
 
         /// <summary>Routes both set insert policies through the cursor read.</summary>
         internal readonly struct SetCursor : INinoEntryCursor<SetTable<string>>

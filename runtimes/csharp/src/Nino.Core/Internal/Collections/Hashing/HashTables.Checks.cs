@@ -155,6 +155,35 @@ namespace Nino.Core.Internal
 
         private static bool CheckSetStrings() => CheckSetOf(StringKeys(), "x", "y");
 
+        private static bool CheckGuardedSetStrings()
+        {
+            var comparer = StringComparer.InvariantCulture;
+            var marker = new HashSet<string>(comparer);
+            if (!ObjectFields.Holds(marker, SetAt.Value.Comparer, comparer))
+                return false;
+
+            var keys = StringKeys();
+            keys[5] = null;
+            var set = new HashSet<string>(keys);
+            var bclComparer = ObjectFields.At<IEqualityComparer<string>>(set, SetAt.Value.Comparer);
+            var entries = Entries(set);
+            var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);
+            var expected = new int[buckets.Length];
+            ulong multiplier = SetFields.FastMod >= 0 ? ObjectFields.At<ulong>(set, SetFields.FastMod) : 0;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                int hash = key == null ? 0 : (bclComparer ?? EqualityComparer<string>.Default).GetHashCode(key);
+                uint bucket = Bucket((uint)hash, (uint)buckets.Length, multiplier);
+                if (!ReferenceEquals(key, entries[i].Value) || entries[i].HashCode != hash ||
+                    entries[i].Next != expected[bucket] - 1)
+                    return false;
+                expected[bucket] = i + 1;
+            }
+
+            return expected.AsSpan().SequenceEqual(buckets);
+        }
+
         private static bool CheckSetOf<T>(T[] items, T absent, T added)
         {
             // A null item too: a set holds one (a dictionary holds no null key).

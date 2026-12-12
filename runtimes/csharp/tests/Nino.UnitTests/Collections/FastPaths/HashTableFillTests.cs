@@ -10,6 +10,31 @@ using Nino.Core.Internal;
 #nullable disable
 namespace Nino.UnitTests;
 
+#if NET8_0_OR_GREATER
+public static partial class SettingsProbes
+{
+    public static string StringSetCollisionLimit(byte[] _)
+    {
+        NinoSettings.MaxHashCollisions = 1;
+        var target = new HashSet<string>(3);
+        if (!HashTables.CanFillStringSet(target, 3))
+            return "the checked fill should remain available under a lower collision limit";
+
+        var layout = CollectionViews.HashSetOffsets.Value;
+        int capacity = target.EnsureCapacity(3);
+        var comparer = ObjectFields.At<IEqualityComparer<string>>(target, layout.Comparer) ??
+                       EqualityComparer<string>.Default;
+        var keys = Enumerable.Range(0, 2 * capacity + 1).Select(i => "member " + i)
+            .GroupBy(key => (uint)comparer.GetHashCode(key) % (uint)capacity)
+            .First(group => group.Count() >= 3).Take(3).ToArray();
+        var bytes = NinoSerializer.Serialize(keys);
+        var error = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref target));
+        StringAssert.Contains(error.Message, "MaxHashCollisions");
+        return target.Count == 0 && target.Add("again") ? "ok" : "the rejected fill left live entries";
+    }
+}
+#endif
+
 /// <summary>
 /// New sets and dictionaries of raw elements are filled through their entries and buckets (HashTables): the same
 /// contents, order and behavior as the public API gives, and a repeated element still throws.
@@ -196,6 +221,40 @@ public class HashTableFillTests
         Assert.AreEqual(8, target.Count);
         Assert.IsTrue(target.Contains((7, "v7")));
     }
+
+    [TestMethod]
+    public void StringSetFillLeavesTheAddedPrefixOnDuplicate()
+    {
+        var target = new HashSet<string>(16);
+        if (!HashTables.CanFillStringSet(target, 8))
+            Assert.Inconclusive("This runtime does not expose the default string comparer in a checked set layout.");
+
+        var items = new[] { "a", null, "", "b", null, "unread", "later", "last" };
+        var bytes = NinoSerializer.Serialize(items);
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref target));
+        CollectionAssert.AreEqual(new[] { "a", null, "", "b" }, target.ToArray());
+        Assert.IsFalse(target.Contains("unread"));
+        Assert.IsTrue(target.Remove(null));
+        Assert.IsTrue(target.Add("unread"));
+
+        items[4] = "unique";
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(items), ref target);
+        CollectionAssert.AreEqual(items, target.ToArray());
+        foreach (var item in items)
+            Assert.IsTrue(target.Contains(item));
+
+        var truncated = NinoSerializer.Serialize(items);
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(truncated.AsSpan(0, truncated.Length - 1).ToArray(), ref target));
+        Assert.AreEqual(0, target.Count);
+        Assert.IsTrue(target.Add("again"));
+    }
+
+#if NET8_0_OR_GREATER
+    [TestMethod]
+    public void StringSetFillChecksTheConfiguredCollisionLimit() =>
+        SettingsTests.RunProbe(nameof(SettingsProbes.StringSetCollisionLimit));
+#endif
 
     /// <summary>
     /// Dictionaries whose keys and values are raw or blocks are read as one block scattered into the new entries
