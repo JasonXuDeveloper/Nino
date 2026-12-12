@@ -39,8 +39,12 @@ namespace Nino.Core.Internal
         /// <summary>The most bytes <see cref="Write"/> writes for <paramref name="value"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int MaxSize(string value) =>
+            value == null ? 1 : MaxSize(value.Length);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int MaxSize(int length) =>
             // A string has fewer than 2^30 chars, so this does not overflow.
-            value == null ? 1 : MaxHeaderSize + value.Length * sizeof(char) + ShortSlack;
+            MaxHeaderSize + length * sizeof(char) + ShortSlack;
 
         /// <summary>
         /// Bytes reserved past a string's longest form: 12 where a string of up to 16 chars is written as one 16-byte
@@ -69,8 +73,16 @@ namespace Nino.Core.Internal
                 return 1;
             }
 
-            return WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), value.Length);
+            return WriteNonNull(ref destination, value, value.Length);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteNonNull(ref byte destination, string value, int length) =>
+#if NET8_0_OR_GREATER
+            WriteChars(ref destination, ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+#else
+            WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), length);
+#endif
 
         /// <summary>
         /// Writes the <paramref name="length"/> chars at <paramref name="chars"/> like a string of them, at
@@ -238,7 +250,9 @@ namespace Nino.Core.Internal
             ref byte body = ref Unsafe.Add(ref destination, start);
             bool narrowed;
 #if NET8_0_OR_GREATER
-            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported)
+            // The unaligned kernel wins on the page's shorter records. Large strings benefit from CoreLib's
+            // aligned stores, and the 1,000-char case regressed on Zen 3 and Zen 4.
+            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512)
             {
                 ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
                 int written = System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512

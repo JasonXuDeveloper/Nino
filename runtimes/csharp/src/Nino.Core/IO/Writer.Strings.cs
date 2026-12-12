@@ -16,7 +16,18 @@ namespace Nino.Core
         /// </summary>
         // Inlined, with the encoding out of line taking values (see WriteUtf8).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(string value) => Skip(NinoStrings.Write(ref Ensure(NinoStrings.MaxSize(value)), value));
+        public void Write(string value)
+        {
+            if (value == null)
+            {
+                Reserve(1) = NinoStrings.NullHeader;
+                return;
+            }
+
+            int length = value.Length;
+            ref byte destination = ref Ensure(NinoStrings.MaxSize(length));
+            Skip(NinoStrings.WriteNonNull(ref destination, value, length));
+        }
 
         /// <summary>Longest string encoded before the byte count's header width is known.</summary>
         private const int Utf8WorstCaseMaxChars = 1024;

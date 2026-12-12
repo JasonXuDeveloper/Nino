@@ -277,7 +277,7 @@ public class StringEncodingTests
     [DoNotParallelize]
     public void WritesReadOnlyTheStringAndWriteOnlyTheReservation()
     {
-        foreach (int length in Enumerable.Range(0, 81).Concat(new[] { 95, 96, 97, 127, 128, 129, 1000 }))
+        foreach (int length in Enumerable.Range(0, 81).Concat(new[] { 95, 96, 97, 127, 128, 129, 511, 512, 513, 1000 }))
         {
             var ascii = new string(Enumerable.Range(0, length).Select(i => (char)('a' + i % 26)).ToArray());
             var variants = new List<string> { ascii };
