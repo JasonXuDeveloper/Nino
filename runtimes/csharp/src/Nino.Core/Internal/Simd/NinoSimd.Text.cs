@@ -17,6 +17,172 @@ namespace Nino.Core.Internal
             get => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
         }
 
+        // The lookup has a setup and classification cost. Start the mixed kernel on a substantial run
+        // of two-byte scalars, where it can validate and widen full vectors before the first lookup.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool StartsWithUtf8Pairs(ref byte source)
+        {
+            var mask = Vector128.Create((ushort)0xC0E0);
+            var pairs = Vector128.Create((ushort)0x80C0);
+            return (Vector128.LoadUnsafe(ref source).AsUInt16() & mask) == pairs &&
+                   (Vector128.LoadUnsafe(ref source, 16).AsUInt16() & mask) == pairs;
+        }
+
+        // Four BMP scalars occupy at most twelve bytes. Include the byte after the fourth scalar in
+        // the continuation mask so a four-byte sequence is never mistaken for a three-byte sequence.
+        private static class Utf8Shapes
+        {
+            internal static readonly byte[] ByContinuations = new byte[1 << 12];
+            internal static readonly (Vector128<byte> Shuffle, Vector128<uint> Min, Vector128<uint> Max, int Size)[]
+                ByIndex = new (Vector128<byte>, Vector128<uint>, Vector128<uint>, int)[81];
+
+            static Utf8Shapes()
+            {
+                for (int mask = 0; mask < ByContinuations.Length; mask++)
+                {
+                    int shape = 0;
+                    int remaining = mask;
+                    for (int lane = 0; lane < 4; lane++)
+                    {
+                        int width = System.Numerics.BitOperations.TrailingZeroCount((uint)~remaining) + 1;
+                        if (width > 3)
+                        {
+                            shape = -1;
+                            break;
+                        }
+
+                        shape = shape * 3 + width - 1;
+                        remaining >>= width;
+                    }
+
+                    ByContinuations[mask] = (byte)(shape + 1);
+                }
+
+                for (int shape = 0; shape < ByIndex.Length; shape++)
+                {
+                    var shuffle = Vector128.Create((byte)128);
+                    var min = Vector128<uint>.Zero;
+                    var max = Vector128<uint>.Zero;
+                    int size = 0;
+                    int divisor = 27;
+                    for (int lane = 0; lane < 4; lane++, divisor /= 3)
+                    {
+                        int width = shape / divisor % 3 + 1;
+                        for (int b = 0; b < width; b++)
+                            shuffle = shuffle.WithElement(4 * lane + b, (byte)(size + width - 1 - b));
+                        min = min.WithElement(lane, width == 1 ? 0u : width == 2 ? 0xC280u : 0xE0A080u);
+                        max = max.WithElement(lane, width == 1 ? 0x7Fu : width == 2 ? 0xDFBFu : 0xEFBFBFu);
+                        size += width;
+                    }
+
+                    ByIndex[shape] = (shuffle, min, max, size);
+                }
+            }
+        }
+
+        // Transcode a checked window into a private string. Only complete four-unit groups are stored.
+        // A supplementary scalar is handled individually, after which the vector loop can resume.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryDecodeMixedUtf8(ref byte source, int size, ref char destination, int length)
+        {
+            int read = 0;
+            int written = 0;
+            bool usedLookup = false;
+            ref ushort units = ref Unsafe.As<char, ushort>(ref destination);
+            while (size - read >= 16 && length - written >= 4)
+            {
+                if (Avx2.IsSupported && size - read >= 32 && length - written >= 16)
+                {
+                    var pairs = Vector256.LoadUnsafe(ref source, (uint)read).AsUInt16();
+                    if ((pairs & Vector256.Create((ushort)0xC0E0)) == Vector256.Create((ushort)0x80C0) &&
+                        !Vector256.EqualsAny(pairs & Vector256.Create((ushort)0xFE), Vector256.Create((ushort)0xC0)))
+                    {
+                        (((pairs & Vector256.Create((ushort)31)) << 6) |
+                         ((pairs >> 8) & Vector256.Create((ushort)63))).StoreUnsafe(ref units, (uint)written);
+                        read += 32;
+                        written += 16;
+                        usedLookup = false;
+                        continue;
+                    }
+                }
+
+                var bytes = Vector128.LoadUnsafe(ref source, (uint)read);
+                var pair = bytes.AsUInt16();
+                if (length - written >= 8 &&
+                    (pair & Vector128.Create((ushort)0xC0E0)) == Vector128.Create((ushort)0x80C0) &&
+                    !Vector128.EqualsAny(pair & Vector128.Create((ushort)0xFE), Vector128.Create((ushort)0xC0)))
+                {
+                    (((pair & Vector128.Create((ushort)31)) << 6) |
+                     ((pair >> 8) & Vector128.Create((ushort)63))).StoreUnsafe(ref units, (uint)written);
+                    read += 16;
+                    written += 8;
+                    usedLookup = false;
+                    continue;
+                }
+
+                var highBits = bytes.ExtractMostSignificantBits();
+                if (highBits == 0 && length - written >= 16)
+                {
+                    Vector128.WidenLower(bytes).StoreUnsafe(ref units, (uint)written);
+                    Vector128.WidenUpper(bytes).StoreUnsafe(ref units, (uint)(written + 8));
+                    read += 16;
+                    written += 16;
+                    usedLookup = false;
+                    continue;
+                }
+
+                // Irregular runs are faster in the runtime transcoder. Try one mixed group to bridge
+                // neighboring uniform blocks before handing a longer irregular run back to it.
+                if (usedLookup)
+                    break;
+                usedLookup = true;
+
+                // The high bit of each byte survives only for 10xxxxxx. Shift in ushort lanes since
+                // cross-byte bits cannot reach the high bit being extracted.
+                var continuation = bytes & ~(bytes.AsUInt16() << 1).AsByte();
+                uint mask = (continuation.ExtractMostSignificantBits() >> 1) & 0xFFF;
+                int index = Utf8Shapes.ByContinuations[mask] - 1;
+                if (index < 0)
+                {
+                    var status = System.Text.Rune.DecodeFromUtf8(
+                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, read), 4),
+                        out var rune, out int consumed);
+                    if (status != System.Buffers.OperationStatus.Done)
+                        return false;
+
+                    read += consumed;
+                    written += rune.EncodeToUtf16(
+                        MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, written), 2));
+                    continue;
+                }
+
+                ref readonly var shape = ref Utf8Shapes.ByIndex[index];
+                var packed = (Ssse3.IsSupported
+                    ? Ssse3.Shuffle(bytes, shape.Shuffle)
+                    : AdvSimd.Arm64.VectorTableLookup(bytes, shape.Shuffle)).AsUInt32();
+                // The mask already proves continuation prefixes. The packed ranges validate the lead
+                // class and shortest form, with a separate range check for UTF-16 surrogates.
+                var decoded = ((packed & Vector128.Create(0x000F0000u)) >> 4) |
+                              ((packed & Vector128.Create(0x00003F00u)) >> 2) |
+                              (packed & Vector128.Create(0x7Fu));
+                var invalid = Vector128.LessThan(packed, shape.Min) |
+                              Vector128.GreaterThan(packed, shape.Max) |
+                              Vector128.Equals(decoded & Vector128.Create(0xF800u), Vector128.Create(0xD800u));
+                if (invalid != Vector128<uint>.Zero)
+                    return false;
+
+                Vector128.Narrow(decoded, Vector128<uint>.Zero).GetLower().StoreUnsafe(ref units, (uint)written);
+                read += shape.Size;
+                written += 4;
+            }
+
+            var tailStatus = System.Text.Unicode.Utf8.ToUtf16(
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, read), size - read),
+                MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, written), length - written),
+                out _, out int tail, replaceInvalidSequences: false);
+            return tailStatus == System.Buffers.OperationStatus.Done && tail == length - written;
+        }
+
         /// <summary>Decodes a checked window of exactly three bytes per UTF-16 unit. False leaves a private result.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool TryDecodeThreeByteUtf8(ref byte source, ref ushort destination, int length)

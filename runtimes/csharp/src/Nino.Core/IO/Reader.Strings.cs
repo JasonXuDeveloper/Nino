@@ -139,6 +139,20 @@ namespace Nino.Core
         {
             if (available <= 0)
                 NinoThrow.EndOfData();
+            if (available >= 2)
+            {
+                uint shortHeader = source;
+                uint shortSize = Unsafe.Add(ref source, 1);
+                if (shortHeader - 2 < 0x7E && shortSize < 0x80)
+                {
+                    if (shortSize > (uint)(available - 2))
+                        NinoThrow.EndOfData();
+                    return new SizedString(
+                        Decode(ref Unsafe.Add(ref source, 2), (int)shortSize, (int)shortHeader - 1),
+                        (int)shortSize + 2);
+                }
+            }
+
             uint header, bytes;
             int at;
             // Both counts of three bytes (64 to 32,766 chars of up to 65,535 bytes: descriptions, paragraphs) read
@@ -359,7 +373,16 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.
             var source = MemoryMarshal.CreateReadOnlySpan(ref src, size);
-            var destination = MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+            ref char chars = ref Unsafe.AsRef(in value.GetPinnableReference());
+            if (size >= 64 && length >= 32 && size != length && NinoSimd.HasThreeByteUtf8 &&
+                NinoSimd.StartsWithUtf8Pairs(ref src))
+            {
+                if (!NinoSimd.TryDecodeMixedUtf8(ref src, size, ref chars, length))
+                    NinoThrow.InvalidData("invalid UTF-8 string.");
+                return value;
+            }
+
+            var destination = MemoryMarshal.CreateSpan(ref chars, length);
             // Equal counts can only describe ASCII. For a longer payload, validate and widen it in one pass.
             int written;
             var status = size == length && length >= 128

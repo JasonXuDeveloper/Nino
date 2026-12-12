@@ -306,6 +306,75 @@ public class Utf8WireTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void MixedRunsReadAcrossVectorBoundaries()
+    {
+        string[] scalars = { "z", "é", "界", "😀" };
+        foreach (string a in scalars)
+        foreach (string b in scalars)
+        foreach (string c in scalars)
+        foreach (string d in scalars)
+        {
+            string group = a + b + c + d;
+            for (int prefix = 0; prefix < 16; prefix++)
+            {
+                string expected = new string('ж', 40) + new string('x', prefix) +
+                                  group + group + "éz界😀" + new string('a', 24);
+                byte[] data = Wire(expected.Length, Encoding.UTF8.GetBytes(expected));
+                ReadOnlySpan<byte> input = data;
+#if NET8_0_OR_GREATER
+                var guarded = GuardedMemory.AtEnd(data);
+                if (!guarded.IsEmpty)
+                    input = guarded;
+#endif
+                var reader = new Reader(input);
+                Assert.AreEqual(expected, reader.ReadUtf8());
+                Assert.AreEqual(input.Length, reader.Position);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void MixedRunsMatchStrictUtf8ForEveryByteMutation()
+    {
+        string text = new string('ж', 34) +
+                      "zé界😀\u007f\u0080\u07ff\u0800\ud7ff\ue000\uffff\U0010ffffz界é" + new string('x', 16);
+        var strict = new UTF8Encoding(false, true);
+        byte[] payload = strict.GetBytes(text);
+        for (int at = 0; at < payload.Length; at++)
+        {
+            byte original = payload[at];
+            for (int value = 0; value <= byte.MaxValue; value++)
+            {
+                payload[at] = (byte)value;
+                byte[] wire = Wire(text.Length, payload);
+                string decoded;
+                try
+                {
+                    decoded = strict.GetString(payload);
+                }
+                catch (DecoderFallbackException)
+                {
+                    Throws(wire);
+                    continue;
+                }
+
+                if (decoded.Length == text.Length)
+                {
+                    Assert.AreEqual(decoded, Read(wire, out int position));
+                    Assert.AreEqual(wire.Length, position);
+                }
+                else
+                {
+                    Throws(wire);
+                }
+            }
+
+            payload[at] = original;
+        }
+    }
+
+    [TestMethod]
     public void MalformedDataThrows()
     {
         // Truncated counts.
