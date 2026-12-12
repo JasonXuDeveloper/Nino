@@ -8,24 +8,24 @@ namespace Nino.Generator.Generation.Emit;
 
 internal sealed partial class BodyEmitter
 {
-    private void EmitMemberWrites()
+    private void EmitMemberWrites(bool batch = true)
     {
         _blocks = 0;
         if (Delegates)
             _w.Line($"{BaseFormatter}.WriteMembers(value, ref writer);");
         if (_m.Keyed)
         {
-            EmitKeyedWrites(RawBlock.Groups(AllMembers));
+            EmitKeyedWrites(RawBlock.Groups(AllMembers), batch);
             return;
         }
 
-        EmitPositionalWrites(RawBlock.Groups(OwnMembers));
+        EmitPositionalWrites(RawBlock.Groups(OwnMembers), batch);
     }
 
-    private void EmitPolymorphicStringPrefix()
+    private bool EmitPolymorphicStringPrefix()
     {
         if (_m.Kind != FormatterKind.Polymorphic || Delegates || _m.Tolerant || _m.Keyed)
-            return;
+            return false;
 
         var members = OwnMembers;
         if (members.Count != 3 ||
@@ -33,7 +33,7 @@ internal sealed partial class BodyEmitter
             members[1] is not { IsProperty: false, Access: MemberAccess.Direct } text ||
             Formatter(text) != Core + "StringFormatter" ||
             members[2] is not { Raw.IsConstant: true, IsProperty: false, Access: MemberAccess.Direct })
-            return;
+            return false;
 
         // Direct fields have no getters to call before growing the writer. Use the same string reference for its
         // bound and its payload, including the slack the SIMD encoder reserves.
@@ -54,6 +54,7 @@ internal sealed partial class BodyEmitter
         _w.Line("return;");
         _w.Close();
         _w.Line();
+        return true;
     }
 
     /// <summary>
@@ -67,6 +68,10 @@ internal sealed partial class BodyEmitter
             return false;
         var groups = RawBlock.Groups(OwnMembers);
         if (!groups.MoveNext() || groups.Current[0].Raw == null)
+            return false;
+        // Keep the leading fixed fields in a mixed run. The ordinary region writer opens the header separately.
+        var mixed = groups;
+        if (TryBoundedRun(ref mixed, out _))
             return false;
         _blocks = 0;
         var first = groups.Current;
@@ -121,10 +126,16 @@ internal sealed partial class BodyEmitter
         return p;
     }
 
-    private void EmitPositionalWrites(MemberGroups groups)
+    private void EmitPositionalWrites(MemberGroups groups, bool batch = true)
     {
         while (groups.MoveNext())
         {
+            if (batch && TryBoundedRun(ref groups, out var bounded))
+            {
+                EmitBoundedRun(bounded, keyed: false);
+                continue;
+            }
+
             var group = groups.Current;
             var first = group[0];
             if (first.Raw == null)
@@ -149,6 +160,124 @@ internal sealed partial class BodyEmitter
             var block = new RawBlock(group);
             EmitRawBlock(group, block, $"writer.Reserve({block.Total})");
         }
+    }
+
+    private bool TryBoundedRun(ref MemberGroups groups, out MemberRange run)
+    {
+        var remaining = groups.Remaining;
+        int count = 0;
+        bool variable = false;
+        while (count < remaining.Count)
+        {
+            var member = remaining[count];
+            // A getter or custom accessor can run code. In particular, it must run before any later string
+            // is captured for a reservation.
+            if (member.IsProperty || member.Access is not (MemberAccess.Direct or MemberAccess.Cast) ||
+                (member.Raw == null && !IsBoundedString(member) && SlotBound(member) == 0))
+                break;
+            variable |= member.Raw == null;
+            count++;
+        }
+
+        if (!variable || count < 2 || count < groups.Current.Count)
+        {
+            run = default;
+            return false;
+        }
+        run = remaining.Slice(0, count);
+        groups.Consume(count);
+        return true;
+    }
+
+    private bool IsBoundedString(MemberModel member) => Formatter(member) == Core + "StringFormatter";
+
+    private static int SlotBound(MemberModel member) =>
+        member.Formatter.Name == Core + "UnmanagedNullableFormatter" && !member.Formatter.Open
+            ? FlatRules.SlotBytes(member)
+            : 0;
+
+    private void EmitBoundedRun(MemberRange run, bool keyed)
+    {
+        string id = "__run" + _blocks++;
+        string cursor = id + "Start", available = id + "Available", written = id + "Written";
+        string item = id + "String";
+        string symbolic = "";
+        int fixedSize = 0;
+        bool strings = false;
+        for (int i = 0; i < run.Count; i++)
+        {
+            var member = run[i];
+            fixedSize += keyed ? NinoWire.KeySize + NinoWire.LengthSize : 0;
+            if (member.Raw is { } raw)
+            {
+                if (raw.IsConstant)
+                    fixedSize += raw.Bytes;
+                else
+                    symbolic = RawBlock.AppendSymbolic(symbolic, raw.Expression);
+            }
+            else if (IsBoundedString(member))
+            {
+                if (!strings)
+                    _w.Line($"var {item} = default({CoreCompilerServices}NinoUtf16Item);");
+                strings = true;
+                string snapshot = id + "String" + i;
+                _w.Line($"string {snapshot} = {Get(_m, member, "value")};");
+                _w.Line($"ref byte {snapshot}Ref = ref {CompilerServices}Unsafe.As<string, byte>(ref {snapshot});");
+                symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize(ref {snapshot}Ref)");
+            }
+            else
+                fixedSize += SlotBound(member);
+        }
+
+        _w.Line($"ref byte {cursor} = ref writer.UnsafeCursor(out int {available});");
+        string bound = RawBlock.Offset(fixedSize, symbolic);
+        _w.Open($"if ((ulong)(0L + {bound}) <= (uint){available})");
+        _w.Line($"int {written} = 0;");
+        for (int i = 0; i < run.Count; i++)
+        {
+            var member = run[i];
+            string start = id + "Member" + i, size = id + "Size" + i;
+            if (keyed)
+            {
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursor}, {written}, {member.Key});");
+                _w.Line($"int {start} = {written} + {NinoWire.KeySize + NinoWire.LengthSize};");
+            }
+            string offset = keyed ? start : written;
+            if (member.Raw is { } raw)
+            {
+                _w.Line(RawWrite(member, cursor, offset));
+                _w.Line($"int {size} = {raw.Expression};");
+            }
+            else if (IsBoundedString(member))
+                _w.Line($"int {size} = {item}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}), {available} - {offset}, ref {id}String{i}Ref);");
+            else
+            {
+                string value = id + "Nullable" + i;
+                _w.Line($"var {value} = {Get(_m, member, "value")};");
+                _w.Line($"int {size} = 1;");
+                _w.Line($"{CompilerServices}Unsafe.Add(ref {cursor}, {offset}) = {value}.HasValue ? (byte){NinoWire.NotNull} : (byte){NinoWire.Null};");
+                _w.Open($"if ({value}.HasValue)");
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.WriteValue(ref {cursor}, {offset} + 1, {value}.GetValueOrDefault());");
+                _w.Line($"{size} = {SlotBound(member)};");
+                _w.Close();
+            }
+            if (keyed)
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursor}, {written} + {NinoWire.KeySize}, {size});");
+            _w.Line($"{written} = {offset} + {size};");
+        }
+        _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}), {available} - {written});");
+        _w.Close();
+        _w.Open("else");
+        _w.Line($"{id}Slow(value, ref writer);");
+        _w.Close();
+        // Retain the existing incremental growth policy when the worst-case bound does not fit.
+        _w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _w.Open($"static void {id}Slow({T} value, ref {Core}Writer writer)");
+        if (keyed)
+            EmitKeyedWrites(new MemberGroups(run), batch: false, lengthPrefix: id + "Length");
+        else
+            EmitPositionalWrites(new MemberGroups(run), batch: false);
+        _w.Close();
     }
 
     private void EmitFormatterWrite(MemberModel member)

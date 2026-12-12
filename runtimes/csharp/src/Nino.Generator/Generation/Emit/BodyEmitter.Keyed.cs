@@ -11,12 +11,24 @@ internal sealed partial class BodyEmitter
     /// Each member as (key, length, value). Consecutive raw members share one reservation, which also holds the key
     /// and length of the member after them; any other member's key and length are one reservation.
     /// </summary>
-    private void EmitKeyedWrites(MemberGroups groups)
+    private void EmitKeyedWrites(MemberGroups groups, bool batch = true, string lengthPrefix = "__l")
     {
         int lengths = 0;
         MemberRange run = default;
         while (groups.MoveNext())
         {
+            if (batch && TryBoundedRun(ref groups, out var bounded))
+            {
+                if (run.Count != 0)
+                {
+                    var pending = new RawBlock(run, headers: true);
+                    EmitRawBlock(run, pending, $"writer.Reserve({pending.Total})");
+                    run = default;
+                }
+                EmitBoundedRun(bounded, keyed: true);
+                continue;
+            }
+
             var group = groups.Current;
             var first = group[0];
             if (first.Raw != null)
@@ -25,7 +37,7 @@ internal sealed partial class BodyEmitter
                 continue;
             }
 
-            string l = "__l" + lengths++;
+            string l = lengthPrefix + lengths++;
             var block = new RawBlock(run, headers: true);
             // A member that cannot defer only needs its length patched.
             bool patchOnly = CanPatchMember(first);
