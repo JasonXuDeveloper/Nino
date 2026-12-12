@@ -254,6 +254,12 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
+            if (Avx2.IsSupported && count >= MaxShortRun && NinoBlockPlan<T, TFormatter>.IsPrefix &&
+                !(Avx512Vbmi.IsSupported && NinoSimd.Prefer512))
+            {
+                ReadAvx2Prefix<T, TFormatter>(ref source, ref Unsafe.As<T, byte>(ref first), count);
+                return;
+            }
             if ((NinoBlockPlan<T, TFormatter>.IsPrefix || NinoBlockPlan<T, TFormatter>.ShortPermutes) &&
                 (uint)(count - 1) < MaxShortRun)
             {
@@ -274,6 +280,28 @@ namespace Nino.Core.Internal
                 CopyPrefix<T, TFormatter, TDirection>(ref source, ref destination, count);
             else
                 PermuteShort<T, TFormatter, TDirection>(ref source, ref destination, count);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadAvx2Prefix<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            var keep = Vector256.Create(Vector128<byte>.AllBitsSet,
+                Vector128.LessThan(lanes, Vector128.Create((byte)(size - 16))));
+            // Leave at least one more value after the pair so both loads stay inside the input.
+            while (count > 2)
+            {
+                var first = Vector256.LoadUnsafe(ref source) & keep;
+                var second = Vector256.LoadUnsafe(ref source, (nuint)size) & keep;
+                first.StoreUnsafe(ref destination);
+                second.StoreUnsafe(ref destination, 32);
+                source = ref Unsafe.Add(ref source, 2 * size);
+                destination = ref Unsafe.Add(ref destination, 64);
+                count -= 2;
+            }
+            CopyPrefix<T, TFormatter, NinoReads>(ref source, ref destination, count);
         }
 
         // A short run can copy each contiguous prefix directly. On read the omitted tail is initialized too,

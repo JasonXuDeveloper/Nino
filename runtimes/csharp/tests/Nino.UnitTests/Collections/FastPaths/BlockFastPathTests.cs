@@ -52,9 +52,9 @@ public class BlockFastPathTests
 #if NET8_0_OR_GREATER
     [TestMethod]
     [DoNotParallelize]
-    public void ShortPrefixReadStopsAtTheLastBlock()
+    public void PrefixReadStopsAtTheLastBlock()
     {
-        foreach (int count in new[] { 1, 2, 32, 64 })
+        foreach (int count in new[] { 1, 2, 32, 64, 65, 1000, 1001 })
         {
             var values = Enumerable.Range(0, count).Select(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i))
                 .ToArray();
@@ -63,7 +63,7 @@ public class BlockFastPathTests
                 Assert.Inconclusive("This host could not allocate a guard page.");
 
             var read = NinoDeserializer.Deserialize<(double, long, double, float, byte)[]>(data);
-            AssertSameBytes(values, read, $"Short prefix, count {count}");
+            AssertSameBytes(values, read, $"Prefix, count {count}");
         }
     }
 #endif

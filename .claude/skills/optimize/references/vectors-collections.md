@@ -196,6 +196,16 @@ queues](#priority-queues).
   192 and 136 B; emulated x64 with AVX2 disabled was 107, 107 and 121 B. Keep the existing wide dispatch and use
   native x64 timing to assess throughput there (`0b90f504`).
 
+## Contiguous block expansion
+
+- For 32-byte values whose wire layout is a contiguous prefix and needs no validation, load and mask two
+  values per AVX2 iteration. Leave one or two values for the bounded overlapping tail. A remaining value
+  covers both overreads even for a 17-byte prefix, and the mask clears memory padding. On AVX-512 VBMI,
+  use a single-source byte shuffle when a group's last source vector already holds all live bytes for
+  the output. Two 29-byte prefixes fit in one 64-byte source for the zero-phase read. Keep the two-source
+  shuffle when the output crosses a source boundary. Extending the short Arm64 prefix loop to long
+  prefixes gave no repeatable gain. Check x64 throughput on a native runner.
+
 ## Priority queues
 
 - Validate four priority-queue children against their shared parent in one signed vector compare. Reuse the odd-lane
