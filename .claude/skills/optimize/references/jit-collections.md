@@ -383,6 +383,16 @@ Rules in short:
   Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
   PolymorphicClassArray took 87.6 and 84.4 µs against 80.1 and 86.2, while RandomIntSet remained within 3%.
 
+- Presize fresh default-comparer sets at construction. For scattered sets whose count proves that
+  every bucket fits the collision limit, link through an outlined loop that still rejects duplicates. Keep the
+  scalar link for larger scattered raw sets: `PolymorphicClassArray.Set` contains 100 default-comparer integers
+  (400 wire bytes), so it reaches the scatter and does not use the paired hashes of the per-value path.
+  Local Arm64 at 4687643a, with only these sets and the fixed outer fields, moved from about 22.0 to 21.4 µs,
+  with LuminPack 2.0.0-rc.3 at roughly 18.2 µs. Allocations matched. Moving the scattered blocks to the paired
+  hash loop took 24.44–24.63 µs; fusing decode and link up to 512 bytes for integer sets took 30.50–31.69 µs.
+  The straight value-only scatter also lost, at 22.89–22.98 µs. These timings use the same generated graph reads
+  with other members set to null. The complete graph remained on par with its base within local variance.
+
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
   block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
