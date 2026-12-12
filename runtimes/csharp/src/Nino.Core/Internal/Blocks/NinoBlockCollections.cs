@@ -286,6 +286,26 @@ namespace Nino.Core.Internal
             int size = NinoBlockPlan<T, TFormatter>.Size;
             bool write = typeof(TDirection) == typeof(NinoWrites);
             bool wide = write && X86Base.X64.IsSupported && Avx2.IsSupported;
+            if (!write && NinoSimd.HasArm64 && count > 1)
+            {
+                var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+                var keep = Vector128.LessThan(lanes, Vector128.Create((byte)(size - 16)));
+                // The next value makes a full second load safe. Mask off its bytes before storing.
+                while (count > 2)
+                {
+                    var first = Vector128.LoadUnsafe(ref source);
+                    var last = Vector128.LoadUnsafe(ref source, 16) & keep;
+                    var nextFirst = Vector128.LoadUnsafe(ref source, (nuint)size);
+                    var nextLast = Vector128.LoadUnsafe(ref source, (nuint)(size + 16)) & keep;
+                    first.StoreUnsafe(ref destination);
+                    last.StoreUnsafe(ref destination, 16);
+                    nextFirst.StoreUnsafe(ref destination, 32);
+                    nextLast.StoreUnsafe(ref destination, 48);
+                    source = ref Unsafe.Add(ref source, 2 * size);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    count -= 2;
+                }
+            }
             if (wide)
             {
                 // A full 32-byte store overlaps the following block by less than 16 bytes. That block
