@@ -207,18 +207,31 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Narrowing (writes)
 
-- For the default string encoding's x64 runs of 64 or more chars, try the unaligned ASCII prefix kernel before
+- For the default string encoding's x64 runs of 64–511 chars, use the unaligned ASCII prefix kernel before
   the Latin-1 remainder. CoreLib's .NET 10 path already checks and packs in one pass: its entry compares the
   span lengths, pins them and probes four chars, then selects a width. Its AVX2 and AVX-512 loops start with
   one or two half-vector stores to align the destination before the steady loop and drain the tail afterwards.
   Both loops have one rejection branch and one loop branch per complete output group. The Nino candidate
   keeps those two branches, uses one bounded overlapping last group instead of a scalar drain, and reuses
   the Latin-1 remainder from the failed group's start. AVX2 packs and fixes the four 64-bit lanes. AVX-512BW
-  under `Prefer512` fixes the eight lanes. Native x64 measurements are pending.
+  under `Prefer512` fixes the eight lanes. At 512 or more chars use CoreLib. Runner 48956062772 showed the
+  all-length candidate helping StackOverflowPage while regressing 1,000 chars on two AMD runners and
+  100,000 chars on four x64 runners. In a bounded Arm64 proxy with unaligned output, the direct loop took
+  47% of CoreLib time at 64 chars, 79% at 512 and 94–98% at 768–1,000. The cutoff is conservative and the
+  proxy does not establish an x64 crossover. An aligned/unrolled replacement has no native data yet.
   Keep the AVX-512BW+VL masked path for 1–16 chars. On SSE2, saturating pack is valid for both bounded
   short load shapes (4–7 and 8–16) after the high-byte test, and writes the head and tail at their own offsets.
   The test admits all Latin-1, including non-ASCII. With SSE2 alone a full speculative load is unsafe for
   the shortest strings, and a 16-byte store cannot be assumed to fit those shorter reservations.
+- Use one string load and one length for the default writer's capacity bound and the encoding. The default
+  string-run kernel does the same without a second string getter or span construction. Leave the
+  one-byte header and bounded 4–7 and 8–16 char load shapes in place. The checked AsciiWords fixture here
+  has 1,000 strings of 8–40 chars and 24,478 chars total. LuminPack emits 28,482 bytes, consistent with a
+  4-byte collection header, one 4-byte record header per string and Latin-1 payloads. Nino emits 25,482.
+  The Arm64 string-run listing closes over `StringFormatter`; covering only `NinoUtf16Item` missed the list
+  case. With both built-in default string items using the same local and length, AsciiWords shortened from
+  2.05–2.06 to 2.00–2.01 µs and MixedStrings from 1.72–1.74 to 1.63 µs in two alternating Arm64 pairs.
+  Native x64 measurements are still needed for the short path.
 
 - On Arm64, write the three-byte UTF-16 length record header directly when the char count is 64–32,767.
   Keep the runtime's single-pass `Ascii.FromUtf16` and resume the Latin-1 check at its reported stop.
