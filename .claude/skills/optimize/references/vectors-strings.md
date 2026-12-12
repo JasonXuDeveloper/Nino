@@ -297,6 +297,18 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Read the two one-byte counts directly in the UTF-8 cursor reader. Short non-ASCII strings still use the
+  strict runtime transcoder and allocate one string of the declared UTF-16 length after checking the byte count.
+  The four-unit shuffle lookup on every eligible short string added about 46% to `Utf8MixedStrings` on local
+  Arm64, and replacing the short runtime transcode with a handwritten scalar loop also lost. With direct header
+  reads and the selective vector gate, six alternating local Arm64 pairs against `8a97890c8` measured 0.830 for
+  `Utf8MixedStrings`, 0.980 for `Utf8CjkString1000`, and 0.981/1.036 for `Utf8AsciiString32/1000`.
+- Gate the mixed shuffle kernel on a 32-byte prefix of two-byte sequences. Full pair vectors pay for the
+  dispatch, and one lookup group bridges a short change in width before returning to uniform blocks.
+  Hand sustained irregular text back to the strict runtime transcoder. Uniform-looking prefixes are only a
+  dispatch hint: validate the input with the pair masks and packed scalar ranges before storing the units.
+  The rejected eight-byte gate sent repeated Cyrillic, CJK and emoji text through the lookup loop and took
+  3.9 times the runtime transcoder's time on local Arm64.
 - Use the three-byte UTF-8 kernel only when the checked byte count is exactly three times the UTF-16 count.
   Every valid code unit accounts for at most three bytes, so this case contains only three-byte BMP scalars.
   Validate lead and continuation bits, the minimum scalar and the surrogate range while decoding. Arm64
