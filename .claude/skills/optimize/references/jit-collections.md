@@ -502,6 +502,18 @@ Rules in short:
   retained the register comparison for `int` and kept the local ratios near 1.02 and 1.15 without a
   type-specific gate. In the 1,000-element synthetic probes, `long` and a small equatable struct improved
   in both pairs. `Guid` and a long-backed enum were mixed.
+  Keep the high half of the FastMod products in the native-width bucket calculation. The shifts already
+  zero-extend them. Reuse the original bucket head for the dictionary entry's next link so validation and linking
+  share the load. The x64 cross-JIT empty-bucket paths dropped from 44 to 40 instructions per pair for
+  `LinkRawSet<int>` and from 39 to 38 per entry for `Link<int, int>`, including loop control.
+  The LuminPack benchmark paths also build the tables directly. Their bucket calculation returns
+  the hash immediately when it fits the bucket array. Their collision walks have no configured limit, and the
+  raw set retains the first duplicate.
+  Keep the two-value lookahead in the raw set. Four addresses improved local Arm64 set reads by 2–4%, but the
+  x64 cross-JIT spilled values in the empty-bucket path, and the four-value trial with a short-count collision
+  specialization grew the method from 563 to 2,045 bytes. The short-count proof alone did not give a repeatable
+  gain in the gap cases. Prefetching the current bucket would issue just before its load. Prefetching farther
+  ahead would extend the same live ranges that caused the spills.
 - Keep the guarded string set's typed scratch and inlined add. LuminPack's generated string-set reader decodes
   into entry values, then rebuilds buckets with the set's comparer, retaining the first duplicate. CoreCLR's
   public add preserves the non-randomized default comparer and its collision-triggered switch. Outlining the
