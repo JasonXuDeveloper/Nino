@@ -10,6 +10,14 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- Split string-set reads with the same values and order in each library's own wire format before tuning string
+  allocation or widening. On local Arm64 at a29e8dcf5 with LuminPack 2.0.0-rc.3, pooled medians for the
+  1,000-element `StringSet` case (three processes,
+  seven warm samples per process) were 4.93/4.95 µs for Nino/LuminPack decoding to an array, 11.94/14.30 µs for
+  decoding and public `HashSet.Add`, and 11.58/8.85 µs for the normal read. Arrays allocated 55,224 B and sets
+  allocated 69,376 B in both libraries. LuminPack's own entry-slot decode stopped before linking at 5.91 µs,
+  leaving about 2.94 µs for linking and integration. Its second pass uses the table's actual comparer and collapses
+  duplicate entries. Nino's public add path checks for duplicates and leaves CoreCLR's collision handling intact.
 - Keep CoreCLR's guarded `HashSet<string>.Add` until a direct fill wins with the default tiered JIT. A one-pass
   fill decoded into presized entries, linked through `HashTables` with duplicate and collision checks, and installed
   the randomized default comparer through a verified field offset. On local Arm64 at 30e65ac55, the final four
