@@ -160,23 +160,28 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinHashedSize<T, TFormatter>(), out int length))
                 return;
 
-            // InterfaceSetFormatter reads into a plain HashSet<T>, which no generated code registers a creator for.
-            var set = value ??= typeof(TSet) == typeof(HashSet<T>)
-                ? (TSet)(NinoLimits.Untrusted ? NinoSeededHash.NewSet<T>() : new HashSet<T>())
-                : NinoActivator<TSet>.Create();
-            if (NinoRecycler.DiscardAll<T, TFormatter>(set, set.Count))
-                set.Clear();
-            if (length == 0)
-                return;
+            TSet set;
+#if NETSTANDARD2_1 || NET8_0_OR_GREATER
+            // Only presize here for the staged path. The raw path prepares its set as before.
+            if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
+                !NinoLimits.Untrusted)
+            {
+                set = value = (TSet)new HashSet<T>(Capacity(length, reader.Remaining));
+                if (length == 0)
+                    return;
+            }
+            else
+#endif
+            {
+                set = GetEmptySet(ref value);
+                if (length == 0)
+                    return;
 
 #if NETSTANDARD2_1 || NET8_0_OR_GREATER
-            // Sized for the elements, unless its entries would take far more memory than the data (large elements,
-            // strings among them: a null or empty one takes one byte): then it grows as they are added.
-            set.EnsureCapacity(Unsafe.SizeOf<T>() + NinoElements.HashSlot > NinoElements.Amplification &&
-                               NinoKind<T, TFormatter>.HeavyHashed
-                ? NinoElements.Capacity(length, Unsafe.SizeOf<T>() + NinoElements.HashSlot, reader.Remaining)
-                : length);
+                set.EnsureCapacity(Capacity(length, reader.Remaining));
 #endif
+            }
+
             if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Blocks)
             {
@@ -223,6 +228,26 @@ namespace Nino.Core
             else
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Read(
                     new SetTable<T>(set), length, ref reader);
+        }
+
+        // Large elements can have a short wire representation. Size their hashed storage against the bytes left.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Capacity(int length, int remaining) =>
+            Unsafe.SizeOf<T>() + NinoElements.HashSlot > NinoElements.Amplification &&
+            NinoKind<T, TFormatter>.HeavyHashed
+                ? NinoElements.Capacity(length, Unsafe.SizeOf<T>() + NinoElements.HashSlot, remaining)
+                : length;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TSet GetEmptySet(ref TSet value)
+        {
+            // InterfaceSetFormatter reads into a plain HashSet<T>, which no generated code registers a creator for.
+            var set = value ??= typeof(TSet) == typeof(HashSet<T>)
+                ? (TSet)(NinoLimits.Untrusted ? NinoSeededHash.NewSet<T>() : new HashSet<T>())
+                : NinoActivator<TSet>.Create();
+            if (NinoRecycler.DiscardAll<T, TFormatter>(set, set.Count))
+                set.Clear();
+            return set;
         }
 
         /// <summary>

@@ -35,6 +35,9 @@ namespace Nino.Core.Internal
         /// <summary>Links the first <paramref name="count"/> entries a fill wrote (<see cref="HashTables"/>).</summary>
         void Link(int count);
 
+        /// <summary>Links entries decoded one at a time.</summary>
+        void LinkEach(int count);
+
         /// <summary>Decodes a short wire block into the empty entries as their buckets are linked.</summary>
         void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
             where TFormatter : struct, INinoFormatter<TEntry>;
@@ -316,8 +319,11 @@ namespace Nino.Core.Internal
         private static void FillAndLinkEach(TTable table, int length, ref Reader reader)
         {
             var run = table.Run(length);
-            NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
-            table.Link(length);
+            if (NinoKind<TFormatter>.ReadRuns)
+                default(TFormatter).ReadRun(in run, ref reader);
+            else
+                NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
+            table.LinkEach(length);
         }
     }
 
@@ -396,6 +402,9 @@ namespace Nino.Core.Internal
         public void Link(int count) => HashTables.Link(_set, count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void LinkEach(int count) => HashTables.LinkSetValues(_set, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoHashTable<CollectionFields.SetEntry<T>, SetTable<T>>.LinkBlock<TFormatter>(int count,
             scoped ref byte source, int size) =>
             HashTables.LinkBlock<T, CollectionFields.SetEntry<T>, TFormatter>(_set, count, ref source, size, 0);
@@ -460,6 +469,9 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Link(int count) => HashTables.Link(_dictionary, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void LinkEach(int count) => Link(count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)

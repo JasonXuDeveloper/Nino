@@ -426,7 +426,11 @@ namespace Nino.UnitTests
             for (int i = 0; i < 12; i++)
                 source.Add(i, new DispatchMid { A = i, B = "v" + i });
             var bytes = NinoSerializer.Serialize(source);
-            foreach (int cut in new[] { 6, bytes.Length / 2, bytes.Length - 1 })
+            // The wire prefix is the count and eleven complete pairs. Cut the final key and type id at each byte.
+            var prefix = source.Take(11).ToDictionary(pair => pair.Key, pair => pair.Value);
+            int lastPair = NinoSerializer.Serialize(prefix).Length;
+            foreach (int cut in new[] { 6, bytes.Length / 2, bytes.Length - 1 }
+                         .Concat(Enumerable.Range(lastPair, 2 * sizeof(int))))
             {
                 var data = bytes.AsSpan(0, cut).ToArray();
                 Assert.ThrowsExactly<NinoDataException>(() =>

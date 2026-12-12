@@ -40,12 +40,33 @@ public class BlockFastPathTests
         ReadsAtEveryAlignment(i => new KeyValuePair<int, long>(i, i * 1000L));
         ReadsAtEveryAlignment(i => (i * 3L, (byte)i));
         ReadsAtEveryAlignment(i => ((short)i, (double)i / 3));
+        // A 29-byte wire prefix in a 32-byte value, including the short read that clears the last three bytes.
+        ReadsAtEveryAlignment(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i));
         // 20 bytes in memory: no group of whole vectors fits in four, so groups that end inside a vector.
         ReadsAtEveryAlignment(i => ((byte)i, i, i * 3, i * 5, i * 7));
         // Not a block (a tuple item is not raw): read a field at a time, its padding left as it was, and a new array
         // of it allocated zeroed.
         ReadsAtEveryAlignment(i => (i * 1f, i * 2f, (i, (short)i), i % 2 == 0), block: false);
     }
+
+#if NET8_0_OR_GREATER
+    [TestMethod]
+    [DoNotParallelize]
+    public void ShortPrefixReadStopsAtTheLastBlock()
+    {
+        foreach (int count in new[] { 1, 2, 32, 64 })
+        {
+            var values = Enumerable.Range(0, count).Select(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i))
+                .ToArray();
+            var data = GuardedMemory.AtEnd(NinoSerializer.Serialize(values));
+            if (data.IsEmpty)
+                Assert.Inconclusive("This host could not allocate a guard page.");
+
+            var read = NinoDeserializer.Deserialize<(double, long, double, float, byte)[]>(data);
+            AssertSameBytes(values, read, $"Short prefix, count {count}");
+        }
+    }
+#endif
 
     private static void ReadsAtEveryAlignment<T>(Func<int, T> make, bool block = true) where T : unmanaged
     {

@@ -244,6 +244,7 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
 #if NET10_0_OR_GREATER
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetStrings"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentStackNodes`1", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews+SortedListPlan`2", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap", "Usable"),

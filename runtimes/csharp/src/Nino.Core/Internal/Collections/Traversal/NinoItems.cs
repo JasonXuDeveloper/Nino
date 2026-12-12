@@ -172,14 +172,27 @@ namespace Nino.Core.Internal
             return NinoStringRuns.Read(run.Items(a), From<TItemA, TItemB>(b - a), ref data, end, store);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int ReadGuardedStrings(Dictionary<string, string> dictionary,
             int count, ref byte data, int end)
         {
-            // The cursor loop uses its own typed scratch pair. This run only supplies the count.
-            var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            return ReadStringSlot<StringFormatter, StringFormatter, NinoStringRuns.GuardedPairAdds>(run,
-                ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary));
+            // Both formatters are the default string codec, so the parsed pair stays in locals through the add.
+            ref byte source = ref data;
+            int available = end;
+            for (int left = count; left > 0; left--)
+            {
+                var key = NinoStrings.Read(ref source, available, null);
+                source = ref Unsafe.Add(ref source, (nint)(uint)key.Size);
+                available -= key.Size;
+                var value = NinoStrings.Read(ref source, available, null);
+                source = ref Unsafe.Add(ref source, (nint)(uint)value.Size);
+                available -= value.Size;
+                if (key.Value == null)
+                    NinoThrow.NullKey(dictionary);
+                NinoCollections.AddUnique(dictionary, key.Value, value.Value);
+            }
+
+            return end - available;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

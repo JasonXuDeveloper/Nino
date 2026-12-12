@@ -1,4 +1,6 @@
 using System;
+using System.CodeDom.Compiler;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -144,6 +146,23 @@ namespace Nino.Core.Internal
 
         bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(
             CollectionFields.MapEntry<TKey, TValue>.KeyOffset, CollectionFields.MapEntry<TKey, TValue>.ValueOffset);
+
+        private static readonly bool KeyedReadRun = BitConverter.IsLittleEndian &&
+            RawFormatter.Is<TKey, TKeyFormatter>() && Unsafe.SizeOf<TKey>() == sizeof(int) &&
+            NinoLayout<TKey>.CopiesAsIs && NinoKind<TValueFormatter>.ReadRuns &&
+            typeof(TValueFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
+                { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
+
+        bool INinoFormatter.HasReadRun => KeyedReadRun;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
+        {
+            int key = CollectionFields.MapEntry<TKey, TValue>.KeyOffset;
+            int value = CollectionFields.MapEntry<TKey, TValue>.ValueOffset;
+            var values = run.Items(value, NinoRun.KeyAt(key - value, sizeof(int)));
+            default(TValueFormatter).ReadRun(in values, ref reader);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => WriteRun(run, ref writer);

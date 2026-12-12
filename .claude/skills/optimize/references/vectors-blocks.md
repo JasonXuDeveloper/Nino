@@ -42,6 +42,11 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   both loads in bounds. The last one or two values use the bounded shuffle and still zero all padding.
   `FiveTuples32` read 34–36 ns against 35–40 ns over four alternating local pairs. `FiveTuples1000` still
   takes its longer block path. The LuminPack format copies 32-byte values while Nino expands 29-byte records.
+  During the merge of 8422ee43d, the two-value and precomputed-mask one-value loops took 38.50–38.93 ns and
+  38.71–39.03 ns, respectively, over three alternating Arm64 processes. The 1,000-value case took
+  737–748 ns and 731–746 ns through the same long-block path. Keep the two-value loop. The earlier one-value
+  trial emitted `ldp` and `and` and took 37.10–37.60 ns against 40.45–41.05 ns at 30e65ac55. Inlining that
+  baseline prefix loop removed a call but had no repeatable gain.
 
 - Keep the short alignment search when the group is small. Replacing `FirstAligned` with a modular inverse in
   #355 shortened two 1,000-entry HashSet writes on local Arm64, but the 32-item int/long pair control slowed in

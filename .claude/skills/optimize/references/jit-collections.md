@@ -10,6 +10,31 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- Keep `TryLinkRawSet`'s one-pass read for eligible raw sets and the shared block linker for raw
+  dictionaries. Presize fresh non-raw sets and use paired hashes for their per-value fills. The element count
+  can prove the collision limit on that staged path. In the merge of 8422ee43d, native Arm64 medians for
+  `HashSet`, `RandomIntSet` and `IntDictionary` stayed within 5% of feat, while `StringSet` moved from
+  10.96–11.88 µs to 8.10–8.13 µs.
+- For a presized CoreCLR string set with the default comparer, decode into the checked value slots, then hash
+  in pairs and link with the comparer stored in the table. Validate the layout against entries and buckets the
+  runtime filled so the startup probe works under a low collision limit. When the data repeats a value, keep the
+  linked prefix, clear the remaining slots and reject the read. Other eligible non-block set fills share the
+  paired hash pass. Local Arm64 StringSet medians at bdcc1ee90 were 10.84–11.57 µs on the base, 8.10–8.25 µs
+  on the candidate and 8.86–8.99 µs for LuminPack 2.0.0-rc.3 in the final alternating sample. A separate
+  width comparison gave 8.34–8.55 µs for pairs and 8.38–8.65 µs for four hashes, so the pair loop was kept.
+- Split string-set reads with the same values and order in each library's own wire format before tuning string
+  allocation or widening. On local Arm64 at a29e8dcf5 with LuminPack 2.0.0-rc.3, pooled medians for the
+  1,000-element `StringSet` case (three processes,
+  seven warm samples per process) were 4.93/4.95 µs for Nino/LuminPack decoding to an array, 11.94/14.30 µs for
+  decoding and public `HashSet.Add`, and 11.58/8.85 µs for the normal read. Arrays allocated 55,224 B and sets
+  allocated 69,376 B in both libraries. LuminPack's own entry-slot decode stopped before linking at 5.91 µs,
+  leaving about 2.94 µs for linking and integration. Its second pass uses the table's actual comparer and collapses
+  duplicate entries. Nino's public add path checks for duplicates and leaves CoreCLR's collision handling intact.
+- Keep CoreCLR's guarded `HashSet<string>.Add` until a direct fill wins with the default tiered JIT. A one-pass
+  fill decoded into presized entries, linked through `HashTables` with duplicate and collision checks, and installed
+  the randomized default comparer through a verified field offset. On local Arm64 at 30e65ac55, the final four
+  samples of each process had medians of 11.05–12.35 µs for the base, 14.84–15.54 µs for the fill and
+  8.83–8.90 µs for LuminPack 2.0.0-rc.3. Disabling tiering reversed the base/fill result. The candidate was dropped.
 - Publish a newly allocated dictionary only after the fill succeeds. Fill and link it without an exception
   region. Keep the unlink on failure for reachable tables, and let a short wire block call `LinkBlock` directly.
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
@@ -430,6 +455,16 @@ Rules in short:
   and neither barrier remains. The .NET dictionary retains its comparer, insertion and collision handling for
   both string encodings.
 
+- Keep the freshly decoded key and value in locals for CoreCLR's default-encoded string dictionary read.
+  Both 8422ee43d and 3973cf235 already used `ReadNewGuardedStrings` and the public `TryAdd` path. The
+  set-only batched linker therefore cannot explain the 9V45 runner regression in 49003092000. Linux x64-v4
+  cross-compilation emitted identical instructions for both commits' allocation entry, guarded pair helper and
+  1,196-byte decode-and-add loop. The direct loop is 1,176 bytes in that build and keeps the
+  same null-key, duplicate and bounds checks. Alternating local Arm64 medians moved from 17.41–17.78 µs
+  to 16.50–16.57 µs against 3973cf235. The alternating final build against feat took 16.79–17.02 µs
+  for `StringDictionary` and 8.18–8.30 µs for `StringSet`, against 17.53–17.58 and 11.68–12.44 µs.
+  Allocations matched. The Zen 5 throughput comparison needs the runner.
+
 - Use the same typed scratch strategy for a string key paired with a value. Arm64 Tier1 kept a checked
   reference store in the old guarded key-add loop. When the runtime guards string keys, select the guarded
   store directly, without the table's fill eligibility call. The 1,000 two-entry inventories took 44–45 µs
@@ -473,6 +508,16 @@ Rules in short:
   guarded add, including by-value passing, lost on local Arm64. Calling `Encoding.Latin1.GetString` for short
   payloads lost in both StringSet rounds. Loading directly into a vector register for short widening gave mixed
   timings, as did moving the capacity reservation into the set constructor and bypassing insert eligibility.
+
+- Presize fresh default-comparer sets at construction. For scattered sets whose count proves that
+  every bucket fits the collision limit, link through an outlined loop that still rejects duplicates. Keep the
+  scalar link for larger scattered raw sets: `PolymorphicClassArray.Set` contains 100 default-comparer integers
+  (400 wire bytes), so it reaches the scatter and does not use the paired hashes of the per-value path.
+  Local Arm64 at 4687643a, with only these sets and the fixed outer fields, moved from about 22.0 to 21.4 µs,
+  with LuminPack 2.0.0-rc.3 at roughly 18.2 µs. Allocations matched. Moving the scattered blocks to the paired
+  hash loop took 24.44–24.63 µs; fusing decode and link up to 512 bytes for integer sets took 30.50–31.69 µs.
+  The straight value-only scatter also lost, at 22.89–22.98 µs. These timings use the same generated graph reads
+  with other members set to null. The complete graph remained on par with its base within local variance.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
