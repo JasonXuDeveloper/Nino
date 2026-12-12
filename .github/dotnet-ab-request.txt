@@ -573,4 +573,5 @@
 # done (run 48918233011): cpu='EPYC|Xeon|Neoverse' f8d55487 0ce9ad35 3 *DeserializeSortedSet* *DeserializeSortedDictionary* *DeserializeImmutableSorted*
 # done (run 48924007546): cpu='EPYC|Xeon|Neoverse' 893f008f e4e1d433 3 *SerializeSortedList* *SerializeConcurrentStack* *DeserializeSortedList*
 # done (run 48927870652): cpu='EPYC|Xeon|Neoverse' 76ee34bf 8f772ade 3 *SerializeStackOverflowPage* *SerializeMediaContent* *SerializeNullableObjects* *SerializeSimpleClass* *SerializeZoos* *SerializeLogBatch*
-cpu='EPYC|Xeon|Neoverse' 5eb049af 9f2671e9 3 *SortedList* *ConcurrentStack*
+# done (run 48938860498): cpu='EPYC|Xeon|Neoverse' 5eb049af 9f2671e9 3 *SortedList* *ConcurrentStack*
+cpu='EPYC|Xeon|Neoverse' 8f772ade 3ce5e5e1 3 *SerializeStackOverflowPage* *SerializeAsciiString* *SerializeAsciiWords* *SerializeMixedStrings* *SerializeCjkString32*
