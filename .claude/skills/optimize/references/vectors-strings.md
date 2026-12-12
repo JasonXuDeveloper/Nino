@@ -207,6 +207,14 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## Narrowing (writes)
 
+- On Arm64, write the three-byte UTF-16 length record header directly when the char count is 64–32,767.
+  Keep the runtime's single-pass `Ascii.FromUtf16` and resume the Latin-1 check at its reported stop.
+  A unit above Latin-1 still takes the full UTF-16 copy. StackOverflowPage moved from 0.96–0.99 to
+  0.99–1.00 against LuminPack in two local pairs, with the 1,000-character ASCII control at 26.5 ns
+  against 27.0–27.6 ns. Inlining the general long-record dispatcher regressed the page. An Arm64
+  32-char Latin-1 loop won on the page, but regressed the 1,000- and 100,000-character ASCII controls
+  when warmed after it. Measurements of the 1,000-character case alone did not reproduce the same gap.
+
 - Continue Latin-1 narrowing at the prefix written by `Ascii.FromUtf16`, overlapping the final vector if needed. When
   the first unwritten character exceeds Latin-1, take the UTF-16 path immediately. For 32–63 chars, call an outlined
   256-bit writer directly without the ASCII setup. Check the first and last 32-char windows and write the header only

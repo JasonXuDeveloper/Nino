@@ -94,6 +94,12 @@ Rules in short:
   to 7,192 bytes. Outlining it brought the body to 4,324 bytes and ShallowUser's from 3,128 to 2,052.
   In two alternating Arm64 pairs, LuminPack/Nino moved from 0.91–0.92 to 0.95–0.96 for StackOverflowPage
   and from 0.95–0.98 to 1.07–1.08 for MediaContent. All exported bytes matched.
+  Empty the string contents while retaining the class graph, list lengths and null fields to separate the
+  record loop from string work. On Arm64, the full page took Nino 7.95–8.02 µs and LuminPack 7.64–7.71 µs.
+  With strings empty, it took 3.58–3.66 and 4.15–4.28 µs. Making all nullable fields present or absent
+  left Nino ahead on that graph. Clearing only strings of at least 64 characters also flipped the lead.
+  This includes the list and object-framing costs together. The generated object writers still encode a
+  Nino type id where LuminPack writes its object marker.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
