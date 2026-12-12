@@ -252,6 +252,13 @@ namespace Nino.Core.Internal
         public static readonly int SortedListVersion = SortedListLayout?.Version ?? 0;
         public static readonly int SortedListComparer = SortedListLayout?.Comparer ?? 0;
 
+        internal static bool CanUseSortedList<TKey, TValue>() =>
+#if NET9_0_OR_GREATER
+            SortedListPlan<TKey, TValue>.Usable;
+#else
+            SortedList;
+#endif
+
         private static readonly SortedSetOffsets? SortedSetLayout = Find(CheckSortedSet, new Func<SortedSetOffsets>[]
         {
             () =>

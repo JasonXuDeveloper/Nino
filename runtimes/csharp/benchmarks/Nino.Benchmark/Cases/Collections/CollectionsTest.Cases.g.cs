@@ -10,6 +10,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
@@ -142,6 +143,20 @@ partial class CollectionsTest
     private static readonly byte[] MessagePackConcurrentDictionaryBytes;
     private static readonly byte[] ProtobufConcurrentDictionaryBytes;
     private static readonly byte[] LuminPackConcurrentDictionaryBytes;
+    private static readonly byte[] NinoImmutableArrayStringsBytes;
+    private static readonly byte[] NinoImmutableArrayPolymorphicBytes;
+    private static readonly byte[] NinoConcurrentStackRawBytes;
+    private static readonly byte[] NinoConcurrentStackStringsBytes;
+    private static readonly byte[] NinoConcurrentStackPolymorphicBytes;
+    private static readonly byte[] NinoConcurrentStackReferencePairsBytes;
+    private static readonly byte[] NinoSortedListMixedBytes;
+    private static readonly byte[] NinoSortedListIntLongBytes;
+    private static readonly byte[] NinoSortedListLongIntBytes;
+    private static readonly byte[] NinoPriorityQueueMixedBytes;
+    private static readonly byte[] NinoPriorityQueueStringsBytes;
+    private static readonly byte[] NinoSortedDictionaryPolymorphicBytes;
+    private static readonly byte[] NinoConcurrentDictionaryPolymorphicBytes;
+    private static readonly byte[] NinoImmutableDictionaryPolymorphicBytes;
     private static readonly byte[] NinoSelfTreeBytes;
     private static readonly byte[] MemoryPackSelfTreeBytes;
     private static readonly byte[] NinoNullableQueueIntsBytes;
@@ -332,6 +347,34 @@ partial class CollectionsTest
         ProtobufConcurrentDictionaryBytes = ProtobufModel.Serialize(ConcurrentDictionary);
         LuminPackConcurrentDictionaryBytes = LuminPackBuffers.Bytes(ConcurrentDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoImmutableArrayStringsBytes = NinoSerializer.Serialize(ImmutableArrayStrings);
+
+        NinoImmutableArrayPolymorphicBytes = NinoSerializer.Serialize(ImmutableArrayPolymorphic);
+
+        NinoConcurrentStackRawBytes = NinoSerializer.Serialize(ConcurrentStackRaw);
+
+        NinoConcurrentStackStringsBytes = NinoSerializer.Serialize(ConcurrentStackStrings);
+
+        NinoConcurrentStackPolymorphicBytes = NinoSerializer.Serialize(ConcurrentStackPolymorphic);
+
+        NinoConcurrentStackReferencePairsBytes = NinoSerializer.Serialize(ConcurrentStackReferencePairs);
+
+        NinoSortedListMixedBytes = NinoSerializer.Serialize(SortedListMixed);
+
+        NinoSortedListIntLongBytes = NinoSerializer.Serialize(SortedListIntLong);
+
+        NinoSortedListLongIntBytes = NinoSerializer.Serialize(SortedListLongInt);
+
+        NinoPriorityQueueMixedBytes = NinoSerializer.Serialize(PriorityQueueMixed);
+
+        NinoPriorityQueueStringsBytes = NinoSerializer.Serialize(PriorityQueueStrings);
+
+        NinoSortedDictionaryPolymorphicBytes = NinoSerializer.Serialize(SortedDictionaryPolymorphic);
+
+        NinoConcurrentDictionaryPolymorphicBytes = NinoSerializer.Serialize(ConcurrentDictionaryPolymorphic);
+
+        NinoImmutableDictionaryPolymorphicBytes = NinoSerializer.Serialize(ImmutableDictionaryPolymorphic);
+
         NinoSelfTreeBytes = NinoSerializer.Serialize(SelfTree);
         MemoryPackSelfTreeBytes = MemoryPackSerializer.Serialize(SelfTree);
 
@@ -424,6 +467,20 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedDictionary), NinoSortedDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedList), NinoSortedListBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentDictionary), NinoConcurrentDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayStrings), NinoImmutableArrayStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayPolymorphic), NinoImmutableArrayPolymorphicBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackRaw), NinoConcurrentStackRawBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackStrings), NinoConcurrentStackStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackPolymorphic), NinoConcurrentStackPolymorphicBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackReferencePairs), NinoConcurrentStackReferencePairsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListMixed), NinoSortedListMixedBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListIntLong), NinoSortedListIntLongBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListLongInt), NinoSortedListLongIntBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePriorityQueueMixed), NinoPriorityQueueMixedBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePriorityQueueStrings), NinoPriorityQueueStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedDictionaryPolymorphic), NinoSortedDictionaryPolymorphicBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentDictionaryPolymorphic), NinoConcurrentDictionaryPolymorphicBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableDictionaryPolymorphic), NinoImmutableDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSelfTree), NinoSelfTreeBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableQueueInts), NinoNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableHashSetInts), NinoNullableHashSetIntsBytes);
@@ -2100,6 +2157,202 @@ partial class CollectionsTest
         return result;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayStringsSerialize")]
+    public int NinoSerializeImmutableArrayStrings()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableArrayStrings, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayStringsDeserialize")]
+    public ImmutableArray<string> NinoDeserializeImmutableArrayStrings()
+    {
+        return NinoDeserializer.Deserialize<ImmutableArray<string>>(NinoImmutableArrayStringsBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayPolymorphicSerialize")]
+    public int NinoSerializeImmutableArrayPolymorphic()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableArrayPolymorphic, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayPolymorphicDeserialize")]
+    public ImmutableArray<PolymorphicFooBase> NinoDeserializeImmutableArrayPolymorphic()
+    {
+        return NinoDeserializer.Deserialize<ImmutableArray<PolymorphicFooBase>>(NinoImmutableArrayPolymorphicBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackRawSerialize")]
+    public int NinoSerializeConcurrentStackRaw()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentStackRaw, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackRawDeserialize")]
+    public ConcurrentStack<int> NinoDeserializeConcurrentStackRaw()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentStack<int>>(NinoConcurrentStackRawBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackStringsSerialize")]
+    public int NinoSerializeConcurrentStackStrings()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentStackStrings, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackStringsDeserialize")]
+    public ConcurrentStack<string> NinoDeserializeConcurrentStackStrings()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentStack<string>>(NinoConcurrentStackStringsBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackPolymorphicSerialize")]
+    public int NinoSerializeConcurrentStackPolymorphic()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentStackPolymorphic, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackPolymorphicDeserialize")]
+    public ConcurrentStack<PolymorphicFooBase> NinoDeserializeConcurrentStackPolymorphic()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentStack<PolymorphicFooBase>>(NinoConcurrentStackPolymorphicBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackReferencePairsSerialize")]
+    public int NinoSerializeConcurrentStackReferencePairs()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentStackReferencePairs, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentStackReferencePairsDeserialize")]
+    public ConcurrentStack<(string, int)> NinoDeserializeConcurrentStackReferencePairs()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentStack<(string, int)>>(NinoConcurrentStackReferencePairsBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListMixedSerialize")]
+    public int NinoSerializeSortedListMixed()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedListMixed, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListMixedDeserialize")]
+    public SortedList<short, long> NinoDeserializeSortedListMixed()
+    {
+        return NinoDeserializer.Deserialize<SortedList<short, long>>(NinoSortedListMixedBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListIntLongSerialize")]
+    public int NinoSerializeSortedListIntLong()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedListIntLong, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListIntLongDeserialize")]
+    public SortedList<int, long> NinoDeserializeSortedListIntLong()
+    {
+        return NinoDeserializer.Deserialize<SortedList<int, long>>(NinoSortedListIntLongBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListLongIntSerialize")]
+    public int NinoSerializeSortedListLongInt()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedListLongInt, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListLongIntDeserialize")]
+    public SortedList<long, int> NinoDeserializeSortedListLongInt()
+    {
+        return NinoDeserializer.Deserialize<SortedList<long, int>>(NinoSortedListLongIntBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueMixedSerialize")]
+    public int NinoSerializePriorityQueueMixed()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PriorityQueueMixed, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueMixedDeserialize")]
+    public PriorityQueue<long, float> NinoDeserializePriorityQueueMixed()
+    {
+        return NinoDeserializer.Deserialize<PriorityQueue<long, float>>(NinoPriorityQueueMixedBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueStringsSerialize")]
+    public int NinoSerializePriorityQueueStrings()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PriorityQueueStrings, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueStringsDeserialize")]
+    public PriorityQueue<string, int> NinoDeserializePriorityQueueStrings()
+    {
+        return NinoDeserializer.Deserialize<PriorityQueue<string, int>>(NinoPriorityQueueStringsBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedDictionaryPolymorphicSerialize")]
+    public int NinoSerializeSortedDictionaryPolymorphic()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SortedDictionaryPolymorphic, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedDictionaryPolymorphicDeserialize")]
+    public SortedDictionary<int, PolymorphicFooBase> NinoDeserializeSortedDictionaryPolymorphic()
+    {
+        return NinoDeserializer.Deserialize<SortedDictionary<int, PolymorphicFooBase>>(NinoSortedDictionaryPolymorphicBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentDictionaryPolymorphicSerialize")]
+    public int NinoSerializeConcurrentDictionaryPolymorphic()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentDictionaryPolymorphic, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentDictionaryPolymorphicDeserialize")]
+    public ConcurrentDictionary<int, PolymorphicFooBase> NinoDeserializeConcurrentDictionaryPolymorphic()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentDictionary<int, PolymorphicFooBase>>(NinoConcurrentDictionaryPolymorphicBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryPolymorphicSerialize")]
+    public int NinoSerializeImmutableDictionaryPolymorphic()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableDictionaryPolymorphic, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryPolymorphicDeserialize")]
+    public ImmutableDictionary<int, PolymorphicFooBase> NinoDeserializeImmutableDictionaryPolymorphic()
+    {
+        return NinoDeserializer.Deserialize<ImmutableDictionary<int, PolymorphicFooBase>>(NinoImmutableDictionaryPolymorphicBytes);
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("SelfTreeSerialize")]
     public int NinoSerializeSelfTree()
     {
@@ -3122,6 +3375,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
 using MemoryPack;

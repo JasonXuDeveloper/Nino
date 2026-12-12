@@ -26,8 +26,7 @@ namespace Nino.Core
                     WriteSorted(sorted, ref writer);
                     return true;
                 case SortedList<TKey, TValue> list when CollectionViews.SortedList:
-                    WriteSortedList(list, ref writer);
-                    return true;
+                    return TryWriteSortedList(list, ref writer);
                 case ConcurrentDictionary<TKey, TValue> concurrent:
                     WriteConcurrent(concurrent, ref writer);
                     return true;
@@ -173,13 +172,30 @@ namespace Nino.Core
         /// accesses (asm.py: SortedList&lt;int, int&gt;).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSortedList(SortedList<TKey, TValue> list, ref Writer writer)
+        private static bool TryWriteSortedList(SortedList<TKey, TValue> list, ref Writer writer)
         {
+#if NET9_0_OR_GREATER
+            if (!CollectionViews.CanUseSortedList<TKey, TValue>())
+                return false;
+#endif
             int count = CollectionFields.Size(list);
             TKey[] keys = CollectionFields.Keys(list);
             TValue[] values = CollectionFields.Values(list);
             if ((uint)count > (uint)keys.Length || (uint)count > (uint)values.Length)
                 NinoThrow.ModifiedDuringWrite();
+            // The packed wire pair need not have the CLR pair's padding or field order.
+            int keySize = Unsafe.SizeOf<TKey>(), valueSize = Unsafe.SizeOf<TValue>();
+            int stride = keySize + valueSize;
+            if (CanonicalRawItems && !NinoLayout<TKey>.HasPadding && !NinoLayout<TValue>.HasPadding &&
+                NinoSimd.PrefersPackedPairWrite(keySize, valueSize) &&
+                (long)count * stride <= int.MaxValue - NinoWire.LengthSize)
+            {
+                ref byte target = ref writer.ReserveCounted(count, stride);
+                NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                    ref target, count, split: false);
+                return true;
+            }
+
             var zip = new Zip(keys, values, count);
             if (NinoGather.InPlace<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
             {
@@ -195,6 +211,7 @@ namespace Nino.Core
             else
                 NinoGather.Write<KeyValuePair<TKey, TValue>,
                     KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(zip, count, ref writer);
+            return true;
         }
 
         /// <summary>
@@ -219,24 +236,22 @@ namespace Nino.Core
 
             public int Fill(Span<KeyValuePair<TKey, TValue>> chunk)
             {
-                int count = Math.Min(_count - _at, chunk.Length), filled = count;
+                int count = Math.Min(_count - _at, chunk.Length);
                 // count is at most the arrays' lengths (checked by the caller).
                 ref TKey key = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_keys), _at);
                 ref TValue value = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_values), _at);
                 ref var pair = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
                 _at += count;
-                if (NinoGather.InPlace<KeyValuePair<TKey, TValue>,
+                if (NinoSimd.PrefersPackedPairWrite(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>()) &&
+                    NinoGather.InPlace<KeyValuePair<TKey, TValue>,
                         KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
                 {
-                    int zipped = Interleave(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
-                        filled);
-                    key = ref Unsafe.Add(ref key, zipped);
-                    value = ref Unsafe.Add(ref value, zipped);
-                    pair = ref Unsafe.Add(ref pair, zipped);
-                    filled -= zipped;
+                    NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
+                        count, split: false);
+                    return count;
                 }
 
-                for (int i = 0; i < filled; i++)
+                for (int i = 0; i < count; i++)
                     Unsafe.Add(ref pair, i) = new KeyValuePair<TKey, TValue>(Unsafe.Add(ref key, i), Unsafe.Add(ref value, i));
                 return count;
             }
@@ -246,41 +261,12 @@ namespace Nino.Core
             }
         }
 
-        /// <summary>
-        /// Zips the first pairs of <paramref name="count"/> raw keys and values without padding into the block at
-        /// <paramref name="target"/> with the interleave kernels (two-, four- and eight-byte keys and values of one
-        /// size; the netstandard2.1 build's Burst and WebGL kernel for four bytes); returns how many, the rest the
-        /// caller's.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int Interleave(ref TKey key, ref TValue value, ref byte target, int count)
+        // This proof is about each field's bytes, independent of the CLR pair's layout.
+        private static bool CanonicalRawItems
         {
-#if NET8_0_OR_GREATER
-            if (NinoSimd.IsPackedLane32<TKey>() && NinoSimd.IsPackedLane32<TValue>() && NinoSimd.CanInterleave<int>(count))
-            {
-                NinoSimd.InterleaveBest<int, NinoSimd.Zip32>(ref Unsafe.As<TKey, int>(ref key),
-                    ref Unsafe.As<TValue, int>(ref value), ref target, count);
-                return count;
-            }
-
-            if (typeof(TKey) == typeof(short) && typeof(TValue) == typeof(short) && NinoSimd.CanInterleave<short>(count))
-            {
-                NinoSimd.InterleaveBest<short, NinoSimd.Zip16>(ref Unsafe.As<TKey, short>(ref key),
-                    ref Unsafe.As<TValue, short>(ref value), ref target, count);
-                return count;
-            }
-
-            if (typeof(TKey) == typeof(long) && typeof(TValue) == typeof(long) && NinoSimd.CanInterleave<long>(count))
-            {
-                NinoSimd.InterleaveBest<long, NinoSimd.Zip64>(ref Unsafe.As<TKey, long>(ref key),
-                    ref Unsafe.As<TValue, long>(ref value), ref target, count);
-                return count;
-            }
-
-            return 0;
-#else
-            return NinoSimd.TryInterleave32(ref key, ref value, ref target, count);
-#endif
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => BitConverter.IsLittleEndian && RawFormatter.Is<TKey, TKeyFormatter>() &&
+                   RawFormatter.Is<TValue, TValueFormatter>();
         }
 
         /// <summary>
@@ -388,7 +374,13 @@ namespace Nino.Core
                 if (CollectionViews.SortedDictionary && !HasNullKey(pairs, length))
                 {
                     var set = CollectionFields.Set(dictionary);
-                    if (SortedSetTrees.Fill(set, pairs, length) == length)
+                    // The tree's comparer is a wrapper over the keys. Go straight to the default key
+                    // comparison for value keys, so the JIT can inline it.
+                    bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 &&
+                                    ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default)
+                        ? SortedSetTrees.IncreasingDefaultKeys(pairs, length)
+                        : null;
+                    if (SortedSetTrees.Fill(set, pairs, length, ordered) == length)
                         return;
                     set.Clear();
                 }
@@ -413,7 +405,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
         {
-            if (!CollectionViews.SortedList || length == 0 ||
+            if (!CollectionViews.CanUseSortedList<TKey, TValue>() || length == 0 ||
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), reader.Remaining))
             {
                 var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);
@@ -431,8 +423,8 @@ namespace Nino.Core
             if (values.Length < length)
                 CollectionFields.Values(list) = values = new TValue[length];
             bool ordered;
-            if (SplitsInPlace)
-                ordered = SplitInPlace(keys, values, ref reader.ReadElements(length, Unsafe.SizeOf<KeyValuePair<TKey, TValue>>()),
+            if ((CanonicalRawItems && NinoLayout<TKey>.CopiesAsIs && NinoLayout<TValue>.CopiesAsIs) || SplitsInPlace)
+                ordered = SplitInPlace(keys, values, ref reader.ReadElements(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>()),
                     length, CollectionFields.Comparer(list));
             else
             {
@@ -480,17 +472,14 @@ namespace Nino.Core
                     NinoThrow.EndOfData();
                 _at += chunk.Length;
                 ref var pair = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
-#if NET8_0_OR_GREATER
-                // Pairs of two 4-byte values whose memory is their wire form (raw, or a block that is its memory): one
-                // vector pass.
-                if (Unsafe.SizeOf<TKey>() == 4 && Unsafe.SizeOf<TValue>() == 4 && NinoSimd.CanInterleave<int>(chunk.Length) &&
-                    NinoGather.InPlace<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
+                if (NinoGather.InPlace<KeyValuePair<TKey, TValue>,
+                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
                 {
-                    NinoSimd.DeinterleaveInt32(ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair), ref Unsafe.As<TKey, int>(ref key),
-                        ref Unsafe.As<TValue, int>(ref value), chunk.Length);
+                    NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
+                        chunk.Length, split: true);
                     return;
                 }
-#endif
+
                 for (int n = chunk.Length; n > 0; n--)
                 {
                     key = pair.Key;
@@ -525,49 +514,36 @@ namespace Nino.Core
                          !NinoBlockPlan<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>.Rejects);
         }
 
-        /// <summary>
-        /// Splits the <paramref name="length"/> pairs of the block at <paramref name="source"/> (checked by the caller)
-        /// into <paramref name="keys"/> and <paramref name="values"/> (large enough) and tells whether the keys are in
-        /// order under <paramref name="comparer"/>: the read of raw pairs without a chunk between the data and the
-        /// arrays. Layers over the split and the order check of any pair, under the default comparer of a value type:
-        /// on Arm64 one pass that splits integer keys and values of one type and checks the keys' order
-        /// (<see cref="NinoSimd.SplitOrderedPairs{T}"/>), and the vector order check of <c>int</c> keys beside
-        /// four-byte values.
-        /// </summary>
+        /// <summary>Splits a checked block of packed pairs and validates the resulting keys.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool SplitInPlace(TKey[] keys, TValue[] values, ref byte source, int length,
             IComparer<TKey> comparer)
         {
+            int ordered = -1;
 #if NET8_0_OR_GREATER
             bool byDefault = typeof(TKey).IsValueType && ReferenceEquals(comparer, Comparer<TKey>.Default);
-            if (byDefault && typeof(TKey) == typeof(TValue) && NinoSimd.CanSplitOrderedPairs(length))
+            if (byDefault && Unsafe.SizeOf<TKey>() == Unsafe.SizeOf<TValue>() && NinoSimd.CanSplitOrderedPairs(length))
             {
-                int split = SplitOrdered(keys, values, ref source, length);
-                if (split > 0)
+                ordered = SplitOrdered(keys, values, ref source, length);
+                if (ordered > 0)
                     return true;
-                if (split == 0)
-                {
-                    // Out of order: the arrays filled whole for the adds that follow.
-                    new Split(keys, values).Add(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
-                        ref Unsafe.As<byte, KeyValuePair<TKey, TValue>>(ref source), length));
-                    return false;
-                }
             }
 #endif
-            new Split(keys, values).Add(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
-                ref Unsafe.As<byte, KeyValuePair<TKey, TValue>>(ref source), length));
-#if NET8_0_OR_GREATER
-            if (byDefault && typeof(TKey) == typeof(int) && Unsafe.SizeOf<TValue>() == 4)
-                return NinoSimd.AreStrictlyIncreasingInt32(ref source, length);
-#endif
-            return InOrder(keys, length, comparer);
+            // Also refills both arrays when the fused kernel stopped partway because of an inversion.
+            NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                ref source, length, split: true);
+            return ordered != 0 && InOrder(keys, length, comparer);
         }
 
 #if NET8_0_OR_GREATER
         private static class PairKey
         {
             // Type.GetTypeCode also reports the underlying integer type of an enum.
-            internal static readonly TypeCode Code = Type.GetTypeCode(typeof(TKey));
+            internal static readonly TypeCode Code = typeof(TKey) == typeof(IntPtr)
+                ? (IntPtr.Size == 8 ? TypeCode.Int64 : TypeCode.Int32)
+                : typeof(TKey) == typeof(UIntPtr)
+                    ? (UIntPtr.Size == 8 ? TypeCode.UInt64 : TypeCode.UInt32)
+                    : Type.GetTypeCode(typeof(TKey));
         }
 
         /// <summary>
@@ -592,6 +568,30 @@ namespace Nino.Core
             where T : unmanaged, IComparable<T> =>
             NinoSimd.SplitOrderedPairs(ref source, ref Unsafe.As<TKey, T>(ref NinoUnsafe.GetArrayDataReference(keys)),
                 ref Unsafe.As<TValue, T>(ref NinoUnsafe.GetArrayDataReference(values)), length) ? 1 : 0;
+
+        // Choose an ordering lane by numeric semantics, not by the value size. Enum keys use their underlying kind.
+        private static bool? NumericOrder(ref TKey first, int count) =>
+            PairKey.Code switch
+            {
+                TypeCode.SByte => NumericOrder<sbyte>(ref first, count),
+                TypeCode.Byte => NumericOrder<byte>(ref first, count),
+                TypeCode.Int16 => NumericOrder<short>(ref first, count),
+                TypeCode.UInt16 or TypeCode.Char => NumericOrder<ushort>(ref first, count),
+                TypeCode.Int32 => NumericOrder<int>(ref first, count),
+                TypeCode.UInt32 => NumericOrder<uint>(ref first, count),
+                TypeCode.Int64 => NumericOrder<long>(ref first, count),
+                TypeCode.UInt64 => NumericOrder<ulong>(ref first, count),
+                TypeCode.Single => NumericOrder<float>(ref first, count),
+                TypeCode.Double => NumericOrder<double>(ref first, count),
+                _ when typeof(TKey) == typeof(Int128) =>
+                    NinoSimd.IncreasingWideKeys(ref Unsafe.As<TKey, Int128>(ref first), count, signed: true),
+                _ when typeof(TKey) == typeof(UInt128) =>
+                    NinoSimd.IncreasingWideKeys(ref Unsafe.As<TKey, UInt128>(ref first), count, signed: false),
+                _ => null
+            };
+
+        private static bool NumericOrder<T>(ref TKey first, int count) where T : unmanaged, IComparable<T> =>
+            NinoSimd.IncreasingKeys(ref Unsafe.As<TKey, T>(ref first), count);
 #endif
 
         /// <summary>Whether the keys are not null and strictly ascending under <paramref name="comparer"/>.</summary>
@@ -610,6 +610,11 @@ namespace Nino.Core
 
             if (typeof(TKey).IsValueType && ReferenceEquals(comparer, Comparer<TKey>.Default))
             {
+#if NET8_0_OR_GREATER
+                if (count >= 16 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated &&
+                    NumericOrder(ref first, count) is { } ordered)
+                    return ordered;
+#endif
                 // Comparer<TKey>.Default devirtualized and inlined for value types.
                 for (int i = 1; i < count; i++)
                     if (Comparer<TKey>.Default.Compare(Unsafe.Add(ref first, i - 1), Unsafe.Add(ref first, i)) >= 0)

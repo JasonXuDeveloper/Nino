@@ -357,6 +357,20 @@ where that is so, and its x64 sizes are listings, not throughput.
 
 ## Locals, listing size and arithmetic
 
+- Keep normal setters for ordinary auto-properties. The #355 backing-field variant used `UnsafeAccessor`
+  on .NET 8+ for writable compiler-generated fields, after the existing formatter read completed. Against
+  `f83f31733`, Arm64 FullOpts kept the same write-barrier count in SimpleClass and grew `__ReadBodyFresh`
+  from 2,504 to 2,512 bytes. Twelve alternating in-process pairs gave SimpleClass and NullableObjects
+  1.035 and 0.989 times the base, with A/A at 1.047 and 0.941. The existing setters already inlined.
+- Keep the slot check in the generated `__ReadBodyFresh` even when its forwarder already proved the slot empty.
+  In #355, omitting it for callback-free formatters reduced the Arm64 FullOpts SimpleClass body from 2,872 to
+  2,868 bytes. In two local alternating runs against `f8d554873`, NullableObjects took 1.112 and 1.181 times
+  the base time, with bytes and allocations unchanged.
+- Keep the deferrable allocation inline in `NinoObject.ReadBody` until outlining it improves whole reads. In #355,
+  moving it into a `NoInlining` helper that took the reader and slot by reference reduced the Arm64 FullOpts
+  `NinoDeserializeMediaContent` entry from 516 to 472 bytes and its formatter body from 1,000 to 944 bytes.
+  Two alternating local Release probes against `f8d554873` gave mixed MediaContent times and put LogBatch
+  at 1.236 and 1.112 times the base. The candidate was dropped.
 - Keep the generated offsets of multi-item tuples until a whole-run check supports removing them. A #348
   cleanup removed the `At2` fields and cached the formatter's size in the block plan. In two local Arm64 Quick
   runs, `DeserializeFiveTuples100000` moved from 444–450 µs to 2,541–2,708 µs. Removing the plan cache alone

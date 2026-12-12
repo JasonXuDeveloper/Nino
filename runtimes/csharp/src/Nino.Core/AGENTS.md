@@ -123,6 +123,8 @@ NinoGathered.cs              the gather's seam for Nino's own packages (Nino.Imm
                              null or the tree's empty node, recursive, its path saved only when a chunk is full),
                              INinoTreeNodes<T> (what a node holds) and NinoTreeItems<T> (a tree's elements at an offset of
                              each node)
+NinoTreeInput.cs             NinoTreeInput<T>: the sorted items a tree is built from (an array or a raw wire run read
+                             unaligned), for Nino's own packages (Nino.Immutable)
 NinoUnsafe.cs                unaligned little-endian memory access, ReadBool, array allocation, type queries; used by
                              Reader, Writer and generated code
 NinoUnsafe.Copy.cs           NinoUnsafe.Copy and its parts: block copies by size (overlapping moves, vector loops, Arm64
@@ -275,10 +277,11 @@ CollectionViews.cs           field layouts of List, Stack, Queue, LinkedList, Ha
                              how a set and a dictionary mark free entries (SetFree, MapFree)
 CollectionViews.Mirrors.cs   the candidates: mirror classes per runtime, the fields by name (UnsafeAccessor, net10.0)
 CollectionViews.Checks.cs    the startup checks of each candidate against an instance with known contents
-ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots for raw writes, startup-checked
+ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots, startup-checked for each element layout
 ListAccess.cs                a List<T>'s elements as a span (CollectionsMarshal, its fields, or copies)
-PriorityQueueHeap.cs         a .NET 10 PriorityQueue's heap as one run of pairs, written and read in place for any
-                             element and priority (Write, Adopt: published once in heap order)
+PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs, written and read in place for any
+                             element and priority (Write, Adopt: published once in heap order); verified offsets
+                             on .NET 8/9, typed accessors on .NET 10+
 SortedSetNodes.cs            SortedSet<T> red-black trees built in one pass (SortedSetTrees, node layouts), and walked in
                              order a chunk at a time for the gather (Items, through NinoTreeWalk)
 NinoCollectionViews.cs       reads into the backing storage shared by Queue and Stack formatters

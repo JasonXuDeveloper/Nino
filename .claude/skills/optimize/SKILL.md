@@ -13,6 +13,13 @@ techniques are `optimize-runtimes`.
 
 ## Before committing a read or write path
 
+- **Compare fresh immutable tree builds with changing payloads.** A deserialize overload can share an immutable
+  value even when its destination starts null. Compare two results by reference and check allocation per operation.
+  In #355, LuminPack 2.0.0-rc.3 returned the same instances for consecutive reads of the fixed 1,000-element
+  `ImmutableHashSet<int>` and `ImmutableSortedSet<int>` payloads. Nino allocated and built both trees on each read.
+- **Keep the known-count raw tree write in the gather.** Moving the reservation into `BclCollections.WriteSorted`
+  still visits every node through the same walker. The split did not close the write gap in either local Arm64
+  #355 run, so the retained write keeps the common gather.
 - **Isolate before trading a small case for a big one.** When a representative workload gets faster and a narrow
   small-input case slower, keep the small-input path as it was and move the change into the larger loop or its
   dispatch, then retest both; record a tradeoff that remains next to its evidence. Why: one inlining budget covers
@@ -355,6 +362,9 @@ says which CPUs and cases moved.
   writer (through `NinoGather.Write`'s call, the writer's copies made 1,000 pairs 1.1 to 1.15 times as long to write),
   as four lines of its own: that step as a helper inlined into `NinoGather.Write` too kept every enumerated gather's
   source in memory (asm.py: 57 to 65 stack accesses by value, 60 to 65 by reference).
+- Keep eligibility for a checked collection storage path independent of the element kind. Let the shared run
+  select its kernel after the storage is open. A `ConcurrentStack<T>` snapshot can use the same proved chain
+  for references and composite values as for raw values, with the reverse gather handling the nonraw runs.
 - **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
   unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
   map's entries without references) as one block, one reservation; (2) a polymorphic base's generated `WriteRun`

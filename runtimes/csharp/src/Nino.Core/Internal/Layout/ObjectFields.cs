@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Reflection;
+using System.Reflection.Emit;
+#endif
 
 namespace Nino.Core.Internal
 {
@@ -30,6 +34,28 @@ namespace Nino.Core.Internal
         /// <summary>The offset of <paramref name="field"/>, a field of <paramref name="instance"/>.</summary>
         public static int OffsetOf<TField>(object instance, ref TField field) =>
             (int)Unsafe.ByteOffset(ref Unsafe.As<RawObject>(instance).Data, ref Unsafe.As<TField, byte>(ref field));
+
+#if NET8_0_OR_GREATER
+        private delegate int FieldOffset<TField>(object instance, ref TField field);
+
+        // Used only by layout probes. Taking the real field's address also works for reference-containing structs.
+        public static int OffsetOfField<TField>(object instance, FieldInfo field)
+        {
+            if (!RuntimeFeature.IsDynamicCodeSupported || field?.FieldType != typeof(TField))
+                throw new InvalidOperationException("The runtime field's layout is unavailable.");
+
+            var read = new DynamicMethod(nameof(OffsetOfField), typeof(int), new[] { typeof(object) },
+                typeof(ObjectFields).Module, skipVisibility: true);
+            var il = read.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Castclass, field.DeclaringType);
+            il.Emit(OpCodes.Ldflda, field);
+            il.Emit(OpCodes.Call, ((FieldOffset<TField>)OffsetOf<TField>).Method);
+            il.Emit(OpCodes.Ret);
+            return ((Func<object, int>)read.CreateDelegate(typeof(Func<object, int>)))(instance);
+        }
+#endif
 
         /// <summary>
         /// Whether the field at <paramref name="offset"/> holds <paramref name="target"/>. Compared as addresses, so

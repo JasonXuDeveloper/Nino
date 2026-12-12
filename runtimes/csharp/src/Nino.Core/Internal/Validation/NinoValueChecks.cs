@@ -387,10 +387,10 @@ namespace Nino.Core.Internal
                     bad |= Test<T, TRange>(value, ref masks, ref bounds, tailPhase);
                 }
                 // Arm64 comparisons already produce whole-lane masks.
-                if (typeof(T) == typeof(byte) || NinoSimd.HasArm64)
+                if (Unsafe.SizeOf<T>() == 1 || NinoSimd.HasArm64)
                     return bad == Vector<T>.Zero;
                 // Wider lanes: their sign bits.
-                return (Vector.AsVectorUInt64(bad) & new Vector<ulong>(typeof(T) == typeof(uint)
+                return (Vector.AsVectorUInt64(bad) & new Vector<ulong>(Unsafe.SizeOf<T>() == 4
                     ? 0x8000_0000_8000_0000
                     : 0x8000_0000_0000_0000)) == Vector<ulong>.Zero;
             }
@@ -406,7 +406,7 @@ namespace Nino.Core.Internal
                 where T : unmanaged
             {
                 var masked = value & Load<T>(ref masks, phase);
-                if (typeof(T) == typeof(byte))
+                if (Unsafe.SizeOf<T>() == 1)
                     return masked;
 
                 var bound = Load<T>(ref bounds, phase);
@@ -415,7 +415,7 @@ namespace Nino.Core.Internal
                 if (typeof(TRange) == typeof(FullRange))
                 {
                     // Test the high bit and the bounded low bits in the same pass.
-                    var lowMask = Vector.As<ulong, T>(new Vector<ulong>(typeof(T) == typeof(uint)
+                    var lowMask = Vector.As<ulong, T>(new Vector<ulong>(Unsafe.SizeOf<T>() == 4
                         ? 0x7FFF_FFFF_7FFF_FFFFUL
                         : 0x7FFF_FFFF_FFFF_FFFFUL));
                     return (bound - (masked & lowMask)) | masked;

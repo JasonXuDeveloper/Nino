@@ -9,7 +9,7 @@ namespace Nino.Core
     /// <summary>
     /// <c>PriorityQueue&lt;TElement, TPriority&gt;</c>: count (-1 = null), then (element, priority) pairs in the
     /// queue's unordered (heap) order, each as a <c>(TElement, TPriority)</c> tuple is written. An existing queue is
-    /// cleared and refilled. Only on .NET 6+ builds of Nino.Core (the netstandard2.1 build, used by Unity, has no
+    /// cleared and refilled. Only on .NET 8+ builds of Nino.Core (the netstandard2.1 build, used by Unity, has no
     /// <c>PriorityQueue</c>).
     /// </summary>
     public struct PriorityQueueFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
@@ -33,20 +33,18 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Its heap as one run of pairs (<see cref="PriorityQueueHeap"/>, .NET 10, where its layout was checked), else
+        /// Its heap as one run of pairs (<see cref="PriorityQueueHeap"/>, where its layout was checked), else
         /// its unordered items gathered a chunk at a time; either way through the run loops, whatever the elements and
         /// priorities are (#350).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(PriorityQueue<TElement, TPriority> value, ref Writer writer)
         {
-#if NET10_0_OR_GREATER
-            if (PriorityQueueHeap.Usable)
+            if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(value, ref writer);
                 return;
             }
-#endif
             NinoGather.Write<(TElement, TPriority),
                 ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
                 NinoGathered.Enumerated<(TElement, TPriority),
@@ -88,13 +86,12 @@ namespace Nino.Core
 
         /// <summary>
         /// Read into its heap and published where the pairs are in heap order under its comparer, as Nino writes them
-        /// (<see cref="PriorityQueueHeap.Adopt"/>, .NET 10), else enqueued a chunk at a time.
+        /// (<see cref="PriorityQueueHeap.Adopt"/>), else enqueued a chunk at a time.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
         {
-#if NET10_0_OR_GREATER
-            if (PriorityQueueHeap.Usable)
+            if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 // An existing queue's heap grown for them as enqueuing them would grow it (step by step, to the same
                 // capacity), unless it would take far more memory than the data.
@@ -109,7 +106,6 @@ namespace Nino.Core
                     return;
                 }
             }
-#endif
             NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
                 ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>, Enqueue>(
                 queue, length, ref reader);

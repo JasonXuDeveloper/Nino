@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -282,10 +283,37 @@ namespace Nino.Core
         /// </summary>
         private static void ReadSorted(SortedSet<T> set, int length, ref Reader reader)
         {
+            bool canFill = SortedSetTrees.CanFill(set);
+            if (length > 0 && canFill && SortedSetNodes.Layout != 0 &&
+                NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+                int stride = Unsafe.SizeOf<T>();
+                ref byte payload = ref reader.ReadElements(length, stride);
+                var input = NinoTreeInput<T>.FromWire<TFormatter>(
+                    System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref payload, length * stride));
+                if (input.Increasing(set.Comparer))
+                {
+                    SortedSetTrees.Publish(set, input);
+                    return;
+                }
+
+                var unordered = ArrayPool<T>.Shared.Rent(length);
+                try
+                {
+                    input.CopyTo(unordered.AsSpan(0, length));
+                    SortedSetTrees.Fill(set, unordered, length);
+                }
+                finally
+                {
+                    NinoCollections.ReturnRented(unordered);
+                }
+                return;
+            }
+
             var items = NinoCollections.ReadRented<T, TFormatter>(length, ref reader);
             try
             {
-                if (SortedSetTrees.CanFill(set))
+                if (canFill)
                 {
                     SortedSetTrees.Fill(set, items, length);
                     return;

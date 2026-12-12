@@ -519,6 +519,25 @@ public class CollectionSerializationTests
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     [TestMethod]
+    public void ConcurrentStackUsesTheCheckedChainForNonRawElements()
+    {
+        Check<int?>(i => i % 3 == 0 ? null : i);
+        Check(i => (i, DateTimeOffset.UnixEpoch.AddMinutes(i)));
+        Check(i => i.ToString());
+        Check(i => (Name: i.ToString(), Id: i)); // A value type containing a reference.
+
+        static void Check<T>(Func<int, T> create)
+        {
+            Assert.IsTrue(ConcurrentStackNodes<T>.Usable, typeof(T).Name);
+            var items = Enumerable.Range(0, NinoGather<T>.Length * 2 + 3).Select(create).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(new ConcurrentStack<T>(items));
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(items), bytes);
+            CollectionAssert.AreEqual(items.Reverse().ToArray(),
+                NinoDeserializer.Deserialize<ConcurrentStack<T>>(bytes).ToArray());
+        }
+    }
+
+    [TestMethod]
     [DoNotParallelize] // Forces a process-wide compacting collection.
     public void ConcurrentStackKeepsTheCapturedChainAcrossPopsAndCompaction()
     {

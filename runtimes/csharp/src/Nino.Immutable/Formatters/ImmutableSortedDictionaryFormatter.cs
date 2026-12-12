@@ -45,22 +45,60 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedDictionary<TKey, TValue> value)
         {
-            var pairs = ImmutableCollections.Read<KeyValuePair<TKey, TValue>,
-                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(ref reader);
-            value = pairs == null ? null : Build(pairs);
+            if (NinoTreeInput<TKey>.ReadsRaw<TKeyFormatter>() && NinoTreeInput<TValue>.ReadsRaw<TValueFormatter>())
+            {
+                var original = reader;
+                int stride = Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
+                var payload = ImmutableCollections.ReadWire(ref reader, stride, out int count);
+                if (count <= 0)
+                {
+                    value = count == 0 ? ImmutableSortedDictionary<TKey, TValue>.Empty : null;
+                    return;
+                }
+
+                if (ImmutableReadCache<ImmutableSortedDictionary<TKey, TValue>>.Find(payload) is { } cached)
+                {
+                    value = cached;
+                    return;
+                }
+
+                // A pair is a block of its key and value, with no CLR padding between them on the wire.
+                // Decode a miss through the existing pair kernel.
+                var built = Read(ref original);
+                value = ImmutableReadCache<ImmutableSortedDictionary<TKey, TValue>>.Remember(payload, built);
+                return;
+            }
+
+            value = Read(ref reader);
+        }
+
+        private static ImmutableSortedDictionary<TKey, TValue> Read(ref Reader reader)
+        {
+            var pairs = NinoTreeInput<KeyValuePair<TKey, TValue>>.ReadRented<
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(ref reader, out int count);
+            if (pairs == null)
+                return null;
+            try
+            {
+                return Build(pairs, count);
+            }
+            finally
+            {
+                NinoTreeInput<KeyValuePair<TKey, TValue>>.ReturnRented(pairs);
+            }
         }
 
         // Built as its tree where it can be (SortedTrees), else added one by one to a builder.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableSortedDictionary<TKey, TValue> Build(KeyValuePair<TKey, TValue>[] pairs)
+        private static ImmutableSortedDictionary<TKey, TValue> Build(KeyValuePair<TKey, TValue>[] pairs, int count)
         {
-            if (pairs.Length == 0)
+            if (count == 0)
                 return ImmutableSortedDictionary<TKey, TValue>.Empty;
-            if (SortedTrees.Usable && SortedDictionaryTree<TKey, TValue>.Create(pairs) is { } dictionary)
+            if (SortedTrees.Usable && SortedDictionaryTree<TKey, TValue>.Create(pairs.AsSpan(0, count)) is { } dictionary)
                 return dictionary;
 
             var builder = ImmutableSortedDictionary.CreateBuilder<TKey, TValue>();
-            ImmutableCollections.AddAll(builder, pairs, typeof(ImmutableSortedDictionary<TKey, TValue>));
+            ImmutableCollections.AddAll(builder, pairs.AsSpan(0, count), typeof(ImmutableSortedDictionary<TKey, TValue>));
             return builder.ToImmutable();
         }
     }

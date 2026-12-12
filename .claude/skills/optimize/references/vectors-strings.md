@@ -334,6 +334,27 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Read the two one-byte counts directly in the UTF-8 cursor reader. Short non-ASCII strings still use the
+  strict runtime transcoder and allocate one string of the declared UTF-16 length after checking the byte count.
+  The four-unit shuffle lookup on every eligible short string added about 46% to `Utf8MixedStrings` on local
+  Arm64, and replacing the short runtime transcode with a handwritten scalar loop also lost. With direct header
+  reads and the selective vector gate, six alternating local Arm64 pairs against `8a97890c8` measured 0.830 for
+  `Utf8MixedStrings`, 0.980 for `Utf8CjkString1000`, and 0.981/1.036 for `Utf8AsciiString32/1000`.
+- Gate the mixed shuffle kernel on a 32-byte prefix of two-byte sequences. Full pair vectors pay for the
+  dispatch, and one lookup group bridges a short change in width before returning to uniform blocks.
+  Hand sustained irregular text back to the strict runtime transcoder. Uniform-looking prefixes are only a
+  dispatch hint: validate the input with the pair masks and packed scalar ranges before storing the units.
+  The rejected eight-byte gate sent repeated Cyrillic, CJK and emoji text through the lookup loop and took
+  3.9 times the runtime transcoder's time on local Arm64.
+- Use the three-byte UTF-8 kernel only when the checked byte count is exactly three times the UTF-16 count.
+  Every valid code unit accounts for at most three bytes, so this case contains only three-byte BMP scalars.
+  Validate lead and continuation bits, the minimum scalar and the surrogate range while decoding. Arm64
+  uses two table lookups over overlapping 16-byte windows to consume exactly 24 bytes. AVX2 processes
+  two shuffle lanes over the same windows, and SSSE3 handles four units while a full load fits.
+  Keep the dispatch outside the shared general transcoder and gate it at 96 bytes. Putting the check in
+  that transcoder raised the mixed 32-character probe to 1.089 times the base. With the guard outside,
+  the Arm64 .NET 10 paired medians against `222cc9ed` were 0.944/0.244/0.371 for 32/1,000/100,000 CJK
+  chars and 0.993/1.000/0.999 for mixed text. Native x64 timing is pending.
 - Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
   large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
   In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
@@ -349,15 +370,30 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   behind one outlined call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, inlined long widening
   grew `Reader.Decode` from 248 to 636 bytes and `ReadUtf8At` from 604 to 988. Keep the exact-length and
   strict decoding checks in both paths.
+  Keep the shared status and count check in `DecodeLongOrNonAscii`. In #355, an early return after a successful
+  equal-length ASCII conversion skipped the count comparison, but the Arm64 FullOpts helper grew from 368 to
+  372 bytes. Two alternating local Release probes against `f8d554873` measured 1.005 and 0.960 times the base
+  for `Utf8AsciiString1000`, with the 100,000-byte case at 0.522 and 1.080. The candidate was dropped.
 - Keep the runtime's long ASCII conversion on Arm64. A NEON check of four vectors followed by widening the
   same vectors gave SimpleClasses 22.75 µs and TolerantClasses 23.28 µs, against 21.21 µs and
   23.10 µs on the preceding candidate without that conversion. An outlined adjacent-field decoder with
   shared short-header validation gave MediaContent 109.0 ns (0.649), against `d1e5a66c` at 106.4 ns
   (0.632). A short-header pair specialization in the existing map cursor raised LogBatch from 89.12 µs
   (0.612) to 101.92 µs (0.701). Keep both string items' checked decoder in the shared pair.
+  A later #355 variant prechecked positional runs of two to eight short Latin-1 direct fields, then decoded
+  from packed lengths, with the ordinary decoder for other headers and truncations. On Arm64 the FullOpts
+  Image class run grew from 2,196 to 3,492 bytes and LogBatch's body from 2,268 to 3,536. Twelve in-process
+  alternating pairs against `f83f31733` gave MediaContent 0.996 and LogBatch 1.002 times the base, with A/A at
+  1.047 and 0.998. The variant passed 829 intact and truncated run checks and all wire comparisons, but did
+  not improve whole reads enough to justify the larger code.
 - Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
   strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
   TolerantClass probes.
+- Compare an AVX2 ASCII reader against the inlined BCL loop on the native CPU. The Haswell .NET 10 Tier1 baseline
+  at `f8d554873` already tests and widens each 32-byte vector in one pass, then handles the tail with narrower
+  reads and reports the count. The #355 candidate uses bounded overlapping vectors for the tail and loads each
+  short vector once for validation and widening. Its Arm64 FullOpts listings for 32 and 1,000 ASCII bytes differ
+  only in address relocations. Native x64 timing is pending.
 
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
