@@ -20,6 +20,11 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   18.83–19.14 µs, and a `Dictionary<Type, int>` lookup followed by an ordinal switch in large runs took
   40.12–40.31 µs. All three candidates were discarded. The benchmark's inner twenty-case list cycles through
   distinct types, so a last-type cache would miss on adjacent elements in that run.
+- Keep the per-element depth guard in the generated read run. Moving it to the run entry and outlining the deep
+  loop gave 92.22–93.79 µs for `PolymorphicClassArray` on local Arm64, against 93.19–93.58 µs at 30e65ac55 and
+  88.39–89.48 µs for LuminPack 2.0.0-rc.3. The candidate was dropped. The inner 20-case loop already switches
+  directly on wire IDs without a registry lookup for known cases. Both libraries read and allocate the concrete
+  subtype in each case. Nino checks the existing slot's exact type before reading its body.
 - Keep IL2CPP write dispatch out of line and share each concrete subtype or closed union case's writer within the
   generated assembly. Use the existing value-by-value run entry so collections reach the same subtype chain. Bind
   sealed or boxed-value matches directly through an `is` pattern. This keeps the dispatch free of subtype body

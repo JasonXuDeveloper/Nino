@@ -15,6 +15,13 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Rules
 
+- For 32-byte values with an identity-mapped wire prefix, read non-final blocks on Arm64 with two adjacent vector
+  loads and a padding mask. Within a bounded run, the next block supplies the bytes beyond the current prefix.
+  Keep the overlapping load and shuffle for the final element. Tier 1 emitted `ldp` and `and` in the main loop.
+  Local process medians for
+  `FiveTuples32` moved from 40.45–41.05 ns at 30e65ac55 to 37.10–37.60 ns, with LuminPack 2.0.0-rc.3 at
+  37.25–37.95 ns. Inlining the existing prefix loop removed its call but gave 40.15–42.05 ns against 40.20–40.85 ns
+  in the same probe and was dropped.
 - Write a runtime's strided entries through the block path (runners).
 - On Arm64 move values over 8 bytes in partial lane groups on the 16-byte grid; read values over 16 bytes in groups
   that fill whole memory vectors and check their bools in those loads (runners).

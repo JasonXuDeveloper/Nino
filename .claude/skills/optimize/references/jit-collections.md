@@ -10,6 +10,11 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
+- Keep CoreCLR's guarded `HashSet<string>.Add` until a direct fill wins with the default tiered JIT. A one-pass
+  fill decoded into presized entries, linked through `HashTables` with duplicate and collision checks, and installed
+  the randomized default comparer through a verified field offset. On local Arm64 at 30e65ac55, the final four
+  samples of each process had medians of 11.05–12.35 µs for the base, 14.84–15.54 µs for the fill and
+  8.83–8.90 µs for LuminPack 2.0.0-rc.3. Disabling tiering reversed the base/fill result. The candidate was dropped.
 - Publish a newly allocated dictionary only after the fill succeeds. Fill and link it without an exception
   region. Keep the unlink on failure for reachable tables, and let a short wire block call `LinkBlock` directly.
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
