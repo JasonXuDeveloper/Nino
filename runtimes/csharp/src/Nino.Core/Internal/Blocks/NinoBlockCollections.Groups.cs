@@ -3,12 +3,50 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
     // The AVX-512 paths: whole groups by two-source permutes, aligned loads, pairs.
     internal static partial class NinoBlockCollections
     {
+        // Two complete groups fit exactly. Use both once, without searching for an aligned start.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteTwoGroups<T, TFormatter>(ref byte source, ref byte destination, int group, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            WriteGroup<T, TFormatter>(ref source, ref destination, 0, size);
+            WriteGroup<T, TFormatter>(ref source, ref destination, group, size);
+        }
+
+        /// <summary>Extracts one aligned word from every three, loading each source vector once.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteTripletWords<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int word = NinoBlockPlan<T, TFormatter>.TripletWord;
+            var indices = Vector512.Create(0u, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45) +
+                          Vector512.Create((uint)word);
+            var outer = Vector512.ConditionalSelect(Vector512.GreaterThan(indices, Vector512.Create(31u)),
+                indices - Vector512.Create(16u), Vector512.Create(0u, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
+            do
+            {
+                ref uint input = ref Unsafe.As<byte, uint>(ref source);
+                var first = Vector512.LoadUnsafe(ref input);
+                var second = Vector512.LoadUnsafe(ref input, 16);
+                var third = Vector512.LoadUnsafe(ref input, 32);
+                var inner = Avx512F.PermuteVar16x32x2(first, indices, second);
+                Avx512F.PermuteVar16x32x2(inner, outer, third).StoreUnsafe(ref Unsafe.As<byte, uint>(ref destination));
+                source = ref Unsafe.Add(ref source, 192);
+                destination = ref Unsafe.Add(ref destination, 64);
+                count -= 16;
+            } while (count >= 16);
+
+            ref byte value = ref Unsafe.Add(ref source, word * sizeof(uint));
+            for (int i = 0; i < count; i++)
+                NinoUnsafe.Write(ref destination, i * sizeof(uint), NinoUnsafe.Read<uint>(ref value, i * 12));
+        }
+
         /// <summary>
         /// The groups of <see cref="WriteAll{T, TFormatter}"/>, two or more (one is cheaper as single vectors than as a
         /// call): returns the values written. Not inlined, so its dynamic PGO profile is that of long runs only:

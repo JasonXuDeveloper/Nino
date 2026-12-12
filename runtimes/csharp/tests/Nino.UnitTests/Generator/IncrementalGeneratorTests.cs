@@ -37,6 +37,35 @@ public class IncrementalGeneratorTests
             .Single(s => s.HintName == $"NinoGen.Inc_{type}Formatter.g.cs").SourceText.ToString();
 
     [TestMethod]
+    public void BoundedWriteRunsUseOneCursorAndKeepPropertyBoundaries()
+    {
+        var compilation = Create(("Runs.cs", Usings + """
+            public enum Kind : int { Zero }
+            [NinoType] public class Mixed
+            {
+                public int? Optional;
+                public Kind Kind;
+                public string First;
+                public string Second;
+                public string Property { get; set; }
+                public System.Collections.Generic.List<string> Items;
+            }
+            }
+            """));
+        var driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var compiled, out var diagnostics);
+        Assert.IsFalse(diagnostics.Concat(compiled.GetDiagnostics()).Any(d => d.Severity == DiagnosticSeverity.Error));
+
+        string text = Output(driver, "Mixed");
+        StringAssert.Contains(text, "ref writer.UnsafeCursor(out int __run0Available)");
+        StringAssert.Contains(text, "string __run0String2 = value.First;");
+        StringAssert.Contains(text, "string __run0String3 = value.Second;");
+        StringAssert.Contains(text, "writer.UnsafeSetCursor(");
+        StringAssert.Contains(text, "writer.Write(value.Property);");
+        Assert.IsFalse(text.Contains("String4 = value.Property"));
+    }
+
+    [TestMethod]
     public void InheritedTypesBindInTreesWithTheSamePath()
     {
         var compilation = Create(

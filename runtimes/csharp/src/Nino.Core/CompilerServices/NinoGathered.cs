@@ -116,10 +116,27 @@ namespace Nino.Core.CompilerServices
         bool Take(object node, ref T item);
     }
 
+    /// <summary>The checked offsets and item accessor of a fixed-width tree's node layout.</summary>
+    /// <typeparam name="T">The item stored at each node.</typeparam>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoFixedTreeNodes<T>
+    {
+        /// <summary>The collection's empty node, or null for a null-terminated layout.</summary>
+        object EmptyNode { get; }
+        /// <summary>The byte offset of the left child.</summary>
+        nint LeftOffset { get; }
+        /// <summary>The byte offset of the right child.</summary>
+        nint RightOffset { get; }
+        /// <summary>Copies the item at a nonempty node to the destination.</summary>
+        /// <param name="node">A nonempty node of the verified layout.</param>
+        /// <param name="item">The destination for the item.</param>
+        void CopyItem(object node, ref T item);
+    }
+
     /// <summary>
     /// For Nino's own collections and packages (Nino.Immutable): a binary tree walked in order (a <c>SortedSet</c>'s
     /// red-black tree, the immutable collections' AVL trees) into a chunk of a gather at a time
-    /// (<see cref="NinoGathered"/>): the one walk of every tree, where each collection says only where a node's
+    /// (<see cref="NinoGathered"/>), or directly into a fixed-width reservation. A collection supplies where a node's
     /// children are (byte offsets, <see cref="OffsetOf"/>) and what its element is (<see cref="INinoTreeNodes{T}"/>);
     /// a subtree ends at null or at the tree's own empty node. Recursive, so the path to a node lives in the frames:
     /// only when a fill stops inside the tree is it saved, on a stack of nodes (a chunk of the gather's buffer of
@@ -160,6 +177,190 @@ namespace Nino.Core.CompilerServices
         /// <summary>The byte offset of <paramref name="field"/>, a field of <paramref name="node"/>.</summary>
         public static int OffsetOf<TField>(object node, ref TField field) => ObjectFields.OffsetOf(node, ref field);
 
+        /// <summary>Writes the tree in order when its formatter uses a fixed-width raw or block layout.</summary>
+        /// <typeparam name="T">The item stored at each node.</typeparam>
+        /// <typeparam name="TFormatter">The formatter used for each item.</typeparam>
+        /// <typeparam name="TNodes">The verified layout and item accessor for the nodes under <paramref name="root"/>.</typeparam>
+        /// <param name="root">The root, or the layout's empty node for an empty tree.</param>
+        /// <param name="count">The number of items in the tree.</param>
+        /// <param name="writer">The writer that receives the count and items.</param>
+        /// <returns>True if the tree was written. False leaves the writer untouched.</returns>
+        /// <remarks>Callers must verify that the nodes match the supplied layout and check the version of mutable trees.</remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteFixedNodes<T, TFormatter, TNodes>(object root, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoFixedTreeNodes<T>
+        {
+            var kind = NinoKind.Of<T, TFormatter>();
+            if (kind != NinoElementKind.Raw && kind != NinoElementKind.Block)
+                return false;
+
+            int size = NinoKind.Stride<T, TFormatter>();
+            ref byte destination = ref writer.ReserveCounted(count, size);
+            // Both cursors stay inside the reservation, even for an empty tree. The starting byte is the end
+            // of the count header and the limit is the last byte reserved.
+            ref byte cursor = ref Unsafe.Subtract(ref destination, 1);
+            ref byte end = ref Unsafe.Add(ref cursor, count * size);
+            if (!Unsafe.AreSame(ref WriteFixedNodes<T, TFormatter, TNodes>(root, ref cursor, ref end, MaxDepth), ref end))
+                NinoThrow.ModifiedDuringWrite();
+            return true;
+        }
+
+        private static ref byte WriteFixedNodes<T, TFormatter, TNodes>(object node,
+            ref byte cursor, ref byte limit, int depth)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoFixedTreeNodes<T>
+        {
+            int size = NinoKind.Stride<T, TFormatter>();
+            var layout = default(TNodes);
+            object end = layout.EmptyNode;
+            // Left edges use the depth budget. Right edges consume at least one checked slot.
+            if (depth == 0)
+                NinoThrow.ModifiedDuringWrite();
+
+            while (node != end)
+            {
+                if (end != null && node == null)
+                    NinoThrow.ModifiedDuringWrite();
+
+                object left = ObjectFields.At<object>(node, layout.LeftOffset);
+                if (left != end)
+                {
+                    if (depth == 1 || (end != null && left == null))
+                        NinoThrow.ModifiedDuringWrite();
+
+                    // Both child loads are safe after the null check, and their comparisons can share a branch.
+                    if ((ObjectFields.At<object>(left, layout.LeftOffset) == end) &
+                        (ObjectFields.At<object>(left, layout.RightOffset) == end))
+                    {
+                        if ((long)Unsafe.ByteOffset(ref cursor, ref limit) < (long)size * 2)
+                            NinoThrow.ModifiedDuringWrite();
+                        PutFixedNode<T, TFormatter, TNodes>(left, ref Unsafe.Add(ref cursor, 1));
+                        PutFixedNode<T, TFormatter, TNodes>(node, ref Unsafe.Add(ref cursor, size + 1));
+                        cursor = ref Unsafe.Add(ref cursor, (nint)size * 2);
+                        node = ObjectFields.At<object>(node, layout.RightOffset);
+                        continue;
+                    }
+
+                    cursor = ref WriteFixedNodes<T, TFormatter, TNodes>(left, ref cursor, ref limit, depth - 1);
+                }
+
+                if (Unsafe.AreSame(ref cursor, ref limit))
+                    NinoThrow.ModifiedDuringWrite();
+                PutFixedNode<T, TFormatter, TNodes>(node, ref Unsafe.Add(ref cursor, 1));
+                cursor = ref Unsafe.Add(ref cursor, size);
+                node = ObjectFields.At<object>(node, layout.RightOffset);
+            }
+
+            return ref cursor;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PutFixedNode<T, TFormatter, TNodes>(object node, ref byte destination)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoFixedTreeNodes<T>
+        {
+            if (NinoGather.InPlace<T, TFormatter>())
+                default(TNodes).CopyItem(node, ref Unsafe.As<byte, T>(ref destination));
+            else
+            {
+                T item = default;
+                default(TNodes).CopyItem(node, ref item);
+                NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
+            }
+        }
+
+
+        /// <summary>Writes a fresh tree walk directly to the writer when each node supplies one fixed-width element.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool TryWriteFixed<T, TFormatter, TNodes>(TNodes nodes, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+        {
+            var kind = NinoKind.Of<T, TFormatter>();
+            if (kind != NinoElementKind.Raw && kind != NinoElementKind.Block)
+                return false;
+
+            int size = NinoKind.Stride<T, TFormatter>();
+            ref byte destination = ref writer.ReserveCounted(count, size);
+            int written = _end == null
+                ? WriteFixed<T, TFormatter, TNodes, NullLeaf>(_node, MaxDepth, nodes, ref destination, count, 0)
+                : WriteFixed<T, TFormatter, TNodes, SentinelLeaf>(_node, MaxDepth, nodes, ref destination, count, 0);
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
+            return true;
+        }
+
+        private readonly struct NullLeaf { }
+        private readonly struct SentinelLeaf { }
+
+        private readonly int WriteFixed<T, TFormatter, TNodes, TLeaf>(object node, int depth, TNodes nodes,
+            ref byte destination, int count, int written)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+            where TLeaf : struct
+        {
+            int size = NinoKind.Stride<T, TFormatter>();
+            bool hasSentinel = typeof(TLeaf) == typeof(SentinelLeaf);
+            object end = hasSentinel ? _end : null;
+            nint leftOffset = _left, rightOffset = _right;
+            // Only the left edges create frames. The output count also bounds the right-hand loop.
+            if (depth == 0)
+                NinoThrow.ModifiedDuringWrite();
+            while (node != end)
+            {
+                if (hasSentinel && node == null)
+                    NinoThrow.ModifiedDuringWrite();
+
+                object left = ObjectFields.At<object>(node, leftOffset);
+                if (left != end)
+                {
+                    if ((!hasSentinel || left != null) && depth > 1 && ObjectFields.At<object>(left, leftOffset) == end &&
+                        ObjectFields.At<object>(left, rightOffset) == end)
+                    {
+                        // The leaf and its parent are consecutive on the wire. Check the two slots together.
+                        if (count - written < 2)
+                            NinoThrow.ModifiedDuringWrite();
+                        PutNode<T, TFormatter, TNodes>(left, nodes, ref destination, size, written++);
+                        goto WriteParent;
+                    }
+
+                    written = WriteFixed<T, TFormatter, TNodes, TLeaf>(left, depth - 1, nodes, ref destination, count, written);
+                }
+
+                if (written == count)
+                    NinoThrow.ModifiedDuringWrite();
+
+            WriteParent:
+                PutNode<T, TFormatter, TNodes>(node, nodes, ref destination, size, written++);
+                node = ObjectFields.At<object>(node, rightOffset);
+            }
+
+            return written;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PutNode<T, TFormatter, TNodes>(object node, TNodes nodes,
+            ref byte destination, int size, int written)
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoTreeNodes<T>
+        {
+            if (NinoGather.InPlace<T, TFormatter>())
+            {
+                ref T slot = ref Unsafe.Add(ref Unsafe.As<byte, T>(ref destination), written);
+                if (!nodes.Take(node, ref slot))
+                    NinoThrow.ModifiedDuringWrite();
+            }
+            else
+            {
+                T item = default;
+                if (!nodes.Take(node, ref item))
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlocks.WriteItem<T, TFormatter>(in item, ref Unsafe.Add(ref destination, (nint)written * size));
+            }
+        }
+
         /// <summary>
         /// Fills <paramref name="chunk"/> with the elements of the next nodes in order (<paramref name="nodes"/>' take of
         /// each); returns how many: fewer than it holds only after the last node, or where a node ended the fill.
@@ -170,21 +371,27 @@ namespace Nino.Core.CompilerServices
             ref T at = ref MemoryMarshal.GetReference(chunk);
             object next = _node;
             int depth = _depth;
+            int filled = 0;
             while (true)
             {
-                if (next != path.End && !Walk(next, depth, ref at, ref path, ref nodes))
+                if (next != path.End)
                 {
-                    next = path.Next;
-                    depth = path.Top;
-                    break;
+                    filled = Walk(next, depth, ref at, filled, ref path, ref nodes);
+                    if (filled < 0)
+                    {
+                        filled = path.Filled;
+                        next = path.Next;
+                        depth = path.Top;
+                        break;
+                    }
                 }
 
                 next = path.End;
-                if (depth == 0 || path.Filled == path.Length)
+                if (depth == 0 || filled == path.Length)
                     break;
                 object top = path.Stack[--depth];
                 next = ObjectFields.At<object>(top, _right);
-                if (!nodes.Take(top, ref Unsafe.Add(ref at, path.Filled++)))
+                if (!nodes.Take(top, ref Unsafe.Add(ref at, filled++)))
                     break;
             }
 
@@ -193,7 +400,7 @@ namespace Nino.Core.CompilerServices
             _stack = path.Stack;
             if (depth > _deepest)
                 _deepest = depth;
-            return path.Filled;
+            return filled;
         }
 
         /// <summary>
@@ -210,45 +417,63 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// Walks the subtree under <paramref name="node"/> (not the end) in order into the chunk: true when it is done,
-        /// false when the chunk filled or a node ended the fill first, the rest saved (<see cref="Path.Next"/>, then
-        /// this frame's node and its ancestors' on the stack from <paramref name="depth"/> down).
+        /// Walks the subtree under <paramref name="node"/> in order. Returns the filled count, or -1 when the walk
+        /// suspends and saves the count, next node and ancestors in <paramref name="path"/>.
         /// </summary>
-        private static bool Walk<T, TNodes>(object node, int depth, ref T at, ref Path path, ref TNodes nodes)
+        private static int Walk<T, TNodes>(object node, int depth, ref T at, int filled, ref Path path, ref TNodes nodes)
             where TNodes : struct, INinoTreeNodes<T>
         {
+            object end = path.End;
+            int leftOffset = path.Left;
+            int rightOffset = path.Right;
+            int length = path.Length;
             do
             {
                 if (node == null || (uint)depth >= MaxDepth)
                     NinoThrow.ModifiedDuringWrite();
-                object left = ObjectFields.At<object>(node, path.Left);
-                if (left != path.End && !Walk(left, depth + 1, ref at, ref path, ref nodes))
+                object left = ObjectFields.At<object>(node, leftOffset);
+                bool leftSuspended = false;
+                if (left != end)
                 {
-                    path.Stack[depth] = node;
-                    return false;
+                    // A left leaf can be consumed here without opening a recursive frame.
+                    if (left != null && depth < MaxDepth - 1 && filled < length &&
+                        ObjectFields.At<object>(left, leftOffset) == end &&
+                        ObjectFields.At<object>(left, rightOffset) == end)
+                        leftSuspended = !nodes.Take(left, ref Unsafe.Add(ref at, filled++));
+                    else
+                    {
+                        filled = Walk(left, depth + 1, ref at, filled, ref path, ref nodes);
+                        if (filled < 0)
+                        {
+                            path.Stack[depth] = node;
+                            return -1;
+                        }
+                    }
                 }
 
-                if (path.Filled == path.Length)
+                if (leftSuspended || filled == length)
                 {
                     path.Save(depth, node);
+                    path.Filled = filled;
                     path.Top = depth + 1;
-                    path.Next = path.End;
-                    return false;
+                    path.Next = end;
+                    return -1;
                 }
 
-                object right = ObjectFields.At<object>(node, path.Right);
-                if (!nodes.Take(node, ref Unsafe.Add(ref at, path.Filled++)))
+                object right = ObjectFields.At<object>(node, rightOffset);
+                if (!nodes.Take(node, ref Unsafe.Add(ref at, filled++)))
                 {
                     path.Take();
+                    path.Filled = filled;
                     path.Top = depth;
                     path.Next = right;
-                    return false;
+                    return -1;
                 }
 
                 node = right;
-            } while (node != path.End);
+            } while (node != end);
 
-            return true;
+            return filled;
         }
 
         /// <summary>
@@ -333,6 +558,14 @@ namespace Nino.Core.CompilerServices
             _item = item;
         }
 
+        /// <summary>Writes a tree directly when the formatter's elements have a fixed width.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!_nodes.TryWriteFixed<T, TFormatter, At>(new At(_item), count, ref writer))
+                NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
+        }
+
         /// <inheritdoc/>
         /// <remarks>
         /// Marked to inline: with the class branch the JIT judged it an unprofitable inline into the gather's write
@@ -367,7 +600,7 @@ namespace Nino.Core.CompilerServices
 
         private readonly struct At : INinoTreeNodes<T>
         {
-            private readonly int _offset;
+            private readonly nint _offset;
 
             public At(int offset) => _offset = offset;
 

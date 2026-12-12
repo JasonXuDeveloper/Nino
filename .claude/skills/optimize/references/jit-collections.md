@@ -46,6 +46,15 @@ Rules in short:
   For a raw set with an AVX-512 group plan, inline the layout check at the caller and call the existing packed
   dispatcher directly. `SetEntry<NinoNullable<int>>` keeps the same 16-byte stride, 8-byte block and permute
   masks as main 5eeb4560. The new compact 8-to-5 paths and prefix paths do not apply.
+  Keep the dense nullable slot reservation in the pack-and-normalize helper. Moving that reservation into the
+  caller took `NullableHashSetInts` from 366 ns to 332/319 ns in two isolated local Arm64 rounds (#355), but the
+  gain did not repeat in the combined build or in its focused rerun. Arm64 FullOpts grew the benchmark entry
+  from 572 to 828 bytes as the layout probe and reservation moved into it. The exported bytes matched.
+  Combining the null and empty set heads and taking dense raw entries in the caller did not improve both
+  `HashSet` and `RandomIntSet` in the Arm64 repeats. For the EPYC 9V74 gap, trace the generated call from
+  `NinoDirect.Write` through `HashSetFormatter.Serialize`, `Writer.ReserveCounted`, `CollectionFields.DenseEntries`,
+  `WriteRaw` and `NinoBlockCollections.WritePacked` to the first packed store. Compare LuminPack's
+  `WriteReferenceFreeHashSet`, `TryWriteDenseHashSetInt32` and `WriteDenseHashSetInt32` on the same CPU.
   Put the single-write offset on the initialized block plan. A nested lazy static kept a static-base helper
   and the unreachable word-store path in the Tier1 write of dense 8-byte values.
 - Pass row entry points a reference to the first element and a count so kind and stride stay constant. Reserve
@@ -59,6 +68,42 @@ Rules in short:
 - Keep the outlined nested write for null items until an inline null bypass shows a gain. Against 03384a01
   on Arm64, a null header emitted ahead of the nested call left StackOverflowPage on par in two Quick runs:
   Nino/MemoryPack averaged 0.5849 on both builds (Nino 8.57–8.70 µs before, 8.53–8.70 µs with the bypass).
+- Keep `NinoObject.WriteDeep` inline in its callers. Outlining the deep-class path in #355 did not improve the
+  StackOverflowPage write in either alternating local Arm64 round and gave mixed results for Zoos. The exported
+  bytes matched.
+  Outlining the oversized flat dispatch body with the cursor passed by value also gave no repeatable improvement
+  for StackOverflowPage or Zoos, and PolymorphicClassArray slowed slightly in both Arm64 rounds.
+- Advance the cursor with `Reserve` before an unchecked scalar store. The store can then use the returned reference
+  without forcing position and capacity reloads after it. In the local Arm64 comparison with LuminPack, this took
+  StackOverflowPage from 0.89 to 0.92–0.94 while the other object cases were near parity with their baselines. Both
+  libraries' generated writers already batch the page's fixed fields after the list. The scalar reservation also
+  serves the type ids in Nino's dense polymorphic run. The Arm64 FullOpts question body shrank from 8,540 to
+  8,480 bytes with the final combined changes.
+- Check mixed record boundaries in the generated StackOverflowPage writers. LuminPack combines the bounds of
+  adjacent strings into one reservation, including Question's title and body and ShallowUser's enum and two
+  URLs. Nino already combines consecutive fixed fields and emits individual writes for the strings and
+  nullable members. Both descend through typed list formatters, and LuminPack checks its buffer per list element.
+  Check the taken string path before tuning a kernel. The page's long ASCII HTML takes the runtime's
+  `Ascii.FromUtf16` path, and the Arm64 Tier 1 capture did not include the long Latin-1 fallback. Grouping
+  medium strings into wider narrow passes and replacing the 16-character pack with `uzp1` gave no repeatable
+  page win. The generated reservation boundary is in `BodyEmitter.Writes.cs`.
+  Capture direct string fields once and test the whole positional or keyed run against the free cursor,
+  accounting for each string kernel's header and store slack. Include raw nullable maxima and commit only
+  the bytes written. Keep getter calls and custom formatters at their original boundaries. Outline the
+  incremental-growth fallback: on Arm64, inlining it made Question's Tier 1 WriteMembers grow from 6,228
+  to 7,192 bytes. Outlining it brought the body to 4,324 bytes and ShallowUser's from 3,128 to 2,052.
+  In two alternating Arm64 pairs, LuminPack/Nino moved from 0.91–0.92 to 0.95–0.96 for StackOverflowPage
+  and from 0.95–0.98 to 1.07–1.08 for MediaContent. All exported bytes matched.
+  Prove each nullable payload's runtime layout and width before its direct store. `NinoUnsafe.WriteValue`
+  clears padding in the host layout. The ordinary nullable formatter still performs the canonical conversion
+  when measured offsets differ, including IL2CPP split layouts. The 2022.3 player in #536 caught the missing
+  proof in both layout holders, and the CoreCLR regression simulates the mismatched offsets.
+  Empty the string contents while retaining the class graph, list lengths and null fields to separate the
+  record loop from string work. On Arm64, the full page took Nino 7.95–8.02 µs and LuminPack 7.64–7.71 µs.
+  With strings empty, it took 3.58–3.66 and 4.15–4.28 µs. Making all nullable fields present or absent
+  left Nino ahead on that graph. Clearing only strings of at least 64 characters also flipped the lead.
+  This includes the list and object-framing costs together. The generated object writers still encode a
+  Nino type id where LuminPack writes its object marker.
 - Name the exact formatter at generated call sites and keep shared `__Canon` helpers out of the per-element loop.
   GenericIntBase's Arm64 Tier1 loop called `NinoWriteCursor.Raw<__Canon, ...>` for four subtype cases.
 - Read references directly into their destination slots. Staging a reference in a temporary entry adds a second
@@ -83,6 +128,48 @@ Rules in short:
   `NinoRuns.Write<Image>` (22 stack accesses with it, 14 after).
 
 ## Empty collections and shared helpers
+
+- Carry the number of written items in and out of each recursive tree traversal frame. Save the count and the
+  continuation only when the chunk fills or a node suspends it. In two alternating local Arm64 rounds (#355),
+  this moved SortedSet from 0.56–0.57 to 0.80 against LuminPack, SortedDictionary from 0.67–0.68 to 0.91,
+  and ImmutableSortedSet from 0.85 to 1.10 (LuminPack time divided by Nino time). All exported bytes matched.
+  Take a left leaf without opening a recursive frame when the current chunk and depth have room, and save the
+  parent when the leaf ends the fill. Two further rounds moved the same ratios to 0.85–0.86, 0.96–0.97 and 1.19.
+  Read the child offsets, end sentinel and chunk length once per recursive frame. This removes loads of the
+  continuation state from the node loop and brought the ratios to 0.90, 1.06–1.07 and 1.30 in the follow-up.
+- Reserve the full wire span for a fixed-width tree and keep the count check on each output slot. Separate null
+  leaves from AVL sentinels so red-black recursion only tests null, and let a node take directly into an in-place
+  slot. A whole-tree version that still took each element into a local lost to the chunk walk. With direct stores,
+  the final local Arm64 #355 ratios against LuminPack were 1.21–1.23 for SortedSet, 1.35–1.41 for SortedDictionary,
+  1.51 for ImmutableSortedSet, and 1.98 for ImmutableSortedDictionary. The exported payloads matched. Check mutable
+  tree versions across the reservation and walk, since growing the writer can call a custom pool. A synthetic
+  string-set write stayed within 2% of the base; the ImmutableList<int> timing varied between rounds.
+- Bound every red-black output slot, or bound a known group of consecutive slots before writing it. A successful
+  left descent proves nothing about the length of the right chain, and a final count or version check comes too
+  late to protect the reservation. LuminPack's binary `WalkRedBlackValue` also checks output through its span
+  indexer. Its `WriteIntegerTree` belongs to the JSON writer.
+  Check a proven left leaf and its parent together, then join the common parent store. In four alternating local
+  Arm64 pairs, this moved SortedSet's LuminPack/Nino ratio from 1.216–1.217 to 1.227–1.232; SortedDictionary was
+  mixed. Packing the pair into a single scalar store gave no repeatable gain over the shared parent store.
+- Keep the left-leaf shortcut in the fixed write. Arm64 FullOpts already inlines `At.Take` into field loads and
+  stores from `WriteFixed`. A direct offset walker without the shortcut, including the version that reserves the
+  parent slot on descent, lost in both local A/B rounds. A 128-reference inline stack emitted
+  `CORINFO_HELP_CHECKED_ASSIGN_REF` for dynamic pushes. Using constant slots for the first 16 depths also lost.
+  Keep the tree read-only throughout serialization: Morris traversal temporarily changes child links, which
+  concurrent readers can observe.
+- Give fixed-width tree writes the verified layout's offsets as individual static readonly scalars. Tier 1 can
+  fold them into immediate field displacements. Pass the current and last reserved byte by managed reference,
+  and return the advanced cursor. Start at the last byte of the count header so both references stay inside the
+  reservation even for an empty tree. Check two slots before storing a left leaf and its parent.
+  Inline the item copy into the destination by reference. Returning it by value introduced two stack accesses
+  per store in the first Arm64 Tier 1 experiment. Measure recursion inlining separately from frame size.
+  For #355, `NoInlining` removed the duplicated loop but slowed the mutable dictionary write, and
+  `AggressiveOptimization` also slowed the mutable writes. The four-argument cursor with inlining enabled
+  retained immediate offsets and reduced the local Arm64 SortedSet frame from 112 to 64 bytes. With four
+  alternating pairs, LuminPack/Nino rose from 1.23–1.24 to 1.38–1.51 for SortedSet, 1.55–1.56 to 1.62–1.63 for
+  ImmutableSortedSet, and 1.97–2.03 to 2.14–2.29 for ImmutableSortedDictionary. SortedDictionary was mixed
+  (1.40–1.50 to 1.42–1.62), with Tier 1 showing both single and duplicated loops across dumps. Validate the
+  Haswell frame and loop separately. The 251 exported files matched `origin/feat/storage-layer`.
 
 - Route ordinary class runs to the shared `NinoRuns.ReadLoop`. Pass large cursor structs by
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
@@ -362,6 +449,30 @@ Rules in short:
   local sample had identified the set read as a larger share of the Nino case than of the LuminPack case (#355).
   Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
   PolymorphicClassArray took 87.6 and 84.4 µs against 80.1 and 86.2, while RandomIntSet remained within 3%.
+- Scatter only the mapped value words when the next pass initializes the hash and link fields. On Arm64, a
+  four-word scalar batch for single-word maps of 12-byte entries raised local LuminPack/Nino from 0.84–0.85 to
+  0.88–0.89 for HashSet and from about 0.84 to 0.86–0.88 for RandomIntSet in two alternating pairs (#355). The
+  `st3` trial, which also wrote both zero words, slowed the sequential set. Keep the ordinary block scatter
+  for layouts requiring validation and keep the shared link so duplicate rejection and collision limits apply.
+  LuminPack's generated integer-set reader fuses decode and linking. It uses the 64-bit fast modulo and rejects
+  neither duplicate values nor long collision chains in that loop. It retains the first equal value.
+- For raw sets whose elements are read as-is, that pass `CanInsert`, and that have a FastMod multiplier, calculate two bucket
+  addresses at a time and link the values in input order. Read the second head only after linking the first
+  value, since both may share a bucket. Count collisions in the same walk as the value comparisons and skip
+  that walk for an empty bucket. The Arm64 version that calculated and linked one value at a time lowered
+  LuminPack/Nino from 0.87–0.89 to 0.63–0.65. The two-value version with an entry cursor raised it from
+  0.86 to 1.02–1.03 for HashSet and from 0.85–0.86 to 1.15–1.16 for RandomIntSet in two alternating pairs.
+  Use the default comparer directly for the value hash and equality. A hash-code precheck before equality
+  added a load and a branch and reduced RandomIntSet to 1.07–1.09 on local Arm64. The value comparison
+  retained the register comparison for `int` and kept the local ratios near 1.02 and 1.15 without a
+  type-specific gate. In the 1,000-element synthetic probes, `long` and a small equatable struct improved
+  in both pairs. `Guid` and a long-backed enum were mixed.
+- Keep the guarded string set's typed scratch and inlined add. LuminPack's generated string-set reader decodes
+  into entry values, then rebuilds buckets with the set's comparer, retaining the first duplicate. CoreCLR's
+  public add preserves the non-randomized default comparer and its collision-triggered switch. Outlining the
+  guarded add, including by-value passing, lost on local Arm64. Calling `Encoding.Latin1.GetString` for short
+  payloads lost in both StringSet rounds. Loading directly into a vector register for short widening gave mixed
+  timings, as did moving the capacity reservation into the set constructor and bypassing insert eligibility.
 
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
@@ -474,6 +585,12 @@ Rules in short:
   760 B, and emulated x64 grew from 662 to 677 B; Arm64 Tier 1 fell from 1,540 to 1,512 B and still checked the
   dictionary enumerator's entries; all 45 wire cases and allocations matched. Both candidates were withdrawn. Arm64
   only; x64 unmeasured.
+- Keep `HashTables.Link`'s collision walk inline in its loop: moving it out of line (`NoInlining`) and making set/map,
+  decode and the modulo kind compile-time facts (claude/storage-hash-link, babbb53c6) shrank the x64 Tier1 loop to 195 bytes,
+  but the call made the JIT spill the FastMod multiplier and mask and reload them every element (stack accesses 1 to 7).
+  Runner A/B 48801645783 against feat 1399c25d (base/head, below 1 = slower): HashSet<int> read 0.59–0.98,
+  RandomIntSet 0.72–0.83, IntDictionary 0.63–0.99, NullableHashSetInts 0.64–0.98 (EPYC 9V74 worst); dropped.
+  A specialization that splits a hot loop with a call costs more than the runtime flags it removes.
 
 - Measure an x64 class-read change that removes stack spills on runners before keeping it. 222cc9ed advanced the
   cursor before allocating fresh Latin-1 strings, walked polymorphic runs to the last slot, restored depth 0 as a

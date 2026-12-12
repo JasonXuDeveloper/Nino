@@ -163,6 +163,26 @@ namespace Nino.Core.Internal
             {
                 if (NinoRun.Skips(ref value, inUse))
                     continue;
+                if (typeof(TItem) == typeof(StringFormatter) || typeof(TItem) == typeof(NinoUtf16Item))
+                {
+                    // Reuse the same string and length for the capacity check and the encoding.
+                    string text = Unsafe.As<byte, string>(ref value);
+                    if (text == null)
+                    {
+                        if (!Unsafe.IsAddressLessThan(ref cursor, ref end))
+                            break;
+                        cursor = NinoStrings.NullHeader;
+                        cursor = ref Unsafe.Add(ref cursor, 1);
+                        continue;
+                    }
+
+                    int length = text.Length;
+                    if ((uint)NinoStrings.MaxSize(length) > (ulong)Unsafe.ByteOffset(ref cursor, ref end))
+                        break;
+                    cursor = ref Unsafe.Add(ref cursor, (nint)(uint)NinoStrings.WriteNonNull(ref cursor, text, length));
+                    continue;
+                }
+
                 // Bound the write to this element's reservation, even if the buffer has spare capacity.
                 long reserved = item.MaxSize(ref value);
                 if ((ulong)reserved > (ulong)Unsafe.ByteOffset(ref cursor, ref end))

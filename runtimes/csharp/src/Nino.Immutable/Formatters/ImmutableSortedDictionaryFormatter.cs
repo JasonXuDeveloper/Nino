@@ -33,14 +33,9 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableSortedDictionary<TKey, TValue> value, ref Writer writer)
         {
-            // As ImmutableSortedSet<T>'s: its tree walked in order, a node's key and value made into its pair, each
-            // chunk of pairs written by Nino.Core's run loops (pairs of raw items as one block, the string kernels, a
-            // polymorphic value's run loop).
             if (SortedTrees.Usable)
-                NinoGathered.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    SortedDictionaryTree<TKey, TValue>.Pairs>(SortedDictionaryTree<TKey, TValue>.PairsOf(value),
-                    value.Count, ref writer);
+                SortedDictionaryTree<TKey, TValue>.PairsOf(value)
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(value.Count, ref writer);
             else
                 NinoGathered.Write<KeyValuePair<TKey, TValue>,
                     KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,

@@ -379,7 +379,9 @@ namespace Nino.Core.Internal
             var last = Vector128.LoadUnsafe(ref chars, n - 8);
             if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return false;
-            var bytes = Vector128.Narrow(first, last).AsUInt64();
+            var bytes = (Sse2.IsSupported
+                ? Sse2.PackUnsignedSaturate(first.AsInt16(), last.AsInt16())
+                : Vector128.Narrow(first, last)).AsUInt64();
             NinoUnsafe.Write(ref destination, bytes.ToScalar());
             NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 8)), bytes.GetElement(1));
             return true;
@@ -425,15 +427,19 @@ namespace Nino.Core.Internal
                     System.Buffers.OperationStatus.Done)
                     return true;
 
-                if (Unsafe.Add(ref source, written) > 0xFF)
-                    return false;
-
-                nuint start = Math.Min((nuint)written, n - 16);
-                source = ref Unsafe.Add(ref source, (nint)start);
-                destination = ref Unsafe.Add(ref destination, (nint)start);
-                n -= start;
+                return NarrowAfterAscii(ref source, ref destination, n, written);
             }
             return NarrowRemainder(ref source, ref destination, n);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool NarrowAfterAscii(ref ushort source, ref byte destination, nuint n, int written)
+        {
+            if (Unsafe.Add(ref source, written) > 0xFF)
+                return false;
+            nuint start = Math.Min((nuint)written, n - 16);
+            return NarrowRemainder(ref Unsafe.Add(ref source, (nint)start),
+                ref Unsafe.Add(ref destination, (nint)start), n - start);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -521,11 +527,101 @@ namespace Nino.Core.Internal
             if (((a | b) & Vector256.Create((ushort)0xFF00)) != Vector256<ushort>.Zero)
                 return false;
             // Every lane fits in a byte. Saturating pack avoids masking before the pack.
-            var packed = Avx2.IsSupported
-                ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
-                : Vector256.Narrow(a, b);
-            packed.StoreUnsafe(ref destination, offset);
+            PackNarrow32(a, b).StoreUnsafe(ref destination, offset);
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> PackNarrow32(Vector256<ushort> a, Vector256<ushort> b) => Avx2.IsSupported
+            ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
+            : Vector256.Narrow(a, b);
+
+        // The prefix ends at the first unchecked group. An overlapping tail can move that boundary back,
+        // but never past an unchecked character. The caller supplies n >= 64 and checks the ISA.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAsciiAvx2(ref ushort source, ref byte destination, int n)
+        {
+            int i = 0, last = n - 32;
+            for (; i < last; i += 32)
+                if (!TryStoreAscii32(ref source, ref destination, (uint)i))
+                    return i;
+            return TryStoreAscii32(ref source, ref destination, (uint)last) ? n : last;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryStoreAscii32(ref ushort source, ref byte destination, nuint i)
+        {
+            var a = Vector256.LoadUnsafe(ref source, i);
+            var b = Vector256.LoadUnsafe(ref source, i + 16);
+            if (((a | b) & Vector256.Create((ushort)0xFF80)) != Vector256<ushort>.Zero)
+                return false;
+            PackNarrow32(a, b).StoreUnsafe(ref destination, i);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAsciiAvx512(ref ushort source, ref byte destination, int n)
+        {
+            int i = 0, last = n - 64;
+            for (; i < last; i += 64)
+                if (!TryStoreAscii64(ref source, ref destination, (uint)i))
+                    return i;
+            return TryStoreAscii64(ref source, ref destination, (uint)last) ? n : last;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryStoreAscii64(ref ushort source, ref byte destination, nuint i)
+        {
+            var a = Vector512.LoadUnsafe(ref source, i);
+            var b = Vector512.LoadUnsafe(ref source, i + 32);
+            if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
+                return false;
+            var packed = Avx512BW.PackUnsignedSaturate(a.AsInt16(), b.AsInt16());
+            Avx512F.PermuteVar8x64(packed.AsUInt64(), Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7))
+                .AsByte().StoreUnsafe(ref destination, i);
+            return true;
+        }
+
+        /// <summary>Writes complete 64-character ASCII groups. The first other group goes through the transcoder.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAscii64Groups(ref ushort source, ref byte destination, int length)
+        {
+            int remaining = length;
+            if (Avx512BW.IsSupported && Prefer512)
+            {
+                var mask = Vector512.Create((ushort)0xFF80);
+                while (remaining >= 64)
+                {
+                    var a = Vector512.LoadUnsafe(ref source);
+                    var b = Vector512.LoadUnsafe(ref source, 32);
+                    if (((a | b) & mask) != Vector512<ushort>.Zero)
+                        break;
+                    Avx512BW.ConvertToVector256Byte(a).StoreUnsafe(ref destination);
+                    Avx512BW.ConvertToVector256Byte(b).StoreUnsafe(ref destination, 32);
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    remaining -= 64;
+                }
+            }
+            else if (Avx2.IsSupported)
+            {
+                var mask = Vector256.Create((ushort)0xFF80);
+                while (remaining >= 64)
+                {
+                    var a = Vector256.LoadUnsafe(ref source);
+                    var b = Vector256.LoadUnsafe(ref source, 16);
+                    var c = Vector256.LoadUnsafe(ref source, 32);
+                    var d = Vector256.LoadUnsafe(ref source, 48);
+                    if ((((a | b) | (c | d)) & mask) != Vector256<ushort>.Zero)
+                        break;
+                    PackNarrow32(a, b).StoreUnsafe(ref destination);
+                    PackNarrow32(c, d).StoreUnsafe(ref destination, 32);
+                    source = ref Unsafe.Add(ref source, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    remaining -= 64;
+                }
+            }
+            return length - remaining;
         }
 
         // n >= 16, sixteen chars at a time, then the last sixteen again overlapping the previous.
