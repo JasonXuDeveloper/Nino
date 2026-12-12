@@ -34,22 +34,22 @@ namespace Nino.Core.Internal
         /// Fills the empty <paramref name="set"/> with <c>items[0..count)</c>; returns how many it holds (fewer when
         /// some were the same under its comparer).
         /// </summary>
-        public static int Fill<T>(SortedSet<T> set, T[] items, int count)
+        public static int Fill<T>(SortedSet<T> set, T[] items, int count, bool? ordered = null)
         {
             if (SortedSetNodes.Layout != 0 && count != 0)
             {
                 var comparer = set.Comparer;
-                bool ordered = new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
-                if (!ordered)
+                bool inOrder = ordered ?? new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
+                if (!inOrder)
                 {
                     // Out of order (another comparer wrote them): sorted here, as the set's constructor would sort a
                     // copy. None is dropped, so a caller that reads the items again still sees every one twice that
                     // was (a dictionary's repeated key is invalid data).
                     Array.Sort(items, 0, count, comparer);
-                    ordered = new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
+                    inOrder = new NinoTreeInput<T>(items.AsSpan(0, count)).Increasing(comparer);
                 }
 
-                if (ordered)
+                if (inOrder)
                 {
                     // In order and none twice (as Nino writes them): the tree is built from them as they are.
                     Publish(set, new NinoTreeInput<T>(items.AsSpan(0, count)));
@@ -90,6 +90,14 @@ namespace Nino.Core.Internal
                 : null;
 
 
+        internal static bool IncreasingDefaultKeys<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
+        {
+            ref var first = ref NinoUnsafe.GetArrayDataReference(pairs);
+            for (int i = 1; i < count; i++)
+                if (Comparer<TKey>.Default.Compare(Unsafe.Add(ref first, i - 1).Key, Unsafe.Add(ref first, i).Key) >= 0)
+                    return false;
+            return true;
+        }
     }
 
     /// <summary>
@@ -282,6 +290,43 @@ namespace Nino.Core.Internal
         /// <summary>The root of the red-black tree of the ordered items.</summary>
         public static object Build(NinoTreeInput<T> items) =>
             SortedSetNodes.Build(items, SortedSetNodes.Layout, Type);
+
+        /// <summary>The root of the red-black tree of <c>items[0..count)</c> (in order, none twice, count not 0).</summary>
+        public static object Build(T[] items, int count)
+        {
+#if NET10_0_OR_GREATER
+            if (BclBuilder.Available)
+                return BclBuilder.Build(null, items, 0, count - 1, null);
+#endif
+            return Build(new NinoTreeInput<T>(items.AsSpan(0, count)));
+        }
+
+#if NET10_0_OR_GREATER
+        private static class BclBuilder
+        {
+            private const string Node = "System.Collections.Generic.SortedSet`1+Node[[!0]], System.Collections";
+
+            // Bind the actual BCL builder once for this element type; older or unknown runtimes use the mirror.
+            // Only for T without references: shared generic code (__Canon) resolves the accessor's node type per
+            // instantiation, which the check below cannot prove for every reference T.
+            internal static readonly bool Available =
+                !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ObjectTypes.Passes(Check);
+
+            [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ConstructRootFromSortedArray")]
+            [return: UnsafeAccessorType(Node)]
+            internal static extern object Build(SortedSet<T> owner, T[] items, int start, int end,
+                [UnsafeAccessorType(Node)] object redNode);
+
+            private static bool Check()
+            {
+                object built = Build(null, new T[1], 0, 0, null);
+                return built != null && ObjectTypes.TypeOf(built) == Type &&
+                       ObjectFields.At<byte>(built, At.Color) == 0 &&
+                       ObjectFields.At<object>(built, At.Left) == null &&
+                       ObjectFields.At<object>(built, At.Right) == null;
+            }
+        }
+#endif
 
         /// <summary>
         /// The items under <paramref name="root"/> in order, walked into the chunks of a gather

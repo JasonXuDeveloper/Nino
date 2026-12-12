@@ -231,6 +231,20 @@ Rules in short:
 
 ## Lookups, sorted sets and linked lists
 
+- Build a validated sorted run through the BCL's typed tree builder on .NET 10 when the private binding passes a
+  startup probe. Keep the mirror builder for other runtimes. For 1,000 keys the midpoint mirror makes 2,001 calls,
+  including 1,001 empty children, and writes two links per allocated node. The BCL leaf cases cut this to 511 calls
+  and 999 non-null links, with one real node allocation per item and no separate color walk. On Arm64 FullOpts,
+  both builders use `NEWSFAST`. The mirror reloads offsets from its layout object and calls `CHECKED_ASSIGN_REF`
+  twice per node, including null children. The BCL stores to immediate field offsets and calls `ASSIGN_REF` once
+  per link. The BCL still bounds-checks the item loads. Use the default value comparer directly on sets and the underlying
+  key comparer on dictionaries so order validation inlines. Keep strict order and duplicate handling on both
+  paths. In 12 alternating Arm64 FullOpts pairs against `acf9807f`, the 1,000-item set took 0.529x elapsed time
+  and the dictionary took 0.504x. With warmed tiering, the same cases took 0.725x and 0.704x, within 3% of
+  LuminPack locally. A separate Vector128 ascending pass for the set helped FullOpts but the tiered comparison
+  took 1.213x with the same builder. A prototype allocated nodes into a rented reference array and
+  linked them by heap index; the builder-only 1,000-item Arm64 test took 1.535x for integers and 1.481x for
+  integer pairs compared with the BCL builder. x64 runner measurements pending.
 - Write a collection Nino can only reach through an interface from an array when it holds raw or fixed-size elements
   (`BlockStride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
   with `NinoCollections.RentCopied` (`ICollection<T>.CopyTo` into a pooled array) and write the span as one block.
@@ -460,3 +474,9 @@ Rules in short:
   760 B, and emulated x64 grew from 662 to 677 B; Arm64 Tier 1 fell from 1,540 to 1,512 B and still checked the
   dictionary enumerator's entries; all 45 wire cases and allocations matched. Both candidates were withdrawn. Arm64
   only; x64 unmeasured.
+
+- Measure an x64 class-read change that removes stack spills on runners before keeping it. 222cc9ed advanced the
+  cursor before allocating fresh Latin-1 strings, walked polymorphic runs to the last slot, restored depth 0 as a
+  constant and passed still-empty fields by reference. It removed spills in the Haswell listings, yet in runner A/B
+  48883286500 no class read gained beyond noise, and MediaContent (0.91–1.00) and Zoos (0.94–1.00) leaned slower.
+  It was reverted.

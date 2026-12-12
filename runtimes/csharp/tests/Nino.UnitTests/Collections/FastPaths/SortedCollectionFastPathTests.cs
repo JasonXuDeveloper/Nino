@@ -184,6 +184,18 @@ public class SortedCollectionFastPathTests
     }
 
     [TestMethod]
+    public void SortedDictionaryChecksTheDefaultKeyOrderBeforeBuilding()
+    {
+        var wires = new[] { new KeyValuePair<ulong, long>(ulong.MaxValue, 3), new(0, 1), new(1, 2) };
+        var read = NinoDeserializer.Deserialize<SortedDictionary<ulong, long>>(NinoSerializer.Serialize(wires));
+        CollectionAssert.AreEqual(wires.OrderBy(pair => pair.Key).ToArray(), read.ToArray());
+
+        wires[1] = new(ulong.MaxValue, 4);
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize<SortedDictionary<ulong, long>>(NinoSerializer.Serialize(wires)));
+    }
+
+    [TestMethod]
     public void SortedSetWritesPackedItemsAtAnUnalignedOffset()
     {
         var set = new SortedSet<int>(Enumerable.Range(0, 257), Comparer<int>.Create((a, b) => b.CompareTo(a)));
