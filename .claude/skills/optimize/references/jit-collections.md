@@ -474,3 +474,9 @@ Rules in short:
   760 B, and emulated x64 grew from 662 to 677 B; Arm64 Tier 1 fell from 1,540 to 1,512 B and still checked the
   dictionary enumerator's entries; all 45 wire cases and allocations matched. Both candidates were withdrawn. Arm64
   only; x64 unmeasured.
+
+- Measure an x64 class-read change that removes stack spills on runners before keeping it. 222cc9ed advanced the
+  cursor before allocating fresh Latin-1 strings, walked polymorphic runs to the last slot, restored depth 0 as a
+  constant and passed still-empty fields by reference. It removed spills in the Haswell listings, yet in runner A/B
+  48883286500 no class read gained beyond noise, and MediaContent (0.91–1.00) and Zoos (0.94–1.00) leaned slower.
+  It was reverted.
