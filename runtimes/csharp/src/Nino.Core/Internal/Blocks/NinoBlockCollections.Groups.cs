@@ -398,7 +398,9 @@ namespace Nino.Core.Internal
             var high = pair == 0 ? w1 : pair == 1 ? w2 : pair == 2 ? w3 : w4;
             var vector = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Words
                 ? Avx512F.PermuteVar16x32x2(low.AsInt32(), mask.AsInt32(), high.AsInt32()).AsByte()
-                : Avx512Vbmi.PermuteVar64x8x2(low, mask, high);
+                : pair + 1 == NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Loads
+                    ? Avx512Vbmi.PermuteVar64x8(low, mask)
+                    : Avx512Vbmi.PermuteVar64x8x2(low, mask, high);
             // Padding takes whatever its index points at; cleared, so that every byte of the values is written.
             return NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Pads ? vector & keep : vector;
         }

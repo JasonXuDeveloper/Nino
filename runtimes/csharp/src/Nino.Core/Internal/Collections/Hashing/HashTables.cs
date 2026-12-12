@@ -489,7 +489,8 @@ namespace Nino.Core.Internal
                 int hash = Hash(table, key, mask, set);
                 ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
-                int other = bucket - bias;
+                int head = bucket - bias;
+                int other = head;
                 if (other >= 0)
                 {
                     int left = NinoLimits.MaxHashCollisions;
@@ -506,7 +507,7 @@ namespace Nino.Core.Internal
                 }
 
                 HashCode<TKey, TValue>(ref entry, set) = hash;
-                Next<TKey, TValue>(ref entry, set) = bucket - bias;
+                Next<TKey, TValue>(ref entry, set) = head;
                 bucket = i + bias;
                 entry = ref Unsafe.Add(ref entry, stride);
             }
@@ -712,12 +713,12 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static uint Bucket(uint hash, uint length, ulong multiplier) =>
-            multiplier != 0 ? FastBucket(hash, length, multiplier) : hash % length;
+            multiplier != 0 ? (uint)FastBucket(hash, length, multiplier) : hash % length;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static uint FastBucket(uint hash, uint length, ulong multiplier) =>
-            // Express the last operation as a multiply-add for Arm64.
-            (uint)((((ulong)(uint)((multiplier * hash) >> 32) * length) + length) >> 32);
+        private static ulong FastBucket(uint hash, uint length, ulong multiplier) =>
+            // The shifts already zero-extend. Express the last operation as a multiply-add for Arm64.
+            ((((multiplier * hash) >> 32) * length) + length) >> 32;
 
         /// <summary>
         /// The multiplier of <see cref="Bucket"/> for <paramref name="length"/> (.NET's HashHelpers.GetFastModMultiplier)
