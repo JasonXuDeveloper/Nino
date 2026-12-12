@@ -46,6 +46,18 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void ConcurrentStackReferencePairsWriteBottomToTopAcrossChunks()
+        {
+            foreach (int count in Counts<(string, int)>())
+            {
+                var items = Enumerable.Range(0, count)
+                    .Select(i => (i % 7 == 0 ? null : "s" + i, i))
+                    .ToArray();
+                Same(NinoSerializer.Serialize(items), new ConcurrentStack<(string, int)>(items), $"reference pairs x{count}");
+            }
+        }
+
+        [TestMethod]
         public void DictionariesWriteTheirPairsAcrossChunks()
         {
             Pairs(i => i * 3L);

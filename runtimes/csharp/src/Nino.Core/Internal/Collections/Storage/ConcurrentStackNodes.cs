@@ -33,10 +33,10 @@ namespace Nino.Core.Internal
         public static bool TryWrite<TFormatter>(ConcurrentStack<T> stack, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // x64: a contiguous snapshot feeds a single cursor-item run, where the reverse gather rents and clears
-            // chunks and splits the run between them (A/B 48868841939: strings 10-13% slower on AMD and Emerald
-            // Rapids through the nodes, faster only on Granite Rapids and Arm64).
-            if (X86Base.IsSupported && !typeof(T).IsValueType && NinoKind<TFormatter>.CursorItem)
+            // A contiguous snapshot avoids staging and clearing GC references in reverse-gather chunks.
+            // This includes compound values such as (string, int), whose formatter has no cursor item.
+            if (X86Base.IsSupported && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                (typeof(T).IsValueType || NinoKind<TFormatter>.CursorItem))
                 return false;
             if (!Usable)
                 return false;

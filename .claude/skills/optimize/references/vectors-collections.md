@@ -164,6 +164,14 @@ queues](#priority-queues).
   2.47–2.49x with the three-vector table on Neoverse-N2. A mixed 2+8 write was 0.72x on Neoverse-N2: its group
   needs five output vectors and takes the generic mask walk. Select the write path from field widths and hardware
   before reserving the output. Keep the measured read paths separate.
+- Use a fixed-size scalar split on x86 after the dedicated 4+4 vector path. #531 let `ReadSortedList` split packed
+  4+8 and 8+4 pairs directly and sent eligible gathered chunks through the same `MovePairs` kernel. On x64 the generic
+  mask plan loads source windows and masks per output lane, runs `pshufb` per part, and ORs the parts. A/B
+  48924007546 showed the two mixed-width reads losing on AMD while Arm64 gained with the three-vector table.
+  Unroll four scalar pairs so the JIT can emit fixed-offset copies without a per-vector plan walk. Use the same
+  loop with intrinsics disabled so the scalar test run exercises it. Keep the Arm64 table and the separate key-order
+  validation. Dump `ReadSortedList`, `SplitInPlace`, `Split.Add` and `MovePairs` to see the direct and gathered paths.
+  Confirm throughput on x64 runners.
 - Finish a 16- or 32-bit remainder with the last whole 128-bit vector, overlapping a prefix already written by the
   narrow or wide loop. End the vector at the last pair. Write a 64-bit remainder directly because it contains only one
   pair. The scalar cursor experiment was flat. Sharing a helper with the main loop left a Tier 0 call per vector and
@@ -223,3 +231,6 @@ queues](#priority-queues).
   Arm64 runs for polymorphic elements and pairs containing references. Use the contiguous public snapshot for
   cursor-item references on every x64: in A/B 48868841939 the node walk lost 10-13% for strings on AMD and the
   Xeon Platinum 8573C and won only on the Xeon 6975P (Granite Rapids); a CPU-model gate for one runner was not kept.
+  Use the same snapshot for x86 value types with references. The prior cursor-item gate missed `(string, int)`,
+  so #531 sent it through `TryWrite` and `NinoGather.WriteReversed`; A/B 48924007546 showed a loss on EPYC 9V45.
+  Compare those listings to `ProducerConsumerFormatter.WriteOtherSnapshot` and its span writer.
