@@ -369,6 +369,8 @@ namespace Nino.Core.Internal
         {
             if (decodedEach)
                 HashTables.LinkSetValues(_set, count);
+            else if (count - 1 <= NinoLimits.MaxHashCollisions)
+                HashTables.LinkBoundedSet(_set, count);
             else
                 HashTables.Link(_set, count);
         }

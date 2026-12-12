@@ -86,8 +86,10 @@ namespace Nino.Core
         /// struct key without its own <c>GetHashCode</c>, where the runtime may combine its fields so that many keys
         /// share one). At least 1. The counting is free: Nino walks the bucket anyway. Where the runtime fills the
         /// table itself (a collection read into an existing one), Nino walks the new key's bucket after adding it.
-        /// String keys are left to the tables that switch to a randomized comparer after 100 collisions on their own
-        /// (.NET's <c>Dictionary</c>, <c>HashSet</c> and <c>ConcurrentDictionary</c>, .NET Framework's <c>Dictionary</c>
+        /// The direct fill for a default-comparer string <c>HashSet</c> checks this limit while linking the buckets.
+        /// For string keys added through the public APIs of tables that switch to a randomized comparer after
+        /// 100 collisions, the runtime handles collisions (.NET's <c>Dictionary</c>, <c>HashSet</c> and
+        /// <c>ConcurrentDictionary</c>, .NET Framework's <c>Dictionary</c>
         /// and <c>ConcurrentDictionary</c>). Nino walks a bucket through the table's own fields, found at startup for
         /// each runtime it knows (.NET, Mono and Unity, .NET Framework); on another, the runtime's table is filled as
         /// before, without the count.

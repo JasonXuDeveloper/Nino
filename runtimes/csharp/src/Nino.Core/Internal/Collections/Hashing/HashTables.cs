@@ -352,11 +352,17 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Link<T>(HashSet<T> set, int count) => Link<T, T>(set, SetFields, true, count, SetMask, SetBias);
 
+        // The caller proved that the whole set fits within the collision limit.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LinkBoundedSet<T>(HashSet<T> set, int count) =>
+            Link<T, T>(set, SetFields, true, count, SetMask, SetBias, checkCollisions: false);
+
         // Link with the hashing given: the startup checks try each (CheckSet, CheckMap).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Link<TKey, TValue>(object table, in Fields at, bool set, int count, int mask, int bias) =>
+        private static void Link<TKey, TValue>(object table, in Fields at, bool set, int count, int mask, int bias,
+            bool checkCollisions = true) =>
             Link<TKey, TValue, byte, UnmanagedFormatter<byte>>(table, at, set, count, mask, bias,
-                ref Unsafe.NullRef<byte>(), 0, 0, decode: false);
+                ref Unsafe.NullRef<byte>(), 0, 0, decode: false, checkCollisions);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void LinkBlock<TKey, TValue, TFormatter>(Dictionary<TKey, TValue> dictionary, int count,
@@ -374,7 +380,7 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
-            int mask, int bias, scoped ref byte source, int size, int offset, bool decode)
+            int mask, int bias, scoped ref byte source, int size, int offset, bool decode, bool checkCollisions = true)
             where TFormatter : struct, INinoFormatter<TEntry>
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
@@ -397,7 +403,7 @@ namespace Nino.Core.Internal
                 TKey key = Key<TKey, TValue>(ref entry, set);
                 int hash = Hash(table, key, mask, set);
                 if (!LinkEntry<TKey, TValue>(table, ref firstBucket, length, multiplier, ref entry, i, stride,
-                        key, hash, bias, set, null))
+                        key, hash, bias, set, null, checkCollisions))
                     NinoThrow.DuplicateKey(table.GetType());
                 entry = ref Unsafe.Add(ref entry, stride);
             }
@@ -487,16 +493,17 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool LinkEntry<TKey, TValue>(object table, ref int firstBucket, uint length, ulong multiplier,
-            ref byte entry, int index, int stride, TKey key, int hash, int bias, bool set, IEqualityComparer<TKey> comparer)
+            ref byte entry, int index, int stride, TKey key, int hash, int bias, bool set, IEqualityComparer<TKey> comparer,
+            bool checkCollisions = true)
         {
             ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
             int other = bucket - bias;
             if (other >= 0)
             {
-                int left = NinoLimits.MaxHashCollisions;
+                int left = checkCollisions ? NinoLimits.MaxHashCollisions : 0;
                 do
                 {
-                    if (--left < 0)
+                    if (checkCollisions && --left < 0)
                         NinoThrow.HashFlood(table.GetType());
                     ref byte linked = ref Unsafe.AddByteOffset(ref entry, (nint)(other - index) * stride);
                     if (HashCode<TKey, TValue>(ref linked, set) == hash &&
