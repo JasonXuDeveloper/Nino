@@ -39,6 +39,11 @@ Rules in short:
   references or member collections. Give an outlined member the caller's reader after committing the cursor.
   EventStream's single raw group followed by a collection needed no handoff and went
   from 26 to 9 stack accesses with those changes.
+- Keep the three field stores in Image's ordinary 12-byte read. LuminPack emits an offset-guarded block copy
+  for this group. Nino's #355 version reused the flat layout proof and changed only Image's benchmark formatter.
+  Against `7bfb54cde`, Arm64 FullOpts shrank the class run from 2,196 to 2,192 bytes. MediaContent's median
+  paired time was 1.089 times the base across 12 in-process alternating pairs, against 1.016 for A/A.
+  The runs used identical Core and Immutable binaries and produced identical wire bytes.
 - Inline the fresh string decoder and keep the existing-string comparison in its outlined helper. The
   MediaContent Tier1 path at `af22ff40` called that helper eight times on fresh fields. Main `5eeb4560`
   allocated and decoded those strings inline. In local Arm64 Quick runs, splitting the fresh path brought
