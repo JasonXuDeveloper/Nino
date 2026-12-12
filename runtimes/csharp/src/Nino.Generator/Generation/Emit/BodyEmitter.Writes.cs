@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using MemberGroups = Nino.Generator.Generation.Emit.RawBlock.MemberGroups;
 using MemberRange = Nino.Generator.Generation.Emit.RawBlock.MemberRange;
@@ -172,7 +173,9 @@ internal sealed partial class BodyEmitter
             var member = remaining[count];
             // A getter or custom accessor can run code. In particular, it must run before any later string
             // is captured for a reservation.
+            // Symbolic raw widths keep their existing raw-member path.
             if (member.IsProperty || member.Access is not (MemberAccess.Direct or MemberAccess.Cast) ||
+                member.Raw is { IsConstant: false } ||
                 (member.Raw == null && !IsBoundedString(member) && SlotBound(member) == 0))
                 break;
             variable |= member.Raw == null;
@@ -202,6 +205,8 @@ internal sealed partial class BodyEmitter
         string cursor = id + "Start", available = id + "Available", written = id + "Written";
         string item = id + "String";
         string symbolic = "";
+        string layoutChecks = "";
+        HashSet<string>? checkedLayouts = null;
         int fixedSize = 0;
         bool strings = false;
         for (int i = 0; i < run.Count; i++)
@@ -209,12 +214,7 @@ internal sealed partial class BodyEmitter
             var member = run[i];
             fixedSize += keyed ? NinoWire.KeySize + NinoWire.LengthSize : 0;
             if (member.Raw is { } raw)
-            {
-                if (raw.IsConstant)
-                    fixedSize += raw.Bytes;
-                else
-                    symbolic = RawBlock.AppendSymbolic(symbolic, raw.Expression);
-            }
+                fixedSize += raw.Bytes;
             else if (IsBoundedString(member))
             {
                 if (!strings)
@@ -226,12 +226,21 @@ internal sealed partial class BodyEmitter
                 symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize(ref {snapshot}Ref)");
             }
             else
-                fixedSize += SlotBound(member);
+            {
+                int slot = SlotBound(member);
+                fixedSize += slot;
+                // The slow formatter converts noncanonical layouts using the runtime's measured offsets.
+                // A cursor store is only legal when it does not need that conversion and fits its slot.
+                string valueType = member.Formatter.Args[0].ToString();
+                if ((checkedLayouts ??= new()).Add(valueType))
+                    layoutChecks += $" && {CoreCompilerServices}NinoBlockCheck.ReadsAsIs<{valueType}>()" +
+                        $" && {CoreCompilerServices}NinoUnsafe.SizeOf<{valueType}>() == {slot - 1}";
+            }
         }
 
         _w.Line($"ref byte {cursor} = ref writer.UnsafeCursor(out int {available});");
         string bound = RawBlock.Offset(fixedSize, symbolic);
-        _w.Open($"if ((ulong)(0L + {bound}) <= (uint){available})");
+        _w.Open($"if ((ulong)(0L + {bound}) <= (uint){available}{layoutChecks})");
         _w.Line($"int {written} = 0;");
         for (int i = 0; i < run.Count; i++)
         {
