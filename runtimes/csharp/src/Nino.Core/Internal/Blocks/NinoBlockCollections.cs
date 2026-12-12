@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -280,6 +281,22 @@ namespace Nino.Core.Internal
                     destination = ref Unsafe.Add(ref destination, size);
                 }
             }
+            if (!write && AdvSimd.Arm64.IsSupported)
+            {
+                // Each non-final prefix has enough bytes from the next block for a full-width load.
+                var keep = NinoBlockPlan<T, TFormatter>.PrefixKeep;
+                while (count > 1)
+                {
+                    var first = Vector128.LoadUnsafe(ref source);
+                    var last = Vector128.LoadUnsafe(ref source, 16) & keep;
+                    first.StoreUnsafe(ref destination);
+                    last.StoreUnsafe(ref destination, 16);
+                    source = ref Unsafe.Add(ref source, size);
+                    destination = ref Unsafe.Add(ref destination, 32);
+                    count--;
+                }
+            }
+
             var mask = NinoBlockPlan<T, TFormatter>.PrefixTail;
             do
             {
