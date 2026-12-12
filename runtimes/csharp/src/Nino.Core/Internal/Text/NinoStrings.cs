@@ -235,7 +235,22 @@ namespace Nino.Core.Internal
         {
             uint header = (uint)length * 2;
             int start = HeaderSize(header);
-            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
+            ref byte body = ref Unsafe.Add(ref destination, start);
+            bool narrowed;
+#if NET8_0_OR_GREATER
+            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported)
+            {
+                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
+                int written = System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512
+                    ? NarrowAsciiAvx512(ref source, ref body, length)
+                    : NarrowAsciiAvx2(ref source, ref body, length);
+                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
+            }
+            else
+#endif
+                narrowed = Narrow(ref chars, ref body, (uint)length);
+
+            if (!narrowed)
                 return WriteUtf16(ref destination, ref chars, length);
             WriteHeader(ref destination, header + 1);
             return start + length;

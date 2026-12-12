@@ -96,7 +96,9 @@ namespace Nino.Core.Internal
             var last = Vector128.LoadUnsafe(ref chars, n - 8);
             if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return false;
-            var bytes = Vector128.Narrow(first, last).AsUInt64();
+            var bytes = (Sse2.IsSupported
+                ? Sse2.PackUnsignedSaturate(first.AsInt16(), last.AsInt16())
+                : Vector128.Narrow(first, last)).AsUInt64();
             NinoUnsafe.Write(ref destination, bytes.ToScalar());
             NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 8)), bytes.GetElement(1));
             return true;
@@ -250,6 +252,52 @@ namespace Nino.Core.Internal
         private static Vector256<byte> PackNarrow32(Vector256<ushort> a, Vector256<ushort> b) => Avx2.IsSupported
             ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
             : Vector256.Narrow(a, b);
+
+        // The prefix ends at the first unchecked group. An overlapping tail can move that boundary back,
+        // but never past an unchecked character. The caller supplies n >= 64 and checks the ISA.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAsciiAvx2(ref ushort source, ref byte destination, int n)
+        {
+            int i = 0, last = n - 32;
+            for (; i < last; i += 32)
+                if (!TryStoreAscii32(ref source, ref destination, (uint)i))
+                    return i;
+            return TryStoreAscii32(ref source, ref destination, (uint)last) ? n : last;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryStoreAscii32(ref ushort source, ref byte destination, nuint i)
+        {
+            var a = Vector256.LoadUnsafe(ref source, i);
+            var b = Vector256.LoadUnsafe(ref source, i + 16);
+            if (((a | b) & Vector256.Create((ushort)0xFF80)) != Vector256<ushort>.Zero)
+                return false;
+            PackNarrow32(a, b).StoreUnsafe(ref destination, i);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowAsciiAvx512(ref ushort source, ref byte destination, int n)
+        {
+            int i = 0, last = n - 64;
+            for (; i < last; i += 64)
+                if (!TryStoreAscii64(ref source, ref destination, (uint)i))
+                    return i;
+            return TryStoreAscii64(ref source, ref destination, (uint)last) ? n : last;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryStoreAscii64(ref ushort source, ref byte destination, nuint i)
+        {
+            var a = Vector512.LoadUnsafe(ref source, i);
+            var b = Vector512.LoadUnsafe(ref source, i + 32);
+            if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
+                return false;
+            var packed = Avx512BW.PackUnsignedSaturate(a.AsInt16(), b.AsInt16());
+            Avx512F.PermuteVar8x64(packed.AsUInt64(), Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7))
+                .AsByte().StoreUnsafe(ref destination, i);
+            return true;
+        }
 
         /// <summary>Writes complete 64-character ASCII groups. The first other group goes through the transcoder.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]

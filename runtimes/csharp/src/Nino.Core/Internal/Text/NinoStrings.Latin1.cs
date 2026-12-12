@@ -44,8 +44,8 @@ namespace Nino.Core.Internal
                 // less code where a class writes four strings, and 5 to 7 chars in 0.8 of the time (AVX2, local).
                 if (System.Runtime.Intrinsics.X86.Sse2.IsSupported)
                 {
-                    var bytes = Vector128.Narrow(Vector128.Create(head, tail).AsUInt16(), Vector128<ushort>.Zero)
-                        .AsUInt32();
+                    var words = Vector128.Create(head, tail).AsInt16();
+                    var bytes = System.Runtime.Intrinsics.X86.Sse2.PackUnsignedSaturate(words, words).AsUInt32();
                     NinoUnsafe.Write(ref destination, bytes.ToScalar());
                     NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 4)), bytes.GetElement(1));
                     return true;
