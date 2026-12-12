@@ -112,8 +112,9 @@ namespace Nino.Core
         private static void DeserializeSegments<T>(in ReadOnlySequence<byte> data, ref T value)
         {
             long length = data.Length;
-            if (typeof(T) == typeof(byte[]) && !NinoLimits.Untrusted && NinoSequences.HasTwoSegments(data) &&
-                NinoSequences.TryReadByteArray(data, length, ref Unsafe.As<T, byte[]>(ref value)))
+            if (typeof(T).IsArray && !NinoLimits.Untrusted && NinoSequences.HasTwoSegments(data) &&
+                NinoRawArray<T>.Formatter is { } formatter &&
+                NinoSequences.TryReadRawArray(data, length, formatter, ref Unsafe.As<T, Array>(ref value)))
                 return;
 
             if (length <= NinoSequences.StackBytes)

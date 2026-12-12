@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Nino.Immutable;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using static Nino.UnitTests.Rt;
@@ -198,6 +202,161 @@ public class SortedCollectionFastPathTests
         using var buffer = OffsetWriter();
         NinoSerializer.Serialize(set, buffer);
         CollectionAssert.AreEqual(NinoSerializer.Serialize(set.ToArray()), buffer.WrittenSpan.Slice(1).ToArray());
+    }
+
+    private enum SampleEnum : short { Low = -12, High = 23 }
+
+    private readonly record struct TwelveBytes(int A, int B, int C) : IComparable<TwelveBytes>
+    {
+        public int CompareTo(TwelveBytes other)
+        {
+            int first = A.CompareTo(other.A);
+            if (first != 0)
+                return first;
+            int second = B.CompareTo(other.B);
+            return second == 0 ? C.CompareTo(other.C) : second;
+        }
+    }
+
+    [TestMethod]
+    public void RawSetAndListTreesReadDifferentLayoutsAtAnOddOffset()
+    {
+        CheckRaw(Enumerable.Range(96, 65).Select(i => (byte)i).ToArray());
+        CheckRaw(Enumerable.Range(-32, 65).Select(i => (short)i).ToArray());
+        CheckRaw(Enumerable.Range(-32, 65).Select(i => (long)i << 33).ToArray());
+        CheckRaw(Enumerable.Range(-32, 65).Select(i => (SampleEnum)i).ToArray());
+        CheckRaw(new[] { Guid.Empty, new Guid(12, 0, 0, new byte[8]), new Guid(22, 0, 0, new byte[8]) });
+        CheckRaw(new[] { new TwelveBytes(-1, 0, 4), new TwelveBytes(0, 3, 0), new TwelveBytes(0, 3, 4) });
+        CheckRaw(new[] { float.NaN, -1f, -0f, 1f, float.PositiveInfinity });
+        CheckRaw(new[] { double.NaN, -1d, +0d, 1d, double.PositiveInfinity });
+
+        CheckDuplicateRaw(new[] { float.NaN, float.NaN });
+        CheckDuplicateRaw(new[] { -0d, +0d });
+    }
+
+    private static void CheckRaw<T>(T[] ordered) where T : unmanaged
+    {
+        foreach (T[] values in new[] { ordered, ordered.Reverse().ToArray() })
+        {
+            using var buffer = OffsetWriter();
+            var writer = new Writer(buffer);
+            default(ArrayFormatter<T, UnmanagedFormatter<T>>).Serialize(values, ref writer);
+            writer.Flush();
+            var payload = buffer.WrittenSpan.Slice(1);
+
+            var list = Read<ImmutableList<T>, ImmutableListFormatter<T, UnmanagedFormatter<T>>>(payload);
+            CollectionAssert.AreEqual(values, list.ToArray());
+            Assert.AreSame(list, Read<ImmutableList<T>, ImmutableListFormatter<T, UnmanagedFormatter<T>>>(payload));
+
+            var sorted = Read<ImmutableSortedSet<T>, ImmutableSortedSetFormatter<T, UnmanagedFormatter<T>>>(payload);
+            CollectionAssert.AreEqual(ordered, sorted.ToArray());
+            Assert.AreSame(sorted, Read<ImmutableSortedSet<T>, ImmutableSortedSetFormatter<T, UnmanagedFormatter<T>>>(payload));
+
+            var hashed = Read<ImmutableHashSet<T>, ImmutableHashSetFormatter<T, UnmanagedFormatter<T>>>(payload);
+            Assert.IsTrue(hashed.SetEquals(values));
+            Assert.AreSame(hashed, Read<ImmutableHashSet<T>, ImmutableHashSetFormatter<T, UnmanagedFormatter<T>>>(payload));
+
+            var mutable = Read<SortedSet<T>, CollectionFormatter<SortedSet<T>, T, UnmanagedFormatter<T>>>(payload);
+            CollectionAssert.AreEqual(ordered, mutable.ToArray());
+        }
+    }
+
+    private static void CheckDuplicateRaw<T>(T[] values) where T : unmanaged
+    {
+        using var buffer = new NinoArrayBufferWriter(64);
+        var writer = new Writer(buffer);
+        default(ArrayFormatter<T, UnmanagedFormatter<T>>).Serialize(values, ref writer);
+        writer.Flush();
+        var payload = buffer.WrittenSpan.ToArray();
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            Read<ImmutableHashSet<T>, ImmutableHashSetFormatter<T, UnmanagedFormatter<T>>>(payload));
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            Read<ImmutableSortedSet<T>, ImmutableSortedSetFormatter<T, UnmanagedFormatter<T>>>(payload));
+        Assert.AreEqual(1, Read<SortedSet<T>, CollectionFormatter<SortedSet<T>, T, UnmanagedFormatter<T>>>(payload).Count);
+    }
+
+    private static T Read<T, TFormatter>(ReadOnlySpan<byte> bytes) where TFormatter : struct, INinoFormatter<T>
+    {
+        var reader = new Reader(bytes);
+        T result = default;
+        default(TFormatter).Deserialize(ref reader, ref result);
+        Assert.AreEqual(0, reader.Remaining);
+        return result;
+    }
+
+    [TestMethod]
+    public void ImmutableRawCachesMissOnDifferentBytesAndSkipLargePayloads()
+    {
+        // Both keys produce the same hash. The cache compares bytes, and the builder retains both elements.
+        var setBytes = NinoSerializer.Serialize(new[] { 0L, (1L << 32) | 1L, 2L });
+        var oldSet = NinoDeserializer.Deserialize<ImmutableHashSet<long>>(setBytes);
+        Assert.IsTrue(oldSet.SetEquals(new[] { 0L, (1L << 32) | 1L, 2L }));
+        Assert.AreSame(oldSet, NinoDeserializer.Deserialize<ImmutableHashSet<long>>(setBytes));
+        var otherSet = NinoDeserializer.Deserialize<ImmutableHashSet<long>>(NinoSerializer.Serialize(new[] { 0L, 1L, 2L }));
+        Assert.AreNotSame(oldSet, otherSet);
+        Assert.AreNotSame(oldSet, NinoDeserializer.Deserialize<ImmutableHashSet<long>>(setBytes));
+
+        var large = NinoSerializer.Serialize(new int[17_000]);
+        Assert.AreNotSame(NinoDeserializer.Deserialize<ImmutableList<int>>(large),
+            NinoDeserializer.Deserialize<ImmutableList<int>>(large));
+
+        // The payload's sign bit is significant even though the values compare equal.
+        var negativeZero = NinoSerializer.Serialize(new[] { BitConverter.Int64BitsToDouble(long.MinValue) });
+        var positiveZero = NinoSerializer.Serialize(new[] { 0d });
+        var minus = NinoDeserializer.Deserialize<ImmutableSortedSet<double>>(negativeZero);
+        var plus = NinoDeserializer.Deserialize<ImmutableSortedSet<double>>(positiveZero);
+        Assert.AreNotSame(minus, plus);
+        Assert.AreEqual(long.MinValue, BitConverter.DoubleToInt64Bits(minus.Single()));
+        Assert.AreEqual(0L, BitConverter.DoubleToInt64Bits(plus.Single()));
+    }
+
+    [TestMethod]
+    public void ImmutableRawDictionaryCachesAreThreadLocal()
+    {
+        using var barrier = new Barrier(2);
+        Task ReadPairs(long key) => Task.Factory.StartNew(() =>
+        {
+            var payload = NinoSerializer.Serialize(new[] { new KeyValuePair<long, byte>(key, 7) });
+            var hashed = NinoDeserializer.Deserialize<ImmutableDictionary<long, byte>>(payload);
+            var ordered = NinoDeserializer.Deserialize<ImmutableSortedDictionary<long, byte>>(payload);
+            Assert.IsTrue(barrier.SignalAndWait(TimeSpan.FromSeconds(10)));
+            Assert.AreEqual((byte)7, hashed[key]);
+            Assert.AreEqual((byte)7, ordered[key]);
+            Assert.AreSame(hashed, NinoDeserializer.Deserialize<ImmutableDictionary<long, byte>>(payload));
+            Assert.AreSame(ordered, NinoDeserializer.Deserialize<ImmutableSortedDictionary<long, byte>>(payload));
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        Task.WaitAll(ReadPairs(10), ReadPairs(20));
+    }
+
+    [TestMethod]
+    public void Int32SetsReadOrderedAndUnorderedAtAnUnalignedOffset()
+    {
+        int[] expected = { int.MinValue, -7, 0, 6, int.MaxValue };
+        foreach (int[] items in new[] { expected, expected.Reverse().ToArray() })
+        {
+            using var buffer = OffsetWriter();
+            NinoSerializer.Serialize(items, buffer);
+            var bytes = buffer.WrittenSpan.Slice(1);
+
+            CollectionAssert.AreEqual(expected, NinoDeserializer.Deserialize<SortedSet<int>>(bytes).ToArray());
+            CollectionAssert.AreEqual(expected, NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(bytes).ToArray());
+            CollectionAssert.AreEqual(expected, NinoDeserializer.Deserialize<ImmutableHashSet<int>>(bytes).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void Int32SetReadsKeepDuplicateAndTruncationRules()
+    {
+        var repeated = NinoSerializer.Serialize(new[] { -1, 0, 0, 1 });
+        CollectionAssert.AreEqual(new[] { -1, 0, 1 }, NinoDeserializer.Deserialize<SortedSet<int>>(repeated).ToArray());
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(repeated));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableHashSet<int>>(repeated));
+
+        byte[] truncated = NinoSerializer.Serialize(new[] { -1, 0, 1 })[..^1];
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SortedSet<int>>(truncated));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(truncated));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableHashSet<int>>(truncated));
     }
 
     [TestMethod]

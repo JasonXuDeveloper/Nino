@@ -1040,14 +1040,14 @@ namespace Nino.Core
                     lanes.Copy(ref destination, ref source, 0);
                     i = head;
                 }
-                else if (typeof(TVector) == typeof(Vector512<byte>) && Stride != 24 && head % 4 == 0)
+                else if (Unsafe.SizeOf<TVector>() == 64 && Stride != 24 && head % 4 == 0)
                 {
                     // No element starts a line (a top-level run, 4 bytes of length into an 8-byte aligned array):
                     // the results moved onto the lines instead.
                     Lanes512.CopyRealigned(ref destination, ref source, total, head);
                     return;
                 }
-                else if (typeof(TVector) == typeof(Vector512<byte>) && Stride == 24 && head % 4 == 0)
+                else if (Unsafe.SizeOf<TVector>() == 64 && Stride == 24 && head % 4 == 0)
                 {
                     // The first and the last step as they lie, the lines between them gathered at the
                     // destination's phase.

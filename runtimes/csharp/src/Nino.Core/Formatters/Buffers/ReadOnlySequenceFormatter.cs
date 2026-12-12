@@ -48,11 +48,19 @@ namespace Nino.Core
         private static void WriteSegments(ReadOnlySequence<T> value, ref Writer writer)
         {
             int length = checked((int)value.Length);
-            // Bytes written as their memory: the segments copied straight into one reservation.
-            if (typeof(T) == typeof(byte) && NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw)
+            int size = Unsafe.SizeOf<T>();
+            // Raw elements without padding can fill one reservation across all segments.
+            if (RawFormatter.Is<T, TFormatter>() && !NinoLayout<T>.HasPadding &&
+                (long)length * size <= int.MaxValue - NinoWire.LengthSize)
             {
-                var destination = MemoryMarshal.CreateSpan(ref writer.ReserveCounted(length, 1), length);
-                NinoSequences.CopySegments(in Unsafe.As<ReadOnlySequence<T>, ReadOnlySequence<byte>>(ref value), destination);
+                var destination = MemoryMarshal.CreateSpan(ref writer.ReserveCounted(length, size), length * size);
+                foreach (var segment in value)
+                {
+                    var bytes = MemoryMarshal.CreateReadOnlySpan(
+                        ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(segment.Span)), segment.Length * size);
+                    bytes.CopyTo(destination);
+                    destination = destination.Slice(bytes.Length);
+                }
                 return;
             }
             writer.WriteLength(length);

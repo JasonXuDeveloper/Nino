@@ -52,6 +52,9 @@ the fallback (the enumerator) out of line.
   rejected half way leaves nothing in it. Grow an existing queue's heap the way enqueuing would
   (`EnsureCapacity(capacity + 1)` until it fits), not to the count: `PriorityQueueReadsRawHeapWithoutChangingInsertionOrder`
   pins the capacity a refill leaves.
+- Check closed layouts where typed field accessors are available. `SortedList` compares the closed type's field
+  offsets with the verified mirror offsets from its own out-of-line path. `PriorityQueue` checks its typed fields
+  after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
 
 `Nino.Immutable/HashTrees.cs` (an `ImmutableDictionary` or `ImmutableHashSet` built as its tree, instead of one
 builder `Add` at a time); `SortedSetNodes` in Nino.Core (a `SortedSet<T>`'s red-black tree); `ReadLinked` (a
@@ -63,8 +66,8 @@ What works everywhere so far:
   every runtime lays out two classes with the same field list the same way. Check the field lists of every version of
   the library users may have (System.Collections.Immutable 1.5 to 10.0 have the same fields), and check the layout at
   startup against an instance with known contents, through the public API; use the public API when it fails. Run
-  every such check through `ObjectTypes.Passes` (a check that throws fails; Nino.Core and Nino.Immutable both
-  compile `ObjectTypes.cs`), never a `try`/`catch` of its own: round 129 merged seven copies of that wrapper
+  every such check through `ObjectTypes.Passes` (a check that throws fails; Nino.Immutable shares Nino.Core's
+  probes through its companion assembly access), never a `try`/`catch` of its own: round 129 merged seven copies of that wrapper
   (`HashTables`, `ConcurrentTables`, `CollectionViews`, `SortedSetNodes`, `ValueViews`, `HashTrees`, `SortedTrees`).
 - **Never call an instance method on a mirrored object** (a `MemberwiseClone` helper in the mirror class): Mono and
   IL2CPP take a shared generic method's context from `this`'s class, and Mono aborts (an assertion, not an exception,
@@ -89,6 +92,13 @@ What works everywhere so far:
   `optimize`).
   A tree whose subtrees end at an empty node is walked with that node as the end, so a null child there is a tree
   changed during the write, never a crash.
+- **Build trees directly from native-layout wire runs.** Check the count and the formatter's raw layout first.
+  Load the node's value with an unaligned read, including at odd payload offsets on 32-bit targets. Sort only when
+  the wire order requires it. A hash set collects its hashes once and checks each collision group against the
+  configured bound before comparing its elements.
+- **Cache a successfully read immutable raw tree by the exact payload.** Keep one value and at most 64 KiB of
+  privately owned payload per closed collection type and thread. Compare the bytes, including signed-zero and
+  NaN representations. Run the normal length checks on hits and publish only after the complete read succeeds.
 - **Hash tables filled this way still count collisions** (`audit-security`: `HashTables`, `ConcurrentTables`).
 - **Fill a new hash table's entries through their run, then link them** (#355 step 4): a read of a new `HashSet` or
   `Dictionary` that `HashTables.CanInsert` accepts reads its values into the entries with `NinoEntries` (each entry

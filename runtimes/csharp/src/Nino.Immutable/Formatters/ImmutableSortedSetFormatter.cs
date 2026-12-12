@@ -41,16 +41,51 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedSet<T> value)
         {
-            var array = ImmutableCollections.Read<T, TFormatter>(ref reader);
-            value = array == null ? null : Build(array);
+            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+                value = ReadRaw(ref reader);
+                return;
+            }
+
+            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
+            if (items == null)
+            {
+                value = null;
+                return;
+            }
+
+            try
+            {
+                value = Build(new ArraySegment<T>(items, 0, count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableSortedSet<T> ReadRaw(ref Reader reader)
+        {
+            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
+            if (count <= 0)
+                return count == 0 ? ImmutableSortedSet<T>.Empty : null;
+            if (ImmutableReadCache<ImmutableSortedSet<T>>.Find(payload) is { } cached)
+                return cached;
+
+            var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
+            var built = SortedTrees.Usable && input.Increasing()
+                ? SortedSetTree<T>.CreateOrdered(input)
+                : Build(new ArraySegment<T>(input.ToArray()));
+            return ImmutableReadCache<ImmutableSortedSet<T>>.Remember(payload, built);
         }
 
         // Built as its tree where it can be (SortedTrees), else by CreateRange, which sorts the elements.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableSortedSet<T> Build(T[] items) =>
-            items.Length == 0 ? ImmutableSortedSet<T>.Empty
-            : SortedTrees.Usable && SortedSetTree<T>.Create(items) is { } set
+        private static ImmutableSortedSet<T> Build(ArraySegment<T> items) =>
+            items.Count == 0 ? ImmutableSortedSet<T>.Empty
+            : SortedTrees.Usable && SortedSetTree<T>.Create(items.AsSpan()) is { } set
                 ? set
-                : ImmutableCollections.Distinct(ImmutableSortedSet.CreateRange(items), items.Length);
+                : ImmutableCollections.Distinct(ImmutableSortedSet.CreateRange(items), items.Count);
     }
 }

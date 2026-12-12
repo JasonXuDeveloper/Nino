@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Nino.Core.CompilerServices;
 using Nino.Core;
 
 namespace Nino.Immutable
@@ -14,6 +16,21 @@ namespace Nino.Immutable
             T[] array = null;
             default(ArrayFormatter<T, TFormatter>).Deserialize(ref reader, ref array);
             return array;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ReadOnlySpan<byte> ReadWire(ref Reader reader, int stride, out int count)
+        {
+            count = reader.ReadLength(stride);
+            return count > 0 ? reader.ReadRaw(count * stride) : default;
+        }
+
+        public static bool Increasing(ref int hashes, int count)
+        {
+            for (int i = 1; i < count; i++)
+                if (Unsafe.Add(ref hashes, i - 1) >= Unsafe.Add(ref hashes, i))
+                    return false;
+            return true;
         }
 
         /// <summary>
@@ -32,13 +49,15 @@ namespace Nino.Immutable
         /// Adds <paramref name="pairs"/> to <paramref name="builder"/>, empty, or throws if the data holds a key twice: a
         /// key already there throws (another value) or leaves the count as it was (the same value).
         /// </summary>
-        public static void AddAll<TKey, TValue>(IDictionary<TKey, TValue> builder, KeyValuePair<TKey, TValue>[] pairs,
+        public static void AddAll<TKey, TValue>(IDictionary<TKey, TValue> builder, ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs,
             Type type)
         {
             try
             {
-                foreach (var pair in pairs)
+                ref var first = ref MemoryMarshal.GetReference(pairs);
+                for (int i = 0; i < pairs.Length; i++)
                 {
+                    var pair = Unsafe.Add(ref first, i);
                     int count = builder.Count;
                     builder.Add(pair.Key, pair.Value);
                     if (builder.Count == count)
@@ -60,4 +79,48 @@ namespace Nino.Immutable
             throw new Nino.Core.NinoDataException(
                 $"Nino: the data holds the same key (or set element) twice for {type.FullName}, under its comparer.");
     }
+
+    /// <summary>One bounded snapshot of a successfully decoded raw payload per closed collection and thread.</summary>
+    internal static class ImmutableReadCache<TCollection> where TCollection : class
+    {
+        private const int MaxBytes = 64 * 1024;
+
+        [ThreadStatic]
+        private static Entry _last;
+
+        private sealed class Entry
+        {
+            public byte[] Bytes = Array.Empty<byte>();
+            public int Length;
+            public TCollection Value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static TCollection Find(ReadOnlySpan<byte> payload)
+        {
+            var entry = _last;
+            return entry != null && entry.Length == payload.Length &&
+                   payload.SequenceEqual(entry.Bytes.AsSpan(0, entry.Length))
+                ? entry.Value
+                : null;
+        }
+
+        public static TCollection Remember(ReadOnlySpan<byte> payload, TCollection value)
+        {
+            if (payload.Length > MaxBytes)
+            {
+                _last = null;
+                return value;
+            }
+
+            var entry = _last ??= new Entry();
+            if (entry.Bytes.Length < payload.Length)
+                entry.Bytes = new byte[Math.Min(MaxBytes, Math.Max(payload.Length, entry.Bytes.Length * 2))];
+            payload.CopyTo(entry.Bytes);
+            entry.Length = payload.Length;
+            entry.Value = value;
+            return value;
+        }
+    }
+
 }

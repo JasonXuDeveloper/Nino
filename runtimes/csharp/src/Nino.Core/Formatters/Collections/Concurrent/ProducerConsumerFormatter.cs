@@ -32,8 +32,8 @@ namespace Nino.Core
             }
 
 #if NET8_0_OR_GREATER
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw && value.GetType() == typeof(ConcurrentStack<T>) &&
-                ConcurrentStackNodes<T>.TryWrite(Unsafe.As<ConcurrentStack<T>>(value), ref writer))
+            if (value.GetType() == typeof(ConcurrentStack<T>) &&
+                ConcurrentStackNodes<T>.TryWrite<TFormatter>(Unsafe.As<ConcurrentStack<T>>(value), ref writer))
                 return;
 #endif
             WriteOtherSnapshot(value, ref writer);
