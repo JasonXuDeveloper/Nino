@@ -35,6 +35,17 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Permutes and lane groups
 
+- Send short 32-byte identity-prefix values through the AVX2 pair loop from eight elements on. Cache its
+  padding mask in the block plan and keep the last value's two bounded loads and shuffle in the same method.
+  At 32 values the loop takes 15 full pairs, one full-width load backed by the final value, and one bounded
+  tail. The warmed AVX2 and AVX-512 x64 cross-JIT listings were optimized Tier 1, 104 bytes with no
+  stack memory operands or calls. Each pair takes nine instructions, including two memory-source `vpand`
+  instructions and two stores. The older mixed-ISA `CopyPrefix` fell back to MinOpts in the cross-JIT.
+  The optimized x64-v3 ReadyToRun listing confirmed the caller's cutoff change from 64 to 8 and the
+  original SSSE3 loop's ten instructions per value. Use that listing for the baseline instruction shape.
+  Local Arm64 medians against 881f24a88 were 37.92–38.28 ns versus 38.14–40.52 ns for `FiveTuples32`;
+  the production Arm64 read still uses the two-item short prefix loop. Measure throughput on native x64.
+
 - Check the actual short read loop before adding an array fast path. Arm64 Tier 1 for `FiveTuples32` has one
   payload-length check, the normal small-array allocation, then `CopyPrefix`'s 128-bit loop. A separate
   block-array entry regressed; passing the checked count in place of recovering the array length gave mixed

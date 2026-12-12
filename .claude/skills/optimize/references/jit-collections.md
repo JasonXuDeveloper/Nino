@@ -531,6 +531,15 @@ Rules in short:
   The straight value-only scatter also lost, at 22.89–22.98 µs. These timings use the same generated graph reads
   with other members set to null. The complete graph remained on par with its base within local variance.
 
+- Inspect the bulk link before tuning `IntDictionary`. The optimized AVX2 x64 Tier 1
+  `HashTables.Link<int,int>` at 881f24a88 has array-start checks at setup. Its per-entry bucket and entry
+  addressing uses byrefs. The cross-JIT also emitted a per-key `NinoUnsafe.IsNull<int>` call and spills
+  around it. A nonempty bucket triggers the configured collision countdown and duplicate checks.
+  The scatter already wrote the key and value, so the link writes hash and next before publishing the bucket
+  head. The normal LuminPack reader also scatters and links a presized table. It can use an in-range hash
+  directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
+  on fallback. Keep the checked link until a native result distinguishes a candidate.
+
 - Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
   into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
   block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
