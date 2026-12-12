@@ -283,8 +283,7 @@ internal sealed record TypeModel(
     CallbackModel? Callbacks = null,
     EquatableArray<UnionCase> Cases = default,
     // The items of a flat body (FlatRules), or null: the chain serves runs, eligible single writes, or nesting only.
-    FlatModel? Flat = null,
-    bool FreshStringRead = false)
+    FlatModel? Flat = null)
 {
     public bool IsGeneric => TypeParameters.Length != 0;
 

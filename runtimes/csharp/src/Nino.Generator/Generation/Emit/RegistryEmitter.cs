@@ -105,15 +105,6 @@ internal static class RegistryEmitter
         w.Open($"internal static class {GeneratedCode.MethodFlags}");
         w.Line($"internal const {CompilerServices}MethodImplOptions Inline = {CompilerServices}MethodImplOptions.AggressiveInlining;");
         w.Line($"internal const {CompilerServices}MethodImplOptions NoInline = {CompilerServices}MethodImplOptions.NoInlining;");
-        w.Line();
-        w.Open("internal static bool UseX64ReadPaths");
-        w.Line($"[{CompilerServices}MethodImpl(Inline)]");
-        w.Line("#if NET8_0_OR_GREATER");
-        w.Line("get => global::System.Runtime.Intrinsics.X86.Sse2.X64.IsSupported;");
-        w.Line("#else");
-        w.Line("get => false;");
-        w.Line("#endif");
-        w.Close();
         w.Close();
         var aliases = new List<string>();
         var body = GeneratedCode.WithAliases(w, null, aliases);

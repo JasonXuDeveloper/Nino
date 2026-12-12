@@ -366,9 +366,6 @@ internal static class GeneratedCode
     /// <summary>The name of the shared compile-time flags emitted with the assembly registry.</summary>
     public const string MethodFlags = "__IL";
 
-    /// <summary>The generated architecture guard, qualified to avoid collisions with user type parameters.</summary>
-    public const string X64ReadPaths = "global::NinoGen." + MethodFlags + ".UseX64ReadPaths";
-
     /// <summary>The alias of <c>MethodImplAttribute</c> used by the generated methods.</summary>
     public const string MethodImplAlias = "__MI";
 

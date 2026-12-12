@@ -27,34 +27,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string ReadString()
         {
-#if NET8_0_OR_GREATER
-            if (NinoObject.UseX64ReadPaths)
-            {
-                int available = Avail;
-                if (available <= 0)
-                    NinoThrow.EndOfData();
-                uint header = Cur;
-                if ((header & 0x81) == 1 && header != 1)
-                {
-                    int length = (int)(header >> 1);
-                    if (length >= available)
-                        NinoThrow.EndOfData();
-                    ref byte chars = ref Unsafe.Add(ref Cur, 1);
-                    Skip(length + 1);
-                    return DecodeFreshLatin1(ref chars, length);
-                }
-            }
-#endif
             SizedString read = NinoStrings.Read(ref Cur, Avail, null);
             Skip(read.Size);
             return read.Value;
         }
-
-#if NET8_0_OR_GREATER
-        // Once the caller advances, only the decoder needs the source across FastAllocateString.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeFreshLatin1(ref byte source, int length) => NinoStrings.NewLatin1(ref source, length);
-#endif
 
         /// <summary>Generated code: decodes the next string and returns its value and consumed bytes.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]

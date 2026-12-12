@@ -129,8 +129,7 @@ internal sealed partial class BodyEmitter
     }
 
     // The reuse body of a split type receives a non-null instance from its forwarder.
-    private void EmitReadBodyContents(bool fresh, bool present = false, string reader = "reader",
-        bool slotKnownEmpty = false)
+    private void EmitReadBodyContents(bool fresh, bool present = false, string reader = "reader")
     {
         string r = reader;
         // The static [NinoOnDeserializing]s, before the instance is taken or created; the rest go with the instance.
@@ -138,9 +137,11 @@ internal sealed partial class BodyEmitter
         if (fresh)
         {
             // The slot held null and the pool, if any, had nothing: a new instance, whose members are null.
-            // Keep the profiled allocation branch on Arm64. On x64 a callback-free forwarder can supply the null
-            // it just proved, so the outlined body need not reload the slot.
-            ReadIntoLocal(_m.Need(_m.Construction.Creator, nameof(ConstructionModel.Creator)) + "()", slotKnownEmpty);
+            // The test always passes (the forwarder calls this for a null slot only), but it is kept: a method
+            // without a branch gets no profile from tiered PGO, and without one the JIT stops inlining the
+            // collection constructors of the member reads. An instance passed in anyway is still read correctly
+            // (its members are replaced, not reused).
+            ReadIntoLocal(_m.Need(_m.Construction.Creator, nameof(ConstructionModel.Creator)) + "()");
             using (InMode(_mode with { Fresh = true, Target = "__v" }))
                 EmitInPlaceMembers(r);
         }
@@ -162,11 +163,9 @@ internal sealed partial class BodyEmitter
     /// The local <c>__v</c>, which the reads that follow go to (<see cref="BodyMode.Target"/>): the instance in
     /// <c>value</c>, or when null a new one (<paramref name="create"/>) stored in both.
     /// </summary>
-    private void ReadIntoLocal(string create, bool slotKnownEmpty = false)
+    private void ReadIntoLocal(string create)
     {
-        _w.Line(slotKnownEmpty
-            ? $"var __v = {GeneratedCode.X64ReadPaths} ? null : value;"
-            : "var __v = value;");
+        _w.Line("var __v = value;");
         _w.Line("if (__v == null)");
         _w.IndentedLine($"value = __v = {create};");
     }
@@ -221,7 +220,7 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.NoInline);
         _w.Open($"private static void {body}Fresh({parameters})");
-        EmitReadBodyContents(fresh: true, slotKnownEmpty: !_m.Pooled && _m.Callbacks == null);
+        EmitReadBodyContents(fresh: true);
         _w.Close();
     }
 
@@ -244,24 +243,12 @@ internal sealed partial class BodyEmitter
             // The instance in a local (a collection formatter may replace value, so not for collections).
             if (!_m.IsCollection)
             {
-                bool freshStrings = !present && _m.FreshStringRead && _m.Callbacks == null;
-                if (freshStrings)
-                {
-                    _w.Open($"if ({GeneratedCode.X64ReadPaths} && value == null)");
-                    _w.Line($"var __fresh = value = {create};");
-                    using (InMode(_mode with { Fresh = true, Target = "__fresh" }))
-                        EmitInPlaceMembers(r);
-                    _w.Close();
-                    _w.Open("else");
-                }
                 if (present)
                     _w.Line("var __v = value;");
                 else
                     ReadIntoLocal(create);
                 using (InMode(_mode with { Target = "__v" }))
                     EmitInPlaceMembers(r);
-                if (freshStrings)
-                    _w.Close();
                 return;
             }
 
@@ -656,21 +643,6 @@ internal sealed partial class BodyEmitter
 
         if (_mode.Fresh && member.Fresh)
         {
-            string? dictionaryField = _m.Callbacks == null && !member.IsProperty &&
-                                      member.Access == MemberAccess.Direct &&
-                                      member.Formatter.Name == Core + "DictionaryFormatter" &&
-                                      member.Formatter.Args.Length == 4
-                ? Ref(_m, member, _mode.Target)
-                : null;
-            if (dictionaryField != null)
-            {
-                // The plain dictionary formatter publishes a new instance only after its fill succeeds.
-                // An earlier setter may have initialized the field. Keep the fresh temporary in that case.
-                _w.Open($"if ({GeneratedCode.X64ReadPaths} && {dictionaryField} == null)");
-                EmitFormatterRead(formatter, r, dictionaryField, cursor);
-                _w.Close();
-                _w.Open("else");
-            }
             // The member of a new instance is null: read from a null local, which the formatter (inlined) knows,
             // so its reuse path folds away; then stored.
             _w.Open();
@@ -678,8 +650,6 @@ internal sealed partial class BodyEmitter
             EmitFormatterRead(formatter, r, "__t", cursor);
             _w.Line(Set(_m, member, _mode.Target, "__t"));
             _w.Close();
-            if (dictionaryField != null)
-                _w.Close();
             return;
         }
 

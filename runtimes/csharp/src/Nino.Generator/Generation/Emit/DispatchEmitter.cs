@@ -489,12 +489,6 @@ internal static class DispatchEmitter
         w.Line("#else");
         EmitRunReadSwitch(w, t, subtypes, firstSubtype, services, reuseCases: false);
         w.Line("#endif");
-        // On x64 the loop no longer needs the id after a known case calls its body. Handle the miss here too,
-        // where the id is still an argument, so the loop need not keep it live across the dispatch.
-        w.Open($"if ({GeneratedCode.X64ReadPaths})");
-        w.Line($"{services}NinoSubtypes<{t}>.DeserializeOther(id, ref reader, ref value);");
-        w.Line("return true;");
-        w.Close();
         w.Line("return false;");
         w.Close();
         w.Close();
