@@ -1279,8 +1279,11 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
-        // Keep both phases in registers. Starting at offset zero avoids alignment and phase adjustment for short
-        // runs. Each 64-byte iteration and its tail stay within the reserved source and destination.
+        // Align destination stores for long runs. Both mask phases can be calculated once because 64 bytes is
+        // a whole number of periods. Short runs start at offset zero to avoid the extra head and tail work.
+        private const int MinArm64Aligned = 2048;
+
+        // Each 64-byte step and its tail stay within the reserved source and destination.
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         internal void CopyArm64(ref byte destination, ref byte source, int total)
         {
@@ -1293,19 +1296,18 @@ namespace Nino.Core.Internal
             }
 
             var second = _vectorPeriod == 16 ? first : Vector128.LoadUnsafe(ref mask, 16);
+            if (total >= MinArm64Aligned)
+            {
+                CopyArm64Aligned(ref destination, ref source, total, ref mask, _vectorPeriod, first, second);
+                return;
+            }
+
             ref byte input = ref source;
             ref byte output = ref destination;
             int remaining = total;
             for (; remaining >= 64; remaining -= 64)
             {
-                var a = Vector128.LoadUnsafe(ref input) & first;
-                var b = Vector128.LoadUnsafe(ref input, 16) & second;
-                var c = Vector128.LoadUnsafe(ref input, 32) & first;
-                var d = Vector128.LoadUnsafe(ref input, 48) & second;
-                a.StoreUnsafe(ref output);
-                b.StoreUnsafe(ref output, 16);
-                c.StoreUnsafe(ref output, 32);
-                d.StoreUnsafe(ref output, 48);
+                CopyMask64(ref output, ref input, first, second);
                 input = ref Unsafe.Add(ref input, 64);
                 output = ref Unsafe.Add(ref output, 64);
             }
@@ -1328,6 +1330,44 @@ namespace Nino.Core.Internal
                  Vector128.LoadUnsafe(ref mask, end & (nuint)(_vectorPeriod - 1))).StoreUnsafe(ref destination, end);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void CopyArm64Aligned(ref byte destination, ref byte source, int total, ref byte mask,
+            int period, Vector128<byte> first, Vector128<byte> second)
+        {
+            // Use the address only for alignment. Managed byrefs remain valid if GC moves either buffer.
+            int head = 64 - (int)((nuint)Unsafe.AsPointer(ref destination) & 63);
+            CopyMask64(ref destination, ref source, first, second);
+
+            int phase = head & (period - 1);
+            var alignedFirst = Vector128.LoadUnsafe(ref mask, (nuint)phase);
+            var alignedSecond = period == 16 ? alignedFirst :
+                Vector128.LoadUnsafe(ref mask, (nuint)((phase + 16) & (period - 1)));
+            ref byte input = ref Unsafe.Add(ref source, head);
+            ref byte output = ref Unsafe.Add(ref destination, head);
+            for (int groups = (total - head) >> 6; groups != 0; groups--)
+            {
+                CopyMask64(ref output, ref input, alignedFirst, alignedSecond);
+                input = ref Unsafe.Add(ref input, 64);
+                output = ref Unsafe.Add(ref output, 64);
+            }
+
+            // The final 64 bytes start on an element boundary. Both ends may overlap earlier writes.
+            int tail = total - 64;
+            CopyMask64(ref Unsafe.Add(ref destination, tail), ref Unsafe.Add(ref source, tail), first, second);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyMask64(ref byte destination, ref byte source, Vector128<byte> first, Vector128<byte> second)
+        {
+            var a = Vector128.LoadUnsafe(ref source) & first;
+            var b = Vector128.LoadUnsafe(ref source, 16) & second;
+            var c = Vector128.LoadUnsafe(ref source, 32) & first;
+            var d = Vector128.LoadUnsafe(ref source, 48) & second;
+            a.StoreUnsafe(ref destination);
+            b.StoreUnsafe(ref destination, 16);
+            c.StoreUnsafe(ref destination, 32);
+            d.StoreUnsafe(ref destination, 48);
+        }
 #endif
 
         /// <summary>

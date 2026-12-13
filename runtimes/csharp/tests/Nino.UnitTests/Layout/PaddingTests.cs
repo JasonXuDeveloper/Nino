@@ -306,6 +306,42 @@ namespace Nino.UnitTests
             }
         }
 
+        [TestMethod]
+        public void PowerOfTwoMasksKeepTheirPhaseAtEveryDestinationOffset()
+        {
+            foreach (int stride in new[] { 8, 16, 32 })
+            {
+                byte[] mask = NinoMask.Whole(stride);
+                mask.AsSpan(4, 3).Clear();
+                var kernel = NinoMask.Create(mask);
+                int threshold = 2048 / stride;
+                foreach (int count in new[] { threshold - 1, threshold, threshold + 1, threshold + 9 })
+                {
+                    int bytes = count * stride;
+                    var source = new byte[bytes + 64];
+                    var destination = new byte[bytes + 64];
+                    for (int i = 0; i < source.Length; i++)
+                        source[i] = (byte)(7 + 29 * i);
+
+                    for (int offset = 0; offset < 64; offset++)
+                    {
+                        int start = 63 - offset;
+                        destination.AsSpan().Fill(0xAB);
+                        kernel.Copy(ref destination[offset], ref source[start], count);
+                        Assert.AreEqual((byte)0xAB, destination[offset + bytes]);
+                        if (offset != 0)
+                            Assert.AreEqual((byte)0xAB, destination[offset - 1]);
+                        for (int i = 0; i < bytes; i++)
+                        {
+                            byte want = (byte)(source[start + i] & mask[i % stride]);
+                            if (destination[offset + i] != want)
+                                Assert.Fail($"Stride {stride}, count {count}, destination offset {offset}, byte {i}.");
+                        }
+                    }
+                }
+            }
+        }
+
         private static void AbsentValuesAreZero<T>(System.Func<int, T> make) where T : unmanaged
         {
             foreach (int count in RunLengths)
