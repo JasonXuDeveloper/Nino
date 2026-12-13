@@ -136,8 +136,8 @@ namespace Nino.Core.Internal
         internal static class EntryBlocks
         {
             public static readonly bool Mapped = ObjectTypes.Passes(() =>
-                Set<int>() && Set<long>() && Set<Guid>() && Map<int, int>() && Map<long, short>() &&
-                Map<short, long>() && Map<byte, long>() && Map<int, Guid>());
+                Set<int>() && Set<long>() && Set<Guid>() && Map<int, int>() &&
+                Map<long, long>() && Map<int, Guid>());
 
             private static bool Set<T>() where T : unmanaged =>
                 NinoBlockPlan<SetEntry<T>, NinoSetEntryFormatter<T, UnmanagedFormatter<T>>>.Mapped;

@@ -380,6 +380,9 @@ namespace Nino.Core.Internal
             return IsNinoType(type) ? IsRawStruct(type) : IsRawShape(type);
         }
 
+        internal static bool IsMultiItemValueTuple(Type definition) =>
+            definition != typeof(ValueTuple<>) && ValueTuples.Contains(definition);
+
         /// <summary>
         /// <see cref="IsRawUnmanaged"/> of an unmanaged type that is not a <c>[NinoType]</c>, and false for a
         /// <c>[NinoType]</c>: the rule NativeAOT applies too (NinoFormatterCache's CreateWithoutDynamicCode), where an

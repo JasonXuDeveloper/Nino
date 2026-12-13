@@ -201,15 +201,15 @@ public class StrictReadTests
             foreach (int at in new[] { 0, 1, 2, 3, 4, 5, 6, 7, length / 2, length - 1 }.Where(a => a < length).Distinct())
             {
                 var pairs = Enumerable.Range(0, length).Select(i => (i % 2 == 0, i)).ToArray();
-                Invalid<(bool, int)[]>(WithByte(NinoSerializer.Serialize(pairs), 4 + at * 5, b));
-                Invalid<List<(bool, int)>>(WithByte(NinoSerializer.Serialize(pairs.ToList()), 4 + at * 5, b));
+                Invalid<(bool, int)[]>(WithByte(NinoSerializer.Serialize(pairs), 4 + at * 8 + 4, b));
+                Invalid<List<(bool, int)>>(WithByte(NinoSerializer.Serialize(pairs.ToList()), 4 + at * 8 + 4, b));
                 var swapped = pairs.Select(p => (p.i, (short)1, p.Item1)).ToArray();
-                Invalid<(int, short, bool)[]>(WithByte(NinoSerializer.Serialize(swapped), 4 + at * 7 + 6, b));
+                Invalid<(int, short, bool)[]>(WithByte(NinoSerializer.Serialize(swapped), 4 + at * 8 + 6, b));
                 var kvps = pairs.Select(p => new KeyValuePair<bool, int>(p.Item1, p.i)).ToArray();
-                Invalid<KeyValuePair<bool, int>[]>(WithByte(NinoSerializer.Serialize(kvps), 4 + at * 5, b));
-                // Not a block (a tuple item is not raw): read a value at a time.
+                Invalid<KeyValuePair<bool, int>[]>(WithByte(NinoSerializer.Serialize(kvps), 4 + at * 8, b));
+                // An auto-layout tuple with a nested struct follows the primitive fields.
                 var padded = pairs.Select(p => (1f, 2f, (p.i, (short)3), p.Item1)).ToArray();
-                Invalid<(float, float, (int, short), bool)[]>(WithByte(NinoSerializer.Serialize(padded), 4 + at * 15 + 14, b));
+                Invalid<(float, float, (int, short), bool)[]>(WithByte(NinoSerializer.Serialize(padded), 4 + at * 24 + 8, b));
             }
 
             // bool?[]: [has value][value] each; the second value is the bad one.

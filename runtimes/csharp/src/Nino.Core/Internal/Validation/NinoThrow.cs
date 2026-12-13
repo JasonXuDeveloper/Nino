@@ -66,6 +66,14 @@ namespace Nino.Core.Internal
             throw new NinoDataException($"Nino: the elements of {type.FullName} are null (it is a collection itself).");
 
         [MethodImpl(Cold)]
+        public static void UnknownRawLayout(Type type) =>
+            throw new NotSupportedException($"Nino: cannot determine the raw layout of {type.FullName}.");
+
+        [MethodImpl(Cold)]
+        public static void NonzeroPadding(Type type) =>
+            throw new NinoDataException($"Nino: nonzero padding in {type.FullName}.");
+
+        [MethodImpl(Cold)]
         public static void InvalidBool(int value) =>
             throw new NinoDataException($"Nino: invalid bool byte {value} (only 0 and 1 are bools).");
 

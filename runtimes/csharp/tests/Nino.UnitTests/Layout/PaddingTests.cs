@@ -87,6 +87,28 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void RawTuplesClearPaddingInBothDirections()
+        {
+            var values = new (int, long, byte)[33];
+            MemoryMarshal.AsBytes(values.AsSpan()).Fill(0xAB);
+            for (int i = 0; i < values.Length; i++)
+            {
+                values[i].Item1 = 7;
+                values[i].Item2 = 11;
+                values[i].Item3 = 13;
+            }
+
+            var bytes = NinoSerializer.Serialize(values);
+            Assert.AreEqual(4 + 16 * values.Length, bytes.Length);
+            CollectionAssert.DoesNotContain(bytes, (byte)0xAB);
+            for (int i = 0; i < values.Length; i++)
+                bytes[4 + 16 * i + 13] = 0xCD;
+            var read = NinoDeserializer.Deserialize<(int, long, byte)[]>(bytes);
+            CollectionAssert.AreEqual(values, read);
+            CollectionAssert.DoesNotContain(MemoryMarshal.AsBytes(read.AsSpan()).ToArray(), (byte)0xCD);
+        }
+
+        [TestMethod]
         public void PaddingIsCleared()
         {
             var nino = Dirty(new SubsetPadded { A = 1, B = 2 });

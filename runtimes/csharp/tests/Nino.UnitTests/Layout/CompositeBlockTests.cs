@@ -43,16 +43,17 @@ public class CompositeBlockTests
     /// (the formatter the resolver binds): the kind, the bytes of one value (<paramref name="items"/>: its items alone),
     /// and arrays, lists and existing arrays of every length, the same bytes as the values one at a time.
     /// </summary>
-    private static void Composes<T, TFormatter>(Func<int, T> create, Func<T, byte[]> items, int size)
+    private static void Composes<T, TFormatter>(Func<int, T> create, Func<T, byte[]> items, int size, NinoElementKind kind = NinoElementKind.Block)
         where TFormatter : struct, INinoFormatter<T>
     {
         string name = typeof(T).Name;
         Assert.AreEqual(typeof(TFormatter), ((NinoFormatterBase)NinoFormatterCache<T>.Instance).StructType, name);
-        Assert.AreEqual(NinoElementKind.Block, NinoKind.Of<T, TFormatter>(), name);
+        Assert.AreEqual(kind, NinoKind.Of<T, TFormatter>(), name);
         Assert.AreEqual(size, NinoKind.Stride<T, TFormatter>(), name);
         Assert.AreEqual(size, NinoBlocks.ItemSize<T, TFormatter>(), name);
         Assert.AreEqual(size, default(TFormatter).FixedSize, name);
-        Assert.AreEqual(size, default(TFormatter).BlockMap().Size, name);
+        if (kind == NinoElementKind.Block)
+            Assert.AreEqual(size, default(TFormatter).BlockMap().Size, name);
         foreach (int i in new[] { 0, 1, 42 })
         {
             var value = create(i);
@@ -86,7 +87,7 @@ public class CompositeBlockTests
         var formatter = ((NinoFormatterBase)NinoFormatterCache<T>.Instance).StructType;
         typeof(CompositeBlockTests).GetMethod(nameof(Composes), System.Reflection.BindingFlags.NonPublic |
                                                              System.Reflection.BindingFlags.Static)!
-            .MakeGenericMethod(typeof(T), formatter).Invoke(null, new object[] { create, items, size });
+            .MakeGenericMethod(typeof(T), formatter).Invoke(null, new object[] { create, items, size, NinoElementKind.Block });
     }
 
     [TestMethod]
@@ -98,26 +99,26 @@ public class CompositeBlockTests
             DateTimeOffsetFormatter, UnmanagedFormatter<byte>, DateTimeOffsetFormatter>>(
             i => (Date(i), (byte)i, Date(i + 500)), v => Items(Bytes(v.Item1), Bytes(v.Item2), Bytes(v.Item3)), 21);
         // A generated block struct as an item.
-        ComposesResolved(i => ((short)-i, Tuple(i)), v => Items(Bytes(v.Item1), Bytes(v.Item2)), 19);
+        ComposesResolved(i => ((short)-i, Tuple(i)), v => Items(Bytes(v.Item1), Bytes(v.Item2)), 23);
     }
 
     [TestMethod, DoNotParallelize]
-    public void ShortPaddedTupleRunsKeepTheirPackedBytes()
+    public void ShortPaddedTupleRunsKeepTheirCanonicalBytes()
     {
-        CheckPackedRuns(i => ((byte)(i + 17), i * 0x10001));
-        CheckPackedRuns(i => (i * 0x10001, i * 0x100010001L));
-        CheckPackedRuns(i => (1.5, i * 0x10001L, -2.25, 3.75f, (byte)i));
+        CheckPaddedRuns(i => ((byte)(i + 17), i * 0x10001));
+        CheckPaddedRuns(i => (i * 0x10001, i * 0x100010001L));
+        CheckPaddedRuns(i => (1.5, i * 0x10001L, -2.25, 3.75f, (byte)i));
     }
 
     [TestMethod]
-    public void CompactPaddedTupleWritesMatchIndividualValues()
+    public void PaddedTupleWritesMatchIndividualValues()
     {
-        CheckCompactWrites<(byte, int)>((values, i) =>
+        CheckPaddedWrites<(byte, int)>((values, i) =>
         {
             values[i].Item1 = (byte)(i + 17);
             values[i].Item2 = i * 0x10001;
         });
-        CheckCompactWrites<(double, long, double, float, byte)>((values, i) =>
+        CheckPaddedWrites<(double, long, double, float, byte)>((values, i) =>
         {
             values[i].Item1 = i + 0.5;
             values[i].Item2 = i * 0x10001L;
@@ -127,7 +128,7 @@ public class CompositeBlockTests
         });
     }
 
-    private static void CheckCompactWrites<T>(Action<T[], int> setFields) where T : unmanaged
+    private static void CheckPaddedWrites<T>(Action<T[], int> setFields) where T : unmanaged
     {
         var lengths = Enumerable.Range(0, 49).Concat(Enumerable.Range(60, 10)).Concat(Enumerable.Range(992, 42));
         foreach (int length in lengths)
@@ -143,7 +144,7 @@ public class CompositeBlockTests
         }
     }
 
-    private static void CheckPackedRuns<T>(Func<int, T> create) where T : unmanaged
+    private static void CheckPaddedRuns<T>(Func<int, T> create) where T : unmanaged
     {
         foreach (int length in new[] { 0, 1, 4, 8, 9, 10, 11, 31, 32, 33, 63, 64, 65, 129 })
         {
@@ -178,7 +179,7 @@ public class CompositeBlockTests
         Composes<KeyValuePair<int, DateTimeOffset>, KeyValuePairFormatter<int, DateTimeOffset, UnmanagedFormatter<int>,
             DateTimeOffsetFormatter>>(i => new(i, Date(i)), v => Items(Bytes(v.Key), Bytes(v.Value)), 14);
         ComposesResolved(i => new KeyValuePair<int, BlockTuple>(i, Tuple(i)),
-            v => Items(Bytes(v.Key), Bytes(v.Value)), 21);
+            v => Items(Bytes(v.Key), Bytes(v.Value)), 25);
         // A user's block formatter as the value (the resolver binds Cell to its raw bytes): its own map merged in.
         Assert.AreEqual(NinoElementKind.Block,
             NinoKind.Of<KeyValuePair<long, Cell>, KeyValuePairFormatter<long, Cell, UnmanagedFormatter<long>,
@@ -193,12 +194,12 @@ public class CompositeBlockTests
         Composes<(Guid, (int, bool)), ValueTupleFormatter<Guid, (int, bool), UnmanagedFormatter<Guid>,
             ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>>(
             i => (new Guid(i, (short)i, 7, 1, 2, 3, 4, 5, 6, 7, 8), (i, i % 2 == 0)),
-            v => Items(Bytes(v.Item1), Bytes(v.Item2.Item1), Bytes(v.Item2.Item2)), 21);
+            v => Items(Bytes(v.Item1), Bytes(v.Item2)), 24, NinoElementKind.Raw);
         Composes<((int, short), KeyValuePair<long, DateTimeOffset>), ValueTupleFormatter<(int, short),
             KeyValuePair<long, DateTimeOffset>, ValueTupleFormatter<int, short, UnmanagedFormatter<int>,
                 UnmanagedFormatter<short>>, KeyValuePairFormatter<long, DateTimeOffset, UnmanagedFormatter<long>,
                 DateTimeOffsetFormatter>>>(i => ((i, (short)i), new(i * 9L, Date(i))),
-            v => Items(Bytes(v.Item1.Item1), Bytes(v.Item1.Item2), Bytes(v.Item2.Key), Bytes(v.Item2.Value)), 24);
+            v => Items(Bytes(v.Item1), Bytes(v.Item2.Key), Bytes(v.Item2.Value)), 26);
     }
 
     [TestMethod]
@@ -209,7 +210,7 @@ public class CompositeBlockTests
         ComposesResolved(i => new GenericBlock<DateTimeOffset> { A = i, Item = Date(i), B = i % 3 == 1 },
             v => Items(Bytes(v.A), Bytes(v.Item), Bytes(v.B)), 15);
         ComposesResolved(i => new GenericBlock<(int, bool)> { A = i, Item = (i * 2, i % 2 == 0), B = true },
-            v => Items(Bytes(v.A), Bytes(v.Item.Item1), Bytes(v.Item.Item2), Bytes(v.B)), 10);
+            v => Items(Bytes(v.A), Bytes(v.Item), Bytes(v.B)), 13);
         ComposesResolved(i => new GenericBlockPair<int, DateTimeOffset> { Key = i, Value = (Date(i), (short)-i) },
             v => Items(Bytes(v.Key), Bytes(v.Value.Item1), Bytes(v.Value.Item2)), 16);
         ComposesResolved(i => new GenericBlockNested<short>
@@ -302,7 +303,7 @@ public class CompositeBlockTests
         foreach (byte b in new byte[] { 2, 0x80, 0xFF })
         {
             var bad = (byte[])nested.Clone();
-            bad[4 + at * 21 + 20] = b;
+            bad[4 + at * 24 + 20] = b;
             Invalid<(Guid, (int, bool))[]>(bad, $"bool at {at}: {b}");
             Invalid<List<(Guid, (int, bool))>>(bad, $"List, bool at {at}: {b}");
         }

@@ -190,10 +190,7 @@ namespace Nino.UnitTests
         {
             var expected = new List<byte>(BitConverter.GetBytes(dictionary.Count));
             foreach (var pair in dictionary)
-            {
-                expected.AddRange(NinoSerializer.Serialize(pair.Key));
-                expected.AddRange(NinoSerializer.Serialize(pair.Value));
-            }
+                expected.AddRange(NinoSerializer.Serialize(pair));
 
             return expected.ToArray();
         }
@@ -295,12 +292,10 @@ namespace Nino.UnitTests
             Keys<RunVec2, UnmanagedFormatter<RunVec2>>(values, i => new RunVec2 { X = i, Y = -i }, true);
             Keys<string, StringFormatter>(values, i => "k" + i, true);
             Keys<(int, int), ValueTupleFormatter<int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>>(values,
-                i => (i, -i), NinoBlockPlan<(int, int),
-                    ValueTupleFormatter<int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>>.IsMemory);
+                i => (i, -i), true);
             Keys<KeyValuePair<int, long>, KeyValuePairFormatter<int, long, UnmanagedFormatter<int>,
                 UnmanagedFormatter<long>>>(values, i => new KeyValuePair<int, long>(i, -i),
-                NinoBlockPlan<KeyValuePair<int, long>, KeyValuePairFormatter<int, long, UnmanagedFormatter<int>,
-                    UnmanagedFormatter<long>>>.IsMemory);
+                false);
             // Not their memory, or of no fixed size: value by value.
             Keys<RunPadded, UnmanagedFormatter<RunPadded>>(values, i => new RunPadded { A = (byte)i, B = -i }, false);
             Keys<string, Utf8StringFormatter>(values, i => "ü" + i, false);
@@ -415,7 +410,7 @@ namespace Nino.UnitTests
 
             // Raw pairs: a block in a list, and the entry a block in a dictionary (its key and value mapped at their
             // offsets in it, the hash code and link skipped): the same bytes.
-            Assert.AreEqual(NinoElementKind.Block, NinoKind.Of<KeyValuePair<int, int>,
+            Assert.AreEqual(NinoElementKind.Raw, NinoKind.Of<KeyValuePair<int, int>,
                 KeyValuePairFormatter<int, int, UnmanagedFormatter<int>, UnmanagedFormatter<int>>>());
             Assert.IsTrue(CollectionFields.EntryBlocks.Mapped);
             Assert.AreEqual(NinoElementKind.Block, NinoKind.Of<CollectionFields.MapEntry<int, int>,

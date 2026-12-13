@@ -134,6 +134,9 @@ public class UntrustedModeTests
         SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedEntries));
 
     [TestMethod]
+    public void RawPaddingMustBeZero() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedRawPadding));
+
+    [TestMethod]
     public void NestedBlocksAreChecked() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedNestedBlocks));
 
     [TestMethod]
@@ -293,7 +296,7 @@ public static partial class SettingsProbes
         void Slots<T>(T value, int start, int stride, int valueOffset, int count)
         {
             byte[] bytes = NinoSerializer.Serialize(value);
-            _ = NinoDeserializer.Deserialize<T>(bytes);
+            NinoDeserializer.Deserialize<T>(bytes);
             for (int i = 0; i < count; i++)
             {
                 int at = start + i * stride;
@@ -340,7 +343,7 @@ public static partial class SettingsProbes
         int whenAt = Find(data, whenBytes);
         int priceAt = Find(data, new byte[] { 0x0D, 0x0C, 0x0B, 0x0A }) - 4; // flags, then hi
         int rawAt = Find(data, BitConverter.GetBytes(0x5A5A5A5A));
-        int pairAt = Find(data, BitConverter.GetBytes(0x6B6B6B6B)) - 1; // the wire packs (bool, int): 5 bytes
+        int pairAt = Find(data, BitConverter.GetBytes(0x6B6B6B6B)) + 4; // the int precedes the bool in auto layout
         var scale29 = BitConverter.GetBytes(29 << 16);
         var dateOnly = BitConverter.GetBytes(DateOnly.MaxValue.DayNumber + 1);
         var timeOnly = BitConverter.GetBytes(TimeOnly.MaxValue.Ticks + 1);
@@ -354,6 +357,7 @@ public static partial class SettingsProbes
                Fails<UntrustedHolder>(With(data, rawAt + 4, 2), "bool in a raw struct member") ??
                Fails<UntrustedHolder>(With(data, rawAt + 8, badTicks), "DateTime in a raw struct member") ??
                Fails<UntrustedHolder>(With(data, pairAt, 2), "bool in a tuple member") ??
+               Fails<UntrustedHolder>(With(data, pairAt + 1, 0xAB), "padding in a tuple member") ??
                Fails<DateTime>(badTicks, "DateTime") ??
                Fails<decimal>(With(Bytes(1.5m), 0, scale29), "decimal") ??
                Fails<DateOnly>(dateOnly, "DateOnly") ??
@@ -363,19 +367,19 @@ public static partial class SettingsProbes
                Fails<DateTime[]>(With(Bytes(new[] { when, when }), 12, badTicks), "DateTime[]") ??
                Fails<List<DateTime>>(With(Bytes(new List<DateTime> { when }), 4, badTicks), "List<DateTime>") ??
                Fails<DateTime?[]>(With(Bytes(new DateTime?[] { when }), 4 + 8, badTicks), "DateTime?[]") ??
-               Fails<(bool, int)[]>(With(Bytes(new[] { (true, 1), (false, 2) }), 4, 2), "(bool, int)[]") ??
+               Fails<(bool, int)[]>(With(Bytes(new[] { (true, 1), (false, 2) }), 8, 2), "(bool, int)[]") ??
                Fails<UntrustedRaw[]>(BoolAfterA(Bytes(new[] { holder.Raw })), "UntrustedRaw[]") ??
                // Read as blocks in the default mode (one at a time here, each checked by its read).
                Fails<Subset.Blocks.BlockDated[]>(With(Bytes(Enumerable.Range(0, 40)
-                   .Select(i => new Subset.Blocks.BlockDated { Id = i, When = when }).ToArray()), 4 + 20 * 15 + 4,
+                   .Select(i => new Subset.Blocks.BlockDated { Id = i, When = when }).ToArray()), 4 + 20 * 16 + 4,
                    BitConverter.GetBytes(BadTicks)), "BlockDated[]") ??
                Fails<HashSet<DateTime>>(With(Bytes(new HashSet<DateTime> { when }), 4, badTicks), "HashSet<DateTime>") ??
-               Fails<Dictionary<int, DateTime>>(With(Bytes(new Dictionary<int, DateTime> { [1] = when }), 8, badTicks),
+               Fails<Dictionary<int, DateTime>>(With(Bytes(new Dictionary<int, DateTime> { [1] = when }), 12, badTicks),
                    "Dictionary<int, DateTime>") ??
                Fails<Dictionary<DateTime, string>>(
                    With(Bytes(new Dictionary<DateTime, string> { [when] = "a" }), 4, badTicks), "Dictionary<DateTime, string>") ??
                Fails<KeyValuePair<int, DateTime>[]>(
-                   With(Bytes(new[] { new KeyValuePair<int, DateTime>(1, when) }), 8, badTicks), "KeyValuePair[]") ??
+                   With(Bytes(new[] { new KeyValuePair<int, DateTime>(1, when) }), 12, badTicks), "KeyValuePair[]") ??
                "ok";
     }
 
@@ -577,11 +581,11 @@ public static partial class SettingsProbes
                 return n + ": valid entries";
             foreach (int i in new[] { 0, n / 2, n - 1 })
             {
-                if (Fails<Dictionary<int, DateTime>>(With(map, 4 + 12 * i + 4, bad), $"{n}: Dictionary<int, DateTime> {i}") is { } a)
+                if (Fails<Dictionary<int, DateTime>>(With(map, 4 + 16 * i + 8, bad), $"{n}: Dictionary<int, DateTime> {i}") is { } a)
                     return a;
                 if (Fails<HashSet<DateTime>>(With(set, 4 + 8 * i, bad), $"{n}: HashSet<DateTime> {i}") is { } b)
                     return b;
-                if (Fails<Dictionary<long, bool>>(With(bools, 4 + 9 * i + 8, 3), $"{n}: Dictionary<long, bool> {i}") is { } c)
+                if (Fails<Dictionary<long, bool>>(With(bools, 4 + 16 * i + 8, 3), $"{n}: Dictionary<long, bool> {i}") is { } c)
                     return c;
             }
         }
@@ -589,14 +593,40 @@ public static partial class SettingsProbes
         return "ok";
     }
 
+    public static string UntrustedRawPadding(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        var tuple = ((byte)7, 101);
+        var pair = new KeyValuePair<byte, long>(7, 101);
+        var padded = new PaddedPlain { A = 7, B = 101 };
+        var nullable = new NinoNullable<PaddedPlain>(padded);
+        var array = Enumerable.Repeat(tuple, 33).ToArray();
+        var map = new Dictionary<byte, long> { [pair.Key] = pair.Value };
+
+        return Corrupt(tuple, 5) ??
+               Corrupt(array, 4 + 5) ??
+               Corrupt(array, 4 + 16 * 8 + 6) ??
+               Corrupt(array.ToList(), 4 + 32 * 8 + 7) ??
+               Corrupt(pair, 1) ??
+               Corrupt(map, 4 + 1) ??
+               Corrupt(padded, 2) ??
+               Corrupt((PaddedPlain?)padded, 1 + 2) ??
+               Corrupt(nullable, 16 + 2) ??
+               "ok";
+
+        static string Corrupt<T>(T value, int offset)
+        {
+            byte[] bytes = NinoSerializer.Serialize(value);
+            NinoDeserializer.Deserialize<T>(bytes);
+            return Fails<T>(With(bytes, offset, 0xAB), $"{typeof(T)} padding at {offset}");
+        }
+    }
+
     public static string UntrustedNestedBlocks(byte[] _)
     {
         NinoSettings.Untrusted = true;
-        var map = NinoBlockPlan<(Guid, (DateTime, bool)), ValueTupleFormatter<Guid, (DateTime, bool),
-            UnmanagedFormatter<Guid>, ValueTupleFormatter<DateTime, bool, UnmanagedFormatter<DateTime>,
-                UnmanagedFormatter<bool>>>>.Description;
-        if (map?.Checked != true || map.Bools?.SequenceEqual(new[] { 24 }) != true)
-            return "nested DateTime or bool check missing from block map";
+        if (NinoLayout<(Guid, (DateTime, bool))>.Checks == null)
+            return "nested DateTime or bool check missing from raw layout";
 
         var values = Enumerable.Range(0, 33)
             .Select(i => (Guid.Empty, (new DateTime(637_000_000_000_000_000 + i), i % 2 == 0))).ToArray();
@@ -606,10 +636,10 @@ public static partial class SettingsProbes
 
         foreach (int index in new[] { 0, 16, 32 })
         {
-            int item = sizeof(int) + index * 25;
-            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 24, 2), $"nested bool at {index}") is { } flag)
+            int item = sizeof(int) + index * 32;
+            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 16, 2), $"nested bool at {index}") is { } flag)
                 return flag;
-            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 16, BitConverter.GetBytes(BadTicks)),
+            if (Fails<(Guid, (DateTime, bool))[]>(With(data, item + 24, BitConverter.GetBytes(BadTicks)),
                     $"nested DateTime at {index}") is { } ticks)
                 return ticks;
         }

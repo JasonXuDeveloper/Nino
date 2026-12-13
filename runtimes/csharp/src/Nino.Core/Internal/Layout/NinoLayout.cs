@@ -556,9 +556,14 @@ namespace Nino.Core.Internal
                 }
 
                 var layout = type.StructLayoutAttribute;
-                kind = layout?.Value ?? LayoutKind.Sequential;
-                pack = layout != null && layout.Pack > 0 ? layout.Pack : 0;
-                minSize = layout?.Size ?? 0;
+                var definition = Canonical && type.IsGenericType ? type.GetGenericTypeDefinition() : null;
+                // The CoreCLR declarations are part of the wire rule. Other hosts can ship BCL types with
+                // different layout metadata, which still describes their memory side of the conversion.
+                bool tuple = definition != null && NinoReflection.IsMultiItemValueTuple(definition);
+                bool pair = definition == typeof(KeyValuePair<,>);
+                kind = tuple ? LayoutKind.Auto : pair ? LayoutKind.Sequential : layout?.Value ?? LayoutKind.Sequential;
+                pack = !tuple && !pair && layout != null && layout.Pack > 0 ? layout.Pack : 0;
+                minSize = tuple || pair ? 0 : layout?.Size ?? 0;
                 foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                     fields.Add(new KeyValuePair<Type, int>(NinoReflection.LayoutFieldType(field),
                         kind == LayoutKind.Explicit ? (int)Marshal.OffsetOf(type, field.Name) : -1));
@@ -577,8 +582,20 @@ namespace Nino.Core.Internal
             ? new NinoLayout.Info { Size = 0 }
             : NinoLayout.Get(typeof(T), Unsafe.SizeOf<T>());
 
+        private static readonly bool IsComposite = IsRawCompositeType();
+        private static readonly bool UnknownComposite = IsComposite && Info.Align == 0;
+
         /// <summary>Whether values can be copied as raw memory on this runtime.</summary>
-        public static readonly bool IsCanonical = Info.Canonical;
+        public static readonly bool IsCanonical = Info.Canonical && !UnknownComposite;
+
+        private static bool IsRawCompositeType()
+        {
+            if (!typeof(T).IsGenericType)
+                return false;
+            var definition = typeof(T).GetGenericTypeDefinition();
+            return definition == typeof(KeyValuePair<,>) || definition == typeof(ValueTuple<>) ||
+                   NinoReflection.IsMultiItemValueTuple(definition);
+        }
 
         /// <summary>
         /// Whether <typeparamref name="T"/> is or holds <c>Vector&lt;T&gt;</c>: its converted paths throw
@@ -601,24 +618,23 @@ namespace Nino.Core.Internal
         /// (<see cref="NinoLayout.ValueChecks"/>: offset and kind pairs in the wire layout); null otherwise, and for a
         /// type without such fields. Declared before <see cref="CopiesAsIs"/>, which reads it.
         /// </summary>
-        internal static readonly NinoValueChecks Checks = NinoLimits.Untrusted && typeof(T) != typeof(bool) &&
-                                                !RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-            ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null)
-            : null;
+        internal static readonly NinoValueChecks Checks = GetChecks();
+
+        private static NinoValueChecks GetChecks()
+        {
+            if (typeof(T) == typeof(bool) || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                return null;
+            if (NinoLimits.Untrusted)
+                return NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null);
+
+            // Item-wise tuple and pair reads validated bools even with the default settings.
+            return IsComposite ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), boolsOnly: true) : null;
+        }
 
         // Conversion can discard the wire padding, so check nullable fields before moving their bytes.
         private static readonly NinoValueChecks WireSlotChecks = NinoLimits.Untrusted && !Info.Canonical && Info.Absent != null
             ? NinoLayout.WithSlots(new List<int>(), Info.Absent)
             : null;
-
-        /// <summary>
-        /// Whether values are read as their bytes, one (<see cref="Read"/>) or a block of them (arrays, lists): canonical,
-        /// not a <c>bool</c>, whose byte is checked (0 or 1), and without <see cref="Checks"/>. The read paths test this field where they tested
-        /// <see cref="IsCanonical"/> and take their other path for the rest, so the check costs the other types nothing,
-        /// not even code to fold (in a large method the inliner counts that too).
-        /// </summary>
-        internal static readonly bool CopiesAsIs = Info.Canonical && typeof(T) != typeof(bool) && Checks == null;
-
 
         private static readonly NinoMask Mask = Info.Mask == null && Info.Absent == null
             ? null
@@ -630,6 +646,19 @@ namespace Nino.Core.Internal
         /// for these types.
         /// </summary>
         public static readonly bool HasPadding = Mask != null;
+
+        /// <summary>
+        /// Whether values can be read directly from canonical bytes. Bools, checked fields and layouts with
+        /// padding take the checked or masked copy.
+        /// </summary>
+        internal static readonly bool CopiesAsIs = IsCanonical && typeof(T) != typeof(bool) &&
+                                                   Checks == null && !HasPadding;
+
+        internal static void CheckPadding(ref byte source, int count)
+        {
+            if (GapCount != 0)
+                Mask.CheckPadding(ref source, count, typeof(T));
+        }
 
         /// <summary>Size of a value on the wire.</summary>
         public static readonly int WireSize = Info.Size;
@@ -806,6 +835,8 @@ namespace Nino.Core.Internal
                 NinoReflection.RefuseHostSizedVector(typeof(T));
             if (HoldsIl2CppSplit)
                 NinoThrow.Il2CppSplitLayout(typeof(T), Info.Il2CppSplit);
+            if (UnknownComposite)
+                NinoThrow.UnknownRawLayout(typeof(T));
             NinoLayout.Convert(Info, ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)), ref destination, true);
         }
 
@@ -834,9 +865,18 @@ namespace Nino.Core.Internal
                 NinoReflection.RefuseHostSizedVector(typeof(T));
             if (HoldsIl2CppSplit)
                 NinoThrow.Il2CppSplitLayout(typeof(T), Info.Il2CppSplit);
+            if (UnknownComposite)
+                NinoThrow.UnknownRawLayout(typeof(T));
+            if (HasPadding && NinoLimits.Untrusted)
+                CheckPadding(ref source, 1);
+
             T value = default;
             if (Info.Canonical)
+            {
                 value = NinoUnsafe.Read<T>(ref source);
+                if (HasPadding && !NinoLimits.Untrusted)
+                    ClearPadding(ref Unsafe.As<T, byte>(ref value));
+            }
             else
             {
                 if (WireSlotChecks != null)

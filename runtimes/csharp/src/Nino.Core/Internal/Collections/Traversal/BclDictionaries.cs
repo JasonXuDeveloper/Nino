@@ -157,6 +157,7 @@ namespace Nino.Core
         private static bool ReadsConcurrentInPlace() =>
             (typeof(TKey).IsPrimitive || typeof(TKey).IsEnum) &&
             RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>() &&
+            !KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.NeedsPairLayout &&
             NinoLayout<TKey>.CopiesAsIs && NinoLayout<TValue>.CopiesAsIs &&
             NinoGather.InPlace<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() &&
             NinoBlockCollections.ReadSize<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>() > 0 &&
@@ -265,8 +266,9 @@ namespace Nino.Core
         private static bool CanonicalRawItems
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => BitConverter.IsLittleEndian && RawFormatter.Is<TKey, TKeyFormatter>() &&
-                   RawFormatter.Is<TValue, TValueFormatter>();
+            get => BitConverter.IsLittleEndian &&
+                   !KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.NeedsPairLayout &&
+                   RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>();
         }
 
         /// <summary>

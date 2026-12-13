@@ -77,22 +77,22 @@ public class BlockStructTests
     }
 
     [TestMethod]
-    public void TupleMember() => RoundTrips(Tuple, 17);
+    public void TupleMember() => RoundTrips(Tuple, 21);
 
     [TestMethod]
     public void AutoLayout() => RoundTrips(Auto, 12);
 
     [TestMethod]
-    public void PairMember() => RoundTrips(Pair, 10);
+    public void PairMember() => RoundTrips(Pair, 12);
 
     [TestMethod]
-    public void AutoProperties() => RoundTrips(Props, 8);
+    public void AutoProperties() => RoundTrips(Props, 9);
 
     [TestMethod]
-    public void NestedBlockStruct() => RoundTrips(Nested, 18);
+    public void NestedBlockStruct() => RoundTrips(Nested, 22);
 
     [TestMethod]
-    public void PaddedOverSixteenBytes() => RoundTrips(Waypoint, 15);
+    public void PaddedOverSixteenBytes() => RoundTrips(Waypoint, 17);
 
     /// <summary>
     /// Every byte of a new array read as blocks is written, padding as zero: below 6 KB the array is zeroed, so a
@@ -144,18 +144,18 @@ public class BlockStructTests
     }
 
     [TestMethod]
-    public void CheckedValues() => RoundTrips(Dated, 15);
+    public void CheckedValues() => RoundTrips(Dated, 16);
 
     [TestMethod]
     public void OtherFixedSizeTypesWithTuples()
     {
         // Of fixed size, but not blocks: written and read one at a time, as before.
-        Assert.AreEqual(17, NinoSerializer.GetFixedSize<FixedTupleSealed>());
+        Assert.AreEqual(21, NinoSerializer.GetFixedSize<FixedTupleSealed>());
         Assert.AreEqual(12, NinoSerializer.GetFixedSize<NotBlockIgnored>());
         Assert.AreEqual(12, NinoSerializer.GetFixedSize<NotBlockConstructed>());
         var sealedValue = new FixedTupleSealed { Id = 5, T = (6, 7L) };
         var bytes = NinoSerializer.Serialize(sealedValue);
-        Assert.AreEqual(17, bytes.Length);
+        Assert.AreEqual(21, bytes.Length);
         var back = NinoDeserializer.Deserialize<FixedTupleSealed>(bytes);
         Assert.AreEqual(5, back.Id);
         Assert.AreEqual((6, 7L), back.T);
@@ -209,12 +209,12 @@ public class BlockStructTests
     [TestMethod]
     public void BoolsOtherThanZeroOrOneAreErrors()
     {
-        RejectsBools(Tuple, 17, 16);
+        RejectsBools(Tuple, 21, 20);
         RejectsBools(Auto, 12, 11);
-        RejectsBools(Props, 8, 4, 7);
-        RejectsBools(Nested, 18, 16);
-        RejectsBools(Waypoint, 15, 14);
-        RejectsBools(Dated, 15, 14);
+        RejectsBools(Props, 9, 4, 7);
+        RejectsBools(Nested, 22, 20);
+        RejectsBools(Waypoint, 17, 16);
+        RejectsBools(Dated, 16, 14);
     }
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD

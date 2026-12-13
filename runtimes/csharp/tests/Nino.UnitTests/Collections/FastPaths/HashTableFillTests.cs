@@ -297,8 +297,8 @@ public class HashTableFillTests
     public void ScatteredBlocksRejectBadBools()
     {
         var setBytes = NinoSerializer.Serialize(new HashSet<(int, bool)>(Enumerable.Range(0, 6).Select(i => (i, true))));
-        // count, then (int, bool) blocks of 5 bytes: the bool of the fourth set to 2.
-        setBytes[4 + 3 * 5 + 4] = 2;
+        // count, then (int, bool) blocks of 8 bytes: the bool of the fourth set to 2.
+        setBytes[4 + 3 * 8 + 4] = 2;
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<(int, bool)>>(setBytes));
         var set = new HashSet<(int, bool)>();
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(setBytes, ref set));
@@ -306,8 +306,8 @@ public class HashTableFillTests
         Assert.IsTrue(set.Add((1, true)));
 
         var mapBytes = NinoSerializer.Serialize(Enumerable.Range(0, 6).ToDictionary(i => i, i => (true, i)));
-        // count, then pairs of 4 + 5 bytes: the bool of the third value set to 7.
-        mapBytes[4 + 2 * 9 + 4] = 7;
+        // count, then pairs of 16 bytes: the bool of the third value set to 7.
+        mapBytes[4 + 2 * 16 + 8 + 4] = 7;
         Assert.ThrowsExactly<NinoDataException>(() =>
             NinoDeserializer.Deserialize<Dictionary<int, (bool, int)>>(mapBytes));
         var map = new Dictionary<int, (bool, int)>();

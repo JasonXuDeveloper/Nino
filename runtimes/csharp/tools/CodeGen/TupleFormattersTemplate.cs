@@ -151,15 +151,20 @@ namespace Nino.CodeGen
                 : $"    /// <c>{doc}</c>: the items in order. A block where every item is raw or a block\n    /// (<see cref=\"NinoBlocks.ItemSize{{TItem, TFormatter}}\"/>), its map built from theirs.\n");
             sb.Append("    /// </summary>\n");
             AppendPreservesReadContext(sb);
-            sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
+            sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>, INinoRawComposite\n");
             AppendConstraints(sb, s);
             sb.Append("    {\n");
             AppendSizes(sb, s, $"!RuntimeHelpers.IsReferenceOrContainsReferences<{type}>()");
+            string rawItems = string.Join(" && ", s.Items.Select(i =>
+                $"RawFormatter<{s.Type(i)}, TF{i}>.UsesLayout"));
+            sb.Append($"        private static readonly bool Raw = {rawItems};\n");
+            sb.Append("        bool INinoRawComposite.UsesRawLayout => Raw;\n\n");
             AppendBodyTraits(sb, s);
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Serialize({type} value, ref Writer writer)\n");
             sb.Append("        {\n");
             sb.Append("            // A block (a constant check): one capacity check for the tuple.\n");
+            sb.Append("            if (Raw)\n            {\n                writer.WriteValue(in value);\n                return;\n            }\n\n");
             sb.Append("            if (Fixed)\n");
             sb.Append("            {\n");
             sb.Append("                WriteItems(in value, ref writer.Reserve(Size));\n");
@@ -173,6 +178,7 @@ namespace Nino.CodeGen
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
             sb.Append("        {\n");
+            sb.Append($"            if (Raw)\n            {{\n                value = reader.ReadValue<{type}>();\n                return;\n            }}\n\n");
             sb.Append("            if (Fixed)\n");
             sb.Append("            {\n");
             sb.Append("                ReadItems(ref value, ref reader.ReadBlock(Size));\n");
@@ -186,11 +192,12 @@ namespace Nino.CodeGen
             sb.Append($"        int INinoFormatter<{type}>.FixedSize\n");
             sb.Append("        {\n");
             sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
-            sb.Append("            get => Fixed ? Size : -1;\n");
+            sb.Append($"            get => Raw ? NinoLayout<{type}>.Size : Fixed ? Size : -1;\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append($"        NinoBlockMap INinoFormatter<{type}>.BlockMap()\n");
             sb.Append("        {\n");
+            sb.Append("            if (Raw)\n                return new NinoBlockMap();\n");
             sb.Append("            if (!Fixed)\n");
             sb.Append("                return null;\n");
             sb.Append($"            var value = default({type});\n");
@@ -211,12 +218,14 @@ namespace Nino.CodeGen
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        private static void WriteItems(in {type} value, ref byte destination)\n");
             sb.Append("        {\n");
+            sb.Append($"            if (Raw)\n            {{\n                NinoLayout<{type}>.Write(ref destination, in value);\n                return;\n            }}\n\n");
             AppendItemWrites(sb, s, "            ", "value", "destination");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        private static void ReadItems(ref {type} value, ref byte source)\n");
             sb.Append("        {\n");
+            sb.Append($"            if (Raw)\n            {{\n                value = NinoLayout<{type}>.Read(ref source);\n                return;\n            }}\n\n");
             foreach (int i in s.Items)
                 sb.Append($"            {s.Call("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
             sb.Append("        }\n");

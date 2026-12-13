@@ -55,6 +55,35 @@ namespace Nino.Core.Internal
         private readonly IntPtr _kernelTable;
 #endif
 
+        // OR-test a repeated keep mask over complete vectors, then check the remaining bytes.
+        internal void CheckPadding(ref byte source, int count, Type type)
+        {
+            int size = _mask.Length;
+            int bytes = count * size;
+            int i = 0;
+#if NET8_0_OR_GREATER
+            int phase = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                ref byte masks = ref NinoUnsafe.GetArrayDataReference(_vectorMask);
+                var bad = Vector128<byte>.Zero;
+                for (; i <= bytes - 16; i += 16)
+                {
+                    bad |= Vector128.LoadUnsafe(ref source, (nuint)i) &
+                           ~Vector128.LoadUnsafe(ref masks, (nuint)phase);
+                    phase += 16;
+                    if (phase == _vectorPeriod)
+                        phase = 0;
+                }
+                if (bad != Vector128<byte>.Zero)
+                    NinoThrow.NonzeroPadding(type);
+            }
+#endif
+            for (; i < bytes; i++)
+                if ((Unsafe.Add(ref source, i) & ~_mask[i % size]) != 0)
+                    NinoThrow.NonzeroPadding(type);
+        }
+
         /// <summary>(offset, length) of each run of cleared bytes in one element.</summary>
         public int[] Gaps => _gaps;
 
@@ -1197,7 +1226,10 @@ namespace Nino.Core.Internal
                 var v = ops.Load(ref mask, m);
 #if NET8_0_OR_GREATER
                 if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<TVector>() == 16)
-                    i = CopyPairs(ref destination, ref source, i, end - 1, ops.Lower(v));
+                {
+                    var keep = ops.Lower(v);
+                    i = CopyPairs(ref destination, ref source, i, end - 1, keep, keep);
+                }
 #endif
                 // The final store handles the vector at end, even when it is aligned.
                 for (; i + 3 * width < end; i += 4 * width)
@@ -1219,6 +1251,15 @@ namespace Nino.Core.Internal
             {
                 if (m >= period)
                     m -= period;
+#if NET8_0_OR_GREATER
+                if (AdvSimd.Arm64.IsSupported && width == 16 && period == 32)
+                {
+                    // The 64-byte step leaves the same two mask phases for the remaining vectors.
+                    var first = ops.Lower(ops.Load(ref mask, m));
+                    var second = ops.Lower(ops.Load(ref mask, (m + 16) & 31));
+                    i = CopyPairs(ref destination, ref source, i, end, first, second);
+                }
+#endif
                 for (; i <= end; i += width)
                 {
                     ops.Store(ops.And(ops.Load(ref source, i), ops.Load(ref mask, m)), ref destination, i);
@@ -1256,7 +1297,7 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint CopyPairs(ref byte destination, ref byte source, nuint i, nuint end,
-            Vector128<byte> v)
+            Vector128<byte> first, Vector128<byte> second)
         {
             fixed (byte* d = &destination, s = &source)
             {
@@ -1264,8 +1305,8 @@ namespace Nino.Core.Internal
                 {
                     var (a, b) = AdvSimd.Arm64.LoadPairVector128(s + i);
                     var (c, e) = AdvSimd.Arm64.LoadPairVector128(s + i + 32);
-                    AdvSimd.Arm64.StorePair(d + i, a & v, b & v);
-                    AdvSimd.Arm64.StorePair(d + i + 32, c & v, e & v);
+                    AdvSimd.Arm64.StorePair(d + i, a & first, b & second);
+                    AdvSimd.Arm64.StorePair(d + i + 32, c & first, e & second);
                 }
             }
 

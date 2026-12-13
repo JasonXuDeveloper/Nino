@@ -24,6 +24,9 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        private static bool PaddedPair =>
+            KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.NeedsPairLayout;
+
         private static bool RawPairs
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -58,7 +61,7 @@ namespace Nino.Core
         public static void Write(Dictionary<TKey, TValue> value, ref Writer writer, bool rawPairs, bool useCursor)
         {
             int count = value.Count;
-            if (rawPairs)
+            if (rawPairs && !PaddedPair)
             {
                 int stride = RawPairSize;
                 ref byte pairs = ref writer.ReserveCounted(count, stride);
@@ -229,7 +232,8 @@ namespace Nino.Core
         public static int MinPairSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
+            get => PaddedPair ? NinoLayout<KeyValuePair<TKey, TValue>>.Size :
+                   NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
                    NinoElements.MinSingleSize<TValue, TValueFormatter>();
         }
 
@@ -298,12 +302,12 @@ namespace Nino.Core
         public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
-            if (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
+            if (!PaddedPair && KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
                 (uint)(length - 1) < 16 && TryOverwriteRawValues(dictionary, length, ref reader))
                 return;
 
             // Also when the keys read (into an array of the length) would take far more memory than the data.
-            if (before == 0 || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
+            if (before == 0 || PaddedPair || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
             {

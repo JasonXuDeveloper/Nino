@@ -16,7 +16,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, TF1> : INinoFormatter<ValueTuple<T1>>
+    public struct ValueTupleFormatter<T1, TF1> : INinoFormatter<ValueTuple<T1>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
     {
         // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.
@@ -29,6 +29,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>();
@@ -37,6 +40,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -49,6 +58,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -61,11 +76,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1>);
@@ -84,12 +101,24 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
         }
 
@@ -183,7 +212,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<ValueTuple<T1, T2>>
+    public struct ValueTupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<ValueTuple<T1, T2>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
     {
@@ -200,6 +229,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>();
@@ -208,6 +240,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -221,6 +259,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -234,11 +278,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2>);
@@ -258,6 +304,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
         }
@@ -265,6 +317,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
         }
@@ -409,7 +467,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<ValueTuple<T1, T2, T3>>
+    public struct ValueTupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<ValueTuple<T1, T2, T3>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -429,6 +487,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>();
@@ -437,6 +498,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -451,6 +518,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -465,11 +538,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3>);
@@ -490,6 +565,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -498,6 +579,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
@@ -669,7 +756,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<ValueTuple<T1, T2, T3, T4>>
+    public struct ValueTupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<ValueTuple<T1, T2, T3, T4>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -692,6 +779,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout && RawFormatter<T4, TF4>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>();
@@ -700,6 +790,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3, T4> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -715,6 +811,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3, T4>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -730,11 +832,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3, T4>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3, T4>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3, T4>);
@@ -756,6 +860,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3, T4>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -765,6 +875,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3, T4>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
@@ -960,7 +1076,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>
+    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -986,6 +1102,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout && RawFormatter<T4, TF4>.UsesLayout && RawFormatter<T5, TF5>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>();
@@ -994,6 +1113,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -1010,6 +1135,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3, T4, T5>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -1026,11 +1157,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3, T4, T5>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3, T4, T5>);
@@ -1053,6 +1186,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3, T4, T5>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -1063,6 +1202,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3, T4, T5>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
@@ -1282,7 +1427,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>
+    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -1311,6 +1456,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout && RawFormatter<T4, TF4>.UsesLayout && RawFormatter<T5, TF5>.UsesLayout && RawFormatter<T6, TF6>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>();
@@ -1319,6 +1467,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -1336,6 +1490,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3, T4, T5, T6>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -1353,11 +1513,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3, T4, T5, T6>);
@@ -1381,6 +1543,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -1392,6 +1560,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
@@ -1635,7 +1809,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>
+    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>, INinoRawComposite
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -1667,6 +1841,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout && RawFormatter<T4, TF4>.UsesLayout && RawFormatter<T5, TF5>.UsesLayout && RawFormatter<T6, TF6>.UsesLayout && RawFormatter<T7, TF7>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>() | NinoBlocks.Dispatches<TF7>();
@@ -1675,6 +1852,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -1693,6 +1876,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -1711,11 +1900,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7>);
@@ -1740,6 +1931,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -1752,6 +1949,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
@@ -2019,7 +2222,7 @@ namespace Nino.Core
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>
+    public struct ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8> : INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>, INinoRawComposite
         where TRest : struct
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
@@ -2055,6 +2258,9 @@ namespace Nino.Core
             get => !RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() && Size > 0;
         }
 
+        private static readonly bool Raw = RawFormatter<T1, TF1>.UsesLayout && RawFormatter<T2, TF2>.UsesLayout && RawFormatter<T3, TF3>.UsesLayout && RawFormatter<T4, TF4>.UsesLayout && RawFormatter<T5, TF5>.UsesLayout && RawFormatter<T6, TF6>.UsesLayout && RawFormatter<T7, TF7>.UsesLayout && RawFormatter<TRest, TF8>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // A tuple whose item dispatches subtypes dispatches them too (its items' bits).
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>() | NinoBlocks.Dispatches<TF7>() | NinoBlocks.Dispatches<TF8>();
@@ -2063,6 +2269,12 @@ namespace Nino.Core
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer)
         {
             // A block (a constant check): one capacity check for the tuple.
+            if (Raw)
+            {
+                writer.WriteValue(in value);
+                return;
+            }
+
             if (Fixed)
             {
                 WriteItems(in value, ref writer.Reserve(Size));
@@ -2082,6 +2294,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value)
         {
+            if (Raw)
+            {
+                value = reader.ReadValue<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>();
+                return;
+            }
+
             if (Fixed)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
@@ -2101,11 +2319,13 @@ namespace Nino.Core
         int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Fixed ? Size : -1;
+            get => Raw ? NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.Size : Fixed ? Size : -1;
         }
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.BlockMap()
         {
+            if (Raw)
+                return new NinoBlockMap();
             if (!Fixed)
                 return null;
             var value = default(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>);
@@ -2131,6 +2351,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte destination)
         {
+            if (Raw)
+            {
+                NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
             NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
             NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
@@ -2144,6 +2370,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte source)
         {
+            if (Raw)
+            {
+                value = NinoLayout<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.Read(ref source);
+                return;
+            }
+
             NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
             NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
             NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));

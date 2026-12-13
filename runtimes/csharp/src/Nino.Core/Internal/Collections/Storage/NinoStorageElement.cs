@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.CodeDom.Compiler;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -104,7 +105,10 @@ namespace Nino.Core.Internal
                 : NinoBlocks.ItemSize<TKey, TKeyFormatter>();
 
         private static readonly int ValueSize = KeySize < 0 ? -1 : NinoBlocks.ItemSize<TValue, TValueFormatter>();
-        private static readonly int Size = KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
+        private static readonly bool PaddedPair =
+            KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.NeedsPairLayout;
+        private static readonly int Size = PaddedPair ? NinoLayout<KeyValuePair<TKey, TValue>>.Size
+            : KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
 
         private static bool Fixed
         {
@@ -123,23 +127,44 @@ namespace Nino.Core.Internal
         }
 
         NinoBlockMap INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>.BlockMap() => Fixed
-            ? new NinoBlockMap()
+            ? PaddedPair ? new NinoBlockMap() : new NinoBlockMap()
                 .Item<TKey, TKeyFormatter>(CollectionFields.MapEntry<TKey, TValue>.KeyOffset)
                 .Item<TValue, TValueFormatter>(CollectionFields.MapEntry<TKey, TValue>.ValueOffset)
             : null;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>.WriteFixed(
-            in CollectionFields.MapEntry<TKey, TValue> value, ref byte destination)
+            in CollectionFields.MapEntry<TKey, TValue> value, ref byte destination) => WriteBlock(in value, ref destination);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteBlock(in CollectionFields.MapEntry<TKey, TValue> value, ref byte destination)
         {
+            if (PaddedPair)
+            {
+                var pair = new KeyValuePair<TKey, TValue>(value.Key, value.Value);
+                NinoLayout<KeyValuePair<TKey, TValue>>.Write(ref destination, in pair);
+                return;
+            }
+
             NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
             NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>.ReadBlock(
-            ref CollectionFields.MapEntry<TKey, TValue> value, ref byte source)
+            ref CollectionFields.MapEntry<TKey, TValue> value, ref byte source) => ReadBlock(ref value, ref source);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadBlock(ref CollectionFields.MapEntry<TKey, TValue> value, ref byte source)
         {
+            if (PaddedPair)
+            {
+                var pair = NinoLayout<KeyValuePair<TKey, TValue>>.Read(ref source);
+                value.Key = pair.Key;
+                value.Value = pair.Value;
+                return;
+            }
+
             NinoBlocks.ReadItem<TKey, TKeyFormatter>(ref value.Key, ref source);
             NinoBlocks.ReadItem<TValue, TValueFormatter>(ref value.Value, ref Unsafe.Add(ref source, KeySize));
         }
@@ -184,9 +209,7 @@ namespace Nino.Core.Internal
         {
             if (Fixed)
             {
-                ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
-                NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
+                WriteBlock(in value, ref writer.Reserve(Size));
                 return;
             }
 
@@ -197,6 +220,12 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref CollectionFields.MapEntry<TKey, TValue> value)
         {
+            if (PaddedPair)
+            {
+                ReadBlock(ref value, ref reader.ReadBlock(Size));
+                return;
+            }
+
             default(TKeyFormatter).Deserialize(ref reader, ref value.Key);
             default(TValueFormatter).Deserialize(ref reader, ref value.Value);
         }

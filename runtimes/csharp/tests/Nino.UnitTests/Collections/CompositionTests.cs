@@ -26,7 +26,7 @@ namespace Nino.UnitTests
             _ => new string('x', 50 + i % 90),
         };
 
-        /// <summary>The count, then each tuple's items through their own formatters.</summary>
+        /// <summary>The count, then each tuple written individually.</summary>
         private static byte[] Expected<T1, T2, TF1, TF2>(IReadOnlyCollection<(T1, T2)> values)
             where TF1 : struct, INinoFormatter<T1>
             where TF2 : struct, INinoFormatter<T2>
@@ -34,10 +34,15 @@ namespace Nino.UnitTests
             var buffer = new NinoArrayBufferWriter();
             var writer = new Writer(buffer);
             writer.WriteLength(values.Count);
-            foreach (var (a, b) in values)
+            foreach (var value in values)
             {
-                default(TF1).Serialize(a, ref writer);
-                default(TF2).Serialize(b, ref writer);
+                if (RawFormatter<(T1, T2), ValueTupleFormatter<T1, T2, TF1, TF2>>.UsesLayout)
+                    writer.WriteValue(in value);
+                else
+                {
+                    default(TF1).Serialize(value.Item1, ref writer);
+                    default(TF2).Serialize(value.Item2, ref writer);
+                }
             }
 
             writer.Flush();
@@ -87,7 +92,7 @@ namespace Nino.UnitTests
             Tuples<string, long, StringFormatter, UnmanagedFormatter<long>>(Text, i => -i * 1000L, true);
             Tuples<string, DateTimeOffset, StringFormatter, DateTimeOffsetFormatter>(Text,
                 i => new DateTimeOffset(2021, 3, 4, 5, 6, 7, TimeSpan.FromMinutes(i % 300)), true);
-            // A tuple of values is a block, not a cursor run.
+            // A raw tuple uses its layout directly.
             Tuples<int, long, UnmanagedFormatter<int>, UnmanagedFormatter<long>>(i => i, i => i * 7L, false);
         }
 

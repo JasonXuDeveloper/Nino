@@ -1955,6 +1955,11 @@ namespace Nino.Core
                     Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
                     NinoChecks.InvalidSlot(ref src, count, Stride);
                 }
+                if (NinoLayout<T>.HasPadding)
+                {
+                    for (int i = 0; i < count; i++)
+                        NinoLayout<T>.CheckPadding(ref Unsafe.Add(ref src, i * Stride + Offset), 1);
+                }
                 if (NinoLayout<T>.Checks is { } checks)
                     NinoLayout.Check(checks, ref Unsafe.Add(ref src, Offset), count, Stride, typeof(T));
                 NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);

@@ -515,7 +515,7 @@ namespace Nino.UnitTests
         {
             [TestMethod]
             [Timeout(10000)]
-            public void ValueTuplesWriteTheirFieldsInOrder()
+            public void RawValueTuplesUseCanonicalFieldOffsets()
             {
                 var data = ((byte)4, 1920);
                 var bytes = NinoSerializer.Serialize(data);
@@ -523,10 +523,10 @@ namespace Nino.UnitTests
                 var data2 = (1920, (byte)4);
                 var bytes2 = NinoSerializer.Serialize(data2);
 
-                Console.WriteLine(string.Join(",", bytes));
-                Console.WriteLine(string.Join(",", bytes2));
-
-                Assert.AreNotEqual(string.Join(",", bytes), string.Join(",", bytes2));
+                CollectionAssert.AreEqual(new byte[] { 128, 7, 0, 0, 4, 0, 0, 0 }, bytes);
+                CollectionAssert.AreEqual(bytes, bytes2);
+                Assert.AreEqual(data, NinoDeserializer.Deserialize<(byte, int)>(bytes));
+                Assert.AreEqual(data2, NinoDeserializer.Deserialize<(int, byte)>(bytes2));
             }
         }
 

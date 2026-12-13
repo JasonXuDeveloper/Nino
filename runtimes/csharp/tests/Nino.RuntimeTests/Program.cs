@@ -529,7 +529,7 @@ public static class Program
         foreach (int at in new[] { 0, 37, 99 })
         {
             var bad = (byte[])waypoints.Clone();
-            bad[4 + at * 11 + 10] = 2;
+            bad[4 + at * 13 + 12] = 2;
             bool rejected;
             try { NinoDeserializer.Deserialize<Waypoint[]>(bad); rejected = false; }
             catch (NinoDataException) { rejected = true; }

@@ -36,11 +36,8 @@ public class PriorityQueueFastPathTests
 
             using var expected = new NinoArrayBufferWriter();
             NinoSerializer.Serialize(queue.Count, expected);
-            foreach (var (element, priority) in queue.UnorderedItems)
-            {
-                NinoSerializer.Serialize(element, expected);
-                NinoSerializer.Serialize(priority, expected);
-            }
+            foreach (var pair in queue.UnorderedItems)
+                NinoSerializer.Serialize(pair, expected);
 
             using var actual = OffsetWriter();
             NinoSerializer.Serialize(queue, actual);

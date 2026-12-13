@@ -6,8 +6,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary>
-    /// <c>KeyValuePair&lt;TKey, TValue&gt;</c>: key, then value. A block where both items are raw or blocks
-    /// (<see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>), as a value tuple of them.
+    /// <c>KeyValuePair&lt;TKey, TValue&gt;</c>: the canonical raw layout when both items use raw layouts,
+    /// otherwise the key and value through their formatters.
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext, argumentCount: 4,
         last: FormatterTraits.Raw, previous: FormatterTraits.Raw)]
@@ -15,14 +15,25 @@ namespace Nino.Core
         last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext,
         previous: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>
-        : INinoFormatter<KeyValuePair<TKey, TValue>>
+        : INinoFormatter<KeyValuePair<TKey, TValue>>, INinoRawComposite
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        private static readonly bool Raw = RawFormatter<TKey, TKeyFormatter>.UsesLayout &&
+                                           RawFormatter<TValue, TValueFormatter>.UsesLayout;
+        bool INinoRawComposite.UsesRawLayout => Raw;
+
         // The items' wire bytes (-1: of no fixed size), and the pair's: their sum, or -1.
         private static readonly int KeySize = NinoBlocks.ItemSize<TKey, TKeyFormatter>();
         private static readonly int ValueSize = NinoBlocks.ItemSize<TValue, TValueFormatter>();
-        private static readonly int Size = KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
+        private static readonly int Size = Raw ? NinoLayout<KeyValuePair<TKey, TValue>>.Size
+            : KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
+
+        // The entry kernels write adjacent key and value fields. Take the pair formatter when they do not
+        // match the canonical pair layout.
+        internal static readonly bool NeedsPairLayout = Raw &&
+            (!NinoLayout<KeyValuePair<TKey, TValue>>.IsCanonical ||
+             KeyAt != 0 || ValueAt != KeySize || Size != KeySize + ValueSize);
 
         // Where the pair keeps its key and value (-1: not known on this runtime).
         private static int KeyAt => CollectionFields.PairLayout<TKey, TValue>.Key;
@@ -49,7 +60,8 @@ namespace Nino.Core
         }
 
         NinoBlockMap INinoFormatter<KeyValuePair<TKey, TValue>>.BlockMap() => Fixed
-            ? new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
+            ? Raw ? new NinoBlockMap()
+                : new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
             : null;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -64,6 +76,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteFixed(ref byte destination, in KeyValuePair<TKey, TValue> value)
         {
+            if (Raw)
+            {
+                NinoLayout<KeyValuePair<TKey, TValue>>.Write(ref destination, in value);
+                return;
+            }
+
             NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
             NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
         }
@@ -71,6 +89,12 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadBlock(ref byte source, ref KeyValuePair<TKey, TValue> value)
         {
+            if (Raw)
+            {
+                value = NinoLayout<KeyValuePair<TKey, TValue>>.Read(ref source);
+                return;
+            }
+
             // Every byte of both items is read: nothing of the old pair is kept.
             TKey key = default;
             TValue item = default;

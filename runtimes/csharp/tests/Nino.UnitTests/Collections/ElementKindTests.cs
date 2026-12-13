@@ -43,11 +43,9 @@ namespace Nino.UnitTests
             Kind<NinoNullable<long>, UnmanagedFormatter<NinoNullable<long>>>(NinoElementKind.Raw, 16);
             // Slot: a raw T? as the element of a collection.
             Kind<int?, UnmanagedNullableFormatter<int>>(NinoElementKind.Slot, 8);
-            // Block: a tuple of raw items (auto layout on CoreCLR: never raw), a user's block formatter,
-            // DateTimeOffset (a block formatter), and composites of raw and block items (#348): a tuple and a pair
-            // holding a DateTimeOffset, a pair holding a user's block, a tuple holding a tuple.
+            // Raw tuples use the canonical CoreCLR layout, including its padding.
             Kind<(int, long), ValueTupleFormatter<int, long, UnmanagedFormatter<int>, UnmanagedFormatter<long>>>(
-                NinoElementKind.Block, 12);
+                NinoElementKind.Raw, 16);
             Kind<Cell, CellBlockFormatter>(NinoElementKind.Block, 6);
             Kind<DateTimeOffset, DateTimeOffsetFormatter>(NinoElementKind.Block, 10);
             Kind<(int, DateTimeOffset), ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>,
@@ -58,7 +56,7 @@ namespace Nino.UnitTests
                 CellBlockFormatter>>(NinoElementKind.Block, 10);
             Kind<(Guid, (int, bool)), ValueTupleFormatter<Guid, (int, bool), UnmanagedFormatter<Guid>,
                 ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>>(
-                NinoElementKind.Block, 21);
+                NinoElementKind.Raw, 24);
             // Per value: strings, classes (a polymorphic base and a sealed class), a managed struct, a user's
             // formatter, a T? of a type that is not raw.
             Kind<string, StringFormatter>(NinoElementKind.PerValue, -1);

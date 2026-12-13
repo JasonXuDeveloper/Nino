@@ -535,20 +535,28 @@ namespace Nino.Core
             ref System.Array existing);
     }
 
-    /// <summary>
-    /// Whether <typeparamref name="TFormatter"/> is an <see cref="INinoRawFormatter"/> of <typeparamref name="T"/>. A
-    /// <c>static readonly</c> field, so the JIT folds checks against it; AOT runtimes read a field instead of boxing the
-    /// formatter. Read it through <see cref="RawFormatter.Is{T,TFormatter}"/>.
-    /// </summary>
+    /// <summary>A composite that uses its raw layout when all item formatters use theirs.</summary>
+    internal interface INinoRawComposite
+    {
+        bool UsesRawLayout { get; }
+    }
+
+    /// <summary>Cached raw-format and native-layout decisions for a given formatter.</summary>
     internal static class RawFormatter<T, TFormatter> where TFormatter : INinoFormatter<T>
     {
+        public static readonly bool UsesLayout = ComputeLayout();
         public static readonly bool Is = Compute();
 
         // Raw only where the value's memory is its wire layout (see NinoLayout). T is the formatter's own type, so no
         // reflection over its interfaces is needed (which trimming and NativeAOT may not keep).
         private static bool Compute() =>
-            typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) &&
-            NinoLayout.Get(typeof(T), Unsafe.SizeOf<T>()).Canonical;
+            UsesLayout && NinoLayout<T>.IsCanonical;
+
+        private static bool ComputeLayout() =>
+            !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+            (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) ||
+             typeof(INinoRawComposite).IsAssignableFrom(typeof(TFormatter)) &&
+             default(TFormatter) is INinoRawComposite { UsesRawLayout: true });
     }
 
     internal static class RawFormatter

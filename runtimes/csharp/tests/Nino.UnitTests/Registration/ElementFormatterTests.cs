@@ -281,25 +281,38 @@ public class ElementFormatterTests
     [TestMethod]
     public void BlockFormatterAsElementOfEveryCollection()
     {
-        var pairs = Cells.Select(c => (c.X, c.Y)).ToArray();
+        // Cell's formatter still writes its own packed layout.
+        static byte[] Expected(IEnumerable<Cell> cells, bool keys = false)
+        {
+            var values = cells.ToArray();
+            var bytes = new List<byte>(BitConverter.GetBytes(values.Length));
+            foreach (var cell in values)
+            {
+                if (keys)
+                    bytes.AddRange(BitConverter.GetBytes(cell.X));
+                bytes.AddRange(BitConverter.GetBytes(cell.X));
+                bytes.AddRange(BitConverter.GetBytes(cell.Y));
+            }
+            return bytes.ToArray();
+        }
         RoundTrip<List<Cell>, ListFormatter<List<Cell>, Cell, CellBlockFormatter>,
             ListFormatter<List<Cell>, Cell, CellPlainFormatter>>(Cells.ToList(),
-            NinoSerializer.Serialize(pairs.ToList()), x => x);
+            Expected(Cells), x => x);
         RoundTrip<Cell[], ArrayFormatter<Cell, CellBlockFormatter>, ArrayFormatter<Cell, CellPlainFormatter>>(
-            Cells, NinoSerializer.Serialize(pairs), x => x);
+            Cells, Expected(Cells), x => x);
         RoundTrip<HashSet<Cell>, HashSetFormatter<HashSet<Cell>, Cell, CellBlockFormatter>,
             HashSetFormatter<HashSet<Cell>, Cell, CellPlainFormatter>>(new HashSet<Cell>(Cells),
-            NinoSerializer.Serialize(new HashSet<(int, short)>(pairs)), x => x);
+            Expected(Cells), x => x);
         RoundTrip<Dictionary<int, Cell>, DictionaryFormatter<int, Cell, UnmanagedFormatter<int>, CellBlockFormatter>,
             DictionaryFormatter<int, Cell, UnmanagedFormatter<int>, CellPlainFormatter>>(
-            Cells.ToDictionary(c => c.X), NinoSerializer.Serialize(pairs.ToDictionary(c => c.X)), x => x.Values);
+            Cells.ToDictionary(c => c.X), Expected(Cells, keys: true), x => x.Values);
         RoundTrip<LinkedList<Cell>, CollectionFormatter<LinkedList<Cell>, Cell, CellBlockFormatter>,
             CollectionFormatter<LinkedList<Cell>, Cell, CellPlainFormatter>>(new LinkedList<Cell>(Cells),
-            NinoSerializer.Serialize(new LinkedList<(int, short)>(pairs)), x => x);
+            Expected(Cells), x => x);
         RoundTrip<Queue<Cell>, QueueFormatter<Cell, CellBlockFormatter>, QueueFormatter<Cell, CellPlainFormatter>>(
-            new Queue<Cell>(Cells), NinoSerializer.Serialize(new Queue<(int, short)>(pairs)), x => x);
+            new Queue<Cell>(Cells), Expected(Cells), x => x);
         RoundTrip<Stack<Cell>, StackFormatter<Cell, CellBlockFormatter>, StackFormatter<Cell, CellPlainFormatter>>(
-            new Stack<Cell>(Cells), NinoSerializer.Serialize(new Stack<(int, short)>(pairs)), x => x);
+            new Stack<Cell>(Cells), Expected(Cells), x => x);
     }
 
     [TestMethod]
@@ -403,7 +416,7 @@ public class ElementFormatterTests
 
     /// <summary>
     /// <paramref name="value"/> written by the block formatter and the plain one: <paramref name="bytes"/> (the same
-    /// elements as <c>(int, short)</c>) both times, and read back by both.
+    /// elements as packed <c>(int, short)</c> fields) both times, and read back by both.
     /// </summary>
     private static void RoundTrip<T, TBlock, TPlain>(T value, byte[] bytes, System.Func<T, IEnumerable<Cell>> elements)
         where TBlock : struct, INinoFormatter<T>

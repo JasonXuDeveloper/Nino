@@ -20,19 +20,19 @@ namespace Nino.Core.Internal
         /// none, or when the fields cannot be read (then nothing is checked, as nothing is converted: see
         /// <see cref="Create"/>).
         /// </summary>
-        internal static NinoValueChecks ValueChecks(Type type, int size, int[] absent = null)
+        internal static NinoValueChecks ValueChecks(Type type, int size, int[] absent = null, bool boolsOnly = false)
         {
             try
             {
                 var checks = new List<int>();
                 if (KeepsDeclarationOrder && !HoldsTabled(type) && AddChecks(type, 0, checks))
-                    return WithSlots(checks, absent);
+                    return Build(checks);
                 // Offsets read from an instance, as Compute reads them where the model does not describe the type
                 // (.NET Framework, auto-layout structs inside).
                 checks.Clear();
                 var values = MeasureMemory(type, size);
                 if (values == null)
-                    return WithSlots(checks, absent);
+                    return Build(checks);
                 for (int i = 0; i < values.Count; i++)
                 {
                     var value = values[i];
@@ -57,11 +57,20 @@ namespace Nino.Core.Internal
                     checks.Add(kind);
                 }
 
-                return WithSlots(checks, absent);
+                return Build(checks);
             }
             catch
             {
                 return WithSlots(new List<int>(), absent);
+            }
+
+            NinoValueChecks Build(List<int> checks)
+            {
+                if (boolsOnly)
+                    for (int i = checks.Count - 2; i >= 0; i -= 2)
+                        if (checks[i + 1] != NinoValueChecks.Bool)
+                            checks.RemoveRange(i, 2);
+                return WithSlots(checks, absent);
             }
         }
 
