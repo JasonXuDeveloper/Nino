@@ -211,6 +211,9 @@ namespace Nino.Immutable
 
 #pragma warning restore CS0649
 
+        // An AVL tree with an Int32 count cannot reach this height.
+        private const int WalkDepth = 128;
+
         private static readonly Node Sample = new();
         private static readonly int LeftAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._left);
         private static readonly int RightAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._right);
@@ -248,6 +251,102 @@ namespace Nino.Immutable
         /// walked the same way), where the enumerator keeps a pooled stack and checks it per item.
         /// </summary>
         public static Items ItemsOf(Node root, Node empty) => new(new NinoTreeWalk(root, empty, LeftAt, RightAt));
+
+        internal static void Write<TFormatter>(Node root, Node empty, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+#if NET10_0_OR_GREATER
+            int size = FixedPlan<TFormatter>.Size;
+            if (size > 0)
+            {
+                ref byte header = ref writer.Reserve(checked(sizeof(int) + count * size));
+                NinoUnsafe.Write(ref header, count);
+                ref byte first = ref Unsafe.Add(ref header, sizeof(int));
+                ref byte end = ref Unsafe.Add(ref first, count * size);
+                ref byte cursor = ref WriteBuckets<TFormatter>(root, empty, ref first, ref end, WalkDepth);
+                if (!Unsafe.AreSame(ref cursor, ref end))
+                    BadCount();
+                return;
+            }
+#endif
+            NinoGathered.Write<TItem, TFormatter, Items>(ItemsOf(root, empty), count, ref writer);
+        }
+
+#if NET10_0_OR_GREATER
+        private static class FixedPlan<TFormatter> where TFormatter : struct, INinoFormatter<TItem>
+        {
+            public static readonly int Size = NinoBlocks.ItemSize<TItem, TFormatter>();
+        }
+
+        private static ref byte WriteBuckets<TFormatter>(Node node, Node empty, ref byte cursor, ref byte end,
+            int depth)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            if (depth == 0)
+                BadCount();
+            while (node != empty)
+            {
+                if (node == null)
+                    BadCount();
+                var left = node._left;
+                if (left != empty)
+                {
+                    if (depth > 1 && left != null && left._left == empty && left._right == empty)
+                        cursor = ref WriteBucket<TFormatter>(left, ref cursor, ref end);
+                    else
+                        cursor = ref WriteBuckets<TFormatter>(left, empty, ref cursor, ref end, depth - 1);
+                }
+                cursor = ref WriteBucket<TFormatter>(node, ref cursor, ref end);
+                node = node._right;
+            }
+            return ref cursor;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref byte WriteBucket<TFormatter>(Node node, ref byte cursor, ref byte end)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            int size = FixedPlan<TFormatter>.Size;
+            Put<TFormatter>(in node._value._firstValue, ref cursor, ref end);
+            cursor = ref Unsafe.Add(ref cursor, size);
+            if (node._value._additionalElements != NoMore)
+                return ref WriteAdditional<TFormatter>(Unsafe.As<ListNode<TItem>>(node._value._additionalElements),
+                    ref cursor, ref end, size, WalkDepth);
+            return ref cursor;
+        }
+
+        private static ref byte WriteAdditional<TFormatter>(ListNode<TItem> node, ref byte cursor, ref byte end,
+            int size, int depth)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            if (depth == 0)
+                BadCount();
+            while (node != NoMore)
+            {
+                if (node == null)
+                    BadCount();
+                var left = node._left;
+                if (left != NoMore)
+                    cursor = ref WriteAdditional<TFormatter>(left, ref cursor, ref end, size, depth - 1);
+                Put<TFormatter>(in node._key, ref cursor, ref end);
+                cursor = ref Unsafe.Add(ref cursor, size);
+                node = node._right;
+            }
+            return ref cursor;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Put<TFormatter>(in TItem item, ref byte destination, ref byte end)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            if (Unsafe.AreSame(ref destination, ref end))
+                BadCount();
+            NinoGathered.WriteFixedItem<TItem, TFormatter>(in item, ref destination);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BadCount() => throw new InvalidOperationException("Nino: invalid immutable hash tree.");
+#endif
 
         internal struct Items : INinoGatherSource<TItem>
         {
@@ -443,6 +542,10 @@ namespace Nino.Immutable
         public static HashTree<KeyValuePair<TKey, TValue>>.Items PairsOf(ImmutableDictionary<TKey, TValue> dictionary) =>
             HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(ViewOf(dictionary)._root, End);
 
+        internal static void Write<TFormatter>(ImmutableDictionary<TKey, TValue> dictionary, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>> =>
+            HashTree<KeyValuePair<TKey, TValue>>.Write<TFormatter>(ViewOf(dictionary)._root, End, dictionary.Count, ref writer);
+
         /// <summary>The dictionary of <paramref name="pairs"/> (sorted by hash), or null to build it the usual way.</summary>
         public static ImmutableDictionary<TKey, TValue> Create(KeyValuePair<TKey, TValue>[] pairs, int count,
             out bool checkedCollisions)
@@ -495,6 +598,10 @@ namespace Nino.Immutable
 
         /// <summary>The items of <paramref name="set"/> in its enumerator's order, a chunk at a time.</summary>
         public static HashTree<T>.Items ItemsOf(ImmutableHashSet<T> set) => HashTree<T>.ItemsOf(ViewOf(set)._root, End);
+
+        internal static void Write<TFormatter>(ImmutableHashSet<T> set, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            HashTree<T>.Write<TFormatter>(ViewOf(set)._root, End, set.Count, ref writer);
 
         /// <summary>Hashes the elements once, then builds a tree from their buckets.</summary>
         public static ImmutableHashSet<T> Create(NinoTreeInput<T> items)

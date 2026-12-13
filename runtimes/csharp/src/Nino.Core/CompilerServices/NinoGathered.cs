@@ -39,6 +39,15 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoGathered
     {
+#if NET10_0_OR_GREATER
+        /// <summary>Writes a raw or fixed-width block item into an already reserved slot.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteFixedItem<T, TFormatter>(in T item, ref byte destination)
+            where TFormatter : struct, INinoFormatter<T> =>
+            NinoGather.WriteFixedItem<T, TFormatter>(in item, ref destination);
+#endif
+
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/>: <paramref name="count"/> of them, or, for
         /// -1, as many as it gives (the count patched after them).
