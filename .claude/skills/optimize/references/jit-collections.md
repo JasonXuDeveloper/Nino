@@ -447,6 +447,12 @@ Rules in short:
   were 2.31–2.61 µs, against 8.67–8.70 µs at 0c096217 and 2.59–2.60 µs at feat. Keep the fused path on Arm64,
   where the typed fill took about 1.36 µs against 0.55 µs fused. BenchmarkDotNet Quick on Haswell measured
   2.67 µs for the fix, 8.73 µs at 0c096217 and 2.65 µs at feat.
+  Runner A/B 49143447678 found base/head ratios of 0.88–0.91 on three x64 CPUs with the capacity-estimating wrapper.
+  Dispatch to the fused writer only on Arm64, before entering the shared writer, and use feat's original
+  gather entry and pair cursor on x64. On Haswell, `WriteConcurrent`, the collection dispatch and the
+  benchmark entry had identical Tier 1 instructions to feat with default PGO. With tiered PGO disabled,
+  the two shared gather methods also matched. Default-PGO alternating calls measured 2.45 µs against
+  feat's 2.58–2.66 µs.
 - Reserve a raw dictionary's exact wire bytes at its caller, as main did. 03b36e114 made even a fixed-size
   dictionary probe for free space and fall back through a second writer path. In #355 the `Dictionary<int, int>`
   writer grew from 240 to 384 bytes and 7 to 16 stack accesses. Send the reservation to the existing strided block
