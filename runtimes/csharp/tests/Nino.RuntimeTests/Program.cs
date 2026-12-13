@@ -153,7 +153,7 @@ public static class Program
         });
         producer.Start();
         producer.Join();
-        var expected = NinoSerializer.Serialize(bag.ToArray().Reverse().ToArray());
+        var expected = NinoSerializer.Serialize(Enumerable.Reverse(bag.ToArray()).ToArray());
         using var buffer = new NinoArrayBufferWriter(expected.Length);
         NinoSerializer.Serialize(bag, buffer);
         bool same = buffer.WrittenSpan.SequenceEqual(expected);
