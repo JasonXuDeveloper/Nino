@@ -134,6 +134,10 @@ public class UntrustedModeTests
         SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedEntries));
 
     [TestMethod]
+    public void RawCompositeBoolsMustBeZeroOrOne() =>
+        SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedRawCompositeBools));
+
+    [TestMethod]
     public void RawPaddingMustBeZero() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedRawPadding));
 
     [TestMethod]
@@ -590,6 +594,24 @@ public static partial class SettingsProbes
             }
         }
 
+        return "ok";
+    }
+
+    public static string UntrustedRawCompositeBools(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        StrictReadTests.CheckRawCompositeBools();
+        BlockStructTests.CheckRawTupleBools();
+        CompositeBlockTests.CheckNestedRawBools();
+        HashTableFillTests.CheckScatteredBlockBools();
+
+        // Raw pairs must be validated before the sorted list publishes them.
+        var flags = new SortedList<byte, bool>();
+        for (int i = 0; i < 40; i++)
+            flags.Add((byte)i, i % 3 == 0);
+        byte[] bad = NinoSerializer.Serialize(flags);
+        bad[4 + 2 * 37 + 1] = 2;
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SortedList<byte, bool>>(bad));
         return "ok";
     }
 

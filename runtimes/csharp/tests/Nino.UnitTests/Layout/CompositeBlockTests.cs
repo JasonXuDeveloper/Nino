@@ -298,16 +298,6 @@ public class CompositeBlockTests
         Invalid<(int, DateTimeOffset)>(data.AsSpan(4 + 14, 14).ToArray().Select((b, i) => i == 13 ? (byte)0x7F : b)
             .ToArray(), "one value, minutes");
 
-        var nested = Bytes(Enumerable.Range(0, 20).Select(i => (Guid.Empty, (i, true))).ToArray());
-        foreach (int at in new[] { 0, 9, 19 })
-        foreach (byte b in new byte[] { 2, 0x80, 0xFF })
-        {
-            var bad = (byte[])nested.Clone();
-            bad[4 + at * 24 + 20] = b;
-            Invalid<(Guid, (int, bool))[]>(bad, $"bool at {at}: {b}");
-            Invalid<List<(Guid, (int, bool))>>(bad, $"List, bool at {at}: {b}");
-        }
-
         var generic = Bytes(Enumerable.Range(0, 20).Select(i => new GenericBlock<DateTimeOffset>
             { A = i, Item = Date(i), B = true }).ToArray());
         foreach (int at in new[] { 0, 19 })
@@ -320,4 +310,18 @@ public class CompositeBlockTests
             Invalid<GenericBlock<DateTimeOffset>[]>(bad, $"generic minutes at {at}");
         }
     }
+#if NET8_0_OR_GREATER
+    internal static void CheckNestedRawBools()
+    {
+        var nested = Bytes(Enumerable.Range(0, 20).Select(i => (Guid.Empty, (i, true))).ToArray());
+        foreach (int at in new[] { 0, 9, 19 })
+        foreach (byte b in new byte[] { 2, 0x80, 0xFF })
+        {
+            var bad = (byte[])nested.Clone();
+            bad[4 + at * 24 + 20] = b;
+            Invalid<(Guid, (int, bool))[]>(bad, $"bool at {at}: {b}");
+            Invalid<List<(Guid, (int, bool))>>(bad, $"List, bool at {at}: {b}");
+        }
+    }
+#endif
 }

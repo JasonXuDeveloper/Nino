@@ -1110,6 +1110,11 @@ namespace Nino.Core.Internal
                 CopyVectors<Vector256<byte>, NinoVectors256>(ref destination, ref source, total, _vectorMask, _period256);
                 return;
             }
+            if (AdvSimd.Arm64.IsSupported && total >= 16 && (_vectorPeriod == 16 || _vectorPeriod == 32))
+            {
+                CopyArm64(ref destination, ref source, total);
+                return;
+            }
             if (_vectorMask != null && total >= Vector128<byte>.Count)
             {
                 CopyVectors<Vector128<byte>, NinoVectors128>(ref destination, ref source, total, _vectorMask, _vectorPeriod);
@@ -1224,13 +1229,6 @@ namespace Nino.Core.Internal
             if (period == width)
             {
                 var v = ops.Load(ref mask, m);
-#if NET8_0_OR_GREATER
-                if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<TVector>() == 16)
-                {
-                    var keep = ops.Lower(v);
-                    i = CopyPairs(ref destination, ref source, i, end - 1, keep, keep);
-                }
-#endif
                 // The final store handles the vector at end, even when it is aligned.
                 for (; i + 3 * width < end; i += 4 * width)
                 {
@@ -1251,15 +1249,6 @@ namespace Nino.Core.Internal
             {
                 if (m >= period)
                     m -= period;
-#if NET8_0_OR_GREATER
-                if (AdvSimd.Arm64.IsSupported && width == 16 && period == 32)
-                {
-                    // The 64-byte step leaves the same two mask phases for the remaining vectors.
-                    var first = ops.Lower(ops.Load(ref mask, m));
-                    var second = ops.Lower(ops.Load(ref mask, (m + 16) & 31));
-                    i = CopyPairs(ref destination, ref source, i, end, first, second);
-                }
-#endif
                 for (; i <= end; i += width)
                 {
                     ops.Store(ops.And(ops.Load(ref source, i), ops.Load(ref mask, m)), ref destination, i);
@@ -1290,28 +1279,55 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>
-        /// The body of <see cref="CopyVectors{TVector, TOps}"/> on Arm64, 64 bytes at a time as two load pairs and two store pairs
-        /// (ldp/stp of q registers, as the C library's memcpy copies): from <paramref name="i"/> while a whole 64
-        /// bytes fits before <paramref name="end"/> + 16; returns where it stopped.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe nuint CopyPairs(ref byte destination, ref byte source, nuint i, nuint end,
-            Vector128<byte> first, Vector128<byte> second)
+        // Keep both phases in registers. Starting at offset zero avoids alignment and phase adjustment for short
+        // runs. Each 64-byte iteration and its tail stay within the reserved source and destination.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        internal void CopyArm64(ref byte destination, ref byte source, int total)
         {
-            fixed (byte* d = &destination, s = &source)
+            ref byte mask = ref NinoUnsafe.GetArrayDataReference(_vectorMask);
+            var first = Vector128.LoadUnsafe(ref mask);
+            if (total == 16)
             {
-                for (; i + 48 <= end; i += 64)
-                {
-                    var (a, b) = AdvSimd.Arm64.LoadPairVector128(s + i);
-                    var (c, e) = AdvSimd.Arm64.LoadPairVector128(s + i + 32);
-                    AdvSimd.Arm64.StorePair(d + i, a & first, b & second);
-                    AdvSimd.Arm64.StorePair(d + i + 32, c & first, e & second);
-                }
+                (Vector128.LoadUnsafe(ref source) & first).StoreUnsafe(ref destination);
+                return;
             }
 
-            return i;
+            var second = _vectorPeriod == 16 ? first : Vector128.LoadUnsafe(ref mask, 16);
+            ref byte input = ref source;
+            ref byte output = ref destination;
+            int remaining = total;
+            for (; remaining >= 64; remaining -= 64)
+            {
+                var a = Vector128.LoadUnsafe(ref input) & first;
+                var b = Vector128.LoadUnsafe(ref input, 16) & second;
+                var c = Vector128.LoadUnsafe(ref input, 32) & first;
+                var d = Vector128.LoadUnsafe(ref input, 48) & second;
+                a.StoreUnsafe(ref output);
+                b.StoreUnsafe(ref output, 16);
+                c.StoreUnsafe(ref output, 32);
+                d.StoreUnsafe(ref output, 48);
+                input = ref Unsafe.Add(ref input, 64);
+                output = ref Unsafe.Add(ref output, 64);
+            }
+
+            nuint i = (nuint)(total - remaining);
+            nuint end = (nuint)total - 16;
+            if (remaining >= 32)
+            {
+                (Vector128.LoadUnsafe(ref source, i) & first).StoreUnsafe(ref destination, i);
+                (Vector128.LoadUnsafe(ref source, i + 16) & second).StoreUnsafe(ref destination, i + 16);
+                i += 32;
+                remaining -= 32;
+            }
+
+            if (remaining >= 16)
+                (Vector128.LoadUnsafe(ref source, i) & first).StoreUnsafe(ref destination, i);
+
+            if ((remaining & 15) != 0)
+                (Vector128.LoadUnsafe(ref source, end) &
+                 Vector128.LoadUnsafe(ref mask, end & (nuint)(_vectorPeriod - 1))).StoreUnsafe(ref destination, end);
         }
+
 #endif
 
         /// <summary>

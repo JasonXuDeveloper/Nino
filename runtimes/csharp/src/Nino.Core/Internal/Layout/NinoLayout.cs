@@ -618,18 +618,10 @@ namespace Nino.Core.Internal
         /// (<see cref="NinoLayout.ValueChecks"/>: offset and kind pairs in the wire layout); null otherwise, and for a
         /// type without such fields. Declared before <see cref="CopiesAsIs"/>, which reads it.
         /// </summary>
-        internal static readonly NinoValueChecks Checks = GetChecks();
-
-        private static NinoValueChecks GetChecks()
-        {
-            if (typeof(T) == typeof(bool) || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                return null;
-            if (NinoLimits.Untrusted)
-                return NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null);
-
-            // Item-wise tuple and pair reads validated bools even with the default settings.
-            return IsComposite ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), boolsOnly: true) : null;
-        }
+        internal static readonly NinoValueChecks Checks =
+            NinoLimits.Untrusted && typeof(T) != typeof(bool) && !RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                ? NinoLayout.ValueChecks(typeof(T), Unsafe.SizeOf<T>(), Info.Canonical ? Info.Absent : null)
+                : null;
 
         // Conversion can discard the wire padding, so check nullable fields before moving their bytes.
         private static readonly NinoValueChecks WireSlotChecks = NinoLimits.Untrusted && !Info.Canonical && Info.Absent != null
@@ -647,13 +639,16 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly bool HasPadding = Mask != null;
 
+        internal static readonly bool ChecksPadding = NinoLimits.Untrusted && Info.Mask != null;
+
         /// <summary>
-        /// Whether values can be read directly from canonical bytes. Bools, checked fields and layouts with
-        /// padding take the checked or masked copy.
+        /// Whether values can be read directly from canonical bytes. Untrusted mode checks padding and raw fields.
+        /// A standalone bool is checked in both modes.
         /// </summary>
         internal static readonly bool CopiesAsIs = IsCanonical && typeof(T) != typeof(bool) &&
-                                                   Checks == null && !HasPadding;
+                                                   Checks == null && !ChecksPadding;
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void CheckPadding(ref byte source, int count)
         {
             if (GapCount != 0)
@@ -727,7 +722,17 @@ namespace Nino.Core.Internal
         public static void CopyToWire(ref byte destination, ref byte source, int count)
         {
             if (HasPadding)
-                Mask.Copy(ref destination, ref source, count);
+            {
+                if (count == 1)
+                    WriteCanonical(ref destination, in Unsafe.As<byte, T>(ref source));
+#if NET8_0_OR_GREATER
+                else if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && AbsentCount == 0 &&
+                         Unsafe.SizeOf<T>() is 8 or 16 or 32)
+                    Mask.CopyArm64(ref destination, ref source, count * Unsafe.SizeOf<T>());
+#endif
+                else
+                    Mask.Copy(ref destination, ref source, count);
+            }
             else
                 NinoUnsafe.Copy(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>());
         }
@@ -753,8 +758,8 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Copies a canonical block into a caller's buffer: <see cref="CopyToWire"/> (Nino's block copy, or the masked
-        /// copy) where the two are disjoint, the overlap-safe span move (then the padding cleared) where the caller's
-        /// span aliases the source, and for one padded value.
+        /// copy) where the two are disjoint, and the overlap-safe span move (then padding cleared) where the
+        /// caller's span aliases the source.
         /// </summary>
         // The span move is Memmove at every size: glibc runs it as rep movsb on AMD, 2 to 30 times as slow as Nino's
         // vector loop up to 16 KB (NinoUnsafe.CopyOver64). Only buffer writers other than NinoArrayBufferWriter come
@@ -764,7 +769,7 @@ namespace Nino.Core.Internal
         {
             if (source.IsEmpty)
                 return;
-            if (HasPadding && count == 1 || source.Overlaps(body))
+            if (source.Overlaps(body))
             {
                 source.CopyTo(body);
                 ClearPadding(ref MemoryMarshal.GetReference(body), count);
@@ -778,15 +783,51 @@ namespace Nino.Core.Internal
         public static void Write(ref byte destination, in T value)
         {
             if (IsCanonical)
-            {
-                NinoUnsafe.WriteIn(ref destination, in value);
-                ClearPadding(ref destination);
-            }
+                WriteCanonical(ref destination, in value);
             else
-            {
                 WriteConverted(ref destination, value);
-            }
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteCanonical(ref byte destination, in T value)
+        {
+#if NET8_0_OR_GREATER
+            if (HasPadding && AbsentCount == 0 && Vector128.IsHardwareAccelerated &&
+                (Unsafe.SizeOf<T>() == 16 || Unsafe.SizeOf<T>() == 32))
+            {
+                ref byte source = ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value));
+                if (Unsafe.SizeOf<T>() == 32 && Vector256.IsHardwareAccelerated)
+                {
+                    (Vector256.LoadUnsafe(ref source) & SingleMask.Wide).StoreUnsafe(ref destination);
+                }
+                else if (Unsafe.SizeOf<T>() == 32)
+                {
+                    // Load both halves before writing over a value that aliases the caller's buffer.
+                    var first = Vector128.LoadUnsafe(ref source) & SingleMask.First;
+                    var second = Vector128.LoadUnsafe(ref source, 16) & SingleMask.Second;
+                    first.StoreUnsafe(ref destination);
+                    second.StoreUnsafe(ref destination, 16);
+                }
+                else
+                {
+                    (Vector128.LoadUnsafe(ref source) & SingleMask.First).StoreUnsafe(ref destination);
+                }
+                return;
+            }
+#endif
+            NinoUnsafe.WriteIn(ref destination, in value);
+            ClearPadding(ref destination);
+        }
+
+#if NET8_0_OR_GREATER
+        private static class SingleMask
+        {
+            internal static readonly Vector128<byte> First = Vector128.Create(Info.Mask.AsSpan(0, 16));
+            internal static readonly Vector128<byte> Second = Unsafe.SizeOf<T>() == 32
+                ? Vector128.Create(Info.Mask.AsSpan(16, 16)) : default;
+            internal static readonly Vector256<byte> Wide = Vector256.Create(First, Second);
+        }
+#endif
 
 #if !NET8_0_OR_GREATER
         // A noncanonical NinoNullable<T> is still a raw struct. Its layout map can feed the existing byte
@@ -867,16 +908,12 @@ namespace Nino.Core.Internal
                 NinoThrow.Il2CppSplitLayout(typeof(T), Info.Il2CppSplit);
             if (UnknownComposite)
                 NinoThrow.UnknownRawLayout(typeof(T));
-            if (HasPadding && NinoLimits.Untrusted)
+            if (ChecksPadding)
                 CheckPadding(ref source, 1);
 
             T value = default;
             if (Info.Canonical)
-            {
                 value = NinoUnsafe.Read<T>(ref source);
-                if (HasPadding && !NinoLimits.Untrusted)
-                    ClearPadding(ref Unsafe.As<T, byte>(ref value));
-            }
             else
             {
                 if (WireSlotChecks != null)

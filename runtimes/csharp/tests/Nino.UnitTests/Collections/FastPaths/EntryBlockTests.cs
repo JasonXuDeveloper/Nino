@@ -152,9 +152,6 @@ public class EntryBlockTests
             // A count one more than the data holds, and the data one byte short.
             Rejected<Dictionary<long, bool>>(With(data, 0, BitConverter.GetBytes(n + 1)), "count");
             Rejected<Dictionary<long, bool>>(data.AsSpan(0, data.Length - 1).ToArray(), "short");
-            // A bool of 2 in the first, middle and last entry: 4 + 16 * i + 8.
-            foreach (int i in new[] { 0, n / 2, n - 1 })
-                Rejected<Dictionary<long, bool>>(With(data, 4 + 16 * i + 8, 2), "bool " + i);
             if (n > 1)
             {
                 // The last key the same as the first.

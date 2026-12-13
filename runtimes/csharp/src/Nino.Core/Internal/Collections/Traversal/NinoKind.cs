@@ -192,9 +192,7 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly bool CopiedWhole = Kind switch
         {
-            NinoElementKind.Raw => NinoLayout<T>.CopiesAsIs ||
-                                   NinoLayout<T>.HasPadding && NinoLayout<T>.Info.Absent == null &&
-                                   NinoLayout<T>.Checks == null && !NinoLimits.Untrusted,
+            NinoElementKind.Raw => NinoLayout<T>.CopiesAsIs,
             NinoElementKind.Slot => default(TFormatter).SlotsAreMemory,
             NinoElementKind.Block => NinoBlockPlan<T, TFormatter>.ReadSize > 0 && NinoBlockPlan<T, TFormatter>.Mapped,
             _ => false,

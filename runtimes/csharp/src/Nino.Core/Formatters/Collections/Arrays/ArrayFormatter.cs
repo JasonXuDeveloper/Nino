@@ -33,6 +33,13 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref T[] value)
         {
+            if (value == null && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw && NinoLayout<T>.CopiesAsIs)
+            {
+                NinoRawArray.Read<T, TFormatter>(ref reader, ref value);
+                return;
+            }
+
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 

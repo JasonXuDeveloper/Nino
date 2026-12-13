@@ -97,7 +97,7 @@ namespace Nino.Core
         bool INinoRawArrayFormatter.TryReadSegments(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count,
             ref Array existing)
         {
-            if (!NinoLayout<T>.CopiesAsIs || NinoLayout<T>.HasPadding)
+            if (!NinoLayout<T>.CopiesAsIs)
                 return false;
 
             var array = Unsafe.As<T[]>(existing);
@@ -165,22 +165,7 @@ namespace Nino.Core
                 return;
             }
 
-            // One bounds check for the count and the elements: a negative count (null, or invalid) is a huge
-            // unsigned size and takes the cold path.
-            int length = reader.UnsafeRead<int>();
-            ulong bytes = (ulong)(uint)length * (uint)Unsafe.SizeOf<T>();
-            if (bytes > (uint)reader.Remaining || TooLong(length))
-            {
-                if (length != NinoWire.NullLength)
-                    NinoThrow.InvalidLength(length);
-                NinoRecycler.Discard(ref value);
-                return;
-            }
-
-            var array = NinoElements.EnsureLength<T, UnmanagedFormatter<T>>(ref value, length, uninitialized: true);
-            ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
-            ref byte source = ref reader.UnsafeAdvance((int)bytes);
-            NinoUnsafe.CopyElements(ref destination, ref source, (uint)bytes, mayOverlap: false);
+            NinoRawArray.Read<T, UnmanagedFormatter<T>>(ref reader, ref value);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -192,5 +177,33 @@ namespace Nino.Core
             reader.ReadUnmanagedRaw(array.AsSpan(), fresh: array != current);
             return array;
         }
+    }
+
+    /// <summary>Reads a canonical raw array that needs no data checks beyond its length.</summary>
+    internal static class NinoRawArray
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read<T, TFormatter>(ref Reader reader, ref T[] value)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            // One bounds check for the count and the elements: a negative count (null, or invalid) is a huge
+            // unsigned size and takes the cold path.
+            int length = reader.UnsafeRead<int>();
+            ulong bytes = (ulong)(uint)length * (uint)Unsafe.SizeOf<T>();
+            if (bytes > (uint)reader.Remaining ||
+                (NinoLimits.LengthCapped && (uint)length > (uint)NinoLimits.MaxCollectionLength))
+            {
+                if (length != NinoWire.NullLength)
+                    NinoThrow.InvalidLength(length);
+                NinoRecycler.Discard(ref value);
+                return;
+            }
+
+            var array = NinoElements.EnsureLength<T, TFormatter>(ref value, length, uninitialized: true);
+            ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
+            ref byte source = ref reader.UnsafeAdvance((int)bytes);
+            NinoUnsafe.CopyElements(ref destination, ref source, (uint)bytes, mayOverlap: false);
+        }
+
     }
 }

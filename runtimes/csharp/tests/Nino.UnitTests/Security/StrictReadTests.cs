@@ -153,18 +153,6 @@ public class StrictReadTests
     }
 
     [TestMethod]
-    public void StridedBoolReadsRejectInvalidFlagsAtThePayloadEnd()
-    {
-        const int count = 129;
-        var values = Enumerable.Repeat((byte.MaxValue, true), count).ToList();
-        var bytes = NinoSerializer.Serialize(values);
-        Assert.AreEqual(sizeof(int) + count * 2, bytes.Length);
-        CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<List<(byte, bool)>>(bytes));
-        Invalid<List<(byte, bool)>>(WithByte(bytes, sizeof(int) + 1, 2));
-        Invalid<List<(byte, bool)>>(WithByte(bytes, bytes.Length - 1, 2));
-    }
-
-    [TestMethod]
     public void BoolsOtherThanZeroOrOneAreErrors()
     {
         Assert.IsTrue(NinoDeserializer.Deserialize<bool>(new byte[] { 1 }));
@@ -190,11 +178,25 @@ public class StrictReadTests
                 Assert.IsTrue(existing.TrueForAll(v => v), "a rejected read changed an existing list");
             }
 
-            Invalid<Dictionary<int, bool>>(Concat(Ints(1, 5), new[] { b }));
-            Invalid<Dictionary<bool, int>>(Concat(Ints(1), new[] { b }, Ints(5)));
+            Invalid<Dictionary<string, bool>>(Concat(Ints(1), NinoSerializer.Serialize("k"), new[] { b }));
+            Invalid<Dictionary<bool, string>>(Concat(Ints(1), new[] { b }, NinoSerializer.Serialize("v")));
             Invalid<HashSet<bool>>(Concat(Ints(1), new[] { b }));
             Invalid<StrictFlags>(Concat(new[] { b }, NinoSerializer.Serialize("a")));
             Invalid<(bool, string)>(Concat(new[] { b }, NinoSerializer.Serialize("a")));
+            // bool?[]: [has value][value] each; the second value is the bad one.
+            var nullables = NinoSerializer.Serialize(new bool?[] { true, false, null });
+            Assert.AreEqual(4 + 3 * 2, nullables.Length);
+            nullables[4 + 2 + 1] = b;
+            Invalid<bool?[]>(nullables);
+        }
+    }
+
+#if NET8_0_OR_GREATER
+    internal static void CheckRawCompositeBools()
+    {
+        CheckStridedRawBools();
+        foreach (byte b in new byte[] { 2, 0x80, 0xFF })
+        {
             // Tuples and pairs of raw items read as blocks: the vector paths move the bytes without ReadBlock, so the
             // bools are checked before them, wherever the bad one is (every place in a step of eight, and the tail).
             foreach (int length in new[] { 1, 9, 33, 100 })
@@ -211,14 +213,21 @@ public class StrictReadTests
                 var padded = pairs.Select(p => (1f, 2f, (p.i, (short)3), p.Item1)).ToArray();
                 Invalid<(float, float, (int, short), bool)[]>(WithByte(NinoSerializer.Serialize(padded), 4 + at * 24 + 8, b));
             }
-
-            // bool?[]: [has value][value] each; the second value is the bad one.
-            var nullables = NinoSerializer.Serialize(new bool?[] { true, false, null });
-            Assert.AreEqual(4 + 3 * 2, nullables.Length);
-            nullables[4 + 2 + 1] = b;
-            Invalid<bool?[]>(nullables);
         }
     }
+
+    private static void CheckStridedRawBools()
+    {
+        const int count = 129;
+        var values = Enumerable.Repeat((byte.MaxValue, true), count).ToList();
+        var bytes = NinoSerializer.Serialize(values);
+        Assert.AreEqual(sizeof(int) + count * 2, bytes.Length);
+        CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<List<(byte, bool)>>(bytes));
+        Invalid<List<(byte, bool)>>(WithByte(bytes, sizeof(int) + 1, 2));
+        Invalid<List<(byte, bool)>>(WithByte(bytes, bytes.Length - 1, 2));
+    }
+
+#endif
 
     [TestMethod]
     public void NullableBoolSingletonChecksTheFlagBeforeTheValue()

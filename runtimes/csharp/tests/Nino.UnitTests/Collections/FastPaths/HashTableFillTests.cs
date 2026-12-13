@@ -293,8 +293,8 @@ public class HashTableFillTests
     /// A bool other than 0 or 1 inside a value scattered into a set's or a dictionary's entries is invalid data, and
     /// the collection read into is left empty.
     /// </summary>
-    [TestMethod]
-    public void ScatteredBlocksRejectBadBools()
+#if NET8_0_OR_GREATER
+    internal static void CheckScatteredBlockBools()
     {
         var setBytes = NinoSerializer.Serialize(new HashSet<(int, bool)>(Enumerable.Range(0, 6).Select(i => (i, true))));
         // count, then (int, bool) blocks of 8 bytes: the bool of the fourth set to 2.
@@ -316,4 +316,5 @@ public class HashTableFillTests
         map[1] = (true, 1);
         Assert.AreEqual(1, map.Count);
     }
+#endif
 }

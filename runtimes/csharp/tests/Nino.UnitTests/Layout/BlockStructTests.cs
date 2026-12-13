@@ -211,11 +211,18 @@ public class BlockStructTests
     {
         RejectsBools(Tuple, 21, 20);
         RejectsBools(Auto, 12, 11);
-        RejectsBools(Props, 9, 4, 7);
+        RejectsBools(Props, 9, 4);
         RejectsBools(Nested, 22, 20);
         RejectsBools(Waypoint, 17, 16);
+    }
+
+#if NET8_0_OR_GREATER
+    internal static void CheckRawTupleBools()
+    {
+        RejectsBools(Props, 9, 7);
         RejectsBools(Dated, 16, 14);
     }
+#endif
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     /// <summary>

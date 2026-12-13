@@ -120,8 +120,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T ReadChecked<T>()
         {
-            T value = UnsafeRead<T>();
-            return NinoLayout<T>.Checks == null ? value : NinoChecks.Checked(value);
+            ref byte block = ref ReadBlock(Unsafe.SizeOf<T>());
+            return NinoUnsafe.ReadChecked<T>(ref block, 0);
         }
 
         /// <summary>

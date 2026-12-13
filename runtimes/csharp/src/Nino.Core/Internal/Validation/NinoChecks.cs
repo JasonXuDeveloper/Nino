@@ -650,24 +650,8 @@ namespace Nino.Core.Internal
         internal static void CopyValues<T>(ref byte destination, ref byte source, int count, bool fresh)
         {
             uint bytes = (uint)count * (uint)Unsafe.SizeOf<T>();
-            if (NinoLayout<T>.HasPadding)
-            {
-                if (NinoLimits.Untrusted)
-                    NinoLayout<T>.CheckPadding(ref source, count);
-                else
-                {
-                    Values<T>(ref source, count, Unsafe.SizeOf<T>());
-                    nint distance = Unsafe.ByteOffset(ref source, ref destination);
-                    if (distance >= bytes || distance <= -(long)bytes)
-                        NinoLayout<T>.CopyToWire(ref destination, ref source, count);
-                    else
-                    {
-                        NinoUnsafe.CopyElements(ref destination, ref source, bytes, mayOverlap: true);
-                        NinoLayout<T>.ClearPadding(ref destination, count);
-                    }
-                    return;
-                }
-            }
+            if (NinoLayout<T>.ChecksPadding)
+                NinoLayout<T>.CheckPadding(ref source, count);
 #if NET8_0_OR_GREATER
             // A failed fused copy (invalid data, or a layout without one vector pass) falls through: the check below
             // finds and names the invalid value.

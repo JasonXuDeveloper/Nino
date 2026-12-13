@@ -220,8 +220,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteValue<T>(ref byte destination, int offset, T value)
         {
-            Write(ref destination, offset, value);
-            NinoLayout<T>.ClearPadding(ref Unsafe.Add(ref destination, offset));
+            NinoLayout<T>.WriteCanonical(ref Unsafe.Add(ref destination, offset), in value);
         }
 
         /// <summary>
@@ -257,8 +256,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteValueIn<T>(ref byte destination, int offset, in T value)
         {
-            WriteIn(ref destination, offset, in value);
-            NinoLayout<T>.ClearPadding(ref Unsafe.Add(ref destination, offset));
+            NinoLayout<T>.WriteCanonical(ref Unsafe.Add(ref destination, offset), in value);
         }
 
         /// <summary>
@@ -322,6 +320,8 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T ReadChecked<T>(ref byte source, int offset)
         {
+            if (NinoLayout<T>.ChecksPadding)
+                NinoLayout<T>.CheckPadding(ref Unsafe.Add(ref source, offset), 1);
             T value = Read<T>(ref source, offset);
             return NinoLayout<T>.Checks == null ? value : NinoChecks.Checked(value);
         }

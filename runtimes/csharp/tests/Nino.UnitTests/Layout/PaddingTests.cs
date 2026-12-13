@@ -87,7 +87,7 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void RawTuplesClearPaddingInBothDirections()
+        public void RawTuplesCopyPaddingOnReadAndClearItOnWrite()
         {
             var values = new (int, long, byte)[33];
             MemoryMarshal.AsBytes(values.AsSpan()).Fill(0xAB);
@@ -105,7 +105,35 @@ namespace Nino.UnitTests
                 bytes[4 + 16 * i + 13] = 0xCD;
             var read = NinoDeserializer.Deserialize<(int, long, byte)[]>(bytes);
             CollectionAssert.AreEqual(values, read);
-            CollectionAssert.DoesNotContain(MemoryMarshal.AsBytes(read.AsSpan()).ToArray(), (byte)0xCD);
+            if (NinoLayout<(int, long, byte)>.IsCanonical)
+                CollectionAssert.AreEqual(bytes.AsSpan(4).ToArray(), MemoryMarshal.AsBytes(read.AsSpan()).ToArray());
+            CollectionAssert.DoesNotContain(NinoSerializer.Serialize(read), (byte)0xCD);
+
+            var key = new PaddedPlain { A = 7, B = 11 };
+            var keyBytes = NinoSerializer.Serialize(key);
+            keyBytes[3] = 0xCD;
+            var paddedKey = NinoDeserializer.Deserialize<PaddedPlain>(keyBytes);
+            Assert.IsTrue(key.Equals(paddedKey));
+            Assert.AreEqual(key.GetHashCode(), paddedKey.GetHashCode());
+            Assert.IsTrue(new HashSet<PaddedPlain> { key }.Contains(paddedKey));
+        }
+
+        [TestMethod]
+        public void SingleWideRawTupleWritesZeroPadding()
+        {
+            (double, long, double, float, byte) item = default;
+            Unsafe.InitBlockUnaligned(ref Unsafe.As<(double, long, double, float, byte), byte>(ref item),
+                0xAB, (uint)Unsafe.SizeOf<(double, long, double, float, byte)>());
+            item.Item1 = 1.5;
+            item.Item2 = 2;
+            item.Item3 = -3.5;
+            item.Item4 = 4.5f;
+            item.Item5 = 5;
+
+            var wire = NinoSerializer.Serialize(item);
+            Assert.AreEqual(32, wire.Length);
+            CollectionAssert.AreEqual(new byte[3], wire.AsSpan(29).ToArray());
+            Assert.AreEqual(item, NinoDeserializer.Deserialize<(double, long, double, float, byte)>(wire));
         }
 
         [TestMethod]

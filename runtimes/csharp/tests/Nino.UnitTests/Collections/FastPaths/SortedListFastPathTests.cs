@@ -199,13 +199,7 @@ public class SortedListFastPathTests
         Check<UInt128, long>(i => ((UInt128)(uint)(i / 3) << 96) | (uint)(i % 3), i => -i);
 #endif
 
-        // Pairs whose memory is their wire form but hold a bool are checked, never split as they lie.
-        var flags = new SortedList<byte, bool>();
-        for (int i = 0; i < 40; i++)
-            flags.Add((byte)i, i % 3 == 0);
-        byte[] bad = NinoSerializer.Serialize(flags);
-        bad[4 + 2 * 37 + 1] = 2;
-        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SortedList<byte, bool>>(bad));
+        Check<byte, bool>(i => (byte)i, i => i % 3 == 0);
 
         static void Check<TKey, TValue>(Func<int, TKey> key, Func<int, TValue> value)
         {
