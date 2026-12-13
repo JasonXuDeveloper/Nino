@@ -10,6 +10,40 @@ namespace Nino.Core.Internal
     // Groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, WebAssembly), as LanePlan describes.
     internal static partial class NinoBlockCollections
     {
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void ReadPairedShuffles<T, TFormatter>(ref byte source, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            ref byte input = ref source;
+            ref byte output = ref Unsafe.As<T, byte>(ref first);
+            var shuffle = Vector256.Create(NinoBlockPlan<T, TFormatter>.ToMemory, NinoBlockPlan<T, TFormatter>.ToMemory);
+            Vector256<byte> even = default, odd = default;
+            // The last load in each pair needs the next wire value to fill its 16-byte lane.
+            int left = count;
+            for (; left >= 5; left -= 4)
+            {
+                var a = Avx2.Shuffle(Vector256.Create(Vector128.LoadUnsafe(ref input),
+                    Vector128.LoadUnsafe(ref input, (nuint)size)), shuffle);
+                var b = Avx2.Shuffle(Vector256.Create(Vector128.LoadUnsafe(ref input, (nuint)(2 * size)),
+                    Vector128.LoadUnsafe(ref input, (nuint)(3 * size))), shuffle);
+                a.StoreUnsafe(ref output);
+                b.StoreUnsafe(ref output, 32);
+                even |= a;
+                odd |= b;
+                input = ref Unsafe.Add(ref input, 4 * size);
+                output = ref Unsafe.Add(ref output, 64);
+            }
+
+            // Test all the bool bytes together. Report failures through the ordinary validator. This kernel
+            // runs under ReadRejecting, which clears the destination if validation throws.
+            if (((even | odd) & NinoBlockPlan<T, TFormatter>.PairedBoolMask) != Vector256<byte>.Zero)
+                CheckBools<T, TFormatter>(ref source, count);
+
+            for (int i = 0; i < left; i++)
+                ReadOne<T, TFormatter>(ref Unsafe.Add(ref input, i * size),
+                    ref Unsafe.Add(ref Unsafe.As<byte, T>(ref output), i));
+        }
+
         // The same six-value lane plan, starting at zero. Skip alignment and run two groups per
         // iteration. A replay from the last safe start leaves just one scalar value.
         [MethodImpl(MethodImplOptions.NoInlining)]

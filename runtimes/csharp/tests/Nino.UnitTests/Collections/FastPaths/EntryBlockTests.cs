@@ -60,8 +60,14 @@ public class EntryBlockTests
         var concurrent = NinoDeserializer.Deserialize<System.Collections.Concurrent.ConcurrentDictionary<int, (int, bool)>>(packed);
         CollectionAssert.AreEquivalent(pairs, concurrent.ToArray());
 
+        foreach (int item in new[] { 0, 3, 64, pairs.Length - 1 })
+        {
+            var bad = With(packed, 4 + item * 9 + 8, 2);
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<KeyValuePair<int, (int, bool)>[]>(bad));
+        }
+
         packed[4 + 64 * 9 + 8] = 2;
-        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<KeyValuePair<int, (int, bool)>[]>(packed));
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SortedDictionary<int, (int, bool)>>(packed));
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<System.Collections.Concurrent.ConcurrentDictionary<int, (int, bool)>>(packed));
     }
