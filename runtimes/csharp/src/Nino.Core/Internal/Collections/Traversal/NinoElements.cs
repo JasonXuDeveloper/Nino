@@ -234,7 +234,7 @@ namespace Nino.Core.Internal
             var kind = NinoKind.Of<T, TFormatter>();
             if (kind == NinoElementKind.Raw)
                 NinoLayout<T>.CopyToWire(ref destination,
-                    ref Unsafe.As<T, byte>(ref first), count);
+                    ref Unsafe.As<T, byte>(ref first), count, shortAvx2: true);
             else if (kind == NinoElementKind.Slot)
                 default(TFormatter).WriteSlots(ref destination,
                     MemoryMarshal.CreateReadOnlySpan(ref first, count));

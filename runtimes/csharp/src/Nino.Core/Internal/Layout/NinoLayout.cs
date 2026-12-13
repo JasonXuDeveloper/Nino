@@ -719,7 +719,7 @@ namespace Nino.Core.Internal
         /// reserved by the caller, so the size fits an int: not checked again.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void CopyToWire(ref byte destination, ref byte source, int count)
+        public static void CopyToWire(ref byte destination, ref byte source, int count, bool shortAvx2 = false)
         {
             if (HasPadding)
             {
@@ -729,6 +729,10 @@ namespace Nino.Core.Internal
                 else if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && AbsentCount == 0 &&
                          Unsafe.SizeOf<T>() is 8 or 16 or 32)
                     Mask.CopyArm64(ref destination, ref source, count * Unsafe.SizeOf<T>());
+                else if (shortAvx2 && System.Runtime.Intrinsics.X86.Avx2.IsSupported &&
+                         !Vector512.IsHardwareAccelerated && AbsentCount == 0 && Unsafe.SizeOf<T>() is 8 or 16 &&
+                         (uint)(count - 32 / Unsafe.SizeOf<T>()) <= 64 - 32 / Unsafe.SizeOf<T>())
+                    Mask.CopyShortAvx2(ref destination, ref source, count * Unsafe.SizeOf<T>());
 #endif
                 else
                     Mask.Copy(ref destination, ref source, count);

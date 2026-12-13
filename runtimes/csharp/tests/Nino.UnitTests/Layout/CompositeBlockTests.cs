@@ -118,6 +118,11 @@ public class CompositeBlockTests
             values[i].Item1 = (byte)(i + 17);
             values[i].Item2 = i * 0x10001;
         });
+        CheckPaddedWrites<(int, long)>((values, i) =>
+        {
+            values[i].Item1 = i * 0x10001;
+            values[i].Item2 = i * 0x100010001L;
+        });
         CheckPaddedWrites<(double, long, double, float, byte)>((values, i) =>
         {
             values[i].Item1 = i + 0.5;

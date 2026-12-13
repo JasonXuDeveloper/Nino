@@ -1279,6 +1279,31 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
+        // One phase for strides dividing 32. The last vector, even when it overlaps the previous store,
+        // starts on an element boundary and uses the same mask.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        internal void CopyShortAvx2(ref byte destination, ref byte source, int total)
+        {
+            var keep = Vector256.LoadUnsafe(ref NinoUnsafe.GetArrayDataReference(_vectorMask));
+            nuint end = (nuint)(total - 32);
+            nuint i = 0;
+            for (; i + 96 < end; i += 128)
+            {
+                var a = Vector256.LoadUnsafe(ref source, i) & keep;
+                var b = Vector256.LoadUnsafe(ref source, i + 32) & keep;
+                var c = Vector256.LoadUnsafe(ref source, i + 64) & keep;
+                var d = Vector256.LoadUnsafe(ref source, i + 96) & keep;
+                a.StoreUnsafe(ref destination, i);
+                b.StoreUnsafe(ref destination, i + 32);
+                c.StoreUnsafe(ref destination, i + 64);
+                d.StoreUnsafe(ref destination, i + 96);
+            }
+
+            for (; i < end; i += 32)
+                (Vector256.LoadUnsafe(ref source, i) & keep).StoreUnsafe(ref destination, i);
+            (Vector256.LoadUnsafe(ref source, end) & keep).StoreUnsafe(ref destination, end);
+        }
+
         // Align destination stores for long runs. Both mask phases can be calculated once because 64 bytes is
         // a whole number of periods. Short runs start at offset zero to avoid the extra head and tail work.
         private const int MinArm64Aligned = 2048;
