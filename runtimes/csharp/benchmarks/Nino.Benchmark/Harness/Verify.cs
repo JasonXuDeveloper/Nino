@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -116,6 +117,9 @@ public static class Verify
                 return b is DateTime u && (t.ToUniversalTime() == u.ToUniversalTime() ||
                                            t.Kind == DateTimeKind.Unspecified && t.Ticks == u.Ticks);
             case StringBuilder s: return b is StringBuilder c && s.ToString() == c.ToString();
+            // The integer bag case preserves multiplicity. Its enumeration order depends on how it was filled.
+            case ConcurrentBag<int> bag:
+                return b is ConcurrentBag<int> other && bag.OrderBy(i => i).SequenceEqual(other.OrderBy(i => i));
             case string or Uri or Version: return a.Equals(b);
         }
 

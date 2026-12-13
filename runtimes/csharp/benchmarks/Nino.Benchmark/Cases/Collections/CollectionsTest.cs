@@ -66,6 +66,8 @@ namespace Nino.Benchmark;
 [BenchCase("ConcurrentStackStrings", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ConcurrentStackPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ConcurrentStackReferencePairs", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ConcurrentQueue", Builds = "v4", Libraries = "Nino LuminPack", Export = false)]
+[BenchCase("ConcurrentBag", Builds = "v4", Libraries = "Nino LuminPack", Export = false)]
 [BenchCase("SortedListMixed", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListIntLong", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SortedListLongInt", Builds = "v4", Libraries = "Nino", Export = false)]
@@ -100,6 +102,8 @@ public partial class CollectionsTest
     private static readonly ConcurrentStack<PolymorphicFooBase> ConcurrentStackPolymorphic = new(ImmutableArrayPolymorphic);
     private static readonly ConcurrentStack<(string, int)> ConcurrentStackReferencePairs =
         new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i)));
+    private static readonly ConcurrentQueue<int> ConcurrentQueue = new(Enumerable.Range(0, N));
+    private static readonly ConcurrentBag<int> ConcurrentBag = new(Enumerable.Range(0, N));
     private static readonly Dictionary<int, PolymorphicFooBase> PolymorphicValues =
         Enumerable.Range(0, N).ToDictionary(i => i, i => ImmutableArrayPolymorphic[i]);
     private static readonly SortedDictionary<int, PolymorphicFooBase> SortedDictionaryPolymorphic =
