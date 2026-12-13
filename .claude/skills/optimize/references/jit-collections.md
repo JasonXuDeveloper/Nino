@@ -162,6 +162,12 @@ Rules in short:
   counting first makes it walk its nodes twice. That trial roughly doubled ImmutableQueue and ImmutableStack
   write times and slowed a concurrent stack of padded pairs by 15–19%. Gathering into free output space
   before committing the length moved the queue by less than 1% and the stack by about 4%, within the local noise floor.
+- Give the immutable hash bucket walk a static stride and write a verified left leaf without a recursive frame.
+  The Haswell Tier1 listing of `WriteBuckets` at 0c096217 already inlined the node's value store. It used
+  six saved registers, a 40-byte stack reservation and an inlined recursive step. Bypassing the leaf frame
+  reduced the warmed local set from 5.05–5.10 to 4.10–4.11 µs and the dictionary from 5.00–5.11 to
+  4.03–4.18 µs, with both faster than feat. The bound still applies to the leaf, the parent and every
+  collision-list item. Arm64 stayed on par with 0c096217.
 - Carry the number of written items in and out of each recursive tree traversal frame. Save the count and the
   continuation only when the chunk fills or a node suspends it. In two alternating local Arm64 rounds (#355),
   this moved SortedSet from 0.56–0.57 to 0.80 against LuminPack, SortedDictionary from 0.67–0.68 to 0.91,
@@ -433,6 +439,14 @@ Rules in short:
 - Treat a concurrent dictionary's per-lock counts as a capacity hint. Nodes can come or go during the
   bucket walk. Commit the slots written and patch the observed count. The direct pair writer improved the
   local Arm64 integer dictionary write about 1.9× against both feat and LuminPack.
+  Fill memory-compatible pairs in bounded chunks on x64 using the existing typed bucket walk. In run
+  49108569539, the fused per-pair loop took 4.5–5.3× feat's time on x64. On Haswell it spilled the pair into
+  two 32-bit stack stores and reloaded it as 64 bits, a store-forwarding hazard. Direct destination stores
+  alone reduced the regression without recovering feat. The typed fill held the bucket and count state in
+  registers inside the chunk and wrote two 32-bit stores directly to the output. The final Haswell times
+  were 2.31–2.61 µs, against 8.67–8.70 µs at 0c096217 and 2.59–2.60 µs at feat. Keep the fused path on Arm64,
+  where the typed fill took about 1.36 µs against 0.55 µs fused. BenchmarkDotNet Quick on Haswell measured
+  2.67 µs for the fix, 8.73 µs at 0c096217 and 2.65 µs at feat.
 - Reserve a raw dictionary's exact wire bytes at its caller, as main did. 03b36e114 made even a fixed-size
   dictionary probe for free space and fall back through a second writer path. In #355 the `Dictionary<int, int>`
   writer grew from 240 to 384 bytes and 7 to 16 stack accesses. Send the reservation to the existing strided block
