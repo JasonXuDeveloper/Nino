@@ -33,14 +33,9 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue> value, ref Writer writer)
         {
-            // As ImmutableHashSet<T>'s, its pairs the elements: each chunk of pairs written by Nino.Core's run loops
-            // (pairs of raw items as one block, the string kernels, a polymorphic value's run loop), where key by key
-            // each was its formatter's Serialize.
             if (HashTrees.Usable)
-                NinoGathered.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    HashTree<KeyValuePair<TKey, TValue>>.Items>(DictionaryTree<TKey, TValue>.PairsOf(value),
-                    value.Count, ref writer);
+                DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    value, ref writer);
             else
                 NinoGathered.Write<KeyValuePair<TKey, TValue>,
                     KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,

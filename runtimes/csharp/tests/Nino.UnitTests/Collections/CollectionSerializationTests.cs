@@ -568,6 +568,59 @@ public class CollectionSerializationTests
         Assert.AreEqual(0, buffer.WrittenCount);
     }
 
+    [TestMethod]
+    public void DirectLinkedListWriteChecksTheVersionAfterGrowingTheBuffer()
+    {
+        if (!CollectionViews.LinkedList)
+            Assert.Inconclusive("This runtime uses the enumerator for linked lists.");
+
+        var list = new LinkedList<int>(new[] { 1, 2, 3 });
+        using var buffer = new NinoArrayBufferWriter(0, new RentCallbackPool(() => list.AddLast(4)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(list, buffer));
+        Assert.AreEqual(0, buffer.WrittenCount);
+    }
+
+#if NET10_0_OR_GREATER
+    [TestMethod]
+    public void FixedConcurrentQueueKeepsTheCapturedSegmentsAcrossClear()
+    {
+        Assert.IsTrue(ConcurrentQueueSegments<int>.Usable);
+        Assert.IsTrue(ConcurrentQueueSegments<KeyValuePair<int, long>>.Usable);
+        var queue = new ConcurrentQueue<int>();
+        for (int i = 0; i < 160; i++)
+            queue.Enqueue(i);
+        for (int i = 0; i < 29; i++)
+            queue.TryDequeue(out _);
+
+        using var buffer = new NinoArrayBufferWriter(0, new RentCallbackPool(() =>
+        {
+            queue.Clear();
+            queue.Enqueue(-1);
+        }));
+        NinoSerializer.Serialize(queue, buffer);
+        CollectionAssert.AreEqual(Enumerable.Range(29, 131).ToArray(),
+            NinoDeserializer.Deserialize<int[]>(buffer.WrittenSpan));
+        CollectionAssert.AreEqual(new[] { -1 }, queue.ToArray());
+    }
+#endif
+
+    [TestMethod]
+    public void FixedConcurrentDictionaryPatchesTheCountOfThePairsItSaw()
+    {
+        var dictionary = new ConcurrentDictionary<int, int>(1, 1024);
+        dictionary.TryAdd(0, 0);
+        using var buffer = new NinoArrayBufferWriter(0, new RentCallbackPool(() =>
+        {
+            for (int i = 1; i < 100; i++)
+                dictionary.TryAdd(i, -i);
+        }));
+        NinoSerializer.Serialize(dictionary, buffer);
+        var pairs = NinoDeserializer.Deserialize<KeyValuePair<int, int>[]>(buffer.WrittenSpan);
+        Assert.AreEqual(100, pairs.Length);
+        foreach (var pair in pairs)
+            Assert.AreEqual(-pair.Key, pair.Value);
+    }
+
     private sealed class RentCallbackPool : ArrayPool<byte>
     {
         private readonly Action _callback;

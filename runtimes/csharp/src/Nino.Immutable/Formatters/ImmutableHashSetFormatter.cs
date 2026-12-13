@@ -32,13 +32,8 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableHashSet<T> value, ref Writer writer)
         {
-            // Its tree walked (HashTrees) in the order its enumerator yields them, a chunk at a time, each chunk written
-            // by Nino.Core's run loops (raw elements as one block): the enumerator keeps a pooled stack of nodes and
-            // checks it per element. Else that (struct) enumerator: through IEnumerable<T>, each step is two interface
-            // calls.
             if (HashTrees.Usable)
-                NinoGathered.Write<T, TFormatter, HashTree<T>.Items>(SetTree<T>.ItemsOf(value), value.Count,
-                    ref writer);
+                SetTree<T>.Write<TFormatter>(value, ref writer);
             else
                 NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableHashSet<T>.Enumerator>>(
                     new(value.GetEnumerator()), value.Count, ref writer);

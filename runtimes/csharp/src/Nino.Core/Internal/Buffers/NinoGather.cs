@@ -49,6 +49,27 @@ namespace Nino.Core.Internal
         public static bool InPlace<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Memory<T, TFormatter>.Is;
 
+        /// <summary>The size of a raw or fixed-width block item, or zero for other items.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int FixedSize<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>
+        {
+            var kind = NinoKind.Of<T, TFormatter>();
+            return kind == NinoElementKind.Raw || kind == NinoElementKind.Block
+                ? NinoKind.Stride<T, TFormatter>()
+                : 0;
+        }
+
+        /// <summary>Writes one raw or fixed-width block item to a previously reserved slot.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteFixedItem<T, TFormatter>(in T item, ref byte destination)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (InPlace<T, TFormatter>())
+                NinoUnsafe.WriteIn(ref destination, 0, in item);
+            else
+                NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
+        }
+
         private static class Memory<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
         {
             public static readonly bool Is = BitConverter.IsLittleEndian &&

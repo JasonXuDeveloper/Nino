@@ -282,6 +282,9 @@ namespace Nino.Core
         {
             if (ConcurrentTables.Plan<TKey, TValue>.Chained)
             {
+                if (ConcurrentTables.TryWriteFixedPairs<TKey, TValue,
+                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(concurrent, ref writer))
+                    return;
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, ref writer);
             }

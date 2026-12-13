@@ -36,12 +36,21 @@ namespace Nino.Core
                 ConcurrentStackNodes<T>.TryWrite<TFormatter>(Unsafe.As<ConcurrentStack<T>>(value), ref writer))
                 return;
 #endif
+#if NET10_0_OR_GREATER
+            if (value.GetType() == typeof(ConcurrentBag<T>) &&
+                ConcurrentBagQueues<T>.TryWrite<TFormatter>(Unsafe.As<ConcurrentBag<T>>(value), ref writer))
+                return;
+#endif
             WriteOtherSnapshot(value, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteQueue(ConcurrentQueue<T> value, ref Writer writer)
         {
+#if NET10_0_OR_GREATER
+            if (ConcurrentQueueSegments<T>.TryWrite<TFormatter>(value, ref writer))
+                return;
+#endif
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(value.GetEnumerator()), -1,
                 ref writer);
         }

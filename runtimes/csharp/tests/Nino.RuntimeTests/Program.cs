@@ -143,6 +143,24 @@ public static class Program
         Console.WriteLine($"{name,-24} {(same ? "ok" : "MISMATCH")}");
     }
 
+    private static void BagWalked<T>(string name, T[] items)
+    {
+        var bag = new ConcurrentBag<T>(items);
+        var producer = new System.Threading.Thread(() =>
+        {
+            for (int i = 0; i < 57; i++)
+                bag.Add(items[i]);
+        });
+        producer.Start();
+        producer.Join();
+        var expected = NinoSerializer.Serialize(bag.ToArray().Reverse().ToArray());
+        using var buffer = new NinoArrayBufferWriter(expected.Length);
+        NinoSerializer.Serialize(bag, buffer);
+        bool same = buffer.WrittenSpan.SequenceEqual(expected);
+        if (!same) _failed++;
+        Console.WriteLine($"{name,-24} {(same ? "ok" : "MISMATCH")}");
+    }
+
     /// <summary>
     /// FNV-1a over <paramref name="bytes"/>: compares what each runtime wrote, in managed code (SHA256 needs OpenSSL,
     /// which the Arm32 job's qemu sysroot lacks).
@@ -241,11 +259,14 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "SetStrings"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "MapStrings"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Chains"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables+Plan`2", "Chained"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
 #if NET10_0_OR_GREATER
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetStrings"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentStackNodes`1", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentBagQueues`1", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentQueueSegments`1", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews+SortedListPlan`2", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap+Plan`2", "Usable"),
@@ -510,6 +531,14 @@ public static class Program
         // One entry: the order of more depends on the dictionary's capacity, which reading may change.
         Case("ConcurrentDict", new ConcurrentDictionary<int, int>(new Dictionary<int, int> { [42] = 7 }));
         Case("ConcurrentQueue", new ConcurrentQueue<int>(ints));
+        var queue = new ConcurrentQueue<KeyValuePair<int, long>>();
+        for (int i = 0; i < 160; i++)
+            queue.Enqueue(new KeyValuePair<int, long>(i, (long)i << 34));
+        for (int i = 0; i < 29; i++)
+            queue.TryDequeue(out _);
+        Walked("ConcurrentQueue<KVP>", queue);
+        BagWalked("ConcurrentBag<int>", ints);
+        BagWalked("ConcurrentBag<(int,long)>", ints.Select(i => (i, (long)i << 34)).ToArray());
         Case("ConcurrentStack", new ConcurrentStack<int>(ints));
         Case("ObservableColl", new ObservableCollection<int>(ints));
         Case("Collection<int>", new Collection<int>(ints.ToList()));
@@ -594,6 +623,7 @@ public static class Program
         Walked("ConcurrentDict<int,int> walked", new ConcurrentDictionary<int, int>(walk.ToDictionary(i => i * 7, i => i)));
         Walked("ConcurrentDict<str,str> walked", new ConcurrentDictionary<string, string>(walk.ToDictionary(i => "k" + i, i => "v" + i)));
         Walked("ImmHashSet<long> walked", ImmutableHashSet.CreateRange(collide));
+        Walked("ImmDict<long,int> walked", collide.Distinct().ToImmutableDictionary(i => i, i => (int)i));
         Walked("ImmDict<long,str> walked", collide.Distinct().ToImmutableDictionary(i => i, i => "v" + i));
         Walked("ImmList<string> walked", ImmutableList.CreateRange(walk.Select(i => "s" + i)));
         Walked("ImmQueue<int?> walked", ImmutableQueue.CreateRange(walk.Select(i => i % 3 == 0 ? null : (int?)i)));
