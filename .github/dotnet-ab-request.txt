@@ -581,4 +581,5 @@
 # done (run 49003092000): cpu='EPYC|Xeon|Neoverse' 8422ee43 3973cf23 3 *DeserializeStringSet* *DeserializeHashSet* *DeserializeStringDictionary* *DeserializeIntDictionary* *DeserializeFiveTuples* *DeserializePolymorphicClassArray* *DeserializeImmutableHashSet*
 # done (run 49012946140): cpu='EPYC|Xeon|Neoverse' 8422ee43 d537d20d 3 *DeserializeStringDictionary* *DeserializeStringSet* *DeserializeStringArray*
 # done (run 49024676008): cpu='EPYC|Xeon|Neoverse' 8368a644 881f24a8 3 *DeserializeHashSet* *DeserializeRandomIntSet* *DeserializeIntDictionary* *DeserializeFiveTuples* *DeserializeStringSet* *DeserializeStringDictionary*
-cpu='EPYC|Xeon|Neoverse' 881f24a8 2518f84a 3 *DeserializeFiveTuples* *DeserializeIntDictionary* *DeserializeRawStructs* *DeserializeRawNullables*
+# done (run 49036244087): cpu='EPYC|Xeon|Neoverse' 881f24a8 2518f84a 3 *DeserializeFiveTuples* *DeserializeIntDictionary* *DeserializeRawStructs* *DeserializeRawNullables*
+cpu='EPYC|Xeon|Neoverse' 7f89ed36 79e53c43 3 *FiveTuples* *IntLongPairs* *ByteIntPairs* *PaddedRaws* *KeyValuePairs*
