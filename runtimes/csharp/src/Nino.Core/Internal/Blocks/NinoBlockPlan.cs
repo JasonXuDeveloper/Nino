@@ -146,6 +146,13 @@ namespace Nino.Core.Internal
         /// <summary>Moves the final block vector to offset 16 in memory, filling its trailing padding with zero.</summary>
         public static readonly Vector128<byte> PrefixTail = IsPrefix ? BuildPrefixTail() : default;
 
+        /// <summary>Clears the bytes loaded from the next block by a full-width prefix load.</summary>
+        internal static readonly Vector256<byte> Avx2PrefixKeep = IsPrefix
+            ? Vector256.Create(Vector128<byte>.AllBitsSet,
+                Vector128.LessThan(Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+                    Vector128.Create((byte)(Size - 16))))
+            : default;
+
         private static Vector128<byte> BuildPrefixTail()
         {
             Span<byte> indices = stackalloc byte[16];

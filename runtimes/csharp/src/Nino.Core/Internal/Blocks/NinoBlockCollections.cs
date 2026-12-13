@@ -254,8 +254,8 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
-            if (Avx2.IsSupported && count >= MaxShortRun && NinoBlockPlan<T, TFormatter>.IsPrefix &&
-                !(Avx512Vbmi.IsSupported && NinoSimd.Prefer512))
+            if (Avx2.IsSupported && count >= 8 && NinoBlockPlan<T, TFormatter>.IsPrefix &&
+                (count < MaxShortRun || !(Avx512Vbmi.IsSupported && NinoSimd.Prefer512)))
             {
                 ReadAvx2Prefix<T, TFormatter>(ref source, ref Unsafe.As<T, byte>(ref first), count);
                 return;
@@ -287,9 +287,7 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
-            var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-            var keep = Vector256.Create(Vector128<byte>.AllBitsSet,
-                Vector128.LessThan(lanes, Vector128.Create((byte)(size - 16))));
+            var keep = NinoBlockPlan<T, TFormatter>.Avx2PrefixKeep;
             // Leave at least one more value after the pair so both loads stay inside the input.
             while (count > 2)
             {
@@ -301,7 +299,20 @@ namespace Nino.Core.Internal
                 destination = ref Unsafe.Add(ref destination, 64);
                 count -= 2;
             }
-            CopyPrefix<T, TFormatter, NinoReads>(ref source, ref destination, count);
+            if (count == 2)
+            {
+                // The final value still makes one full-width load safe.
+                (Vector256.LoadUnsafe(ref source) & keep).StoreUnsafe(ref destination);
+                source = ref Unsafe.Add(ref source, size);
+                destination = ref Unsafe.Add(ref destination, 32);
+            }
+
+            // The last value has no readable bytes beyond its prefix.
+            var low = Vector128.LoadUnsafe(ref source);
+            var high = Vector128.LoadUnsafe(ref source, (nuint)(size - 16));
+            var tail = NinoBlockPlan<T, TFormatter>.PrefixTail;
+            low.StoreUnsafe(ref destination);
+            (Ssse3.IsSupported ? Ssse3.Shuffle(high, tail) : Vector128.Shuffle(high, tail)).StoreUnsafe(ref destination, 16);
         }
 
         // A short run can copy each contiguous prefix directly. On read the omitted tail is initialized too,
