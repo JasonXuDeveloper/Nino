@@ -154,6 +154,14 @@ Rules in short:
 
 ## Empty collections and shared helpers
 
+- Write fixed-width linked rings and immutable hash buckets directly into one reservation. Keep the linked-list
+  version check across reservation, and use the same slot bound for a bucket's first value and additional
+  immutable-list nodes. The final alternating Arm64 probes had base/candidate ratios of 1.09–1.10 for the linked
+  list, 1.11–1.19 for the immutable hash set and 1.11–1.14 for the immutable dictionary. Retain reverse gather
+  for a fixed-width stack when
+  counting first makes it walk its nodes twice. That trial roughly doubled ImmutableQueue and ImmutableStack
+  write times and slowed a concurrent stack of padded pairs by 15–19%. Gathering into free output space
+  before committing the length moved the queue by less than 1% and the stack by about 4%, within the local noise floor.
 - Carry the number of written items in and out of each recursive tree traversal frame. Save the count and the
   continuation only when the chunk fills or a node suspends it. In two alternating local Arm64 rounds (#355),
   this moved SortedSet from 0.56–0.57 to 0.80 against LuminPack, SortedDictionary from 0.67–0.68 to 0.91,
@@ -281,6 +289,13 @@ Rules in short:
 
 ## Queues, stacks and sorted lists
 
+- Use CoreLib's observation snapshot for a concurrent queue and wait for published slot sequences before
+  copying. The final raw single- and multiple-segment Arm64 probes improved 4.3× and 5.6–5.7×, and the padded
+  pair queue improved 4.3–4.5×. For a concurrent bag,
+  reverse the order of its frozen rings in the destination and copy each ring head first. Keep buffer growth
+  and arbitrary block formatter calls outside the freeze. Use the existing block kernels for a complete
+  map, with a mapped scalar tail. The warmed raw and padded-pair bag probes improved 10.7–11.7× and
+  8.6–8.9× in the final local Arm64 check.
 - Write the two fixed-stride queue runs with a reference and count. Why: the validated ring already bounds both runs,
   and their shared reservation covers both destinations. Evidence: four local default-JIT rounds with a duplicate
   baseline showed a gain for one integer and for 64 contiguous or wrapped integers, with zero allocations; wrapped
@@ -415,6 +430,9 @@ Rules in short:
 
 ## New dictionaries of objects
 
+- Treat a concurrent dictionary's per-lock counts as a capacity hint. Nodes can come or go during the
+  bucket walk. Commit the slots written and patch the observed count. The direct pair writer improved the
+  local Arm64 integer dictionary write about 1.9× against both feat and LuminPack.
 - Reserve a raw dictionary's exact wire bytes at its caller, as main did. 03b36e114 made even a fixed-size
   dictionary probe for free space and fall back through a second writer path. In #355 the `Dictionary<int, int>`
   writer grew from 240 to 384 bytes and 7 to 16 stack accesses. Send the reservation to the existing strided block
