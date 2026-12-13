@@ -256,14 +256,14 @@ namespace Nino.Immutable
             where TFormatter : struct, INinoFormatter<TItem>
         {
 #if NET10_0_OR_GREATER
-            int size = NinoBlocks.ItemSize<TItem, TFormatter>();
+            int size = FixedPlan<TFormatter>.Size;
             if (size > 0)
             {
                 ref byte header = ref writer.Reserve(checked(sizeof(int) + count * size));
                 NinoUnsafe.Write(ref header, count);
                 ref byte first = ref Unsafe.Add(ref header, sizeof(int));
                 ref byte end = ref Unsafe.Add(ref first, count * size);
-                ref byte cursor = ref WriteBuckets<TFormatter>(root, empty, ref first, ref end, size, WalkDepth);
+                ref byte cursor = ref WriteBuckets<TFormatter>(root, empty, ref first, ref end, WalkDepth);
                 if (!Unsafe.AreSame(ref cursor, ref end))
                     BadCount();
                 return;
@@ -273,8 +273,13 @@ namespace Nino.Immutable
         }
 
 #if NET10_0_OR_GREATER
+        private static class FixedPlan<TFormatter> where TFormatter : struct, INinoFormatter<TItem>
+        {
+            public static readonly int Size = NinoBlocks.ItemSize<TItem, TFormatter>();
+        }
+
         private static ref byte WriteBuckets<TFormatter>(Node node, Node empty, ref byte cursor, ref byte end,
-            int size, int depth)
+            int depth)
             where TFormatter : struct, INinoFormatter<TItem>
         {
             if (depth == 0)
@@ -283,15 +288,30 @@ namespace Nino.Immutable
             {
                 if (node == null)
                     BadCount();
-                if (node._left != empty)
-                    cursor = ref WriteBuckets<TFormatter>(node._left, empty, ref cursor, ref end, size, depth - 1);
-                Put<TFormatter>(in node._value._firstValue, ref cursor, ref end);
-                cursor = ref Unsafe.Add(ref cursor, size);
-                if (node._value._additionalElements != NoMore)
-                    cursor = ref WriteAdditional<TFormatter>(Unsafe.As<ListNode<TItem>>(node._value._additionalElements),
-                        ref cursor, ref end, size, WalkDepth);
+                var left = node._left;
+                if (left != empty)
+                {
+                    if (depth > 1 && left != null && left._left == empty && left._right == empty)
+                        cursor = ref WriteBucket<TFormatter>(left, ref cursor, ref end);
+                    else
+                        cursor = ref WriteBuckets<TFormatter>(left, empty, ref cursor, ref end, depth - 1);
+                }
+                cursor = ref WriteBucket<TFormatter>(node, ref cursor, ref end);
                 node = node._right;
             }
+            return ref cursor;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref byte WriteBucket<TFormatter>(Node node, ref byte cursor, ref byte end)
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            int size = FixedPlan<TFormatter>.Size;
+            Put<TFormatter>(in node._value._firstValue, ref cursor, ref end);
+            cursor = ref Unsafe.Add(ref cursor, size);
+            if (node._value._additionalElements != NoMore)
+                return ref WriteAdditional<TFormatter>(Unsafe.As<ListNode<TItem>>(node._value._additionalElements),
+                    ref cursor, ref end, size, WalkDepth);
             return ref cursor;
         }
 

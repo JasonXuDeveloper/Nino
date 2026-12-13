@@ -4,12 +4,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics.X86;
-#else
-using System.Runtime.InteropServices;
 #endif
 
 namespace Nino.Core.Internal
@@ -345,6 +344,10 @@ namespace Nino.Core.Internal
             }
         }
 
+        // Haswell materializes the scalar writer's pair on the stack. Keep the typed fill on x64,
+        // including when intrinsics are disabled. Arm64's fused scalar loop has lower overhead.
+        private static readonly bool PreferChunkedPairWrite = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
         /// <summary>Writes fixed-width pairs directly while observing the enumerator's bucket order.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryWriteFixedPairs<TKey, TValue, TFormatter>(ConcurrentDictionary<TKey, TValue> dictionary,
@@ -366,6 +369,15 @@ namespace Nino.Core.Internal
             if (estimate > 0 && estimate <= (int.MaxValue - NinoWire.LengthSize) / size)
                 writer.Ensure(NinoWire.LengthSize + (int)estimate * size);
             int patch = writer.ReserveInt32();
+
+            if (PreferChunkedPairWrite && NinoGather.InPlace<KeyValuePair<TKey, TValue>, TFormatter>())
+            {
+                var pairs = new Pairs<TKey, TValue>(buckets);
+                int total = NinoGather.WriteItems<KeyValuePair<TKey, TValue>, TFormatter, Pairs<TKey, TValue>>(
+                    ref pairs, -1, ref writer);
+                writer.PatchInt32(patch, total);
+                return true;
+            }
 
             int length = Unsafe.As<Array>(buckets).Length;
             ref object heads = ref ObjectFields.At<object>(buckets, ElementsAt);
@@ -406,8 +418,13 @@ namespace Nino.Core.Internal
             private object _node;
 
             public Pairs(ConcurrentDictionary<TKey, TValue> dictionary)
+                : this(ObjectFields.At<object>(TablesOf(dictionary), BucketsAt))
             {
-                _buckets = ObjectFields.At<object>(TablesOf(dictionary), BucketsAt);
+            }
+
+            internal Pairs(object buckets)
+            {
+                _buckets = buckets;
                 _length = Unsafe.As<Array>(_buckets).Length;
                 _next = 0;
                 _node = null;
