@@ -51,6 +51,15 @@ namespace Nino.Core.Internal
         /// </summary>
         private static readonly int[] Map = Description?.Runs(NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>());
 
+        /// <summary>Copies one complete mapped item without invoking its formatter.</summary>
+        internal static void WriteMapped(ref byte destination, ref byte source)
+        {
+            var map = Map;
+            for (int i = 0; i < map.Length; i += 3)
+                NinoUnsafe.Copy(ref Unsafe.Add(ref destination, map[i + 1]), ref Unsafe.Add(ref source, map[i]),
+                    (uint)map[i + 2]);
+        }
+
         /// <summary>Whether the map covers every byte of a block (<see cref="Map"/> is not null).</summary>
         internal static readonly bool Mapped = Map != null;
 

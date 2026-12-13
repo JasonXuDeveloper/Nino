@@ -134,8 +134,15 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             WritePacked<T, TFormatter>(ref destination, ref first, count);
 
+        /// <summary>Writes a run whose map covers all wire bytes, including its scalar tail.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteMapped<T, TFormatter>(ref byte destination, ref T first, int count)
+            where TFormatter : struct, INinoFormatter<T> =>
+            WritePacked<T, TFormatter>(ref destination, ref first, count, mappedTail: true);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe void WritePacked<T, TFormatter>(ref byte destination, ref T first, int count)
+        private static unsafe void WritePacked<T, TFormatter>(ref byte destination, ref T first, int count,
+            bool mappedTail = false)
             where TFormatter : struct, INinoFormatter<T>
         {
             // The block size from its field rather than a parameter (here and in the other methods out of line): a
@@ -216,7 +223,10 @@ namespace Nino.Core.Internal
                 int n = count - i;
                 do
                 {
-                    default(TFormatter).WriteFixed(in from, ref to);
+                    if (mappedTail)
+                        NinoBlockPlan<T, TFormatter>.WriteMapped(ref to, ref Unsafe.As<T, byte>(ref from));
+                    else
+                        default(TFormatter).WriteFixed(in from, ref to);
                     from = ref Unsafe.Add(ref from, 1);
                     to = ref Unsafe.Add(ref to, size);
                 } while (--n != 0);

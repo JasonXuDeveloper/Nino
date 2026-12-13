@@ -99,7 +99,30 @@ namespace Nino.Core
         {
             if (CollectionViews.LinkedList)
             {
-                NinoGather.Write<T, TFormatter, Ring>(new Ring(linked), linked.Count, ref writer);
+                ref int version = ref CollectionFields.Version(linked);
+                int before = Volatile.Read(ref version);
+                int count = linked.Count;
+                var head = CollectionFields.Head(linked);
+                int size = NinoGather.FixedSize<T, TFormatter>();
+                if (size == 0)
+                {
+                    NinoGather.Write<T, TFormatter, Ring>(new Ring(linked), count, ref writer);
+                    return;
+                }
+
+                ref byte destination = ref writer.ReserveCounted(count, size);
+                var node = head;
+                for (int i = 0; i < count; i++)
+                {
+                    if (node == null)
+                        NinoThrow.ModifiedDuringWrite();
+                    var fields = Unsafe.As<CollectionFields.LinkedNode<T>>(node);
+                    NinoGather.WriteFixedItem<T, TFormatter>(in fields.item, ref destination);
+                    destination = ref Unsafe.Add(ref destination, size);
+                    node = fields.next;
+                }
+                if (node != head || Volatile.Read(ref version) != before)
+                    NinoThrow.ModifiedDuringWrite();
             }
             else
             {

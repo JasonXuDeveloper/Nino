@@ -39,9 +39,11 @@ namespace Nino.Core.Internal
         private delegate int FieldOffset<TField>(object instance, ref TField field);
 
         // Used only by layout probes. Taking the real field's address also works for reference-containing structs.
+        // An object byref may stand for a class field here because the helper only measures its address.
         public static int OffsetOfField<TField>(object instance, FieldInfo field)
         {
-            if (!RuntimeFeature.IsDynamicCodeSupported || field?.FieldType != typeof(TField))
+            if (!RuntimeFeature.IsDynamicCodeSupported || field == null ||
+                (field.FieldType != typeof(TField) && !(typeof(TField) == typeof(object) && field.FieldType.IsClass)))
                 throw new InvalidOperationException("The runtime field's layout is unavailable.");
 
             var read = new DynamicMethod(nameof(OffsetOfField), typeof(int), new[] { typeof(object) },

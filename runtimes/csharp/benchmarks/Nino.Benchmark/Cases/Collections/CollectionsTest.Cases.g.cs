@@ -149,6 +149,10 @@ partial class CollectionsTest
     private static readonly byte[] NinoConcurrentStackStringsBytes;
     private static readonly byte[] NinoConcurrentStackPolymorphicBytes;
     private static readonly byte[] NinoConcurrentStackReferencePairsBytes;
+    private static readonly byte[] NinoConcurrentQueueBytes;
+    private static readonly byte[] LuminPackConcurrentQueueBytes;
+    private static readonly byte[] NinoConcurrentBagBytes;
+    private static readonly byte[] LuminPackConcurrentBagBytes;
     private static readonly byte[] NinoSortedListMixedBytes;
     private static readonly byte[] NinoSortedListIntLongBytes;
     private static readonly byte[] NinoSortedListLongIntBytes;
@@ -359,6 +363,12 @@ partial class CollectionsTest
 
         NinoConcurrentStackReferencePairsBytes = NinoSerializer.Serialize(ConcurrentStackReferencePairs);
 
+        NinoConcurrentQueueBytes = NinoSerializer.Serialize(ConcurrentQueue);
+        LuminPackConcurrentQueueBytes = LuminPackBuffers.Bytes(ConcurrentQueue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoConcurrentBagBytes = NinoSerializer.Serialize(ConcurrentBag);
+        LuminPackConcurrentBagBytes = LuminPackBuffers.Bytes(ConcurrentBag, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoSortedListMixedBytes = NinoSerializer.Serialize(SortedListMixed);
 
         NinoSortedListIntLongBytes = NinoSerializer.Serialize(SortedListIntLong);
@@ -473,6 +483,8 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackStrings), NinoConcurrentStackStringsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackPolymorphic), NinoConcurrentStackPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentStackReferencePairs), NinoConcurrentStackReferencePairsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentQueue), NinoConcurrentQueueBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentBag), NinoConcurrentBagBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListMixed), NinoSortedListMixedBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListIntLong), NinoSortedListIntLongBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedListLongInt), NinoSortedListLongIntBytes.Length);
@@ -637,6 +649,8 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeSortedDictionary), LuminPackSortedDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeSortedList), LuminPackSortedListBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentDictionary), LuminPackConcurrentDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentQueue), LuminPackConcurrentQueueBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentBag), LuminPackConcurrentBagBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableQueueInts), LuminPackNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableHashSetInts), LuminPackNullableHashSetIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableGridInts), LuminPackNullableGridIntsBytes);
@@ -2239,6 +2253,66 @@ partial class CollectionsTest
     public ConcurrentStack<(string, int)> NinoDeserializeConcurrentStackReferencePairs()
     {
         return NinoDeserializer.Deserialize<ConcurrentStack<(string, int)>>(NinoConcurrentStackReferencePairsBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentQueueSerialize")]
+    public int NinoSerializeConcurrentQueue()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentQueue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentQueueSerialize")]
+    public int LuminPackSerializeConcurrentQueue()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(ConcurrentQueue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentQueueDeserialize")]
+    public ConcurrentQueue<int> NinoDeserializeConcurrentQueue()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentQueue<int>>(NinoConcurrentQueueBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentQueueDeserialize")]
+    public ConcurrentQueue<int> LuminPackDeserializeConcurrentQueue()
+    {
+        ConcurrentQueue<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackConcurrentQueueBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentBagSerialize")]
+    public int NinoSerializeConcurrentBag()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ConcurrentBag, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentBagSerialize")]
+    public int LuminPackSerializeConcurrentBag()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(ConcurrentBag, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ConcurrentBagDeserialize")]
+    public ConcurrentBag<int> NinoDeserializeConcurrentBag()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentBag<int>>(NinoConcurrentBagBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentBagDeserialize")]
+    public ConcurrentBag<int> LuminPackDeserializeConcurrentBag()
+    {
+        ConcurrentBag<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackConcurrentBagBytes, ref result);
+        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("SortedListMixedSerialize")]

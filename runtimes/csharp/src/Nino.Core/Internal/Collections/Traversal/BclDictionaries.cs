@@ -16,6 +16,9 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        // Choose the fused loop before calling the shared writer so its codegen stays independent of this path.
+        private static readonly bool WriteFixedConcurrentPairs = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
         /// <summary>Writes <paramref name="value"/> (not null) if it is one of these dictionaries.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryWrite(IDictionary<TKey, TValue> value, ref Writer writer)
@@ -28,6 +31,10 @@ namespace Nino.Core
                 case SortedList<TKey, TValue> list when CollectionViews.SortedList:
                     return TryWriteSortedList(list, ref writer);
                 case ConcurrentDictionary<TKey, TValue> concurrent:
+                    if (WriteFixedConcurrentPairs && ConcurrentTables.Plan<TKey, TValue>.Chained &&
+                        ConcurrentTables.TryWriteFixedPairs<TKey, TValue,
+                            KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(concurrent, ref writer))
+                        return true;
                     WriteConcurrent(concurrent, ref writer);
                     return true;
                 default:

@@ -278,6 +278,8 @@ CollectionViews.cs           field layouts of List, Stack, Queue, LinkedList, Ha
 CollectionViews.Mirrors.cs   the candidates: mirror classes per runtime, the fields by name (UnsafeAccessor, net10.0)
 CollectionViews.Checks.cs    the startup checks of each candidate against an instance with known contents
 ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots, startup-checked for each element layout
+ConcurrentBagQueues.cs       fixed-width writes from CoreLib's frozen work-stealing rings
+ConcurrentQueueSegments.cs   fixed-width writes from CoreLib's preserved snapshot segments
 ListAccess.cs                a List<T>'s elements as a span (CollectionsMarshal, its fields, or copies)
 PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs, written and read in place for any
                              element and priority (Write, Adopt: published once in heap order); verified offsets
