@@ -51,7 +51,7 @@ namespace Nino.Core.Internal
             var il = read.GetILGenerator();
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Dup);
-            il.Emit(OpCodes.Castclass, field.DeclaringType);
+            il.Emit(field.DeclaringType.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, field.DeclaringType);
             il.Emit(OpCodes.Ldflda, field);
             il.Emit(OpCodes.Call, ((FieldOffset<TField>)OffsetOf<TField>).Method);
             il.Emit(OpCodes.Ret);

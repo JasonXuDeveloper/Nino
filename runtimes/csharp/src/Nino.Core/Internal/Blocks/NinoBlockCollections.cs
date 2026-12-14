@@ -253,6 +253,13 @@ namespace Nino.Core.Internal
         private static void ReadUnchecked<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
+#if NET8_0_OR_GREATER
+            if (NinoBlockPlan<T, TFormatter>.PairedBoolShuffle && count >= 8)
+            {
+                ReadPairedShuffles<T, TFormatter>(ref source, ref first, count, size);
+                return;
+            }
+#endif
             // The bools of the blocks first: the copy and the vector paths move their bytes without a look, where
             // ReadBlock checks them (null for values without bools, and the test folds away).
             if (NinoBlockPlan<T, TFormatter>.Bools != null && NeedsBoolPrepass<T, TFormatter>(count))
