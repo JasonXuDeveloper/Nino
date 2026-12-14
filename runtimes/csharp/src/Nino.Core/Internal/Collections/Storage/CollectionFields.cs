@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Reflection;
+#endif
 using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
@@ -117,14 +120,41 @@ namespace Nino.Core.Internal
             private static PairMirror<TKey, TValue> s_pair;
 
             public static readonly int Key = !RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
-                ? NinoBlocks.Find(Unsafe.SizeOf<TKey>(),
-                    () => new KeyValuePair<TKey, TValue>(NinoBlocks.Marked<TKey>(), default))
+                ? FindValueField<TKey>("key", () => new KeyValuePair<TKey, TValue>(NinoBlocks.Marked<TKey>(), default))
                 : PairLayout.Mirrors ? NinoBlocks.Offset(ref s_pair, ref s_pair.Key) : -1;
 
             public static readonly int Value = !RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
-                ? NinoBlocks.Find(Unsafe.SizeOf<TValue>(),
-                    () => new KeyValuePair<TKey, TValue>(default, NinoBlocks.Marked<TValue>()))
+                ? FindValueField<TValue>("value", () => new KeyValuePair<TKey, TValue>(default, NinoBlocks.Marked<TValue>()))
                 : PairLayout.Mirrors ? NinoBlocks.Offset(ref s_pair, ref s_pair.Value) : -1;
+
+            [UnconditionalSuppressMessage("Trimming", "IL2075",
+                Justification = "If private BCL fields were trimmed the measured layout is unavailable and we use the formatter.")]
+            private static int FindValueField<TField>(string name, Func<KeyValuePair<TKey, TValue>> marked)
+            {
+                int size = Unsafe.SizeOf<TField>();
+                int offset = NinoBlocks.Find(size, marked);
+#if NET8_0_OR_GREATER
+                // Passing a padded struct by value can drop its padding, so the all-byte marker sometimes
+                // cannot find it. Address the actual field in a boxed pair on runtimes that permit that probe.
+                if (offset < 0 && RuntimeFeature.IsDynamicCodeSupported)
+                {
+                    int found = -1;
+                    if (!ObjectTypes.Passes(() =>
+                        {
+                            var field = typeof(KeyValuePair<TKey, TValue>).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+                            if (field == null || field.FieldType != typeof(TField))
+                                return false;
+                            object pair = default(KeyValuePair<TKey, TValue>);
+                            int data = ObjectFields.OffsetOf(pair, ref Unsafe.Unbox<KeyValuePair<TKey, TValue>>(pair));
+                            found = ObjectFields.OffsetOfField<TField>(pair, field) - data;
+                            return (uint)found <= (uint)(Unsafe.SizeOf<KeyValuePair<TKey, TValue>>() - size);
+                        }))
+                        return -1;
+                    offset = found;
+                }
+#endif
+                return offset;
+            }
         }
 
         /// <summary>

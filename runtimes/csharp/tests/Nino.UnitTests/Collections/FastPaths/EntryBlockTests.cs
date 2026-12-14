@@ -36,6 +36,43 @@ public class EntryBlockTests
     }
 
     [TestMethod]
+    public void NestedPairBlocksRetainTheirPackedBytesAndBoolChecks()
+    {
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            Assert.IsTrue(NinoBlockPlan<KeyValuePair<int, (int, bool)>,
+                KeyValuePairFormatter<int, (int, bool), UnmanagedFormatter<int>,
+                    ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>>.Mapped);
+#endif
+        var pairs = Enumerable.Range(0, 129)
+            .Select(i => new KeyValuePair<int, (int, bool)>(i, (-i, (i & 1) != 0))).ToArray();
+        byte[] packed = NinoSerializer.Serialize(pairs);
+        byte[] expected = BitConverter.GetBytes(pairs.Length).Concat(pairs.SelectMany(pair =>
+            BitConverter.GetBytes(pair.Key).Concat(BitConverter.GetBytes(pair.Value.Item1))
+                .Append(pair.Value.Item2 ? (byte)1 : (byte)0))).ToArray();
+        CollectionAssert.AreEqual(expected, packed);
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(pairs.ToList()));
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(pairs.ToDictionary(p => p.Key, p => p.Value)));
+        CollectionAssert.AreEqual(pairs, NinoDeserializer.Deserialize<KeyValuePair<int, (int, bool)>[]>(packed));
+        CollectionAssert.AreEqual(pairs, NinoDeserializer.Deserialize<List<KeyValuePair<int, (int, bool)>>>(packed));
+        CollectionAssert.AreEqual(pairs, NinoDeserializer.Deserialize<Dictionary<int, (int, bool)>>(packed).ToArray());
+        CollectionAssert.AreEqual(pairs, NinoDeserializer.Deserialize<SortedDictionary<int, (int, bool)>>(packed).ToArray());
+        var concurrent = NinoDeserializer.Deserialize<System.Collections.Concurrent.ConcurrentDictionary<int, (int, bool)>>(packed);
+        CollectionAssert.AreEquivalent(pairs, concurrent.ToArray());
+
+        foreach (int item in new[] { 0, 3, 64, pairs.Length - 1 })
+        {
+            var bad = With(packed, 4 + item * 9 + 8, 2);
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<KeyValuePair<int, (int, bool)>[]>(bad));
+        }
+
+        packed[4 + 64 * 9 + 8] = 2;
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SortedDictionary<int, (int, bool)>>(packed));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<System.Collections.Concurrent.ConcurrentDictionary<int, (int, bool)>>(packed));
+    }
+
+    [TestMethod]
     public void EntryBlocksWriteTheBytesOfTheirItems()
     {
         foreach (int n in Counts)

@@ -200,6 +200,25 @@ namespace Nino.Core.Internal
             return Shuffles ? Vector128.Create(Bytes.Indices(toWire, 1, 16)) : default;
         }
 
+        // Each decoded value fits one lane, and a following block makes a full lane load safe.
+        internal static readonly bool PairedBoolShuffle = Shuffles && Bools != null &&
+            Avx2.IsSupported && !Avx512Vbmi.IsSupported && Unsafe.SizeOf<T>() == 16 && Size is > 8 and < 16;
+
+        internal static readonly Vector256<byte> PairedBoolMask = CreatePairedBoolMask();
+
+        private static Vector256<byte> CreatePairedBoolMask()
+        {
+            if (!PairedBoolShuffle)
+                return default;
+
+            Span<byte> bytes = stackalloc byte[16];
+            bytes.Clear();
+            foreach (int wire in Bools)
+                bytes[Bytes.MemoryAt(wire)] = 0xFE;
+            var lane = Vector128.Create(bytes);
+            return Vector256.Create(lane, lane);
+        }
+
         /// <summary>
         /// The last of <paramref name="count"/> values a <paramref name="width"/>-byte vector may start at: its load
         /// and store stay inside both the values and their blocks.
