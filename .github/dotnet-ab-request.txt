@@ -588,4 +588,5 @@
 # done (run 49126897856): cpu='EPYC|Xeon|Neoverse' 7f89ed36 093cef81 3 *FiveTuples* *IntLongPairs* *ByteIntPairs* *PaddedRaws* *KeyValuePairs*
 # done (run 49143447678): cpu='EPYC|Xeon|Neoverse' 7f89ed36 d51bf878 3 *SerializeLinkedList* *SerializeConcurrentDictionary* *SerializeConcurrentQueue* *SerializeConcurrentBag* *SerializeImmutableHashSet* *SerializeImmutableDictionary*
 # done (run 49150402785): cpu='EPYC|Xeon|Neoverse' 7f89ed36 f3416783 3 *KeyValuePairs* *PairList* *ConcurrentDictionary* *SortedDictionary*
-cpu='EPYC|Xeon|Neoverse' 7f89ed36 30c2075d 3 *KeyValuePairs* *FiveTuples* *PaddedRaws* *NullableFields* *RawNullables* *IntDictionary*
+# done (run 49163422170): cpu='EPYC|Xeon|Neoverse' 7f89ed36 30c2075d 3 *KeyValuePairs* *FiveTuples* *PaddedRaws* *NullableFields* *RawNullables* *IntDictionary*
+cpu='EPYC|Xeon|Neoverse' af76f474 2ed7dd6b 3 *SerializeFiveTuples* *SerializePaddedRaws* *SerializeRawNullables* *SerializeNullable* *SerializeIntLongPairs* *SerializeRawStructs*
