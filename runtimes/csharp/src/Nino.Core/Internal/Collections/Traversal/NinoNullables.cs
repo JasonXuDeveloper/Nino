@@ -336,10 +336,20 @@ namespace Nino.Core
             nuint length = (nuint)total;
             if (AdvSimd.Arm64.IsSupported)
             {
+                if (Stride is 8 or 16 && length >= 1024)
+                {
+                    nuint head = NinoUnsafe.BytesToAligned(ref destination, 16);
+                    if (head != 16)
+                    {
+                        CopyArmAligned(ref destination, ref source, length, head + 16);
+                        return;
+                    }
+                }
+
                 if (Stride <= 16)
                     CopySpread(ref destination, ref source, length);
                 else
-                    CopyWords(ref destination, ref source, length);
+                    CopyArm24(ref destination, ref source, length);
                 return;
             }
 
@@ -349,6 +359,97 @@ namespace Nino.Core
                 CopyLanes<Vector256<byte>, Lanes256>(ref destination, ref source, length);
             else
                 CopyLanes<Vector128<byte>, Lanes128>(ref destination, ref source, length);
+        }
+
+        private static class ArmAlignedMasks
+        {
+            internal static readonly Vector128<byte>[] ByPhase = BuildArmAlignedMasks();
+        }
+
+        private static Vector128<byte>[] BuildArmAlignedMasks()
+        {
+            var masks = new Vector128<byte>[Stride];
+            var keep = Keeps();
+            Span<byte> indices = stackalloc byte[16];
+            for (int phase = 0; phase < masks.Length; phase++)
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    int within = (phase + i) % Stride;
+                    indices[i] = keep[within] != 0 ? (byte)(16 + i - within) : (byte)0xFF;
+                }
+                masks[phase] = Vector128.Create(indices);
+            }
+            return masks;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void CopyArmAligned(ref byte destination, ref byte source, nuint total, nuint head)
+        {
+            // A full preceding vector keeps the flag of the first partially covered slot in bounds.
+            var spread = SpreadFlags;
+            Spread(Vector128.LoadUnsafe(ref source), spread).StoreUnsafe(ref destination);
+            Spread(Vector128.LoadUnsafe(ref source, 16), spread).StoreUnsafe(ref destination, 16);
+            var mask = ArmAlignedMasks.ByPhase[(int)(head % (nuint)Stride)];
+            var previous = Vector128.LoadUnsafe(ref source, head - 16);
+            nuint i = head;
+            for (; i + 32 <= total; i += 32)
+            {
+                var a = Vector128.LoadUnsafe(ref source, i);
+                var b = Vector128.LoadUnsafe(ref source, i + 16);
+                AdvSimd.Multiply(a, AdvSimd.Arm64.VectorTableLookup((previous, a), mask))
+                    .StoreUnsafe(ref destination, i);
+                AdvSimd.Multiply(b, AdvSimd.Arm64.VectorTableLookup((a, b), mask))
+                    .StoreUnsafe(ref destination, i + 16);
+                previous = b;
+            }
+            // Two whole vectors cover the rest even if the aligned loop ended just short of a line.
+            Spread(Vector128.LoadUnsafe(ref source, total - 32), spread).StoreUnsafe(ref destination, total - 32);
+            Spread(Vector128.LoadUnsafe(ref source, total - 16), spread).StoreUnsafe(ref destination, total - 16);
+        }
+
+        private static readonly Vector128<byte> Arm24Mask0 = BuildArm24Mask(0);
+        private static readonly Vector128<byte> Arm24Mask1 = BuildArm24Mask(1);
+        private static readonly Vector128<byte> Arm24Mask2 = BuildArm24Mask(2);
+
+        private static Vector128<byte> BuildArm24Mask(int vector)
+        {
+            if (Stride != 24 || !AdvSimd.Arm64.IsSupported)
+                return default;
+            var keep = Keeps();
+            Span<byte> indices = stackalloc byte[16];
+            for (int i = 0; i < 16; i++)
+            {
+                int at = 16 * vector + i;
+                indices[i] = keep[at % 24] != 0
+                    ? (byte)(at - at % 24 - (vector == 2 ? 16 : 0))
+                    : (byte)0xFF;
+            }
+            return Vector128.Create(indices);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void CopyArm24(ref byte destination, ref byte source, nuint total)
+        {
+            var m0 = Arm24Mask0;
+            var m1 = Arm24Mask1;
+            var m2 = Arm24Mask2;
+            nuint end = total - 48;
+            for (nuint i = 0; i < end; i += 48)
+                Arm24Pair(ref Unsafe.Add(ref destination, i), ref Unsafe.Add(ref source, i), m0, m1, m2);
+            Arm24Pair(ref Unsafe.Add(ref destination, end), ref Unsafe.Add(ref source, end), m0, m1, m2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Arm24Pair(ref byte destination, ref byte source, Vector128<byte> m0, Vector128<byte> m1,
+            Vector128<byte> m2)
+        {
+            var a = Vector128.LoadUnsafe(ref source);
+            var b = Vector128.LoadUnsafe(ref source, 16);
+            var c = Vector128.LoadUnsafe(ref source, 32);
+            AdvSimd.Multiply(a, AdvSimd.Arm64.VectorTableLookup(a, m0)).StoreUnsafe(ref destination);
+            AdvSimd.Multiply(b, AdvSimd.Arm64.VectorTableLookup((a, b), m1)).StoreUnsafe(ref destination, 16);
+            AdvSimd.Multiply(c, AdvSimd.Arm64.VectorTableLookup(b, m2)).StoreUnsafe(ref destination, 32);
         }
 
         /// <summary>
@@ -570,11 +671,8 @@ namespace Nino.Core
         private static ulong Word(byte[] keep, int offset) => BitConverter.ToUInt64(keep, offset);
 
         /// <summary>
-        /// <see cref="CopyLanes"/> on Arm64 for a stride of 24 bytes (or 8 and 16), a word at a time in general-purpose
-        /// registers: each element's flag negated is the mask of its words (0 or all ones: a flag is 0 or 1 in
-        /// every <c>Nullable</c> the runtime makes), loaded and stored in pairs (ldp, stp), where three vectors of
-        /// tbl and a multiplication wait for the vector pipes (llvm-mca, neoverse-n2, two elements: 2.8 cycles
-        /// against 4.5; the mask as a sign shifted down, three operations instead of one, 3.9).
+        /// Writes a layout-matched slot without SIMD. Its flag is 0 or 1, so negating it gives the
+        /// value mask. Mask the padding at the same time to avoid a second pass over the slots.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void CopyWords(ref byte destination, ref byte source, nuint total)
@@ -1528,6 +1626,12 @@ namespace Nino.Core
                 ref byte src = ref Unsafe.As<T?, byte>(ref item);
                 int count = values.Length;
 #if NET8_0_OR_GREATER
+                if (!Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && !HoldsNullables && Stride is 8 or 16 or 24)
+                {
+                    CopyWords(ref dst, ref src, (nuint)(count * Stride));
+                    return;
+                }
+
                 if (Lanes && count * Stride >= LaneStep)
                 {
                     CopyLanes(ref dst, ref src, count * Stride);
