@@ -756,29 +756,32 @@ namespace Nino.Core.Internal
             where TVector : struct where TLanes : struct, ILaneWidth where TOp : struct, ILaneOp
         {
             nuint width = (nuint)Unsafe.SizeOf<TVector>();
-            switch (period / width)
+            // A period can contain some vectors with padding but no nullable value lanes. On Arm64, start
+            // the unrolled loop there so this vector is a masked copy without a second source load.
+            bool plainFirst = false;
+            if (typeof(TOp) == typeof(Tests) && Unsafe.SizeOf<TVector>() == 16 && period <= 5 * 16 &&
+                i + 2 * period <= end)
             {
-                case 1:
-                    i = CopyPeriods<TVector, TLanes, TOp, LanePeriod1>(ref destination, ref source, i, end, period, m,
-                        ref first, ref second);
-                    break;
-                case 2:
-                    i = CopyPeriods<TVector, TLanes, TOp, LanePeriod2>(ref destination, ref source, i, end, period, m,
-                        ref first, ref second);
-                    break;
-                case 3:
-                    i = CopyPeriods<TVector, TLanes, TOp, LanePeriod3>(ref destination, ref source, i, end, period, m,
-                        ref first, ref second);
-                    break;
-                case 4:
-                    i = CopyPeriods<TVector, TLanes, TOp, LanePeriod4>(ref destination, ref source, i, end, period, m,
-                        ref first, ref second);
-                    break;
-                case 5:
-                    i = CopyPeriods<TVector, TLanes, TOp, LanePeriod5>(ref destination, ref source, i, end, period, m,
-                        ref first, ref second);
-                    break;
+                nuint next = m;
+                for (nuint skip = 0; skip < period; skip += width)
+                {
+                    if (Vector128.LoadUnsafe(ref first, next) == Vector128<byte>.Zero)
+                    {
+                        for (; m != next; i += width, m = Wrap(m + width, period))
+                            Step<TVector, TLanes, TOp>(ref destination, ref source, i,
+                                Load<TVector>(ref first, m), Load<TVector>(ref second, m));
+                        plainFirst = true;
+                        break;
+                    }
+                    next = Wrap(next + width, period);
+                }
             }
+
+            i = plainFirst
+                ? CopyWholePeriods<TVector, TLanes, TOp, PlainFirst>(ref destination, ref source, i, end, period, m,
+                    ref first, ref second)
+                : CopyWholePeriods<TVector, TLanes, TOp, TestFirst>(ref destination, ref source, i, end, period, m,
+                    ref first, ref second);
 
             for (; i <= end; i += width)
             {
@@ -794,14 +797,37 @@ namespace Nino.Core.Internal
                 Load<TVector>(ref second, last));
         }
 
+        private readonly struct PlainFirst { }
+        private readonly struct TestFirst { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint CopyWholePeriods<TVector, TLanes, TOp, TFirst>(ref byte destination, ref byte source,
+            nuint i, nuint end, nuint period, nuint m, ref byte first, ref byte second)
+            where TVector : struct where TLanes : struct, ILaneWidth where TOp : struct, ILaneOp
+            where TFirst : struct =>
+            (period / (nuint)Unsafe.SizeOf<TVector>()) switch
+            {
+                1 => CopyPeriods<TVector, TLanes, TOp, LanePeriod1, TFirst>(ref destination, ref source, i, end, period,
+                    m, ref first, ref second),
+                2 => CopyPeriods<TVector, TLanes, TOp, LanePeriod2, TFirst>(ref destination, ref source, i, end, period,
+                    m, ref first, ref second),
+                3 => CopyPeriods<TVector, TLanes, TOp, LanePeriod3, TFirst>(ref destination, ref source, i, end, period,
+                    m, ref first, ref second),
+                4 => CopyPeriods<TVector, TLanes, TOp, LanePeriod4, TFirst>(ref destination, ref source, i, end, period,
+                    m, ref first, ref second),
+                5 => CopyPeriods<TVector, TLanes, TOp, LanePeriod5, TFirst>(ref destination, ref source, i, end, period,
+                    m, ref first, ref second),
+                _ => i
+            };
+
         /// <summary>Whole periods of <typeparamref name="TPeriod"/> vectors, their tables in registers; returns where it stopped.</summary>
         // Out of line and fully optimized from the first call: five of them inlined into CopyLanes ran out of its
         // inlining budget and left some as calls anyway.
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private static nuint CopyPeriods<TVector, TLanes, TOp, TPeriod>(ref byte destination, ref byte source, nuint i,
-            nuint end, nuint period, nuint m, ref byte first, ref byte second)
+        private static nuint CopyPeriods<TVector, TLanes, TOp, TPeriod, TFirst>(ref byte destination, ref byte source,
+            nuint i, nuint end, nuint period, nuint m, ref byte first, ref byte second)
             where TVector : struct where TLanes : struct, ILaneWidth where TOp : struct, ILaneOp
-            where TPeriod : struct, ILanePeriod
+            where TPeriod : struct, ILanePeriod where TFirst : struct
         {
             nuint width = (nuint)Unsafe.SizeOf<TVector>();
             int vectors = TPeriod.Vectors;
@@ -819,7 +845,11 @@ namespace Nino.Core.Internal
             nuint span = (nuint)vectors * width;
             for (; i + span - width <= end; i += span)
             {
-                Step<TVector, TLanes, TOp>(ref destination, ref source, i, a0, b0);
+                if (typeof(TFirst) == typeof(PlainFirst))
+                    (Vector128.LoadUnsafe(ref source, i) & Unsafe.As<TVector, Vector128<byte>>(ref b0))
+                        .StoreUnsafe(ref destination, i);
+                else
+                    Step<TVector, TLanes, TOp>(ref destination, ref source, i, a0, b0);
                 if (vectors > 1)
                     Step<TVector, TLanes, TOp>(ref destination, ref source, i + width, a1, b1);
                 if (vectors > 2)
@@ -867,7 +897,7 @@ namespace Nino.Core.Internal
                     .StoreUnsafe(ref destination, offset);
         }
 
-        /// <summary>The vectors of a period whose tables <see cref="CopyPeriods{TVector, TLanes, TOp, TPeriod}"/> keeps in registers.</summary>
+        /// <summary>The vectors of a period whose tables <see cref="CopyPeriods{TVector, TLanes, TOp, TPeriod, TFirst}"/> keeps in registers.</summary>
         private interface ILanePeriod
         {
             static abstract int Vectors { get; }
