@@ -336,16 +336,6 @@ namespace Nino.Core
             nuint length = (nuint)total;
             if (AdvSimd.Arm64.IsSupported)
             {
-                if (Stride is 8 or 16 && length >= 1024)
-                {
-                    nuint head = NinoUnsafe.BytesToAligned(ref destination, 16);
-                    if (head != 16)
-                    {
-                        CopyArmAligned(ref destination, ref source, length, head + 16);
-                        return;
-                    }
-                }
-
                 if (Stride <= 16)
                     CopySpread(ref destination, ref source, length);
                 else
@@ -359,53 +349,6 @@ namespace Nino.Core
                 CopyLanes<Vector256<byte>, Lanes256>(ref destination, ref source, length);
             else
                 CopyLanes<Vector128<byte>, Lanes128>(ref destination, ref source, length);
-        }
-
-        private static class ArmAlignedMasks
-        {
-            internal static readonly Vector128<byte>[] ByPhase = BuildArmAlignedMasks();
-        }
-
-        private static Vector128<byte>[] BuildArmAlignedMasks()
-        {
-            var masks = new Vector128<byte>[Stride];
-            var keep = Keeps();
-            Span<byte> indices = stackalloc byte[16];
-            for (int phase = 0; phase < masks.Length; phase++)
-            {
-                for (int i = 0; i < 16; i++)
-                {
-                    int within = (phase + i) % Stride;
-                    indices[i] = keep[within] != 0 ? (byte)(16 + i - within) : (byte)0xFF;
-                }
-                masks[phase] = Vector128.Create(indices);
-            }
-            return masks;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private static void CopyArmAligned(ref byte destination, ref byte source, nuint total, nuint head)
-        {
-            // A full preceding vector keeps the flag of the first partially covered slot in bounds.
-            var spread = SpreadFlags;
-            Spread(Vector128.LoadUnsafe(ref source), spread).StoreUnsafe(ref destination);
-            Spread(Vector128.LoadUnsafe(ref source, 16), spread).StoreUnsafe(ref destination, 16);
-            var mask = ArmAlignedMasks.ByPhase[(int)(head % (nuint)Stride)];
-            var previous = Vector128.LoadUnsafe(ref source, head - 16);
-            nuint i = head;
-            for (; i + 32 <= total; i += 32)
-            {
-                var a = Vector128.LoadUnsafe(ref source, i);
-                var b = Vector128.LoadUnsafe(ref source, i + 16);
-                AdvSimd.Multiply(a, AdvSimd.Arm64.VectorTableLookup((previous, a), mask))
-                    .StoreUnsafe(ref destination, i);
-                AdvSimd.Multiply(b, AdvSimd.Arm64.VectorTableLookup((a, b), mask))
-                    .StoreUnsafe(ref destination, i + 16);
-                previous = b;
-            }
-            // Two whole vectors cover the rest even if the aligned loop ended just short of a line.
-            Spread(Vector128.LoadUnsafe(ref source, total - 32), spread).StoreUnsafe(ref destination, total - 32);
-            Spread(Vector128.LoadUnsafe(ref source, total - 16), spread).StoreUnsafe(ref destination, total - 16);
         }
 
         private static readonly Vector128<byte> Arm24Mask0 = BuildArm24Mask(0);
