@@ -132,6 +132,7 @@ public class BlockFastPathTests
         WritesAsEachValue(i => ((byte)i, i * 5));
         WritesAsEachValue(i => (i, (short)i, i * 9L));
         WritesAsEachValue(i => ((double)i, i, (byte)i));
+        WritesAsEachValue(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i));
         WritesAsEachValue(i => ((byte)i, i, i * 3, i * 5, i * 7));
         // Not a block (a tuple item is not raw), written a value at a time; BlockStructTests has the block of this
         // shape (BlockWaypoint).

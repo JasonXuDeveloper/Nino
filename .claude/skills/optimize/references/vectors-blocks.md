@@ -88,6 +88,15 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   stores. This took the 32 five-tuples from 37–42 ns to 25–26 ns on local Arm64 with identical bytes. Extending the
   loop to longer arrays did not give a repeatable gain. On AVX-512, two exactly bounded write groups can also run
   without an alignment search. This candidate covers the 32 int/long pairs and still needs native x64 measurement.
+- Copy long 32-byte identity-prefix runs on AVX2 with batches of eight loads before the overlapping stores.
+  Start a batch only when another item follows it, then use the bounded prefix tail. Keep the short writer and
+  applicable AVX-512 groups and pairs. FiveTuples has a contiguous 29-byte wire prefix, so it needs no shuffle.
+  canada's Tier 1 baseline called the general lane kernel on the long array. The four-value overlap trial was
+  near parity. Using two 128-bit stores per item lost on FiveTuples32. The outlined eight-value writer brought
+  the 1,000-item write to about 1.41 µs on Haswell, against 1.51–1.57 µs for feat. This is about 1.4 ns per item.
+  The isolated Arm64 short run had identical CopyPrefix instructions and only relocated addresses in the caller.
+  The AVX-512 VBMI pair plan requires at least three values, so a 29-byte wire stride cannot take it. A new
+  two-value VBMI path still needs native throughput evidence.
 
 - Write a runtime's strided entries (a `HashSet<T>`'s or `Dictionary<K, V>`'s entry array) through the block path
   (the storage elements, `NinoSetEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value, at their offsets in the
