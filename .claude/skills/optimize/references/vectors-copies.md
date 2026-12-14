@@ -54,6 +54,14 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   47081600852); only scalar element-major passes that hard-coded the benchmark's 40-byte layout won (1.13-1.47, run
   47065748728, rejected: kernels stay general). The next form to try is that pass emitted by the generator per raw
   struct with `T?` members, which knows the layout at compile time (#305).
+- Start a long Arm64 nullable mask period at a row with no value lanes when one exists. Write that row
+  with its ordinary byte mask and specialize the period so it skips the second source load and presence
+  test on every repetition. Correct the phase through the leading rows before writing whole periods.
+  RawNullables has an ordinary int and two 64-bit nullable members. Nino writes the canonical 40-byte
+  record and LuminPack writes a 22-byte fixed record. Four isolated Arm64 rounds measured 521–535 ns
+  against 572–584 ns for the same 1,000 Nino records. Element-major loops, static scalar word copies,
+  and carrying flags between vectors failed to give a repeatable win. The five-vector Tier 1 loop went
+  from five presence tests to four. The Neoverse-N2 gain is unmeasured.
 
 ## Short copies on Arm64
 
