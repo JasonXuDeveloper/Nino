@@ -19,8 +19,7 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   byte `Memory<T>`, `BitArray`, long Latin-1 strings), never in a shared dispatcher (M4 only). The reads started at
   81 bytes until the review round that unified the six call sites (each had its own range and gate); 65-80-byte
   reads on Arm64 are unmeasured since.
-- Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew` or the raw
-  wire helper `CopyForWrite`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
+- Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
   loop up to 16 KB. Test `Overlaps` first where source and destination could overlap and use the BCL move for
   that case. Keep the measured BCL moves for up to 64 bytes in `ListFormatter` reads and for BCL types that hide
   their storage (`StringBuilder.CopyTo` before .NET 8, `BitArray.CopyTo` before .NET 10).
@@ -163,12 +162,13 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 
 ## Long copies and writers
 
-- Align the destination of raw wire copies on Arm64 from 512 bytes through 64 KiB. A four-byte count can put
-  the payload off the vector grid even when the backing array is aligned. Copy the first vector as it lies,
-  then move both cursors by bytes to the next 16-byte destination boundary. Keep the paired load/store loop
-  and the overlapping tail. On Apple M4 at payload phase 4 (tiering off), 1,000 ints took 62 to 49 ns,
-  1,000 longs 114 to 98 ns, and 1,000 Guids 247 to 207 ns. Shared copies continue to align the source.
-  The x64 raw copy already aligns the destination to 32 or 64 bytes.
+- Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from
+  512 bytes to 64 KiB (first vector as it lies, then both cursors moved to the next 16-byte destination
+  boundary) won on Apple M4 at payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98,
+  Guids 247 to 207. Under default tiering ints were on par, and on Neoverse-N2 `SerializeInts10000` lost 17%
+  (runner A/B 49472782373: base/head 0.83; x64 on par). This is the same split as the aligned nullable-slot
+  prologue, which also lost on N2. Apple tolerates the extra loop control; N2 does not. The x64 raw copy already
+  aligns the destination to 32 or 64 bytes.
 
 - Copy long blocks per vendor and per destination: past 32 KB a 32-byte vector loop beats Memmove into a new zeroed
   array on Intel (Xeon 8370C, 160,000 bytes: 3.18 µs instead of 3.51) and loses there on Zen 5 (EPYC 9V45: 1.81
