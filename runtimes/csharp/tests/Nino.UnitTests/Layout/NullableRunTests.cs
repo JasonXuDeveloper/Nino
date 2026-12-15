@@ -130,7 +130,7 @@ namespace Nino.UnitTests
         private static int[] Counts(int stride)
         {
             var counts = new SortedSet<int> { 1, 2, 3, 4, 5, 7 };
-            foreach (int bytes in new[] { 16, 32, 48, 64, 128, 192, 256, 320, 384, 700, 1500 })
+            foreach (int bytes in new[] { 16, 32, 48, 64, 128, 192, 256, 320, 384, 700, 1024, 1500 })
             {
                 counts.Add(Math.Max(1, (bytes - 1) / stride));
                 counts.Add(bytes / stride + 1);
