@@ -300,7 +300,7 @@ namespace Nino.UnitTests
         }
 
         private static void Write24BytePatterns<T>() where T : unmanaged =>
-            WritePresencePatterns<T>(24, new[] { 3, 4, 5, 7, 8, 9, 31, 32, 33 });
+            WritePresencePatterns<T>(24, new[] { 3, 4, 5, 7, 8, 9, 31, 32, 33, 63, 64, 65 });
 
         [TestMethod]
         public void RawNullableWritesCoverVectorAndBatchBoundaries()

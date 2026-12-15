@@ -49,6 +49,20 @@ namespace Nino.Core.CompilerServices
             CopyOver64(ref destination, ref source, size);
         }
 
+        /// <summary>Copies a raw payload to the wire, aligning the stores of long Arm64 runs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyForWrite(ref byte destination, ref byte source, uint size)
+        {
+#if NET8_0_OR_GREATER
+            if (NinoSimd.HasArm64 && size - MinArm64AlignedWrite <= MaxArm64VectorCopy - MinArm64AlignedWrite)
+            {
+                CopyPairsToWire(ref destination, ref source, size);
+                return;
+            }
+#endif
+            Copy(ref destination, ref source, size);
+        }
+
         /// <summary>33 to 64 bytes: two 32-byte vectors where they are accelerated, else four 16-byte moves.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Copy33To64(ref byte destination, ref byte source, uint size)
@@ -399,6 +413,8 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         private const uint MaxArm64VectorCopy = 64 * 1024;
 
+        private const uint MinArm64AlignedWrite = 512;
+
         /// <summary>Smallest payload <see cref="CopyArm64Short"/> takes: one byte more than a single 64-byte chunk.</summary>
         internal const uint MinArm64Short = 65;
 
@@ -449,7 +465,7 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         // Inlined into CopyOver64: one call per copy, as on x64.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe void CopyPairs(ref byte destination, ref byte source, uint size)
+        private static void CopyPairs(ref byte destination, ref byte source, uint size)
         {
             if (size > MaxArm64VectorCopy || !Is64Bit)
             {
@@ -457,12 +473,21 @@ namespace Nino.Core.CompilerServices
                 return;
             }
 
+            CopyPairsFromBoundary(ref destination, ref source, size, BytesToAligned(ref source, 16));
+        }
+
+        // Raw wire payloads often start four bytes after the buffer's alignment because of the count.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CopyPairsToWire(ref byte destination, ref byte source, uint size) =>
+            CopyPairsFromBoundary(ref destination, ref source, size, BytesToAligned(ref destination, 16));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyPairsFromBoundary(ref byte destination, ref byte source, uint size, nuint skip)
+        {
             Vector128.LoadUnsafe(ref source).StoreUnsafe(ref destination);
-            // 1 to 16 bytes, to the next aligned source address (a moving GC may change it: only slower, still right).
-            nint skip = 16 - (nint)((nuint)Unsafe.AsPointer(ref source) & 15);
             ref byte from = ref Unsafe.Add(ref source, skip);
             ref byte to = ref Unsafe.Add(ref destination, skip);
-            for (nuint n = (size - (nuint)skip) / 64; n != 0; n--)
+            for (nuint n = (size - skip) / 64; n != 0; n--)
             {
                 var a = Vector128.LoadUnsafe(ref from);
                 var b = Vector128.LoadUnsafe(ref Unsafe.Add(ref from, 16));

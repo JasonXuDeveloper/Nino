@@ -23,6 +23,10 @@ namespace Nino.UnitTests
         [TestMethod]
         public void CopyWritesTheBlockAtEveryGap() => Check((ref byte d, ref byte s, uint n) => NinoUnsafe.Copy(ref d, ref s, n));
 
+        [TestMethod]
+        public void WireCopyWritesOnlyThePayloadAcrossTheAlignmentThreshold() =>
+            Check(NinoUnsafe.CopyForWrite, new uint[] { 511, 512, 513, 575, 576, 577, 65535, 65536, 65537 });
+
 #if !NINO_CORE_NETSTANDARD
         // The downward copy is in Nino.Core's .NET 8+ builds only.
         [TestMethod]
@@ -40,14 +44,14 @@ namespace Nino.UnitTests
         }
 #endif
 
-        private static void Check(CopyFn copy)
+        private static void Check(CopyFn copy, uint[] sizes = null)
         {
             const int region = 1 << 17;
             byte* memory = (byte*)NativeMemory.AlignedAlloc(region * 2, 4096);
             try
             {
                 var random = new Random(7);
-                foreach (uint size in Sizes)
+                foreach (uint size in sizes ?? Sizes)
                 foreach (int gap in Gaps)
                 foreach (int shift in Shifts)
                 {
