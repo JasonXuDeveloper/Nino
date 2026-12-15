@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 
 namespace Nino.UnitTests;
 
@@ -80,6 +82,65 @@ public class Utf8WireTests
         string malformed = new string('é', 3000) + "\ud800😀\udc00x";
         CollectionAssert.AreEqual(Wire(malformed.Length, Encoding.UTF8.GetBytes(malformed)), Write(malformed));
     }
+
+    [TestMethod]
+    public void WritesMixedVectorShapesAndSurrogateBoundaries()
+    {
+        var digits = new[] { 'x', '\u07ff', '\u0800' };
+        for (int pattern = 0; pattern < 81; pattern++)
+        {
+            var chars = new char[19];
+            int shape = pattern;
+            for (int i = 0; i < 4; i++, shape /= 3)
+                chars[i] = digits[shape % 3];
+            chars.AsSpan(0, 4).CopyTo(chars.AsSpan(4));
+            chars.AsSpan(4, 4).Reverse();
+            chars.AsSpan(0, 8).CopyTo(chars.AsSpan(8));
+            chars[16] = '\ud800';
+            chars[17] = '\ud800';
+            chars[18] = '\udc00';
+            string value = new(chars);
+            CollectionAssert.AreEqual(Wire(value.Length, Encoding.UTF8.GetBytes(value)), Write(value));
+        }
+
+        foreach (int offset in new[] { 0, 7, 8, 15, 16, 31, 32 })
+        foreach (string surrogate in new[] { "\ud800", "\udc00", "\ud800\udc00", "\ud800\ud800\udc00" })
+        {
+            string value = new string('界', offset) + surrogate + new string('界', 79);
+            CollectionAssert.AreEqual(Wire(value.Length, Encoding.UTF8.GetBytes(value)), Write(value));
+        }
+    }
+
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+    [TestMethod]
+    [DoNotParallelize]
+    public void EncoderReadsAndWritesAtThePageEnd()
+    {
+        if (!NinoSimd.HasThreeByteUtf8)
+            return;
+
+        foreach (int length in new[] { 8, 15, 16, 31, 32, 39, 64, 127, 128 })
+        foreach (string value in new[] { new string('界', length), "é界" + new string('界', length - 2) })
+        {
+            var output = new byte[3 * value.Length];
+            var bytes = MemoryMarshal.AsBytes(value.AsSpan());
+            var guarded = GuardedMemory.AtEnd(bytes);
+            if (guarded.IsEmpty)
+                return;
+            var chars = MemoryMarshal.Cast<byte, char>(guarded);
+            CheckEncoder(chars, output, value);
+            output.AsSpan().Fill(0xCC);
+            CheckEncoder(value.AsSpan(), GuardedMemory.AtEnd(output), value);
+        }
+    }
+
+    private static void CheckEncoder(ReadOnlySpan<char> input, Span<byte> output, string value)
+    {
+        int written = NinoSimd.EncodeUtf8(ref MemoryMarshal.GetReference(input), input.Length,
+            ref MemoryMarshal.GetReference(output));
+        CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(value), output.Slice(0, written).ToArray());
+    }
+#endif
 
     [TestMethod]
     public void WritesMatchCountFirstBytesAtHeaderBoundaries()

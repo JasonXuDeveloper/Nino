@@ -152,13 +152,7 @@ namespace Nino.Core
                 NinoStrings.NarrowShortAscii(ref MemoryMarshal.GetReference(value.AsSpan()), ref bytes, (uint)length))
                 written = length;
             else
-            {
-                var status = System.Text.Unicode.Utf8.FromUtf16(value.AsSpan(),
-                    MemoryMarshal.CreateSpan(ref bytes, capacity), out int consumed, out written,
-                    replaceInvalidSequences: false);
-                if (status != System.Buffers.OperationStatus.Done)
-                    written = EncodeUtf8Replacing(value, ref bytes, capacity, consumed, written);
-            }
+                written = EncodeUtf8Payload(value, ref bytes, capacity, 0);
 #else
             int written = EncodeUtf8Replacing(value, ref bytes, capacity);
 #endif
@@ -207,19 +201,32 @@ namespace Nino.Core
                 }
             }
             if (written != source.Length)
-            {
-                int ascii = written;
-                var status = System.Text.Unicode.Utf8.FromUtf16(source.Slice(ascii),
-                    MemoryMarshal.CreateSpan(ref Unsafe.Add(ref payload, ascii), capacity - ascii),
-                    out int consumed, out written, replaceInvalidSequences: false);
-                written += ascii;
-                if (status != System.Buffers.OperationStatus.Done)
-                    written = EncodeUtf8Replacing(value, ref payload, capacity, ascii + consumed, written);
-            }
+                written = EncodeUtf8Payload(value, ref payload, capacity, written);
 
             NinoStrings.WriteHeader(ref destination, (uint)source.Length + 1);
             NinoStrings.WriteHeader(ref Unsafe.Add(ref destination, NinoStrings.MaxHeaderSize), (uint)written);
             return Utf8HeaderSlack + written;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int EncodeUtf8Payload(string value, ref byte destination, int capacity, int ascii)
+        {
+            int remaining = value.Length - ascii;
+            if (remaining >= 8 && NinoSimd.HasThreeByteUtf8 && remaining <= (capacity - ascii) / 3)
+            {
+                // Leave long ASCII prefixes to the wider narrowing in the platform encoder.
+                ref char source = ref Unsafe.Add(ref MemoryMarshal.GetReference(value.AsSpan()), ascii);
+                if (remaining < 32 || !NinoSimd.StartsWithUtf16Ascii(ref source))
+                    return ascii + NinoSimd.EncodeUtf8(ref source, remaining, ref Unsafe.Add(ref destination, ascii));
+            }
+
+            var status = System.Text.Unicode.Utf8.FromUtf16(value.AsSpan(ascii),
+                MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, ascii), capacity - ascii),
+                out int tailUnits, out int tailBytes, replaceInvalidSequences: false);
+            int written = ascii + tailBytes;
+            return status == System.Buffers.OperationStatus.Done
+                ? written
+                : EncodeUtf8Replacing(value, ref destination, capacity, ascii + tailUnits, written);
         }
 
         /// <summary>Finishes the UTF-8 suffix after strict encoding stops at an unpaired surrogate.</summary>
