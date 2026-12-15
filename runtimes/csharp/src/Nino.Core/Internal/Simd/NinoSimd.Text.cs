@@ -590,6 +590,36 @@ namespace Nino.Core.Internal
             return invalid == Vector128<uint>.Zero && DecodeUtf8TriplesTail(ref source, ref destination, at, length);
         }
 
+#if NET10_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length)
+        {
+            var invalid = Vector128<byte>.Zero;
+            int at = 0;
+            fixed (byte* bytes = &source)
+            {
+                for (; at <= length - 16; at += 16)
+                {
+                    var (lead, middle, last) = AdvSimd.Arm64.Load3xVector128AndUnzip(bytes + at * 3);
+                    // E0 needs a second byte at or above A0. ED needs one below A0.
+                    var upper = Vector128.GreaterThanOrEqual(middle, Vector128.Create((byte)0xA0));
+                    invalid |= ((lead & Vector128.Create((byte)0xF0)) ^ Vector128.Create((byte)0xE0)) |
+                               (((middle ^ Vector128.Create((byte)0x80)) | (last ^ Vector128.Create((byte)0x80))) &
+                                Vector128.Create((byte)0xC0)) |
+                               AdvSimd.BitwiseClear(Vector128.Equals(lead, Vector128.Create((byte)0xE0)), upper) |
+                               (Vector128.Equals(lead, Vector128.Create((byte)0xED)) & upper);
+                    // Keep six low bits from the last byte, then twelve from the two continuation bytes.
+                    var lower = AdvSimd.ShiftLeftAndInsert(Vector128.WidenLower(last), Vector128.WidenLower(middle), 6);
+                    var higher = AdvSimd.ShiftLeftAndInsert(Vector128.WidenUpper(last), Vector128.WidenUpper(middle), 6);
+                    AdvSimd.ShiftLeftAndInsert(lower, Vector128.WidenLower(lead), 12).StoreUnsafe(ref destination, (uint)at);
+                    AdvSimd.ShiftLeftAndInsert(higher, Vector128.WidenUpper(lead), 12).StoreUnsafe(ref destination, (uint)at + 8);
+                }
+            }
+
+            return invalid == Vector128<byte>.Zero &&
+                   DecodeUtf8TriplesTail(ref source, ref destination, at, length);
+        }
+#else
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length)
         {
@@ -616,6 +646,8 @@ namespace Nino.Core.Internal
             return invalid == Vector128<ushort>.Zero && (at == length ||
                 DecodeUtf8TriplesTail(ref source, ref destination, at, length));
         }
+
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool DecodeUtf8TriplesTail(ref byte source, ref ushort destination, int at, int length)

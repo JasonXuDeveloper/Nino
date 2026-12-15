@@ -328,7 +328,7 @@ public class Utf8WireTests
     [DoNotParallelize]
     public void ThreeByteRunsEndAtTheCheckedPayload()
     {
-        for (int length = 8; length <= 45; length++)
+        for (int length = 8; length <= 49; length++)
         {
             string expected = new string(Enumerable.Range(0, length).Select(i => (char)(0x800 + i * 997)).ToArray());
             byte[] data = Wire(length, Encoding.UTF8.GetBytes(expected));

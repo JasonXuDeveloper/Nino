@@ -354,7 +354,21 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   Keep the dispatch outside the shared general transcoder and gate it at 96 bytes. Putting the check in
   that transcoder raised the mixed 32-character probe to 1.089 times the base. With the guard outside,
   the Arm64 .NET 10 paired medians against `222cc9ed` were 0.944/0.244/0.371 for 32/1,000/100,000 CJK
-  chars and 0.993/1.000/0.999 for mixed text. Native x64 timing is pending.
+  chars and 0.993/1.000/0.999 for mixed text.
+- On .NET 10+ Arm64, deinterleave sixteen three-byte scalars with `ld3` and join their widened bytes with
+  two `sli` per eight units. Validate the lead and continuation prefixes and the E0/A0 and ED/A0 boundaries
+  in byte lanes. Keep the exact wire length and the checked scalar tail. Two local M4 pairs for 1,000 CJK
+  characters took 130–143 ns versus 174–182 ns with the overlapping table loads. The AVX2 alternative
+  using multiply-add for the low twelve bits was within run variation on Haswell.
+- Use the UTF-16 length already stored in the UTF-8 record. A count of non-continuation bytes plus four-byte
+  leads gives the length of valid input, while the strict decoder still has to validate it. On M4 the extra
+  count took 81 ns for 3,000 CJK bytes and 5–13 ns for the short mixed samples. The upper-bound stack buffer
+  followed by an exact string copy also lost. A short ASCII-word and two-byte scalar decoder with a strict
+  fallback made the mixed collection take about 13.8 µs against 11.6 µs locally.
+- Keep the existing ASCII write dispatch for now. On Haswell, a destination-aligned, 64-character AVX2 loop
+  ranged from 69 to 84 ns at 1,000 chars while the current CoreLib path took 75–76 ns in the paired sweep. A
+  combined check for the two overlapping 16-character blocks improved AsciiWords on Haswell, but did not
+  repeat across MixedStrings and the M4 page workload.
 - Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
   large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
   In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
