@@ -131,8 +131,19 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteEach<T, TFormatter>(ref byte destination, ref T first, int count)
-            where TFormatter : struct, INinoFormatter<T> =>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+#if NET8_0_OR_GREATER
+            if (X86Base.X64.IsSupported && Avx2.IsSupported && count >= MaxShortRun &&
+                NinoBlockPlan<T, TFormatter>.IsPrefix &&
+                !NinoBlockPlan<T, TFormatter>.Groups && NinoBlockPlan<T, TFormatter>.PerPair == 0)
+            {
+                WriteAvx2Prefix<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
+                return;
+            }
+#endif
             WritePacked<T, TFormatter>(ref destination, ref first, count);
+        }
 
         /// <summary>Writes a run whose map covers all wire bytes, including its scalar tail.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -330,6 +341,38 @@ namespace Nino.Core.Internal
             var tail = NinoBlockPlan<T, TFormatter>.PrefixTail;
             low.StoreUnsafe(ref destination);
             (Ssse3.IsSupported ? Ssse3.Shuffle(high, tail) : Vector128.Shuffle(high, tail)).StoreUnsafe(ref destination, 16);
+        }
+
+        /// <summary>Copies a 32-byte value's wire prefix, with the last block bounded by the reservation.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteAvx2Prefix<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            // Read a batch before its overlapping stores. The following block covers each extra byte.
+            while (count > 8)
+            {
+                var a = Vector256.LoadUnsafe(ref source);
+                var b = Vector256.LoadUnsafe(ref source, 32);
+                var c = Vector256.LoadUnsafe(ref source, 64);
+                var d = Vector256.LoadUnsafe(ref source, 96);
+                var e = Vector256.LoadUnsafe(ref source, 128);
+                var f = Vector256.LoadUnsafe(ref source, 160);
+                var g = Vector256.LoadUnsafe(ref source, 192);
+                var h = Vector256.LoadUnsafe(ref source, 224);
+                a.StoreUnsafe(ref destination);
+                b.StoreUnsafe(ref destination, (nuint)size);
+                c.StoreUnsafe(ref destination, (nuint)(2 * size));
+                d.StoreUnsafe(ref destination, (nuint)(3 * size));
+                e.StoreUnsafe(ref destination, (nuint)(4 * size));
+                f.StoreUnsafe(ref destination, (nuint)(5 * size));
+                g.StoreUnsafe(ref destination, (nuint)(6 * size));
+                h.StoreUnsafe(ref destination, (nuint)(7 * size));
+                source = ref Unsafe.Add(ref source, 256);
+                destination = ref Unsafe.Add(ref destination, 8 * size);
+                count -= 8;
+            }
+            CopyPrefix<T, TFormatter, NinoWrites>(ref source, ref destination, count);
         }
 
         // A short run can copy each contiguous prefix directly. On read the omitted tail is initialized too,
