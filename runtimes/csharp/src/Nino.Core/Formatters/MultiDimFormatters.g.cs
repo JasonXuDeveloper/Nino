@@ -28,9 +28,10 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            MultiDim.WriteLengths(value, 2, ref writer);
-            if (value.Length != 0)
-                NinoRuns.Write<T, TFormatter>(ref value[0, 0], value.Length, ref writer);
+            if (value.Length == 0)
+                MultiDim.WriteLengths(value, 2, ref writer);
+            else
+                MultiDim.Write<T, TFormatter>(value, 2, ref value[0, 0], ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,] value)
@@ -91,9 +92,10 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            MultiDim.WriteLengths(value, 3, ref writer);
-            if (value.Length != 0)
-                NinoRuns.Write<T, TFormatter>(ref value[0, 0, 0], value.Length, ref writer);
+            if (value.Length == 0)
+                MultiDim.WriteLengths(value, 3, ref writer);
+            else
+                MultiDim.Write<T, TFormatter>(value, 3, ref value[0, 0, 0], ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,,] value)
@@ -154,9 +156,10 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            MultiDim.WriteLengths(value, 4, ref writer);
-            if (value.Length != 0)
-                NinoRuns.Write<T, TFormatter>(ref value[0, 0, 0, 0], value.Length, ref writer);
+            if (value.Length == 0)
+                MultiDim.WriteLengths(value, 4, ref writer);
+            else
+                MultiDim.Write<T, TFormatter>(value, 4, ref value[0, 0, 0, 0], ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,,,] value)

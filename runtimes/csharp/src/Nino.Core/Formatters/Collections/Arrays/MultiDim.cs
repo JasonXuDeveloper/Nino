@@ -24,6 +24,26 @@ namespace Nino.Core
             WriteLengths(value, rank, ref p);
         }
 
+        /// <summary>Writes a nonempty array. Fixed nullable slots share one reservation with the shape.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<T, TFormatter>(Array value, int rank, ref T first, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int count = value.Length;
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+            {
+                int header = rank * NinoWire.LengthSize;
+                int stride = NinoKind.Stride<T, TFormatter>();
+                ref byte destination = ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)stride);
+                WriteLengths(value, rank, ref destination);
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref first, count);
+                return;
+            }
+
+            WriteLengths(value, rank, ref writer);
+            NinoRuns.Write<T, TFormatter>(ref first, count, ref writer);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteLengths(Array value, int rank, ref byte p)
         {

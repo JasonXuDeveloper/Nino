@@ -567,17 +567,46 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   AVX2, 12 bytes 440 to 460 against 950 to 1,650; a 32-byte step there needs a second `pshufb` for the bytes whose
   flag is in the other 16-byte lane, as many port-5 operations an element as now on Intel (not tried; Zen 3's two
   shuffle pipes might gain, an A/B question). wip/simd-coverage stored the first vector last and ended with an
-  overlapping one: 1.7 to 1.9 times the base for 72 bytes. Keep the element-by-element pass with its sizes as
-  constants (`NinoNullables.ClearAbsent`) for hosts without vectors and the netstandard2.1 build: through the mask's
-  list of values every run took 1.3 to 2 times as long (`int?` 1,820 ns against 1,110, `DOTNET_EnableHWIntrinsic=0`).
+  overlapping one: 1.7 to 1.9 times the base for 72 bytes. Use the constant-size element pass
+  (`NinoNullables.ClearAbsent`) where the fused word copy or vector kernels do not apply. Iterating the mask's list
+  of values took 1.3 to 2 times as long (`int?` 1,820 ns against 1,110, `DOTNET_EnableHWIntrinsic=0`).
 - On Arm64 multiply by the flag instead of testing it: `tbl` then `mul` (two operations a vector) for strides up
   to 16 bytes, where `tbl`, `cmtst` and `and` were three for the two vector pipes of a Neoverse core, which a
   vector store's data takes too. llvm-mca, 32 bytes a step: neoverse-n2 3.0 cycles against 4.0 (a copy 1.0),
   neoverse-n1 3.0 against 4.0, neoverse-v2 2.0 against 2.3, apple-m1 2.0 against 2.3; unrolled four ways it is the
-  same per byte (6.0 for 64). For 24 bytes the words in general registers with the mask `0 - flag` (`and`, `neg`:
-  2.8 cycles for two elements on neoverse-n2 against 3.9 with the sign shifted down, 4.5 for `tbl`/`mul` over three
-  vectors). Words for 16 bytes model at 2.4 against 3.0 on neoverse-n2 and 1.7 against 2.0 on neoverse-v2 but 4.0
-  on neoverse-n1 and apple-m1: not taken. None timed on hardware: owed a runner A/B.
+  same per byte (6.0 for 64). Keep four independent 16-byte vectors and let the stores follow the 8- or 16-byte
+  slot phase. The 1 KiB alignment trial improved Apple, but Neoverse-N2 runner 49271269663 gave base/head 0.69–0.71.
+  The aligned listing replaces two `ldp` and two `stp` per 64 bytes with four individual loads and stores, carries a
+  table register between iterations, and doubles the loop-control frequency. The phase-table lookup and extra
+  call run once per collection. The 1,000-item cases are above the threshold, so the steady-state changes are the
+  likely cause. The N2 llvm-mca model of the emitted loops puts them at 5.0 versus 7.2 cycles per 64 bytes.
+  For 24-byte slots keep the three `tbl`/`mul` pairs for two slots. That listing retains paired loads and stores,
+  and runner 49271269663 measured 1.14 on N2 for decimals. On Apple, the decimal write went from 381 to 339 ns,
+  while the `ld3`/`st3` trial took 957–975 ns.
+- Fuse flag, padding and absent-value handling into the word copy when SIMD is disabled and the little-endian
+  8-, 16- or 24-byte slot matches memory. Otherwise the fallback copies or masks the whole span before clearing
+  absent values in a second pass. On Apple Arm64 with intrinsics off, the 1,000-item int and decimal writes fell
+  from 618/956 ns to 350/378 ns. Keep the conversion fallback for other layouts and nested nullable fields.
+- Keep one destination reservation for a ranked array's shape and nullable slots. Use the same `WriteSlots`
+  kernel as the contiguous array, list and memory paths or each half of a wrapped queue. Use the aligned
+  `Nullable<T>` wire slot size here. The explicit `NinoNullable<T>` formatter keeps its separate `2 * sizeof(T)`
+  contract. The grid write stayed within 5% of the Haswell baseline across the pooled medians.
+- Keep the single three-vector AVX2 body for 24-byte slots. Unrolling two periods on Haswell raised the
+  1,000-item decimal write by 4–6.5%.
+- Keep AVX2 `vpshufb` + `vpsignb` for 8- and 16-byte slots. Per 64 bytes it uses two loads, two shuffles,
+  two signs and two stores. A dword presence compare needed two shuffles, tests and pairs of masks instead.
+  On Haswell the compare loop for int, long and Vec3 was 26–49% slower at the tested nonzero destination phases.
+  Splitting each store into two 128-bit stores was 33–62% slower at those phases.
+- Count the realignment separately from the AVX-512 GFNI conversion. Int, long and Vec3 need one load,
+  `vpshufb`, `vgf2p8mulb` and one store per 64 bytes. `CopyRealigned` adds `vpermt2d` per line and a register
+  move per four lines. The int compare prototype cross-compiled to a load, `vpandq`, `vptestmq`,
+  a zero-masked `vpandq` and a store, before any realignment. It substitutes three operations for the two GFNI
+  operations. With realignment in both modeled loops, Granite Rapids stayed at 2.0 cycles per 64 bytes, including
+  when the GFNI loop used an immediate `valignd` in place of the variable permutation. Keep the existing kernel
+  pending a native AVX-512 throughput win. A phase-indexed `vpermt2b` of two raw lines followed by zero-masked
+  `vgf2p8mulb` writes the aligned line with four data instructions, including the load and store. Crossgen2
+  emitted the masked multiply, but the Granite Rapids llvm-mca model rose to 2.25 cycles per line. The Zen 4
+  model fell from 4.3 to 4.0 cycles per four lines. Time that variant on a native Zen 4 before selecting it.
 - Time end to end with one non-generic call site per case and many short rounds that interleave every case and
   destination phase, keeping each one's minimum. Why: through one generic lambda `NinoSerializer.Serialize<T>` ran
   as shared code whose profile depended on the case mix (a 16,000-byte copy read 115 ns in one process and 871 in
