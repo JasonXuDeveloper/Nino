@@ -17,6 +17,348 @@ namespace Nino.Core.Internal
             get => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
         }
 
+        // The writer reserves three bytes per code unit before calling this. Mixed-group stores stay within
+        // that reservation, even when a group emits fewer bytes than its store width.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int EncodeUtf8(ref char source, int length, ref byte destination)
+        {
+            ref ushort units = ref Unsafe.As<char, ushort>(ref source);
+            int written = 0;
+            int consumed = 0;
+            if (length >= 32 && IsUtf8Triple(units))
+            {
+                if (AdvSimd.Arm64.IsSupported)
+                    consumed = EncodeUtf8TriplesArm64(ref units, length, ref destination);
+                else if (Avx512Vbmi.IsSupported)
+                    consumed = EncodeUtf8TriplesVbmi(ref units, length, ref destination);
+                else if (Avx2.IsSupported)
+                    consumed = EncodeUtf8TriplesAvx2(ref units, length, ref destination);
+                written = consumed * 3;
+            }
+
+            while (consumed <= length - 8)
+            {
+                ref ushort src = ref Unsafe.Add(ref units, consumed);
+                ref byte dst = ref Unsafe.Add(ref destination, written);
+                var chars = Vector128.LoadUnsafe(ref src);
+                var ascii = Vector128.LessThan(chars, Vector128.Create((ushort)0x80));
+                if (ascii == Vector128.Create(ushort.MaxValue))
+                {
+                    Vector128.Narrow(chars, Vector128<ushort>.Zero).GetLower().StoreUnsafe(ref dst);
+                    consumed += 8;
+                    written += 8;
+                    continue;
+                }
+
+                var shortForm = Vector128.LessThan(chars, Vector128.Create((ushort)0x800));
+                var next = Utf8Continuation(chars);
+                if (shortForm == Vector128.Create(ushort.MaxValue))
+                {
+                    var pairs = (chars >> 6) | Vector128.Create((ushort)0xC0) | (next << 8);
+                    var bytes = Vector128.ConditionalSelect(ascii, chars, pairs).AsByte();
+                    var shape = Utf8PairShapes.ByWidths[ascii.ExtractMostSignificantBits()];
+                    ShuffleUtf8(bytes, shape.Shuffle).StoreUnsafe(ref dst);
+                    consumed += 8;
+                    written += shape.Length;
+                    continue;
+                }
+
+                if (HasUtf8Surrogate(chars))
+                {
+                    written += EncodeUtf8Scalar(ref units, ref consumed, consumed + 8, length, ref dst);
+                    continue;
+                }
+
+                var firstTwo = Utf8FirstTwo(chars);
+                if (shortForm == Vector128<ushort>.Zero)
+                {
+                    StoreUtf8Triples(ref dst, firstTwo, next);
+                    written += 24;
+                }
+                else
+                {
+                    var pairs = (chars >> 6) | Vector128.Create((ushort)0xC0) | (next << 8);
+                    firstTwo = Vector128.ConditionalSelect(shortForm, pairs, firstTwo);
+                    firstTwo = Vector128.ConditionalSelect(ascii, chars, firstTwo);
+                    uint shape = (ascii.AsByte().ExtractMostSignificantBits() & 0x5555) |
+                                 (shortForm.AsByte().ExtractMostSignificantBits() & 0xAAAA);
+                    var low = Utf8EncodeShapes.ByWidths[(byte)shape];
+                    var high = Utf8EncodeShapes.ByWidths[shape >> 8];
+
+                    // Eight source units give at least 24 reserved bytes here. Eight bytes per
+                    // half plus the possible 4-byte extension stay within that space.
+                    StoreUtf8Group(ref dst, ShuffleUtf8(ZipUtf8Low(firstTwo, next), low.Shuffle), low.Length);
+                    StoreUtf8Group(ref Unsafe.Add(ref dst, low.Length),
+                        ShuffleUtf8(ZipUtf8High(firstTwo, next), high.Shuffle), high.Length);
+                    written += low.Length + high.Length;
+                }
+
+                consumed += 8;
+            }
+
+            if (consumed != length)
+                written += EncodeUtf8Scalar(ref units, ref consumed, length, length,
+                    ref Unsafe.Add(ref destination, written));
+            return written;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool StartsWithUtf16Ascii(ref char source)
+        {
+            var first = Vector128.LoadUnsafe(ref Unsafe.As<char, ushort>(ref source));
+            return (first & Vector128.Create((ushort)0xFF80)) == Vector128<ushort>.Zero;
+        }
+
+        // Stop at the requested boundary unless a valid surrogate pair straddles it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int EncodeUtf8Scalar(ref ushort source, ref int position, int end, int length,
+            ref byte destination)
+        {
+            int at = position;
+            int written = 0;
+            for (; at < end; at++)
+            {
+                uint c = Unsafe.Add(ref source, at);
+                ref byte dst = ref Unsafe.Add(ref destination, written);
+                if (c < 0x80)
+                {
+                    dst = (byte)c;
+                    written++;
+                    continue;
+                }
+                if (c < 0x800)
+                {
+                    Unsafe.WriteUnaligned(ref dst, (ushort)((c >> 6) | ((c & 0x3F) << 8) | 0x80C0));
+                    written += 2;
+                    continue;
+                }
+                if (c - 0xD800 <= 0x7FF)
+                {
+                    if (c <= 0xDBFF && at + 1 < length)
+                    {
+                        uint low = (uint)Unsafe.Add(ref source, at + 1) - 0xDC00;
+                        if (low <= 0x3FF)
+                        {
+                            c = ((c - 0xD800) << 10) + low + 0x10000;
+                            Unsafe.WriteUnaligned(ref dst, (c >> 18) | ((c & 0x3F000) >> 4) |
+                                ((c & 0xFC0) << 10) | ((c & 0x3F) << 24) | 0x808080F0u);
+                            at++;
+                            written += 4;
+                            continue;
+                        }
+                    }
+                    c = 0xFFFD;
+                }
+
+                Unsafe.WriteUnaligned(ref dst, (ushort)((c >> 12) | ((c & 0xFC0) << 2) | 0x80E0));
+                Unsafe.Add(ref dst, 2) = (byte)((c & 0x3F) | 0x80);
+                written += 3;
+            }
+
+            position = at;
+            return written;
+        }
+
+        private static class Utf8PairShapes
+        {
+            internal static readonly (Vector128<byte> Shuffle, int Length)[] ByWidths = Build();
+
+            private static (Vector128<byte>, int)[] Build()
+            {
+                var table = new (Vector128<byte>, int)[256];
+                for (int shape = 0; shape < table.Length; shape++)
+                {
+                    var shuffle = Vector128.Create((byte)128);
+                    int count = 0;
+                    for (int lane = 0; lane < 8; lane++)
+                    {
+                        shuffle = shuffle.WithElement(count++, (byte)(lane * 2));
+                        if ((shape & (1 << lane)) == 0)
+                            shuffle = shuffle.WithElement(count++, (byte)(lane * 2 + 1));
+                    }
+                    table[shape] = (shuffle, count);
+                }
+                return table;
+            }
+        }
+
+        private static class Utf8EncodeShapes
+        {
+            internal static readonly (Vector128<byte> Shuffle, int Length)[] ByWidths = Build();
+
+            private static (Vector128<byte>, int)[] Build()
+            {
+                var table = new (Vector128<byte>, int)[256];
+                for (int shape = 0; shape < table.Length; shape++)
+                {
+                    var shuffle = Vector128.Create((byte)128);
+                    int count = 0;
+                    for (int lane = 0; lane < 4; lane++)
+                    {
+                        int kind = (shape >> (lane * 2)) & 3;
+                        int width = kind == 3 ? 1 : kind == 2 ? 2 : 3;
+                        for (int b = 0; b < width; b++)
+                            shuffle = shuffle.WithElement(count++, (byte)(lane * 4 + b));
+                    }
+                    table[shape] = (shuffle, count);
+                }
+                return table;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsUtf8Triple(ushort c) => c >= 0x800 && (c & 0xF800) != 0xD800;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasUtf8Surrogate(Vector128<ushort> chars) =>
+            Utf8SurrogateMask(chars) != Vector128<ushort>.Zero;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ushort> Utf8SurrogateMask(Vector128<ushort> chars) =>
+            Vector128.Equals(chars & Vector128.Create((ushort)0xF800), Vector128.Create((ushort)0xD800));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ushort> Utf8FirstTwo(Vector128<ushort> chars) =>
+            (chars >> 12) | ((chars << 2) & Vector128.Create((ushort)0x3F00)) | Vector128.Create((ushort)0x80E0);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ushort> Utf8Continuation(Vector128<ushort> chars) =>
+            (chars & Vector128.Create((ushort)0x3F)) | Vector128.Create((ushort)0x80);
+
+        private static Vector128<byte> PackUtf8Triples => Vector128.Create(
+            (byte)0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 128, 128, 128, 128);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> ShuffleUtf8(Vector128<byte> value, Vector128<byte> indices) =>
+            Ssse3.IsSupported ? Ssse3.Shuffle(value, indices) : AdvSimd.Arm64.VectorTableLookup(value, indices);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> ZipUtf8Low(Vector128<ushort> a, Vector128<ushort> b) =>
+            (Sse2.IsSupported ? Sse2.UnpackLow(a, b) : AdvSimd.Arm64.ZipLow(a, b)).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> ZipUtf8High(Vector128<ushort> a, Vector128<ushort> b) =>
+            (Sse2.IsSupported ? Sse2.UnpackHigh(a, b) : AdvSimd.Arm64.ZipHigh(a, b)).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StoreUtf8Group(ref byte destination, Vector128<byte> group, int size)
+        {
+            group.GetLower().StoreUnsafe(ref destination);
+            if (size > 8)
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 8), group.AsUInt32().GetElement(2));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StoreUtf8Triples(ref byte destination, Vector128<ushort> firstTwo, Vector128<ushort> last)
+        {
+            ShuffleUtf8(ZipUtf8Low(firstTwo, last), PackUtf8Triples).StoreUnsafe(ref destination);
+            StoreUtf8Group(ref Unsafe.Add(ref destination, 12),
+                ShuffleUtf8(ZipUtf8High(firstTwo, last), PackUtf8Triples), 12);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe int EncodeUtf8TriplesArm64(ref ushort source, int length, ref byte destination)
+        {
+            int at = 0;
+#if NET10_0_OR_GREATER
+            var continuation = Vector128.Create((byte)0x80);
+            var payload = Vector128.Create((byte)0x3F);
+            var leadBits = Vector128.Create((byte)0xE0);
+            fixed (byte* dst = &destination)
+            {
+                byte* output = dst;
+                for (; at <= length - 16; at += 16)
+                {
+                    var a = Vector128.LoadUnsafe(ref source, (uint)at);
+                    var b = Vector128.LoadUnsafe(ref source, (uint)(at + 8));
+                    if ((Vector128.LessThan(Vector128.Min(a, b), Vector128.Create((ushort)0x800)) |
+                         Utf8SurrogateMask(a) | Utf8SurrogateMask(b)) != Vector128<ushort>.Zero)
+                        break;
+
+                    var lead = Vector128.Narrow(a >> 12, b >> 12) | leadBits;
+                    var mid = AdvSimd.ShiftRightLogicalNarrowingUpper(
+                        AdvSimd.ShiftRightLogicalNarrowingLower(a, 6), b, 6);
+                    var last = Vector128.Narrow(a, b);
+                    mid = AdvSimd.BitwiseSelect(payload, mid, continuation);
+                    last = AdvSimd.BitwiseSelect(payload, last, continuation);
+                    AdvSimd.Arm64.StoreVectorAndZip(output, (lead, mid, last));
+                    output += 48;
+                }
+            }
+#endif
+            return at;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int EncodeUtf8TriplesAvx2(ref ushort source, int length, ref byte destination)
+        {
+            int at = 0;
+            for (; at <= length - 16; at += 16)
+            {
+                var chars = Vector256.LoadUnsafe(ref source, (uint)at);
+                var invalid = Vector256.LessThan(chars, Vector256.Create((ushort)0x800)) |
+                              Vector256.Equals(chars & Vector256.Create((ushort)0xF800), Vector256.Create((ushort)0xD800));
+                if (invalid != Vector256<ushort>.Zero)
+                    break;
+
+                var first = (chars >> 12) | ((chars << 2) & Vector256.Create((ushort)0x3F00)) |
+                            Vector256.Create((ushort)0x80E0);
+                var last = (chars & Vector256.Create((ushort)0x3F)) | Vector256.Create((ushort)0x80);
+                var shuffle = Vector256.Create(PackUtf8Triples, PackUtf8Triples);
+                var even = Avx2.Shuffle(Avx2.UnpackLow(first, last).AsByte(), shuffle);
+                var odd = Avx2.Shuffle(Avx2.UnpackHigh(first, last).AsByte(), shuffle);
+                ref byte dst = ref Unsafe.Add(ref destination, at * 3);
+                even.GetLower().StoreUnsafe(ref dst);
+                odd.GetLower().StoreUnsafe(ref dst, 12);
+                even.GetUpper().StoreUnsafe(ref dst, 24);
+                StoreUtf8Group(ref Unsafe.Add(ref dst, 36), odd.GetUpper(), 12);
+            }
+            return at;
+        }
+
+        private static class Utf8EncodeVbmi
+        {
+            internal static readonly Vector512<byte> First = Indices(0);
+            internal static readonly Vector512<byte> Last = Indices(64);
+
+            private static Vector512<byte> Indices(int start)
+            {
+                Span<byte> bytes = stackalloc byte[64];
+                for (int i = 0; i < bytes.Length; i++)
+                {
+                    int pos = (start + i) % 96;
+                    int lane = pos / 3;
+                    int part = pos % 3;
+                    bytes[i] = (byte)(2 * lane + (part == 2 ? 64 : part));
+                }
+                return Vector512.Create(bytes);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int EncodeUtf8TriplesVbmi(ref ushort source, int length, ref byte destination)
+        {
+            var firstIndices = Utf8EncodeVbmi.First;
+            var lastIndices = Utf8EncodeVbmi.Last;
+            int at = 0;
+            for (; at <= length - 32; at += 32)
+            {
+                var chars = Vector512.LoadUnsafe(ref source, (uint)at);
+                var invalid = Vector512.LessThan(chars, Vector512.Create((ushort)0x800)) |
+                              Vector512.Equals(chars & Vector512.Create((ushort)0xF800), Vector512.Create((ushort)0xD800));
+                if (invalid != Vector512<ushort>.Zero)
+                    break;
+
+                var first = ((chars >> 12) | ((chars << 2) & Vector512.Create((ushort)0x3F00)) |
+                             Vector512.Create((ushort)0x80E0)).AsByte();
+                var last = ((chars & Vector512.Create((ushort)0x3F)) | Vector512.Create((ushort)0x80)).AsByte();
+                ref byte dst = ref Unsafe.Add(ref destination, at * 3);
+                Avx512Vbmi.PermuteVar64x8x2(first, firstIndices, last).StoreUnsafe(ref dst);
+                Avx512Vbmi.PermuteVar64x8x2(first, lastIndices, last).GetLower().StoreUnsafe(ref dst, 64);
+            }
+            return at;
+        }
+
         // The lookup has a setup and classification cost. Start the mixed kernel on a substantial run
         // of two-byte scalars, where it can validate and widen full vectors before the first lookup.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
