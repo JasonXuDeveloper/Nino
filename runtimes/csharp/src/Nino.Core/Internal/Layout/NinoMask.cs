@@ -842,6 +842,12 @@ namespace Nino.Core.Internal
                 b3 = vectors > 3 ? Load<TVector>(ref second, m3) : default;
             TVector a4 = vectors > 4 ? Load<TVector>(ref first, m4) : default,
                 b4 = vectors > 4 ? Load<TVector>(ref second, m4) : default;
+            if (AdvSimd.Arm64.IsSupported && typeof(TFirst) == typeof(PlainFirst) &&
+                typeof(TLanes) == typeof(Lanes64) && vectors == 5)
+            {
+                return CopyPairedPeriod(ref destination, ref source, i, end, b0, a1, b1, a2, b2, a3, b3, a4, b4);
+            }
+
             nuint span = (nuint)vectors * width;
             for (; i + span - width <= end; i += span)
             {
@@ -861,6 +867,46 @@ namespace Nino.Core.Internal
             }
 
             return i;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint CopyPairedPeriod<TVector>(ref byte destination, ref byte source, nuint i,
+            nuint end, TVector b0, TVector a1, TVector b1, TVector a2, TVector b2, TVector a3, TVector b3,
+            TVector a4, TVector b4) where TVector : struct
+        {
+            var mask = Unsafe.As<TVector, Vector128<byte>>(ref b0);
+            var test1 = Unsafe.As<TVector, Vector128<byte>>(ref a1);
+            var keep1 = Unsafe.As<TVector, Vector128<byte>>(ref b1);
+            var test2 = Unsafe.As<TVector, Vector128<byte>>(ref a2);
+            var keep2 = Unsafe.As<TVector, Vector128<byte>>(ref b2);
+            var test3 = Unsafe.As<TVector, Vector128<byte>>(ref a3);
+            var keep3 = Unsafe.As<TVector, Vector128<byte>>(ref b3);
+            var test4 = Unsafe.As<TVector, Vector128<byte>>(ref a4);
+            var keep4 = Unsafe.As<TVector, Vector128<byte>>(ref b4);
+            var op = default(Tests);
+
+            // The first vector has no nullable payload. The remaining four can load their flags in pairs
+            // eight bytes before the payload without reading outside this same period.
+            fixed (byte* output = &destination, input = &source)
+            {
+                byte* src = input + i;
+                byte* dst = output + i;
+                byte* last = input + end - 64;
+                for (; src <= last; src += 80, dst += 80)
+                {
+                    var (v0, v1) = AdvSimd.Arm64.LoadPairVector128(src);
+                    var (v2, v3) = AdvSimd.Arm64.LoadPairVector128(src + 32);
+                    var v4 = AdvSimd.LoadVector128(src + 64);
+                    var (f1, f2) = AdvSimd.Arm64.LoadPairVector128(src + 8);
+                    var (f3, f4) = AdvSimd.Arm64.LoadPairVector128(src + 40);
+                    AdvSimd.Arm64.StorePair(dst, v0 & mask, op.Apply<Lanes64>(v1, f1, test1, keep1));
+                    AdvSimd.Arm64.StorePair(dst + 32, op.Apply<Lanes64>(v2, f2, test2, keep2),
+                        op.Apply<Lanes64>(v3, f3, test3, keep3));
+                    AdvSimd.Store(dst + 64, op.Apply<Lanes64>(v4, f4, test4, keep4));
+                }
+
+                return (nuint)(src - input);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
