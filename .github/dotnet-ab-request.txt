@@ -594,4 +594,5 @@
 # cancelled after data (run 49377091421): cpu='EPYC|Xeon|Neoverse' e919ec65 792b2057 3 *SerializeNullable* *SerializeRawNullables* *DeserializeNullableInts* *DeserializeNullableGridInts*
 # done (run 49472782373): cpu='EPYC|Xeon|Neoverse' a4fe9a7c 75b8e5cd 3 *SerializeNullableInts* *SerializeNullableLongs* *SerializeNullableVec3s* *SerializeNullableDecimals* *SerializeInts10000* *SerializeFiveTuples* *SerializeIntLongPairs* *SerializePaddedRaws* *SerializeRawNullables*
 # done (run 49523586612): cpu='EPYC|Xeon|Neoverse' 4de47a0d 2e3158c8 3 *RawNullables* *SerializeNullableLongs* *SerializeNullableInts* *SerializeNullableFields* *SerializeNullableStructs*
-cpu='EPYC|Xeon|Neoverse' 97228435 a6dfe663 3 *Utf8* *DeserializeAsciiString* *DeserializeMixedStrings* *DeserializeStackOverflow* *DeserializeStrings*
+# done (run 49571302269): cpu='EPYC|Xeon|Neoverse' 97228435 a6dfe663 3 *Utf8* *DeserializeAsciiString* *DeserializeMixedStrings* *DeserializeStackOverflow* *DeserializeStrings*
+cpu='EPYC|Xeon|Neoverse' 97228435 8a00e51c 3 *Utf8* *SerializeAsciiString* *SerializeMixedStrings* *SerializeStackOverflow* *SerializeStrings*
