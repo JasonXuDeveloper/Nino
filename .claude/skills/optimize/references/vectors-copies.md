@@ -19,13 +19,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   byte `Memory<T>`, `BitArray`, long Latin-1 strings), never in a shared dispatcher (M4 only). The reads started at
   81 bytes until the review round that unified the six call sites (each had its own range and gate); 65-80-byte
   reads on Arm64 are unmeasured since.
-- Copy every payload of data-dependent size with `NinoUnsafe.Copy`, `CopyOver64` or `CopyToNew`, never a BCL span
-  copy, `Buffer.Memmove`/`BlockCopy`/`MemoryCopy`, `BuffersExtensions.Write` or a variable-size
-  `Unsafe.CopyBlockUnaligned` (Memmove: glibc's rep movsb on AMD lost to the loop 2-30 times up to 16 KB, on GitHub's
-  EPYC runners);
-  keep the BCL move only where source and destination may overlap (Nino's copy is no memmove above 64 bytes; test
-  `Overlaps` first), for at most 64 bytes where a measured caller chose it (`ListFormatter` reads), and where a BCL type
-  hides its storage (`StringBuilder.CopyTo` before .NET 8, `BitArray.CopyTo` before .NET 10).
+- Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew` or the raw
+  wire helper `CopyForWrite`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
+  loop up to 16 KB. Test `Overlaps` first where source and destination could overlap and use the BCL move for
+  that case. Keep the measured BCL moves for up to 64 bytes in `ListFormatter` reads and for BCL types that hide
+  their storage (`StringBuilder.CopyTo` before .NET 8, `BitArray.CopyTo` before .NET 10).
 - Keep the existing copies for raw arrays of zero to two elements, the overlap-safe span copy where a caller-owned
   buffer overlaps the source (skip ClearPadding without padding) and the raw list writer (M4).
 - Copy long blocks per vendor and per destination; Ice Lake under Linux takes Memmove from 2,112 bytes to 32 KB
@@ -164,6 +162,13 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
     those gates local (`78f93168`).
 
 ## Long copies and writers
+
+- Align the destination of raw wire copies on Arm64 from 512 bytes through 64 KiB. A four-byte count can put
+  the payload off the vector grid even when the backing array is aligned. Copy the first vector as it lies,
+  then move both cursors by bytes to the next 16-byte destination boundary. Keep the paired load/store loop
+  and the overlapping tail. On Apple M4 at payload phase 4 (tiering off), 1,000 ints took 62 to 49 ns,
+  1,000 longs 114 to 98 ns, and 1,000 Guids 247 to 207 ns. Shared copies continue to align the source.
+  The x64 raw copy already aligns the destination to 32 or 64 bytes.
 
 - Copy long blocks per vendor and per destination: past 32 KB a 32-byte vector loop beats Memmove into a new zeroed
   array on Intel (Xeon 8370C, 160,000 bytes: 3.18 µs instead of 3.51) and loses there on Zen 5 (EPYC 9V45: 1.81
