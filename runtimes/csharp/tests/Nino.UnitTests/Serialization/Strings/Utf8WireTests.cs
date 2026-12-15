@@ -146,7 +146,11 @@ public class Utf8WireTests
     [TestMethod]
     public void WritesMatchCountFirstBytesAtHeaderBoundaries()
     {
-        int[] lengths = { 42, 43, 44, 126, 127, 128, 1024, 1025, 21845, 21846, 32768, 32769, 65534, 65535, 65536, 100000 };
+        int[] lengths =
+        {
+            42, 43, 44, 126, 127, 128, 511, 512, 513, 1000, 1024, 1025, 2047, 2048,
+            21845, 21846, 32768, 32769, 65534, 65535, 65536, 100000
+        };
         foreach (int length in lengths)
         foreach (char character in new[] { 'a', 'é', 'ニ', '\ud800' })
         {
@@ -166,10 +170,11 @@ public class Utf8WireTests
     public void WideAsciiGroupsPreserveSuffixesAndReservationBounds()
     {
         const byte sentinel = 0xCC;
-        foreach (int at in new[] { 63, 64, 65599, 65600 })
+        foreach (var (at, total) in new[] { (63, 1000), (128, 1000), (999, 1000), (63, 65610), (64, 65610),
+                     (65599, 65610), (65600, 65610) })
         foreach (string suffix in new[] { "é", "😀", "é\ud800x\udc00" })
         {
-            string value = new string('x', at) + suffix + new string('y', 65610 - at);
+            string value = new string('x', at) + suffix + new string('y', total - at);
             byte[] expected = Wire(value.Length, Encoding.UTF8.GetBytes(value));
             CollectionAssert.AreEqual(expected, Write(value));
 

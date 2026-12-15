@@ -250,6 +250,13 @@ namespace Nino.Core.Internal
             ref byte body = ref Unsafe.Add(ref destination, start);
             bool narrowed;
 #if NET8_0_OR_GREATER
+            if (HasMediumAsciiKernel(length))
+            {
+                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
+                int written = NarrowMediumAscii(ref source, ref body, length);
+                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
+            }
+            else
             // The unaligned kernel wins on the page's shorter records. Large strings benefit from CoreLib's
             // aligned stores, and the 1,000-char case regressed on Zen 3 and Zen 4.
             if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512)

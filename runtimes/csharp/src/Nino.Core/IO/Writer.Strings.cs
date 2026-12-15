@@ -221,6 +221,15 @@ namespace Nino.Core
                 ref char source = ref Unsafe.Add(ref MemoryMarshal.GetReference(value.AsSpan()), ascii);
                 if (remaining < 32 || !NinoSimd.StartsWithUtf16Ascii(ref source))
                     return ascii + NinoSimd.EncodeUtf8(ref source, remaining, ref Unsafe.Add(ref destination, ascii));
+
+                if (NinoSimd.HasMediumAsciiKernel(remaining))
+                {
+                    int prefix = NinoSimd.NarrowMediumAscii(ref Unsafe.As<char, ushort>(ref source),
+                        ref Unsafe.Add(ref destination, ascii), remaining);
+                    if (prefix == remaining)
+                        return ascii + prefix;
+                    ascii += prefix;
+                }
             }
 
             var status = System.Text.Unicode.Utf8.FromUtf16(value.AsSpan(ascii),

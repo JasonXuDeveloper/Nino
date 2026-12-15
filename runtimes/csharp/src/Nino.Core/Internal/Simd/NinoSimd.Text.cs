@@ -950,10 +950,51 @@ namespace Nino.Core.Internal
             var b = Vector512.LoadUnsafe(ref source, i + 32);
             if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
                 return false;
-            var packed = Avx512BW.PackUnsignedSaturate(a.AsInt16(), b.AsInt16());
-            Avx512F.PermuteVar8x64(packed.AsUInt64(), Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7))
-                .AsByte().StoreUnsafe(ref destination, i);
+            PackAscii64(a, b).StoreUnsafe(ref destination, i);
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector512<byte> PackAscii64(Vector512<ushort> first, Vector512<ushort> second)
+        {
+            var packed = Avx512BW.PackUnsignedSaturate(first.AsInt16(), second.AsInt16());
+            return Avx512F.PermuteVar8x64(packed.AsUInt64(), Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7)).AsByte();
+        }
+
+        // Medium ASCII payloads fit enough full batches to amortize the aligned head and overlapping tail.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool HasMediumAsciiKernel(int length) =>
+            Avx512BW.IsSupported && Vector512.IsHardwareAccelerated && (uint)(length - 512) < 1536;
+
+        /// <summary>Narrows an ASCII prefix. The caller checks <see cref="HasMediumAsciiKernel"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int NarrowMediumAscii(ref ushort source, ref byte destination, int length)
+        {
+            if (!TryStoreAscii64(ref source, ref destination, 0))
+                return 0;
+
+            nuint count = (uint)length;
+            nuint offset = NinoUnsafe.BytesToAligned(ref destination, 64);
+            var mask = Vector512.Create((ushort)0xFF80);
+            for (; offset <= count - 128; offset += 128)
+            {
+                var first = Vector512.LoadUnsafe(ref source, offset);
+                var second = Vector512.LoadUnsafe(ref source, offset + 32);
+                var third = Vector512.LoadUnsafe(ref source, offset + 64);
+                var fourth = Vector512.LoadUnsafe(ref source, offset + 96);
+                var combined = Avx512F.TernaryLogic((first | second).AsUInt32(), third.AsUInt32(),
+                    fourth.AsUInt32(), 0xFE).AsUInt16();
+                if ((combined & mask) != Vector512<ushort>.Zero)
+                    return (int)offset;
+
+                PackAscii64(first, second).StoreUnsafe(ref destination, offset);
+                PackAscii64(third, fourth).StoreUnsafe(ref destination, offset + 64);
+            }
+
+            nuint tail = count - 64;
+            if (offset < tail && !TryStoreAscii64(ref source, ref destination, offset))
+                return (int)offset;
+            return TryStoreAscii64(ref source, ref destination, tail) ? length : (int)tail;
         }
 
         /// <summary>Writes complete 64-character ASCII groups. The first other group goes through the transcoder.</summary>
