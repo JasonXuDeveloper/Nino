@@ -398,6 +398,17 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.
+- Encode non-ASCII UTF-16 runs into the existing three-byte-per-unit reservation and report the byte count from
+  the encoder. Keep the platform's wider ASCII path for long ASCII prefixes. For three-byte BMP runs use Arm64
+  `ST3` over three byte planes, or pack lane-local triples with `vpshufb` on AVX2 and two-source `vpermt2b` on VBMI.
+  Hoist the VBMI indices so ReadyToRun does not resolve the static base in the loop. The CoreLib CJK loop uses
+  scalar integer operations for two units. The emitted Arm64 loops model at 8.6 cycles per two units before and
+  11.0 per sixteen after on N2. The x64 loops model at 7.0 per two and 6.0 per thirty-two on Granite Rapids.
+  On Arm64, narrow the middle plane with `shrn`/`shrn2`, insert the continuation bits with `bif`, and advance
+  the output pointer by 48 bytes. The first `ST3` loop modeled at 14.0 N2 cycles per sixteen units.
+  For short mixed strings use a single shuffle for eight one- and two-byte units. Use two four-unit shuffles when
+  the group also has three-byte units. The first trial used these latter shuffles for two-byte groups and called
+  CoreLib again on surrogate blocks and tails. That trial regressed `Utf8MixedStrings` on both local hosts.
 - Keep the shared UTF-8 transcoder for long writes until an ASCII prefix path wins on repeats (#355). LuminPack
   2.0.0-rc.3 narrows validated blocks in one pass and transcodes only the suffix. Using `Ascii.FromUtf16` starting
   at 1,024 chars made the 100,000-char write 11–13% faster in the first two local Arm64 rounds and gave no gain in
