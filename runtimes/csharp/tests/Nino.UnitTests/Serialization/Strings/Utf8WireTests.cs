@@ -99,8 +99,9 @@ public class Utf8WireTests
             chars[16] = '\ud800';
             chars[17] = '\ud800';
             chars[18] = '\udc00';
-            string value = new(chars);
-            CollectionAssert.AreEqual(Wire(value.Length, Encoding.UTF8.GetBytes(value)), Write(value));
+            string shortValue = new(chars);
+            foreach (string value in new[] { shortValue, new string('界', 8) + shortValue + new string('é', 12) })
+                CollectionAssert.AreEqual(Wire(value.Length, Encoding.UTF8.GetBytes(value)), Write(value));
         }
 
         foreach (int offset in new[] { 0, 7, 8, 15, 16, 31, 32 })

@@ -212,7 +212,10 @@ namespace Nino.Core
         private static int EncodeUtf8Payload(string value, ref byte destination, int capacity, int ascii)
         {
             int remaining = value.Length - ascii;
-            if (remaining >= 8 && NinoSimd.HasThreeByteUtf8 && remaining <= (capacity - ascii) / 3)
+            // On Arm64, give the encoder room for a full pair of three-byte batches. CoreLib is cheaper
+            // for short mixed strings, where extracting a shape and shuffling costs more than the copy saves.
+            int vectorThreshold = System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported ? 32 : 8;
+            if (remaining >= vectorThreshold && NinoSimd.HasThreeByteUtf8 && remaining <= (capacity - ascii) / 3)
             {
                 // Leave long ASCII prefixes to the wider narrowing in the platform encoder.
                 ref char source = ref Unsafe.Add(ref MemoryMarshal.GetReference(value.AsSpan()), ascii);
