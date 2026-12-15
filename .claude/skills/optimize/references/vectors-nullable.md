@@ -184,6 +184,11 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   The generated LuminPack writer uses a native storage tag for this 40-byte layout on Arm64, so its inner path
   copies the lanes. Nino clears the padding and absent payloads. Bumping source and destination references per
   five-vector mask period instead of indexing them gave mixed times in the focused Arm64 rerun.
+  Pair the loads and stores for the Arm64 five-vector period with eight-byte lanes and a plain first vector.
+  The remaining four vectors still load their flags eight bytes behind their data, now as two load pairs.
+  Relative to #543, the emitted loop went from nine loads and five stores to five loads and three stores. The N2
+  llvm-mca model for RawNullables fell from 10.8 to 9.0 cycles per 80 bytes, or 5.4 to 4.5 per 40-byte item.
+  The Apple medians were 538 and 552 ns for 1,000 items. Confirm the modeled gain on an N2 runner.
 
 - On Arm64, clear 24-byte raw nullable slots two at a time from 64 slots upward. Three NEON table lookups
   distribute both flags over the bytes to keep and zero the padding indices, then three byte multiplies clear
@@ -636,6 +641,11 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `vgf2p8mulb` writes the aligned line with four data instructions, including the load and store. Crossgen2
   emitted the masked multiply, but the Granite Rapids llvm-mca model rose to 2.25 cycles per line. The Zen 4
   model fell from 4.3 to 4.0 cycles per four lines. Time that variant on a native Zen 4 before selecting it.
+- Keep GFNI for 16-byte nullable slots on AVX-512. In the Granite Rapids llvm-mca model of the realigned
+  `long?` loop, both `vpshufb` + `vpcmpneqb` and `vpshufb` + `vptestmb` needed a zero-masked register move
+  ahead of the full store and raised throughput cost from 2.0 to 3.0 cycles per 64 bytes. Collecting eight
+  qword flags into low mask bits with `vpermb`, then using `vptestmb`, `vpmovm2q` and a ternary AND, also modeled
+  at 3.0. A masked memory store leaves old bytes in its off lanes and cannot clear an existing destination.
 - Time end to end with one non-generic call site per case and many short rounds that interleave every case and
   destination phase, keeping each one's minimum. Why: through one generic lambda `NinoSerializer.Serialize<T>` ran
   as shared code whose profile depended on the case mix (a 16,000-byte copy read 115 ns in one process and 871 in
