@@ -406,9 +406,15 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   11.0 per sixteen after on N2. The x64 loops model at 7.0 per two and 6.0 per thirty-two on Granite Rapids.
   On Arm64, narrow the middle plane with `shrn`/`shrn2`, insert the continuation bits with `bif`, and advance
   the output pointer by 48 bytes. The first `ST3` loop modeled at 14.0 N2 cycles per sixteen units.
-  For short mixed strings use a single shuffle for eight one- and two-byte units. Use two four-unit shuffles when
-  the group also has three-byte units. The first trial used these latter shuffles for two-byte groups and called
-  CoreLib again on surrogate blocks and tails. That trial regressed `Utf8MixedStrings` on both local hosts.
+  Use a single shuffle for eight one- and two-byte units and two four-unit shuffles when the group also has
+  three-byte units. On Arm64, enter the vector encoder at 32 units, the existing threshold for the `ST3` path.
+  The 8-unit entry regressed `Utf8MixedStrings` to 0.87 base/head on N2 in runner 49606899109. The warmed mixed
+  paths model at 13.6 and 27.4 N2 cycles per eight units, respectively. The shape masks require horizontal
+  reductions before the dependent table loads and `TBL`. Changing the entry comparison from 8 to 32 leaves its
+  three instructions and 0.6 modeled cycles intact, and lets short strings bypass the rest of the 2.6-cycle
+  vector dispatch. The `ST3` loop still models at 11.0 cycles per sixteen units.
+  On x64 keep the 8-unit entry. The earlier trial that used two shuffles for the one- and two-byte group and
+  called CoreLib on surrogate blocks and tails regressed `Utf8MixedStrings` on both local hosts.
 - Keep the shared UTF-8 transcoder for long writes until an ASCII prefix path wins on repeats (#355). LuminPack
   2.0.0-rc.3 narrows validated blocks in one pass and transcodes only the suffix. Using `Ascii.FromUtf16` starting
   at 1,024 chars made the 100,000-char write 11–13% faster in the first two local Arm64 rounds and gave no gain in
