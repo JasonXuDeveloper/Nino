@@ -190,6 +190,32 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   llvm-mca model for RawNullables fell from 10.8 to 9.0 cycles per 80 bytes, or 5.4 to 4.5 per 40-byte item.
   The Apple medians were 538 and 552 ns for 1,000 items. Confirm the modeled gain on an N2 runner.
 
+- On Arm64, clear 24-byte raw nullable slots two at a time from 64 slots upward. Three NEON table lookups
+  distribute both flags over the bytes to keep and zero the padding indices, then three byte multiplies clear
+  absent values. The middle lookup uses both adjacent vectors. End on the last complete pair, overlapping a slot
+  for odd counts. In focused, longer-warmed local Arm64 runs at 1,000 slots, default-tier writes took 434–445 ns
+  against 502–559 ns on a4fe9a7ce. The ratio to the same-process LuminPack control improved 12%. In a run of all
+  eight shapes the change was on par, as was the normalized 100,000-slot control. The Neoverse-N2 model estimated
+  2.3 cycles per slot against 3.4 for the scalar loop. Keep the scalar loop for short runs. Taking the vector loop
+  at 32 slots regressed under default tiering. Broadcasting a scalar flag into a 128-bit payload mask failed to
+  produce a repeatable advantage. All eight nullable cases in A/B 49377091421 used 1,000 entries and their
+  pre-sized writers did not grow. Empty writes were typically cheaper in Nino, while the gap grew with payload size.
+  The .NET 11.0.1 width policy keeps 512-bit vectors enabled by default on 9V45 and Xeon 6975P-C given the
+  runner ISA logs. To distinguish a configured width cap from an ISA cap, log both
+  `Vector512.IsHardwareAccelerated` and `Avx512F.IsSupported` alongside the kernel listing.
+
+- Keep the unaligned AVX2 nullable-slot stores on Haswell when the count puts them off the slot grid. With
+  output pinned at phase 4 versus phase 0 of a cache line, 1,000 int slots took 182–183 versus 134–137 ns and
+  long slots 449–477 versus 367–369 ns. Realigning from two cleaned vectors using `vperm2i128` and `vpalignr`
+  spent more than it saved. At phase 4, two alternating trials took 367 ns for int slots versus 184–188 ns,
+  and 712–726 ns for long slots versus 488–531 ns. The Haswell steady-state listing has no vector stack
+  traffic. The two alignment shuffles join the original byte shuffle on port 5. Four-way unrolling reduced it to
+  326 ns for ints and 647 ns for longs, versus 197 and 524 ns on the stock path in that sweep.
+  The AVX-512 realigner already uses a single two-source permute. A fixed 4-byte destination phase can use
+  `valignd(next, previous, 15)`. The cross-JIT prototype saved the index setup and one address calculation,
+  while LLVM-MCA estimated 2.0 cycles per vector for both operations on Granite Rapids and 1.7 against 1.8
+  on Zen 5. Keep the variable permute for all supported phases pending native evidence for a specialization.
+
 - Permute the flags into each 128-bit lane before shuffling 24-byte raw nullable slots on AVX2-only hosts (#306).
   A 96-byte period uses two `vpermq` and one `vperm2i128`, then one `vpshufb` and `vpsignb` per vector. That is
   three vector operations instead of four per vector, with four source loads instead of six per period and the
@@ -255,6 +281,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   splitting flags from values at the off-grid phase 1.12x. Strides 2 and 4 (`byte?`, `short?`) still realign:
   unmeasured. The realignment was a hypothesis from listings (#270, 7f945a91); RawNullables (a struct's members,
   NinoMask's path) did not move with it.
+  A second trial gated EXT at 512 bytes. The Arm64 measurements varied by payload and phase. The N2 model
+  estimated 3.5 cycles for two realigned vectors against 4.4 cycles for four on the unaligned path, consistent
+  with the earlier physical runner result. Keep all four vectors independent for strides 8 and 16.
 - Clear raw `T?` runs by multiplying each byte by its flag spread over its element, two operations a vector, at
   every width: GFNI's `vgf2p8mulb`, else SSSE3/AVX2's `psignb` (a byte keeps its value where the spread byte is 1 and
   becomes 0 where it is 0; the spread is `pshufb` with zero in the padding), where a lane test took three (AVX-512:

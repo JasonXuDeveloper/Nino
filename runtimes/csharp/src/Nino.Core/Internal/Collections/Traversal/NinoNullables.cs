@@ -338,6 +338,9 @@ namespace Nino.Core
             {
                 if (Stride <= 16)
                     CopySpread(ref destination, ref source, length);
+                // Below 32 pairs the scalar loop avoids the vector tables' setup.
+                else if (length >= 32 * 48 && WholeBytes)
+                    CopyPairs24(ref destination, ref source, length);
                 else
                     CopyArm24(ref destination, ref source, length);
                 return;
@@ -638,6 +641,55 @@ namespace Nino.Core
                 source = ref Unsafe.Add(ref source, Stride);
                 destination = ref Unsafe.Add(ref destination, Stride);
             }
+        }
+
+        /// <summary>
+        /// Indices that spread the two flags across a 48-byte period. The second vector spans both slots,
+        /// so its table must include the first and second vectors. Padding indices clear their bytes.
+        /// </summary>
+        private static class PairFlags
+        {
+            internal static readonly Vector128<byte> First = ForVector(0, 0);
+            internal static readonly Vector128<byte> Middle = ForVector(16, 0);
+            internal static readonly Vector128<byte> Last = ForVector(32, 16);
+
+            private static Vector128<byte> ForVector(int start, int tableStart)
+            {
+                var keep = Keeps();
+                var mask = new byte[16];
+                for (int i = 0; i < mask.Length; i++)
+                {
+                    int offset = start + i;
+                    mask[i] = keep[offset % 24] == 0 ? byte.MaxValue : (byte)(offset / 24 * 24 - tableStart);
+                }
+                return Vector128.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(mask));
+            }
+        }
+
+        /// <summary>Clear padding and absent values in whole pairs, ending on the last two slots.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void CopyPairs24(ref byte destination, ref byte source, nuint total)
+        {
+            var first = PairFlags.First;
+            var middle = PairFlags.Middle;
+            var last = PairFlags.Last;
+            nuint end = total - 48;
+            nuint i = 0;
+            for (; i < end; i += 48)
+                CopyPair(ref destination, ref source, i, first, middle, last);
+            CopyPair(ref destination, ref source, end, first, middle, last);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyPair(ref byte destination, ref byte source, nuint offset,
+            Vector128<byte> first, Vector128<byte> middle, Vector128<byte> last)
+        {
+            var a = Vector128.LoadUnsafe(ref source, offset);
+            var b = Vector128.LoadUnsafe(ref source, offset + 16);
+            var c = Vector128.LoadUnsafe(ref source, offset + 32);
+            AdvSimd.Multiply(a, AdvSimd.Arm64.VectorTableLookup(a, first)).StoreUnsafe(ref destination, offset);
+            AdvSimd.Multiply(b, AdvSimd.Arm64.VectorTableLookup((a, b), middle)).StoreUnsafe(ref destination, offset + 16);
+            AdvSimd.Multiply(c, AdvSimd.Arm64.VectorTableLookup(b, last)).StoreUnsafe(ref destination, offset + 32);
         }
 
         /// <summary>
