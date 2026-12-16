@@ -55,6 +55,13 @@ the fallback (the enumerator) out of line.
 - Check closed layouts where typed field accessors are available. `SortedList` compares the closed type's field
   offsets with the verified mirror offsets from its own out-of-line path. `PriorityQueue` checks its typed fields
   after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
+- Validate the inherited list on an actual `ObservableCollection<T>` before filling it. A fresh collection can
+  be filled through that list with its normal constructor-initialized event and reentrancy state. Existing
+  collections use their public mutations so subscribers see the reset and additions.
+- Fill a layout-checked `ReadOnlyCollectionBuilder<T>` through its backing array and publish the size and
+  version after the read succeeds. Clear any partially read references on failure. Keep the chunked public
+  fallback when sizing the whole array would exceed the read's allocation budget. On the #305 x64 matrix at
+  TC=0, 1,000 integers went from about 10.2 μs to 0.95 μs fresh and 8.1 μs to 0.27 μs reused.
 
 `Nino.Immutable/HashTrees.cs` (an `ImmutableDictionary` or `ImmutableHashSet` built as its tree, instead of one
 builder `Add` at a time); `SortedSetNodes` in Nino.Core (a `SortedSet<T>`'s red-black tree); `ReadLinked` (a

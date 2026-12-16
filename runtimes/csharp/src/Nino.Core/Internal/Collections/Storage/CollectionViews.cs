@@ -182,6 +182,13 @@ namespace Nino.Core.Internal
 
         public static readonly bool Collection = CollectionLayout.HasValue;
         public static readonly int CollectionItems = CollectionLayout?.Items ?? 0;
+        public static readonly bool ObservableCollection = Collection && ObjectTypes.Passes(CheckObservableCollection);
+
+        private static readonly ListOffsets? BuilderLayout = Find(CheckReadOnlyCollectionBuilder, ListMirrors);
+        public static readonly bool ReadOnlyCollectionBuilder = BuilderLayout.HasValue;
+        public static readonly int BuilderItems = BuilderLayout?.Items ?? 0;
+        public static readonly int BuilderSize = BuilderLayout?.Size ?? 0;
+        public static readonly int BuilderVersion = BuilderLayout?.Version ?? 0;
 
         // Stack<T>: array, size, version.
         private static readonly ListOffsets? StackLayout = Find(CheckStack, ListMirrors
