@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -65,6 +66,30 @@ namespace Nino.Core.Internal
             var array = new[] { 9 };
             return ObjectFields.Holds(new System.Collections.ObjectModel.Collection<int>(list), at.Items, list) &&
                    ObjectFields.Holds(new System.Collections.ObjectModel.Collection<int>(array), at.Items, array);
+        }
+
+        private static bool CheckObservableCollection()
+        {
+            var collection = new System.Collections.ObjectModel.ObservableCollection<int>();
+            collection.Add(7);
+            var property = typeof(System.Collections.ObjectModel.Collection<int>).GetProperty(
+                "Items", BindingFlags.Instance | BindingFlags.NonPublic);
+            return property?.GetValue(collection) is List<int> list && list.Count == 1 && list[0] == 7 &&
+                   ObjectFields.Holds(collection, CollectionItems, list);
+        }
+
+        private static bool CheckReadOnlyCollectionBuilder(ListOffsets at)
+        {
+            var source = new Source(37);
+            var builder = new ReadOnlyCollectionBuilder<int>(source);
+            for (int i = 0; i < 5; i++)
+                builder[i] = 100 + i;
+            if (source.Target == null || ObjectFields.At<int>(builder, at.Size) != 37 ||
+                ObjectFields.At<int>(builder, at.Version) != 5 || !ObjectFields.Holds(builder, at.Items, source.Target))
+                return false;
+
+            ObjectFields.At<int>(builder, at.Size) = 30;
+            return builder.Count == 30 && builder[4] == 104 && builder[29] == 29;
         }
 
         private static bool CheckStack(ListOffsets at)
