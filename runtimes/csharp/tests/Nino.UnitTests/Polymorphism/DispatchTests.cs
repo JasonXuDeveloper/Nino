@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 using Nino.UnitTests.GenericPolymorphism;
 
 namespace Nino.UnitTests
@@ -536,6 +537,24 @@ namespace Nino.UnitTests
             ElementsMatch<GenericPolyBase>(new GenericPolyIntBox { Id = 1, Value = 2 }, null);
             ElementsMatch<NonGenericPolyBase>(new NonGenericPolyLeaf { Id = 5, Value = 6 }, null);
             ElementsMatch<TrackedBox<int>>(new TrackedIntBox { Value = 1 }, null);
+        }
+
+        [TestMethod]
+        public void ClosedGenericDispatchUsesTheRunCapabilityForKnownTypes()
+        {
+            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
+            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasRunLoop);
+            PureBox<int>[] values = { new PureIntBox { Value = 1, X = 2 }, null!, new PureIntBox { Value = 3 } };
+            var map = new Dictionary<int, PureBox<int>> { [1] = values[0], [2] = values[1], [3] = values[2] };
+            map.Remove(2);
+            Assert.IsTrue(map.TryAdd(4, null!));
+
+            var expected = map.SelectMany(pair => NinoSerializer.Serialize(pair)).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(map);
+            CollectionAssert.AreEqual(expected, bytes.AsSpan(sizeof(int)).ToArray());
+            var target = map.ToDictionary(pair => pair.Key, pair => pair.Value);
+            NinoDeserializer.Deserialize(bytes, ref target);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
         }
 
         [TestMethod]
