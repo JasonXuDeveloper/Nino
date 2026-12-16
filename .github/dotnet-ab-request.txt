@@ -599,4 +599,5 @@
 # done (run 49639880142): cpu='EPYC|Xeon|Neoverse' 97228435 7c73fcbe 3 *SerializeUtf8* *SerializeMixedStrings* *SerializeStackOverflow*
 # done (run 49677918469): cpu='EPYC|Xeon|Neoverse' 287010ab 73cda0dc 3 *SerializeUtf8Ascii* *SerializeAscii* *SerializeMixedStrings* *SerializeStackOverflow* *SerializeStringSet*
 # done (run 49720222603): cpu='EPYC|Xeon|Neoverse' 237bacca 21f00d2b 3 *Pooled* *Dictionary* *ScatteredItemsInto*
-cpu='EPYC|Xeon|Neoverse' 237bacca dfc2417c 3 *Polymorphic* *Dictionary* *IntList* *StringList*
+# done (run 49754835154): cpu='EPYC|Xeon|Neoverse' 237bacca dfc2417c 3 *Polymorphic* *Dictionary* *IntList* *StringList*
+cpu='EPYC|Xeon|Neoverse' 237bacca dfc2417c 3 *SerializeGeneric* *DeserializeGeneric*
