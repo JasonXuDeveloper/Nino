@@ -173,7 +173,9 @@ internal static class DispatchEmitter
             EmitClosedSelection(w, t, closed, first, genericServices, write: false);
             // A single value selects the closed dispatch after reading its id. Runs already have a closed dispatch.
             w.Line("internal const int __MaxDispatchPrefix = 0;");
-            EmitClosedRuns(w, t, e.Self, closedRuns, genericServices);
+            // Closed generic writes keep the per-value dispatch. A write run hands its cursor back and forth for
+            // nested bodies, which regressed on the EPYC runners in #346.
+            EmitClosedReadRun(w, t, closedRuns, genericServices);
             w.Close();
             w.Line();
         }
@@ -421,20 +423,6 @@ internal static class DispatchEmitter
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
             EmitReadRun(w, t, services);
-        if (closedForm)
-        {
-            string run = $"{services}NinoRun";
-            w.Line();
-            w.Line("#if !ENABLE_IL2CPP");
-            w.Line(GeneratedCode.NoInline);
-            w.Open($"internal static void __WriteRun({run} run, ref {Core}Writer writer)");
-            w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) == 0)");
-            w.IndentedLine($"{services}NinoDispatch.WriteRun<{t}, __Cases>(run, ref writer, entries: false);");
-            w.Line("else");
-            w.IndentedLine($"{services}NinoDispatch.WriteRun<{t}, __Cases>(run, ref writer, entries: true);");
-            w.Close();
-            w.Line("#endif");
-        }
         if (runLoop)
         {
             string loops = $"{Core}INinoFormatter";
@@ -444,7 +432,7 @@ internal static class DispatchEmitter
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
         if (closedForm || runLoop)
-            EmitRunCases(w, t, cases, firstSubtype, (closedForm || runLoop) && subtypes.Count <= MaxWriteChain,
+            EmitRunCases(w, t, cases, firstSubtype, runLoop && subtypes.Count <= MaxWriteChain,
                 runLoop && WritesDenseBodies(root!, subtypes), services);
     }
 
@@ -851,47 +839,26 @@ internal static class DispatchEmitter
         $"{services}NinoSubtypes<{t}>.DeserializeOther(id, ref reader, ref value)";
 
     /// <summary>
-    /// Selects the closed dispatch once for a run. Instances with no local cases use the ordinary formatter loop.
+    /// Selects the closed dispatch once for a read run. Instances with no local cases use the ordinary formatter loop.
     /// </summary>
-    private static void EmitClosedRuns(CodeWriter w, string t, string formatter,
-        List<(string Type, int Index)> closed, string services)
+    private static void EmitClosedReadRun(CodeWriter w, string t, List<(string Type, int Index)> closed,
+        string services)
     {
         if (closed.Count == 0)
             return;
         string loops = $"{Core}INinoFormatter";
-        string run = $"{services}NinoRun";
-        string known = string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c.Type})"));
         w.Line();
-        w.Line($"bool {loops}.HasReadRun => {known};");
+        w.Line($"bool {loops}.HasReadRun => {string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c.Type})"))};");
         w.Line();
-        w.Open($"void {loops}.ReadRun(in {run} run, ref {Core}Reader reader)");
-        Select("__ReadRun", "reader");
-        w.Close();
-        w.Line();
-        w.Line("#if !ENABLE_IL2CPP");
-        w.Line($"bool {loops}.HasRunLoop => {known};");
-        w.Line();
-        w.Line(GeneratedCode.NoInline);
-        w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer writer)");
-        w.Line($"if ({services}NinoObject.IsDeep(ref writer))");
-        w.Open();
-        w.Line($"{run}.WriteEach<{t}, {formatter}>(run, ref writer);");
-        w.Line("return;");
-        w.Close();
-        Select("__WriteRun", "writer");
-        w.Close();
-        w.Line("#endif");
-
-        void Select(string method, string cursor)
+        w.Open($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
+        // Called only when HasReadRun is true, so the last instance needs no test.
+        for (int i = 0; i < closed.Count; i++)
         {
-            // Each entry is called only when its capability is true.
-            for (int i = 0; i < closed.Count; i++)
-            {
-                var (type, index) = closed[i];
-                string call = $"__NinoDispatch{index}.{method}(run, ref {cursor});";
-                w.Line(i + 1 < closed.Count ? $"if (typeof({t}) == typeof({type})) {{ {call} return; }}" : call);
-            }
+            var (type, index) = closed[i];
+            string read = $"__NinoDispatch{index}.__ReadRun(run, ref reader);";
+            w.Line(i + 1 < closed.Count ? $"if (typeof({t}) == typeof({type})) {{ {read} return; }}" : read);
         }
+        w.Close();
     }
 
     /// <summary>

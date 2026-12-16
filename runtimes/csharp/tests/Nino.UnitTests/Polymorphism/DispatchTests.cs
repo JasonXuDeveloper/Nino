@@ -540,11 +540,15 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void ClosedGenericDispatchUsesTheRunCapabilityForKnownTypes()
+        public void ClosedGenericDispatchWritesPerValueAndReadsKnownRuns()
         {
-            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
-            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasRunLoop);
+            Assert.IsFalse(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
+            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasReadRun);
+            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasReadRun);
             PureBox<int>[] values = { new PureIntBox { Value = 1, X = 2 }, null!, new PureIntBox { Value = 3 } };
+            byte[] arrayBytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(arrayBytes,
+                NinoSerializer.Serialize(NinoDeserializer.Deserialize<PureBox<int>[]>(arrayBytes)));
             var map = new Dictionary<int, PureBox<int>> { [1] = values[0], [2] = values[1], [3] = values[2] };
             map.Remove(2);
             Assert.IsTrue(map.TryAdd(4, null!));
