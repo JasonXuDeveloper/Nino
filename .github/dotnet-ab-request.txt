@@ -601,4 +601,5 @@
 # done (run 49720222603): cpu='EPYC|Xeon|Neoverse' 237bacca 21f00d2b 3 *Pooled* *Dictionary* *ScatteredItemsInto*
 # done (run 49754835154): cpu='EPYC|Xeon|Neoverse' 237bacca dfc2417c 3 *Polymorphic* *Dictionary* *IntList* *StringList*
 # done (run 49794127723): cpu='EPYC|Xeon|Neoverse' 237bacca dfc2417c 3 *SerializeGeneric* *DeserializeGeneric*
-cpu='EPYC|Xeon|Neoverse' b4ec2d57 47f96686 3 *String* *Dictionary* *Tuple* *PolymorphicFoo* *Utf8*
+# done (run 49835699586): cpu='EPYC|Xeon|Neoverse' b4ec2d57 47f96686 3 *String* *Dictionary* *Tuple* *PolymorphicFoo* *Utf8*
+cpu='Neoverse' b4ec2d57 47f96686 3 *DeserializeAsciiString* *DeserializeUtf8* *DeserializeCjkString* *DeserializeMixedStrings*
