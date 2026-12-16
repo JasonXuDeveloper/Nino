@@ -100,7 +100,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadObservable(ref Reader reader, ref TCollection value)
         {
-            if (CollectionViews.Collection)
+            if (CollectionViews.ObservableCollection)
             {
                 // Its own list read into in place (no one listens to a new one yet): no copy.
                 var observable = new System.Collections.ObjectModel.ObservableCollection<T>();

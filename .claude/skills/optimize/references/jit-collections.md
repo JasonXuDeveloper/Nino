@@ -601,8 +601,13 @@ Rules in short:
 - For a short raw dictionary with the default scalar-key comparer, verify that the incoming key bytes already
   match the dense entries in order. Then overwrite only the values. The shared reset-and-link path takes any
   different key, free entry, recycler, checked layout or count that could exceed the configured collision limit.
-  In the local class probes the 10-pair and 16-pair
-  refills were consistently slower than main before this change, even though the large raw fill was faster.
+  Bound the attempt by payload bytes. The 1 KiB bound lets the 100-pair CharacterSaveData SkillLevels preserve
+  its keys and buckets. The local 10- and 16-pair probes had also favored the ordered path over reset and link.
+- For dense dictionaries of short Latin-1 keys and raw values, compare each incoming key to the string already
+  at that position. The comparison can reject an order mismatch without allocating a key. The normal merge can
+  replay any raw values the ordered attempt already updated. Keep the comparer, recycler and collision guards.
+  In the CharacterSaveData fixture, Records stopped allocating 100 keys per reuse. On Canada, warmed whole
+  reuse fell from 13.2 µs and 4,800 B to 6.7 µs and 0 B, with fresh reads within the repeat spread.
 - Keep the short raw-link eligibility and the version-tolerant wrapper boundaries until a whole-object case
   wins. Inlining the block fill into the guarded add, inlining a flat region read, and omitting the flat
   subreader's final cursor update each failed to improve both SimpleClass and TolerantClass consistently.
