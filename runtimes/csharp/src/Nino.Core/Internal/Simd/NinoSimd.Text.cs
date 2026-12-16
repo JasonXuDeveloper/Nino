@@ -465,8 +465,7 @@ namespace Nino.Core.Internal
                 var highBits = bytes.ExtractMostSignificantBits();
                 if (highBits == 0 && length - written >= 16)
                 {
-                    Vector128.WidenLower(bytes).StoreUnsafe(ref units, (uint)written);
-                    Vector128.WidenUpper(bytes).StoreUnsafe(ref units, (uint)(written + 8));
+                    Widen16(bytes, ref units, (uint)written);
                     read += 16;
                     written += 16;
                     usedLookup = false;
@@ -1176,9 +1175,13 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Widen16(ref byte source, ref ushort destination, nuint offset)
+        private static void Widen16(ref byte source, ref ushort destination, nuint offset) =>
+            Widen16(Vector128.LoadUnsafe(ref source, offset), ref destination, offset);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Widen16(Vector128<byte> bytes, ref ushort destination, nuint offset)
         {
-            var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, offset));
+            var (lower, upper) = Vector128.Widen(bytes);
             lower.StoreUnsafe(ref destination, offset);
             upper.StoreUnsafe(ref destination, offset + 8);
         }

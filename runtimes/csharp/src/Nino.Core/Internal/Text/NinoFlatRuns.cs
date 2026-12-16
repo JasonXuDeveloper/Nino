@@ -5,8 +5,8 @@ using Nino.Core.CompilerServices;
 namespace Nino.Core.Internal
 {
     /// <summary>
-    /// The kernels of runs of flat objects (#355, the generator seam): the string run kernels' write loop
-    /// (<see cref="NinoStringRuns"/>' WriteFitting, every element in use) and a read loop, both stopping at an element the
+    /// The cursor drivers for flat objects (#355, the generator seam). The shared kernels in
+    /// <see cref="NinoStringRuns"/> stop at an element the
     /// items leave (a subtype, another type id, an element holding a subtype), which goes through the formatter out
     /// of line before the loop goes on. Generic over the element item only (structs): code specialized per type, never
     /// shared over a class; the drivers over <c>T</c> hold no loop.
@@ -119,7 +119,7 @@ namespace Nino.Core.Internal
             int next = 0, count = run.Count, left = 0;
             while (true)
             {
-                Write<TItem>(run, ref next, ref writer);
+                next = NinoStringRuns.WriteUntilLeave<TItem>(run, next, ref writer);
                 if (next >= count)
                     return;
                 long state = WriteLeaving<T, TFormatter>(in run, next, left, ref writer);
@@ -175,49 +175,6 @@ namespace Nino.Core.Internal
             NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
         }
 
-        /// <summary>
-        /// Writes <paramref name="run"/>'s elements from <paramref name="next"/> on until one leaves the run
-        /// (<paramref name="next"/> is then its index) or all are written (<paramref name="next"/> the count).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Write<TItem>(scoped in NinoRun run, scoped ref int next, ref Writer writer)
-            where TItem : struct, INinoItem
-        {
-            int from = next;
-            while (true)
-            {
-                ulong left = run.InUse == NinoRun.AllInUse
-                    ? WriteFitting<TItem>(run, from, ref writer.FreeSpace(out int available), available)
-                    : WriteSkipping<TItem>(run, from, ref writer.FreeSpace(out available), available);
-                writer.Commit(available - (int)left);
-                int entries = (int)(left >> 32);
-                from = run.Count - entries;
-                if (entries == 0)
-                    break;
-                int room = NinoStringRuns.RoomFor(default(TItem), ref Unsafe.Add(ref run.First, (nint)from * run.Stride));
-                if (room == int.MinValue)
-                    break; // Leave
-                writer.Ensure(room);
-            }
-
-            next = from;
-        }
-
-        /// <summary>The string run kernels' write loop, every element in use (one copy of the loop).</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong WriteFitting<TItem>(scoped in NinoRun run, int next, ref byte destination, int available)
-            where TItem : struct, INinoItem =>
-            NinoStringRuns.WriteFitting(ref run.First, run.Count, run.Stride, NinoRun.AllInUse, default(TItem), next,
-                ref destination, available);
-
-        /// <summary>As <see cref="WriteFitting{TItem}"/>, skipping free entries (a set's or a dictionary's structs).
-        /// Its own copy of the loop, compiled only where such a run is written.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong WriteSkipping<TItem>(scoped in NinoRun run, int next, ref byte destination, int available)
-            where TItem : struct, INinoItem =>
-            NinoStringRuns.WriteFitting(ref run.First, run.Count, run.Stride, run.InUse, default(TItem), next,
-                ref destination, available);
-
         /// <summary>As <see cref="WriteRun{T,TFormatter,TItem}"/>, the read in place (values in a row).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth)
@@ -234,42 +191,14 @@ namespace Nino.Core.Internal
             int next = 0;
             while (true)
             {
-                reader.UnsafeAdvance(Read<TItem>(run, ref next, ref reader.Peek(), reader.Remaining));
+                reader.UnsafeAdvance(NinoStringRuns.ReadUntilLeave<TItem>(run, ref next, ref reader.Peek(),
+                    reader.Remaining));
                 if (next >= count)
                     return;
                 ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), ref reader);
                 if (++next == count)
                     return;
             }
-        }
-
-        /// <summary>
-        /// Reads <paramref name="run"/>'s elements from <paramref name="next"/> on from the data at
-        /// <paramref name="data"/> (<paramref name="end"/> bytes) until one leaves the run (<paramref name="next"/> is
-        /// then its index) or all are read; returns the bytes read.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int Read<TItem>(scoped in NinoRun run, scoped ref int next, ref byte data, int end)
-            where TItem : struct, INinoItem
-        {
-            ref byte source = ref data;
-            int stride = run.Stride, available = end;
-            ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
-            int left = run.Count - next;
-            for (; left > 0; left--)
-            {
-                // Not fresh: a struct's strings equal to those it holds are kept (a class's element item tells a
-                // new object itself).
-                int read = default(TItem).ReadAt(ref source, available, ref element, false);
-                if (default(TItem).Leaves && read < 0)
-                    break;
-                source = ref Unsafe.Add(ref source, (nint)(uint)read);
-                available -= read;
-                element = ref NinoRun.Next(ref element, stride);
-            }
-
-            next = run.Count - left;
-            return end - available;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
