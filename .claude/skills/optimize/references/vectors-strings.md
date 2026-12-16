@@ -369,6 +369,12 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   ranged from 69 to 84 ns at 1,000 chars while the current CoreLib path took 75–76 ns in the paired sweep. A
   combined check for the two overlapping 16-character blocks improved AsciiWords on Haswell, but did not
   repeat across MixedStrings and the M4 page workload.
+- For 512–2,047 ASCII characters on AVX-512BW, check 128 characters together and write two packed, reordered
+  64-byte vectors. Use an overlapping first and last block and check for non-ASCII before each batch's stores.
+  Both UTF-8 and Latin-1 writers can continue at the first unchecked character. CoreLib already uses
+  `vpackuswb` plus `vpermq` for 64 characters. The separate `vpmovwb` stores modeled worse on Zen 4, Zen 5,
+  and Granite Rapids. The wider loop is supported by cross-generated listings and llvm-mca. Native AVX-512
+  throughput still needs measurement.
 - Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
   large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
   In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
