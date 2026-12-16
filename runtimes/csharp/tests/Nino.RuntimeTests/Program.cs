@@ -7,6 +7,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Nino.Core;
 
 [NinoType]
@@ -238,6 +239,8 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "List"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "Stack"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "Collection"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "ObservableCollection"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "ReadOnlyCollectionBuilder"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "Queue"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedList"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedSet"),
@@ -541,6 +544,40 @@ public static class Program
         BagWalked("ConcurrentBag<(int,long)>", ints.Select(i => (i, (long)i << 34)).ToArray());
         Case("ConcurrentStack", new ConcurrentStack<int>(ints));
         Case("ObservableColl", new ObservableCollection<int>(ints));
+        Built("Observable events", new ObservableCollection<int>(ints), collection =>
+        {
+            int changes = 0;
+            bool blocked = false;
+            collection.CollectionChanged += (_, args) =>
+            {
+                changes++;
+                if (args.NewItems == null || (int)args.NewItems[0] != 72)
+                    return;
+                try { collection.Add(73); }
+                catch (InvalidOperationException) { blocked = true; }
+            };
+            collection.CollectionChanged += (_, _) => { };
+            collection.Add(72);
+            collection.Add(74);
+            var payload = NinoSerializer.Serialize(new ObservableCollection<int>(ints));
+            var reused = collection;
+            NinoDeserializer.Deserialize(payload, ref reused);
+            return blocked && changes == 3 + ints.Length && ReferenceEquals(reused, collection) &&
+                   collection.SequenceEqual(ints);
+        });
+        Case("ReadOnlyBuilder", new ReadOnlyCollectionBuilder<int>(ints));
+        Built("ReadOnlyBuilder refs", new ReadOnlyCollectionBuilder<string>(strs), builder =>
+        {
+            var reader = builder.GetEnumerator();
+            var payload = NinoSerializer.Serialize(new ReadOnlyCollectionBuilder<string>(strs));
+            var reused = builder;
+            NinoDeserializer.Deserialize(payload, ref reused);
+            bool invalidated;
+            try { reader.MoveNext(); invalidated = false; }
+            catch (InvalidOperationException) { invalidated = true; }
+            return invalidated && ReferenceEquals(reused, builder) && builder.ToReadOnlyCollection().SequenceEqual(strs) &&
+                   builder.Count == 0;
+        });
         Case("Collection<int>", new Collection<int>(ints.ToList()));
         Case("Collection<string>", new Collection<string>(strs.ToList()));
         Case("Collection<int?>", new Collection<int?>(ints.Select(i => i % 3 == 0 ? (int?)null : i).ToList()));

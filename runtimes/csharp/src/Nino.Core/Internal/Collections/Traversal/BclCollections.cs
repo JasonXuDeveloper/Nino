@@ -145,9 +145,37 @@ namespace Nino.Core
                 case LinkedList<T> linked:
                     ReadLinked(linked, length, ref reader);
                     return true;
+                case ReadOnlyCollectionBuilder<T> builder when CollectionViews.ReadOnlyCollectionBuilder &&
+                    builder.Count == 0 && (length <= builder.Capacity ||
+                        !NinoKind<T, TFormatter>.Heavy || NinoElements.Fits(length, Unsafe.SizeOf<T>(), reader.Remaining)):
+                    ReadBuilder(builder, length, ref reader);
+                    return true;
                 default:
                     return false;
             }
+        }
+
+        private static void ReadBuilder(ReadOnlyCollectionBuilder<T> builder, int length, ref Reader reader)
+        {
+            if (length == 0)
+                return;
+            if (builder.Capacity < length)
+                builder.Capacity = length;
+
+            var items = ObjectFields.At<T[]>(builder, CollectionViews.BuilderItems);
+            try
+            {
+                NinoRuns.Read<T, TFormatter>(items.AsSpan(0, length), ref reader, prechecked: true);
+            }
+            catch
+            {
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    Array.Clear(items, 0, length);
+                throw;
+            }
+
+            ObjectFields.At<int>(builder, CollectionViews.BuilderSize) = length;
+            ObjectFields.At<int>(builder, CollectionViews.BuilderVersion)++;
         }
 
         /// <summary>
