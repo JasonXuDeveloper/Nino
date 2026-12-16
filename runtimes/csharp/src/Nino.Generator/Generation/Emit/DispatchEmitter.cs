@@ -148,12 +148,16 @@ internal static class DispatchEmitter
             // is one lookup in the method's generic context.
             var closed = closedOf != null && closedOf.TryGetValue(e.TypeName, out var instances) ? instances : null;
             int first = closedCount;
+            var closedRuns = new List<(string Type, int Index)>();
             if (closed != null)
             {
                 foreach (var c in closed)
                 {
+                    var subtypes = Subtypes(subtypesOf, c, 0);
+                    if (subtypes is { Count: > 0 })
+                        closedRuns.Add((c, closedCount));
                     w.Open($"static class __NinoDispatch{closedCount++}");
-                    EmitBase(w, c, Subtypes(subtypesOf, c, 0), services, closedForm: true, root: null,
+                    EmitBase(w, c, subtypes, services, closedForm: true, root: null,
                         runLoop: false, writeTargets);
                     w.Close();
                     w.Line();
@@ -169,7 +173,9 @@ internal static class DispatchEmitter
             EmitClosedSelection(w, t, closed, first, genericServices, write: false);
             // A single value selects the closed dispatch after reading its id. Runs already have a closed dispatch.
             w.Line("internal const int __MaxDispatchPrefix = 0;");
-            EmitClosedReadRun(w, t, closed, first, genericServices);
+            // Closed generic writes keep the per-value dispatch. A write run hands its cursor back and forth for
+            // nested bodies, which regressed on the EPYC runners in #346.
+            EmitClosedReadRun(w, t, closedRuns, genericServices);
             w.Close();
             w.Line();
         }
@@ -833,26 +839,24 @@ internal static class DispatchEmitter
         $"{services}NinoSubtypes<{t}>.DeserializeOther(id, ref reader, ref value)";
 
     /// <summary>
-    /// <c>HasReadRun</c> and <c>ReadRun</c> of a generic base: the run loop of the closed dispatch class of the formatter's
-    /// instance (<see cref="EmitReadRun"/>), selected once per collection as <see cref="EmitClosedSelection"/> selects
-    /// it per value; an instance no class here dispatches reads value by value (HasReadRun false).
+    /// Selects the closed dispatch once for a read run. Instances with no local cases use the ordinary formatter loop.
     /// </summary>
-    private static void EmitClosedReadRun(CodeWriter w, string t, SortedSet<string>? closed, int first,
+    private static void EmitClosedReadRun(CodeWriter w, string t, List<(string Type, int Index)> closed,
         string services)
     {
-        if (closed is not { Count: > 0 })
+        if (closed.Count == 0)
             return;
         string loops = $"{Core}INinoFormatter";
         w.Line();
-        w.Line($"bool {loops}.HasReadRun => {string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c})"))};");
+        w.Line($"bool {loops}.HasReadRun => {string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c.Type})"))};");
         w.Line();
         w.Open($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
-        // Called only where HasReadRun is true: the last instance needs no test.
-        int i = 0;
-        foreach (var c in closed)
+        // Called only when HasReadRun is true, so the last instance needs no test.
+        for (int i = 0; i < closed.Count; i++)
         {
-            string read = $"__NinoDispatch{first++}.__ReadRun(run, ref reader);";
-            w.Line(++i < closed.Count ? $"if (typeof({t}) == typeof({c})) {{ {read} return; }}" : read);
+            var (type, index) = closed[i];
+            string read = $"__NinoDispatch{index}.__ReadRun(run, ref reader);";
+            w.Line(i + 1 < closed.Count ? $"if (typeof({t}) == typeof({type})) {{ {read} return; }}" : read);
         }
         w.Close();
     }

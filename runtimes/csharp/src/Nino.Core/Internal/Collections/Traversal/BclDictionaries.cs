@@ -378,26 +378,32 @@ namespace Nino.Core
                 ref reader);
             try
             {
-                if (CollectionViews.SortedDictionary && !HasNullKey(pairs, length))
-                {
-                    var set = CollectionFields.Set(dictionary);
-                    // The tree's comparer is a wrapper over the keys. Go straight to the default key
-                    // comparison for value keys, so the JIT can inline it.
-                    bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 &&
-                                    ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default)
-                        ? SortedSetTrees.IncreasingDefaultKeys(pairs, length)
-                        : null;
-                    if (SortedSetTrees.Fill(set, pairs, length, ordered) == length)
-                        return;
-                    set.Clear();
-                }
-
+                if (CollectionViews.SortedDictionary && !HasNullKey(pairs, length) &&
+                    TryFillSorted(dictionary, pairs, length))
+                    return;
                 AddEach(dictionary, pairs, length);
             }
             finally
             {
                 NinoCollections.ReturnRented(pairs);
             }
+        }
+
+        // Keep the tree builder and its shared generic lookups out of the pair reader and its callers.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryFillSorted(SortedDictionary<TKey, TValue> dictionary,
+            KeyValuePair<TKey, TValue>[] pairs, int length)
+        {
+            var set = CollectionFields.Set(dictionary);
+            // The tree's comparer wraps the keys. The default comparison for value keys can inline directly.
+            bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 &&
+                            ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default)
+                ? SortedSetTrees.IncreasingDefaultKeys(pairs, length)
+                : null;
+            if (SortedSetTrees.Fill(set, pairs, length, ordered) == length)
+                return true;
+            set.Clear();
+            return false;
         }
 
         /// <summary>

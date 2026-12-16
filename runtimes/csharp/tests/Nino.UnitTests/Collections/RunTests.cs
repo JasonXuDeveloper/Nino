@@ -73,6 +73,58 @@ namespace Nino.UnitTests
     [TestClass]
     public class RunTests
     {
+        public readonly struct ReferenceCursorFormatter : INinoFormatter<string>
+        {
+            [ThreadStatic] internal static int Writes;
+            [ThreadStatic] internal static int Reads;
+
+            public bool HasCursorItem => true;
+            public bool HasRunLoop => true;
+            public bool Leaves => false;
+            public int RequiredWriteSpace => default(NinoUtf16Item).RequiredWriteSpace;
+            public long MaxSize(ref byte item) => default(NinoUtf16Item).MaxSize(ref item);
+            public void Serialize(string value, ref Writer writer) => default(StringFormatter).Serialize(value, ref writer);
+            public void Deserialize(ref Reader reader, ref string value) =>
+                default(StringFormatter).Deserialize(ref reader, ref value);
+
+            public void WriteRun(NinoRun run, ref Writer writer)
+            {
+                if (run.Key == NinoRun.NoKey)
+                    NinoStringRuns.Write(run, this, ref writer);
+                else
+                    NinoRun.WriteEach<string, ReferenceCursorFormatter>(run, ref writer);
+            }
+
+            public int WriteAt(ref byte destination, int available, ref byte item)
+            {
+                Writes++;
+                return default(NinoUtf16Item).WriteAt(ref destination, available, ref item);
+            }
+
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                Reads++;
+                return default(NinoUtf16Item).ReadAt(ref source, available, ref item, fresh);
+            }
+        }
+
+        [TestMethod]
+        public void ReferenceRunAndCursorCapabilitiesWriteAndReadTheSameSequenceAsTheScalarCodec()
+        {
+            string[] values = { "first", null!, "caf\u00e9", "\u4f60\u597d", string.Empty };
+            ReferenceCursorFormatter.Writes = 0;
+            byte[] bytes = Write<string[], ArrayFormatter<string, ReferenceCursorFormatter>>(values);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(values), bytes);
+            Assert.AreEqual(values.Length, ReferenceCursorFormatter.Writes);
+
+            ReferenceCursorFormatter.Reads = 0;
+            var target = new string[values.Length];
+            var reader = new Reader(bytes);
+            default(ArrayFormatter<string, ReferenceCursorFormatter>).Deserialize(ref reader, ref target);
+            CollectionAssert.AreEqual(values, target);
+            Assert.AreEqual(values.Length, ReferenceCursorFormatter.Reads);
+        }
+
         /// <summary>The generated run loop of <typeparamref name="TFormatter"/>, reached as Nino.Core reaches it.</summary>
         internal static void WriteRun<TFormatter>(NinoRun run, ref Writer writer)
             where TFormatter : struct, INinoFormatter =>

@@ -13,6 +13,16 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
   registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
+- Write closed generic polymorphic bases value by value, and select their closed dispatch once per run only on
+  reads (#346). A run-level write (`__WriteRun` per closed instance) syncs the cursor to the `Writer` around every
+  body: llvm-mca znver5 put the hot path at 13.7 cycles against 9.5. Two runner A/Bs (49754835154,
+  49794127723) agreed on Zen 5: 9V45 `SerializeGenericSealedClassTupleBase` 0.77 and `ManagedTupleBase` 0.86,
+  9V74 `OpenClassTupleBase` 0.72, while the Xeon 6975 and N2 gained up to 1.30. Revisit only with a write loop
+  that keeps the cursor in registers across bodies.
+- Keep `typeof(TFormatter) == typeof(X)` tests in shared generic code instead of `static readonly` capability
+  flags of a generic class: in `__Canon` instantiations the flag became a runtime lookup
+  (`CORINFO_HELP_RUNTIMEHANDLE_METHOD`), and `asm.py compare --filter Polymorphic` found 15 of 647 methods worse
+  (`BclDictionaries.TryRead` 2112 to 3220 bytes) until the compares came back (#346).
 - Keep the existing exact-test order and cursor reservations until a different dispatch wins on Nino's own
   timings. In two local Arm64 Quick runs against 03384a01, testing a sole sealed subtype before null moved
   PolymorphicClassArray from 16.08 µs to 16.11–16.19 µs. Its normalized ratio improved because MemoryPack moved
