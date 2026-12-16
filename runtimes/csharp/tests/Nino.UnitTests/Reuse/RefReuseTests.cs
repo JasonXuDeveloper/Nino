@@ -24,6 +24,55 @@ public class ReuseItem
 public class RefReuseTests
 {
     [TestMethod]
+    public void RawDictionaryReuseHandlesOrderedAndReorderedKeys()
+    {
+        var target = new Dictionary<int, int>();
+        var incoming = new Dictionary<int, int>();
+        for (int i = 0; i < 100; i++)
+        {
+            target.Add(i, i);
+            incoming.Add(i, -i);
+        }
+
+        var original = target;
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(incoming), ref target);
+        Assert.AreSame(original, target);
+        for (int i = 0; i < 100; i++)
+            Assert.AreEqual(-i, target[i]);
+
+        incoming.Clear();
+        for (int i = 100; i > 0; i--)
+            incoming.Add(i, i + 1);
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(incoming), ref target);
+        Assert.AreSame(original, target);
+        Assert.IsFalse(target.ContainsKey(0));
+        Assert.AreEqual(100, target.Count);
+        foreach (var item in incoming)
+            Assert.AreEqual(item.Value, target[item.Key]);
+    }
+
+    [TestMethod]
+    public void StringKeyReuseCanFallBackAfterAnOrderedPrefix()
+    {
+        var first = new string('a', 8);
+        var target = new Dictionary<string, long> { [first] = 1, ["beta"] = 2, ["gamma"] = 3 };
+        var original = target;
+        var matching = new Dictionary<string, long> { ["aaaaaaaa"] = 4, ["beta"] = 5, ["gamma"] = 6 };
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(matching), ref target);
+        Assert.AreSame(original, target);
+        Assert.AreEqual(4L, target[first]);
+        Assert.AreSame(first, new List<string>(target.Keys)[0]);
+
+        var changed = new Dictionary<string, long> { ["aaaaaaaa"] = 7, ["gamma"] = 8, ["delta"] = 9 };
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(changed), ref target);
+        Assert.AreSame(original, target);
+        Assert.AreEqual(3, target.Count);
+        Assert.IsFalse(target.ContainsKey("beta"));
+        foreach (var item in changed)
+            Assert.AreEqual(item.Value, target[item.Key]);
+    }
+
+    [TestMethod]
     public void DictionariesMergeByKey()
     {
         var keptItem = new ReuseItem { Value = 1, Data = new List<int> { 1 } };

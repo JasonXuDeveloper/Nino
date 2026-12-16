@@ -290,16 +290,19 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Refills an existing dictionary with <paramref name="length"/> pairs. Raw pairs are cleared and rewritten;
-        /// otherwise the data is merged by key, each value read into the one the key already maps to, so nested
-        /// objects, collections and unchanged strings are reused. Keys missing from the data are removed (and their
-        /// values recycled).
+        /// Refills an existing dictionary with <paramref name="length"/> pairs. When the incoming keys match the
+        /// existing slots in order, eligible raw values can be updated in place. Other raw pairs are cleared and
+        /// rewritten. The general path merges by key and removes missing keys, recycling their values.
         /// </summary>
         public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
             if (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
-                (uint)(length - 1) < 16 && TryOverwriteRawValues(dictionary, length, ref reader))
+                length > 0 && length <= RawOverwriteBytes / RawPairSize && TryOverwriteRawValues(dictionary, length, ref reader))
+                return;
+
+            if (NinoKind<TKeyFormatter>.IsString && ValueKind == NinoElementKind.Raw &&
+                length == before && length > 0 && TryRefillOrderedStringKeys(dictionary, length, ref reader))
                 return;
 
             // Also when the keys read (into an array of the length) would take far more memory than the data.
@@ -332,6 +335,40 @@ namespace Nino.Core
             }
         }
 
+        // Fixed-size raw values can be replayed by the normal merge if a later key does not match.
+        // A matching key comes from the existing table, so this path does not insert duplicates or change buckets.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryRefillOrderedStringKeys(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
+        {
+            if (count - 1 > NinoLimits.MaxHashCollisions || PairsMayRecycle ||
+                !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
+                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
+                return false;
+
+            ref byte data = ref reader.Peek();
+            int available = reader.Remaining;
+            int offset = 0;
+            ref var entries = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First);
+            for (int i = 0; i < count; i++)
+            {
+                ref var entry = ref Unsafe.Add(ref entries, i);
+                // The formatter gate proves this is a string. Compare it without allocating a replacement key.
+                string key = Unsafe.As<TKey, string>(ref entry.Key);
+                if (!NinoStrings.TryReuseShortLatin1(ref Unsafe.Add(ref data, offset), available - offset,
+                        ref key, out int keySize))
+                    return false;
+
+                offset += keySize;
+                offset += NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref data, offset),
+                    available - offset, ref entry.Value);
+            }
+
+            reader.UnsafeAdvance(offset);
+            return true;
+        }
+
+        private const int RawOverwriteBytes = 1024;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryOverwriteRawValues(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
         {
@@ -341,7 +378,7 @@ namespace Nino.Core
             int keySize = Unsafe.SizeOf<TKey>();
             long bytes = (long)count * ((long)keySize + Unsafe.SizeOf<TValue>());
             if (!NinoLayout<TKey>.CopiesAsIs || !NinoLayout<TValue>.CopiesAsIs ||
-                bytes > Math.Min(reader.Remaining, 128) || PairsMayRecycle ||
+                bytes > reader.Remaining || PairsMayRecycle ||
                 !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
                 !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
                 return false;
