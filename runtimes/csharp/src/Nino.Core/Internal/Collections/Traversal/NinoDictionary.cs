@@ -345,26 +345,32 @@ namespace Nino.Core
                 !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
                 return false;
 
-            ref byte data = ref reader.Peek();
-            int available = reader.Remaining;
-            int offset = 0;
-            ref var entries = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First);
-            for (int i = 0; i < count; i++)
-            {
-                ref var entry = ref Unsafe.Add(ref entries, i);
-                // The formatter gate proves this is a string. Compare it without allocating a replacement key.
-                string key = Unsafe.As<TKey, string>(ref entry.Key);
-                if (!NinoStrings.TryReuseShortLatin1(ref Unsafe.Add(ref data, offset), available - offset,
-                        ref key, out int keySize))
-                    return false;
+            if (!NinoStringRuns.TryReadInPlace(run, default(OrderedMergeCursor), ref reader.Peek(),
+                    reader.Remaining, out int read))
+                return false;
 
-                offset += keySize;
-                offset += NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref data, offset),
-                    available - offset, ref entry.Value);
-            }
-
-            reader.UnsafeAdvance(offset);
+            reader.UnsafeAdvance(read);
             return true;
+        }
+
+        private readonly struct OrderedMergeCursor : INinoItem
+        {
+            public bool Leaves => true;
+            public int RequiredWriteSpace => throw new NotSupportedException();
+            public long MaxSize(ref byte item) => throw new NotSupportedException();
+            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref item);
+                // The formatter gate proves this is a string. Compare without allocating a new key.
+                string key = Unsafe.As<TKey, string>(ref entry.Key);
+                if (!NinoStrings.TryReuseShortLatin1(ref source, available, ref key, out int keySize))
+                    return NinoFlatRuns.Left;
+                return keySize + NinoCursor.ReadAt<TValue, TValueFormatter>(
+                    ref Unsafe.Add(ref source, keySize), available - keySize, ref entry.Value);
+            }
         }
 
         private const int RawOverwriteBytes = 1024;
@@ -417,19 +423,80 @@ namespace Nino.Core
         private static void RefillEntries(Dictionary<TKey, TValue> dictionary, int before, int length,
             scoped Span<TKey> seen, ref Reader reader)
         {
-            bool cursor = CursorPairs;
-            ref byte data = ref (cursor ? ref reader.Peek() : ref Unsafe.NullRef<byte>());
-            int remaining = cursor ? reader.Remaining : 0;
+            if (CursorPairs)
+            {
+                RefillCursor(dictionary, length, seen, ref reader);
+                if (SameKeys(dictionary, seen, length))
+                    return;
+            }
+            else
+            {
+                int matched = RefillFormatted(dictionary, length, seen, ref reader);
+                // A repeated key counts twice. Equal counts alone do not prove that every old key was read.
+                if (matched == before && SameKeys(dictionary, seen, length))
+                    return;
+            }
+            RemoveStale(dictionary, seen, length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RefillCursor(Dictionary<TKey, TValue> dictionary, int length, scoped Span<TKey> seen,
+            ref Reader reader)
+        {
+            var run = new NinoRun(ref Unsafe.As<TKey, byte>(ref MemoryMarshal.GetReference(seen)), length,
+                Unsafe.SizeOf<TKey>(), NinoRun.NoKey, NinoRun.AllInUse);
+            reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, new MergeCursor(dictionary), ref reader.Peek(),
+                reader.Remaining));
+        }
+
+        // The destination of a merged value is only known after the key is read.
+        private readonly struct MergeCursor : INinoItem
+        {
+            private readonly Dictionary<TKey, TValue> _dictionary;
+
+            public MergeCursor(Dictionary<TKey, TValue> dictionary) => _dictionary = dictionary;
+
+            public bool Leaves => false;
+            public int RequiredWriteSpace => throw new NotSupportedException();
+            public long MaxSize(ref byte item) => throw new NotSupportedException();
+            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                TKey key = default;
+                int keySize = NinoCursor.ReadAt<TKey, TKeyFormatter>(ref source, available, ref key);
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(_dictionary);
+                Unsafe.As<byte, TKey>(ref item) = key;
+#if NET8_0_OR_GREATER
+                ref TValue value = ref CollectionsMarshal.GetValueRefOrAddDefault(_dictionary, key, out bool exists);
+                if (!exists)
+                    Walked(_dictionary, key);
+#else
+                bool exists = _dictionary.TryGetValue(key, out TValue value);
+#endif
+                int valueSize = NinoCursor.ReadAt<TValue, TValueFormatter>(
+                    ref Unsafe.Add(ref source, (nint)(uint)keySize), available - keySize, ref value);
+#if !NET8_0_OR_GREATER
+                _dictionary[key] = value;
+                if (!exists)
+                    Walked(_dictionary, key);
+#endif
+                return keySize + valueSize;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int RefillFormatted(Dictionary<TKey, TValue> dictionary, int length, scoped Span<TKey> seen,
+            ref Reader reader)
+        {
             ref TKey keys = ref MemoryMarshal.GetReference(seen);
-            int pos = 0, matched = 0;
+            int matched = 0;
             for (int i = 0; i < length; i++)
             {
                 TKey key = default;
-                if (cursor)
-                    pos += NinoCursor.ReadAt<TKey, TKeyFormatter>(
-                        ref Unsafe.Add(ref data, (nint)(uint)pos), remaining - pos, ref key);
-                else
-                    default(TKeyFormatter).Deserialize(ref reader, ref key);
+                default(TKeyFormatter).Deserialize(ref reader, ref key);
                 if (NinoUnsafe.IsNull(key))
                     NinoThrow.NullKey(dictionary);
                 Unsafe.Add(ref keys, i) = key;
@@ -443,24 +510,14 @@ namespace Nino.Core
 #endif
                 if (exists)
                     matched++;
-                if (cursor)
-                    pos += NinoCursor.ReadAt<TValue, TValueFormatter>(
-                        ref Unsafe.Add(ref data, (nint)(uint)pos), remaining - pos, ref value);
-                else
-                    default(TValueFormatter).Deserialize(ref reader, ref value);
+                default(TValueFormatter).Deserialize(ref reader, ref value);
 #if !NET8_0_OR_GREATER
                 dictionary[key] = value;
                 if (!exists)
                     Walked(dictionary, key);
 #endif
             }
-            if (cursor)
-                reader.UnsafeAdvance(pos);
-
-            // Every key that was there before was read again, unless the data repeats a key: a repeated key
-            // counts twice, so equal counts are only trusted when the keys come back in the same order.
-            if (matched != before || !SameKeys(dictionary, seen, length))
-                RemoveStale(dictionary, seen, length);
+            return matched;
         }
 
         // A key Refill added (not in the dictionary before): its bucket walked (HashTables.Plan). Out of line, with the

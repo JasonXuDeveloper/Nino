@@ -233,6 +233,7 @@ namespace Nino.UnitTests
                 Pairs<string, string, Utf8StringFormatter, Utf8StringFormatter>(i => "ü" + i, Text, count, holes);
                 Pairs<string, int, Utf8StringFormatter, UnmanagedFormatter<int>>(i => Text(i) + i, i => i, count,
                     holes);
+                Pairs<int, string, UnmanagedFormatter<int>, Utf8StringFormatter>(i => i, Text, count, holes);
                 Pairs<string, DateTimeOffset, StringFormatter, DateTimeOffsetFormatter>(i => "d" + i,
                     i => new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromMinutes(i % 600)), count, holes);
                 Pairs<bool, string, UnmanagedFormatter<bool>, StringFormatter>(i => i % 2 == 0, Text, Math.Min(count, 1),
@@ -243,7 +244,68 @@ namespace Nino.UnitTests
                 Pairs<string, long?, Utf8StringFormatter, UnmanagedNullableFormatter<long>>(i => "ü" + i,
                     i => i % 4 == 1 ? null : -i, count, holes);
                 Pairs<int?, string, UnmanagedNullableFormatter<int>, StringFormatter>(i => i, Text, count, holes);
+                Pairs<int?, string, UnmanagedNullableFormatter<int>, Utf8StringFormatter>(i => i, Text, count, holes);
             }
+        }
+
+        [TestMethod]
+        public void StringsWithContextualPartnersKeepWireOrderAndReuse()
+        {
+            ContextualPartners<RunTextKey, NinoGen.Nino_UnitTests_RunTextKeyFormatter>(
+                i => new RunTextKey { A = i, B = Text(i) });
+            ContextualPartners<CursorBodyChild, NinoGen.Nino_UnitTests_CursorBodyChildFormatter>(
+                i => new CursorBodyChild { Text = Text(i), Values = new List<int> { i, -i } });
+            ContextualPartners<DispatchRoot, NinoGen.Nino_UnitTests_DispatchRootFormatter>(
+                i => i % 2 == 0 ? new DispatchLeaf { A = i, B = Text(i), C = i } : new DispatchSibling { A = i, D = i });
+        }
+
+        private static void ContextualPartners<T, TF>(Func<int, T> make) where TF : struct, INinoFormatter<T>
+        {
+            var values = Enumerable.Range(0, 40).ToDictionary(i => "k" + i + Text(i), make);
+            var keys = Enumerable.Range(0, 40).ToDictionary(make, Text);
+            CheckMixedRun<string, T, StringFormatter, TF>(values);
+            CheckMixedRun<string, T, Utf8StringFormatter, TF>(values);
+            CheckMixedRun<T, string, TF, StringFormatter>(keys);
+            CheckMixedRun<T, string, TF, Utf8StringFormatter>(keys);
+        }
+
+        private static void CheckMixedRun<TKey, TValue, TKeyFormatter, TValueFormatter>(
+            Dictionary<TKey, TValue> source)
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            var expected = Expected<TKey, TValue, TKeyFormatter, TValueFormatter>(source);
+            var bytes = Write<Dictionary<TKey, TValue>,
+                DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(source);
+            CollectionAssert.AreEqual(expected, bytes);
+
+            var target = Read<Dictionary<TKey, TValue>,
+                DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(bytes);
+            CollectionAssert.AreEqual(expected, Expected<TKey, TValue, TKeyFormatter, TValueFormatter>(target));
+            var oldValues = target.ToArray();
+            var merged = Read<Dictionary<TKey, TValue>,
+                DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(bytes, target);
+            Assert.AreSame(target, merged);
+            CollectionAssert.AreEqual(expected, Expected<TKey, TValue, TKeyFormatter, TValueFormatter>(target));
+            if (typeof(TKey) == typeof(string) && !typeof(TValue).IsValueType)
+                foreach (var pair in oldValues)
+                    Assert.AreSame(pair.Value, target[pair.Key]);
+
+            var tuples = source.Select(pair => (pair.Key, pair.Value)).ToArray();
+            var tupleBytes = Write<(TKey, TValue)[], ArrayFormatter<(TKey, TValue),
+                ValueTupleFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>>(tuples);
+            CollectionAssert.AreEqual(expected, tupleBytes);
+            var reused = Read<(TKey, TValue)[], ArrayFormatter<(TKey, TValue),
+                ValueTupleFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>>(tupleBytes, tuples);
+            Assert.AreSame(tuples, reused);
+            CollectionAssert.AreEqual(tupleBytes, Write<(TKey, TValue)[], ArrayFormatter<(TKey, TValue),
+                ValueTupleFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>>(reused));
+
+            var truncated = bytes.AsSpan(0, bytes.Length - 1).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => Read<Dictionary<TKey, TValue>,
+                DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(truncated));
+            Assert.ThrowsExactly<NinoDataException>(() => Read<Dictionary<TKey, TValue>,
+                DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(truncated, target));
         }
 
         /// <summary>
