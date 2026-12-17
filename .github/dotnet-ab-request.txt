@@ -606,4 +606,5 @@
 # done (run 49928929977): cpu='Neoverse' b4ec2d57 104d12d8 3 *DeserializeAsciiString* *DeserializeUtf8* *DeserializeCjkString* *DeserializeMixedStrings*
 # done (run 49956043159): cpu='EPYC|Xeon|Neoverse' 6715eea6 4755f417 3 *Tuple* *KeyValuePairs* *FiveTuples* *IntLongPairs* *Dictionary*
 # done (run 49987823118): cpu='EPYC|Xeon|Neoverse' 6715eea6 703227c1 3 *SerializeFiveTuples* *SerializeIntLongPairs* *SerializeKeyValuePairs* *SerializeTupleList* *SerializeConcurrentDictionary*
-cpu='EPYC|Xeon|Neoverse' 8b9b3d41 57b635af 3 *Deserialize*Dictionary* *SortedList* *Serialize*Dictionary*
+# done (run 50055609832): cpu='EPYC|Xeon|Neoverse' 8b9b3d41 57b635af 3 *Deserialize*Dictionary* *SortedList* *Serialize*Dictionary*
+cpu='EPYC|Xeon|Neoverse' a974e86d 32c66fc2 3 *SortedList* *PriorityQueue* *ImmutableSorted*
