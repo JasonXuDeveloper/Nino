@@ -434,6 +434,33 @@ public class NullableSlotTests
         RejectInvalid(bytes, () => new Queue<bool?>(items), "queue");
     }
 
+    [TestMethod]
+    public void ExistingSlotsKeepTheirStorageOnRejectedPayload()
+    {
+        const int count = 300;
+        var old = Enumerable.Repeat<int?>(-9, count).ToArray();
+        var array = (int?[])old.Clone();
+        var list = new List<int?>(old);
+        var originalArray = array;
+        var originalList = list;
+        var bytes = NinoSerializer.Serialize(Values(count, Int));
+        var truncated = bytes.AsSpan(0, bytes.Length - 1).ToArray();
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref array));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref list));
+        CollectionAssert.AreEqual(old, array);
+        CollectionAssert.AreEqual(old, list);
+
+        bytes[4 + (count - 1) * 8] = 2;
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref array));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref list));
+        Assert.AreSame(originalArray, array);
+        Assert.AreSame(originalList, list);
+        // A raw failed copy clears the run. The projected path validates every flag before storing.
+        var expected = NinoNullables<int>.Raw ? new int?[count] : old;
+        CollectionAssert.AreEqual(expected, array);
+        CollectionAssert.AreEqual(expected, list);
+    }
+
     private static void RejectInvalid<TCollection>(byte[] invalid, Func<TCollection> reuse, string message)
     {
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TCollection>(invalid), message);

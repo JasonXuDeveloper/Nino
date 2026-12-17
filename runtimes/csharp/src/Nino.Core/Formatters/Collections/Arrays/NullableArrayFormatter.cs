@@ -30,17 +30,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoNullables<T>.Stride, out int length))
                 return;
 
-            // Publish a new raw array only after its presence bytes have been checked and its data copied.
-            if (NinoNullables<T>.Raw)
-            {
-                var current = value;
-                var array = NinoElements.NewOrSame(current, length);
-                NinoNullables<T>.ReadPrechecked(array, ref reader, array == current);
-                NinoElements.Publish(ref value, current, array);
-                return;
-            }
-
-            NinoNullables<T>.ReadPrechecked(NinoElements.EnsureLength<T?, UnmanagedNullableFormatter<T>>(ref value, length, overwritten: true), ref reader);
+            NinoRuns.ReadNullableArray(ref value, length, ref reader);
         }
     }
 }

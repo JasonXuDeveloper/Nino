@@ -214,7 +214,7 @@ namespace Nino.Core
 #endif
 
         /// <summary>The bytes one step of <see cref="CopyLanes"/> covers with 16-byte vectors (one period).</summary>
-        private static readonly int LaneStep = Stride == 24 ? 48 : 16;
+        private static readonly int LaneStep = Stride == 24 ? NinoMask.Period(Stride, 16) : 16;
 
         /// <summary>
         /// The flag byte of each element over one vector (strides of 2 to 8 bytes); for 16 and 24 the low byte of each

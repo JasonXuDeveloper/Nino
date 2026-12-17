@@ -19,6 +19,22 @@ namespace Nino.UnitTests;
 public class ArrayFastPathTests
 {
     [TestMethod]
+    public void InvalidRawBooleansDoNotOverwriteExistingElements()
+    {
+        const int length = 256;
+        var bytes = NinoSerializer.Serialize(new bool[length]);
+        bytes[^1] = 2;
+        var expected = Enumerable.Repeat(true, length).ToArray();
+        var array = (bool[])expected.Clone();
+        var list = new List<bool>(expected);
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref array));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref list));
+        CollectionAssert.AreEqual(expected, array);
+        CollectionAssert.AreEqual(expected, list);
+    }
+
+    [TestMethod]
     public void ShortRawArrayReuseKeepsTheFollowingValue()
     {
         foreach (int length in new[] { 32, 64, 65, 80, 81, 127, 128, 129 })

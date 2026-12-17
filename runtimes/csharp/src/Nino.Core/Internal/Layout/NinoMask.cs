@@ -198,7 +198,8 @@ namespace Nino.Core.Internal
             return bytes;
         }
 
-        private static int Period(int length, int multiple)
+        /// <summary>The first byte offset at which the element and vector phases both return to zero.</summary>
+        internal static int Period(int length, int multiple)
         {
             int period = length;
             while (period % multiple != 0)
@@ -334,10 +335,7 @@ namespace Nino.Core.Internal
                 Length = (nuint)length;
                 RowSize = (nuint)row;
                 Step = (nuint)(64 % length * row);
-                // The vectors of a period: the least n with 64 n a multiple of the length.
-                Period = 1;
-                while (Period * 64 % length != 0)
-                    Period++;
+                Period = NinoMask.Period(length, 64) / 64;
                 _pinned = GC.AllocateArray<byte>(length * row + 63, pinned: true);
                 First = (byte*)(((nuint)Unsafe.AsPointer(ref _pinned[0]) + 63) & ~(nuint)63);
                 for (int phase = 0; phase < length; phase++)
