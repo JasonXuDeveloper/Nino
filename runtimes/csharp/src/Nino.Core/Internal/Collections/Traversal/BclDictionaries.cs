@@ -430,9 +430,7 @@ namespace Nino.Core
             if (!CollectionViews.CanUseSortedList<TKey, TValue>() || length == 0 ||
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), reader.Remaining))
             {
-                var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);
-                NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>>(ref adds, length, ref reader);
+                ReadPublicSortedList(list, length, ref reader);
                 return;
             }
 
@@ -444,16 +442,14 @@ namespace Nino.Core
                 CollectionFields.Keys(list) = keys = new TKey[length];
             if (values.Length < length)
                 CollectionFields.Values(list) = values = new TValue[length];
-            bool ordered;
-            if ((CanonicalRawItems && NinoLayout<TKey>.CopiesAsIs && NinoLayout<TValue>.CopiesAsIs) || SplitsInPlace)
-                ordered = SplitInPlace(keys, values, ref reader.ReadElements(length, Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>()),
-                    length, CollectionFields.Comparer(list));
-            else
-            {
-                var split = new Split(keys, values);
-                NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Split>(ref split, length, ref reader);
-                ordered = InOrder(keys, length, CollectionFields.Comparer(list));
-            }
+            int packedStride = (CanonicalRawItems && NinoLayout<TKey>.CopiesAsIs && NinoLayout<TValue>.CopiesAsIs) ||
+                               SplitsInPlace
+                ? Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>()
+                : 0;
+            var split = new Split(list, keys, values);
+            bool ordered = NinoGather.ReadProjected<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Split>(ref split, length,
+                packedStride, ref reader);
 
             if (ordered)
             {
@@ -471,19 +467,38 @@ namespace Nino.Core
             AddEach(list, pairs, length);
         }
 
-        /// <summary>The pairs of each chunk split into a <see cref="SortedList{TKey,TValue}"/>'s keys and values.</summary>
-        private struct Split : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadPublicSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
         {
+            var adds = new NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>(list);
+            NinoGather.ReadAll<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
+                NinoGather.Adds<SortedList<TKey, TValue>, KeyValuePair<TKey, TValue>, AddUnique>>(
+                ref adds, length, ref reader);
+        }
+
+        /// <summary>The pairs of each chunk split into a <see cref="SortedList{TKey,TValue}"/>'s keys and values.</summary>
+        private struct Split : NinoGather.IProjectedTarget<KeyValuePair<TKey, TValue>>
+        {
+            private readonly SortedList<TKey, TValue> _list;
             private readonly TKey[] _keys;
             private readonly TValue[] _values;
             private int _at;
 
-            public Split(TKey[] keys, TValue[] values)
+            public Split(SortedList<TKey, TValue> list, TKey[] keys, TValue[] values)
             {
+                _list = list;
                 _keys = keys;
                 _values = values;
                 _at = 0;
             }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool ReadPacked(ref byte source, int count) =>
+                SplitInPlace(_keys, _values, ref source, count, CollectionFields.Comparer(_list));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Validate(int count) => InOrder(_keys, count, CollectionFields.Comparer(_list));
 
             public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
             {

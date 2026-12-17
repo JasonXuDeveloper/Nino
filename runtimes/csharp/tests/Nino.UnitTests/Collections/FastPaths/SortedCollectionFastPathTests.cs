@@ -123,6 +123,13 @@ public class SortedCollectionFastPathTests
         e = Assert.ThrowsExactly<NinoDataException>(() =>
             NinoDeserializer.Deserialize<ConcurrentDictionary<int, int>>(pairs));
         StringAssert.Contains(e.Message, "twice");
+
+        // The AVL path declines duplicates, so the builder handles them without publishing a replacement.
+        var oldImmutable = ImmutableSortedDictionary<int, int>.Empty.Add(-1, 1);
+        var immutable = oldImmutable;
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(pairs, ref immutable));
+        Assert.AreSame(oldImmutable, immutable);
+
         var nullKey = NinoSerializer.Serialize(new[] { new KeyValuePair<string, int>(null, 1) });
         e = Assert.ThrowsExactly<NinoDataException>(() =>
             NinoDeserializer.Deserialize<ConcurrentDictionary<string, int>>(nullKey));
