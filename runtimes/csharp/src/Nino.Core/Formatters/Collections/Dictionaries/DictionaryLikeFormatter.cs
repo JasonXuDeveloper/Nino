@@ -40,53 +40,8 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, 1, out int length))
                 return;
 
-            if (value == null)
-            {
-                value = BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryCreate<TDictionary>(length,
-                    ref reader);
-                if (value != null)
-                    return;
-            }
-
-            var dictionary = value ??= NinoActivator<TDictionary>.Create();
-            if (dictionary.IsReadOnly)
-                NinoThrow.ReadOnlyCollection(dictionary.GetType());
-            // Existing contents, also of a created instance (a factory may hand out a pooled one that is not empty).
-            if (dictionary.Count != 0)
-            {
-                NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(dictionary);
-                dictionary.Clear();
-            }
-
-            if (BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryRead(dictionary, length, ref reader))
-                return;
-
-            var adds = new UniqueAdds(dictionary);
-            NinoGather.ReadEach<KeyValuePair<TKey, TValue>, NinoGather.PairItems<TKey, TValue, TKeyFormatter,
-                TValueFormatter>, UniqueAdds>(ref adds, length, ref reader);
-        }
-
-        private struct UniqueAdds : INinoGatherTarget<KeyValuePair<TKey, TValue>>
-        {
-            private readonly TDictionary _dictionary;
-            private int _count;
-
-            public UniqueAdds(TDictionary dictionary)
-            {
-                _dictionary = dictionary;
-                _count = 0;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
-            {
-                foreach (var pair in chunk)
-                {
-                    NinoCollections.AddUnique(_dictionary, pair.Key, pair.Value, _count);
-                    _count++;
-                }
-            }
+            NinoMapDestination.Read(ref value, length, ref reader,
+                default(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.PublicDestination<TDictionary>));
         }
     }
 }

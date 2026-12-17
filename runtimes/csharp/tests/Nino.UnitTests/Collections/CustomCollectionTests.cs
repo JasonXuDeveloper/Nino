@@ -61,6 +61,21 @@ namespace Nino.UnitTests
     public class CustomCollectionTests
     {
         [TestMethod]
+        public void StoragePublicFallbackPublishesTheFactoryMapBeforeReadingItsPairs()
+        {
+            DerivedDictionary<int, bool> map = null;
+            byte[] payload = { 2, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0, 0, 2 };
+            Assert.ThrowsExactly<NinoDataException>(() =>
+            {
+                var reader = new Reader(payload);
+                default(DictionaryLikeFormatter<DerivedDictionary<int, bool>, int, bool, UnmanagedFormatter<int>,
+                    UnmanagedFormatter<bool>>).Deserialize(ref reader, ref map);
+            });
+            Assert.AreEqual(1, map.Count);
+            Assert.IsTrue(map[1]);
+        }
+
+        [TestMethod]
         public void StoragePublicFallbackReportsDuplicateBeforeReadingTheNextPair()
         {
             var dictionary = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { ["old"] = false };

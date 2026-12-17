@@ -9,6 +9,67 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
+    /// <summary>Acquires a map, fills it and publishes it at the point its adapter promises.</summary>
+    internal static class NinoMapDestination
+    {
+        internal interface IReader<TMap> where TMap : class
+        {
+            bool PublishBeforeFill { get; }
+            TMap Create(int length, ref Reader reader, out bool filled);
+            void Fill(TMap map, int length, ref Reader reader, bool created);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read<TMap, TReader>(ref TMap value, int length, ref Reader reader, TReader target)
+            where TMap : class
+            where TReader : struct, IReader<TMap>
+        {
+            var map = value;
+            if (map != null)
+            {
+                target.Fill(map, length, ref reader, created: false);
+                return;
+            }
+
+            map = target.Create(length, ref reader, out bool filled);
+            if (filled)
+            {
+                value = map;
+                return;
+            }
+
+            if (target.PublishBeforeFill)
+                value = map;
+            target.Fill(map, length, ref reader, created: true);
+            if (!target.PublishBeforeFill)
+                value = map;
+        }
+    }
+
+    /// <summary>Commits public map entries in wire order, using the destination's comparer.</summary>
+    internal struct NinoMapAdds<TKey, TValue, TDictionary> : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+        where TDictionary : class, IDictionary<TKey, TValue>
+    {
+        private readonly TDictionary _map;
+        private int _count;
+
+        internal NinoMapAdds(TDictionary map)
+        {
+            _map = map;
+            _count = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
+        {
+            foreach (var pair in chunk)
+            {
+                NinoCollections.AddUnique(_map, pair.Key, pair.Value, _count);
+                _count++;
+            }
+        }
+    }
+
     /// <summary>
     /// The top layer of <c>Dictionary&lt;TKey, TValue&gt;</c>, generic over the key and value types only: with value-type
     /// keys and values this is fully specialized code, whereas a dictionary type parameter (a reference type)
@@ -723,6 +784,79 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Dictionary<TKey, TValue> Create(int length, int available) =>
             CreateWithCapacity(Capacity(length, available));
+
+        /// <summary>New plain maps are filled privately. Other dictionaries keep their comparer and merge by key.</summary>
+        internal readonly struct MergeDestination<TDictionary> : NinoMapDestination.IReader<TDictionary>
+            where TDictionary : Dictionary<TKey, TValue>
+        {
+            private readonly bool _plain;
+
+            internal MergeDestination(bool plain) => _plain = plain;
+
+            public bool PublishBeforeFill => false;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TDictionary Create(int length, ref Reader reader, out bool filled)
+            {
+                filled = false;
+                return _plain
+                    ? Unsafe.As<TDictionary>(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(
+                        length, reader.Remaining))
+                    : NinoActivator<TDictionary>.Create();
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Fill(TDictionary map, int length, ref Reader reader, bool created)
+            {
+                if (created && _plain)
+                {
+                    Read(map, length, ref reader, unpublished: true);
+                    return;
+                }
+
+                // The caller's reader stays promotable. A failed refill does not commit this cursor.
+                Reader copy = reader;
+                Refill(map, length, ref copy);
+                reader = copy;
+            }
+        }
+
+        /// <summary>Other mutable maps are cleared before filling, with each runtime keeping its own commit policy.</summary>
+        internal readonly struct PublicDestination<TDictionary> : NinoMapDestination.IReader<TDictionary>
+            where TDictionary : class, IDictionary<TKey, TValue>
+        {
+            public bool PublishBeforeFill => true;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TDictionary Create(int length, ref Reader reader, out bool filled)
+            {
+                var map = BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryCreate<TDictionary>(
+                    length, ref reader);
+                filled = map != null;
+                return map ?? NinoActivator<TDictionary>.Create();
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Fill(TDictionary map, int length, ref Reader reader, bool created)
+            {
+                if (map.IsReadOnly)
+                    NinoThrow.ReadOnlyCollection(map.GetType());
+                // Factories may also return a populated map from a pool.
+                if (map.Count != 0)
+                {
+                    NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>,
+                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(map);
+                    map.Clear();
+                }
+
+                if (BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryRead(map, length, ref reader))
+                    return;
+
+                var adds = new NinoMapAdds<TKey, TValue, TDictionary>(map);
+                NinoGather.ReadEach<KeyValuePair<TKey, TValue>, NinoGather.PairItems<TKey, TValue, TKeyFormatter,
+                    TValueFormatter>, NinoMapAdds<TKey, TValue, TDictionary>>(ref adds, length, ref reader);
+            }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Dictionary<TKey, TValue> CreateWithCapacity(int capacity) =>

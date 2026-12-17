@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -14,6 +15,64 @@ namespace Nino.UnitTests;
 [TestClass]
 public class DictionaryFastPathTests
 {
+    [TestMethod]
+    public void FailedReadsPreserveEachMapPublicationBoundary()
+    {
+        var buffer = new NinoArrayBufferWriter();
+        var writer = new Writer(buffer);
+        writer.WriteLength(2);
+        writer.Write(1);
+        writer.Write(true);
+        writer.Write(2);
+        writer.Write((byte)2);
+        writer.Flush();
+
+        ConcurrentDictionary<int, bool> freshConcurrent = null;
+        Assert.ThrowsExactly<NinoDataException>(() => Read(ref freshConcurrent));
+        Assert.IsNull(freshConcurrent);
+
+        var existing = new ConcurrentDictionary<int, bool> { [99] = true };
+        var original = existing;
+        Assert.ThrowsExactly<NinoDataException>(() => Read(ref existing));
+        Assert.AreSame(original, existing);
+        Assert.IsFalse(existing.ContainsKey(99));
+        Assert.IsFalse(existing.ContainsKey(2));
+
+        SortedDictionary<int, bool> sorted = null;
+        Assert.ThrowsExactly<NinoDataException>(() => Read(ref sorted));
+        Assert.IsNotNull(sorted);
+        Assert.AreEqual(0, sorted.Count);
+
+        SortedList<int, bool> list = null;
+        Assert.ThrowsExactly<NinoDataException>(() => Read(ref list));
+        Assert.IsNotNull(list);
+        Assert.AreEqual(0, list.Count);
+
+        void Read<TMap>(ref TMap map) where TMap : class, IDictionary<int, bool>
+        {
+            var reader = new Reader(buffer.WrittenSpan);
+            default(DictionaryLikeFormatter<TMap, int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>)
+                .Deserialize(ref reader, ref map);
+        }
+    }
+
+    [TestMethod]
+    public void FailedInterfaceReadKeepsCompatibleDestination()
+    {
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var original = new Dictionary<string, int>(comparer) { ["old"] = 5 };
+        IDictionary<string, int> mutable = original;
+        IReadOnlyDictionary<string, int> readOnly = original;
+        byte[] truncated = { 1, 0, 0, 0 };
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref mutable));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(truncated, ref readOnly));
+        Assert.AreSame(original, mutable);
+        Assert.AreSame(original, readOnly);
+        Assert.AreSame(comparer, original.Comparer);
+        Assert.AreEqual(5, mutable["OLD"]);
+    }
+
     [TestMethod]
     [DataRow(10)]
     [DataRow(32)]

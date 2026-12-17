@@ -106,32 +106,9 @@ namespace Nino.Core
             reader = copy;
         }
 
-        /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> pairs.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Fill(ref TDictionary value, int length, ref Reader reader, bool plain)
-        {
-            var dictionary = value;
-            if (dictionary == null && plain)
-            {
-                // A new plain dictionary, sized for the pairs: filled without the merge of Refill.
-                var created = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
-                NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(created, length, ref reader,
-                    unpublished: true);
-                value = Unsafe.As<TDictionary>(created);
-                return;
-            }
-
-            // Derived dictionaries may have their own comparer or initial contents. Keep their refill path,
-            // and publish an instance created here only after it succeeds.
-            bool createdHere = dictionary == null;
-            dictionary ??= NinoActivator<TDictionary>.Create();
-            // Through a copy: the reader's own address must not reach a call that is not inlined (see
-            // NinoObject.ReadBody), or none of its fields stay in registers in the caller.
-            Reader copy = reader;
-            NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Refill(dictionary, length, ref copy);
-            reader = copy;
-            if (createdHere)
-                value = dictionary;
-        }
+        private static void Fill(ref TDictionary value, int length, ref Reader reader, bool plain) =>
+            NinoMapDestination.Read(ref value, length, ref reader,
+                new NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.MergeDestination<TDictionary>(plain));
     }
 }
