@@ -106,6 +106,12 @@ namespace Nino.Core
                     return;
                 }
             }
+            ReadPublic(queue, length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadPublic(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
+        {
             NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
                 ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>, Enqueue>(
                 queue, length, ref reader);
