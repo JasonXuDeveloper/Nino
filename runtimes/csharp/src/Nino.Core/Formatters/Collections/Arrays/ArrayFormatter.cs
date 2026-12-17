@@ -38,7 +38,7 @@ namespace Nino.Core
 
             if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
-                ReadClassArray(ref value, length, ref reader);
+                NinoRuns.ReadClassArray<T, TFormatter>(ref value, length, ref reader);
                 return;
             }
 
@@ -55,15 +55,5 @@ namespace Nino.Core
                     NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true);
         }
 
-        // Keep allocation and reuse in the same outlined entry as the read. Inlining array preparation into the
-        // caller duplicates the run call across the null, same-length and resize paths.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadClassArray(ref T[] value, int length, ref Reader reader)
-        {
-            var array = NinoElements.EnsureLength<T, TFormatter>(ref value, length);
-            if (length != 0)
-                NinoRuns.ReadClassElements<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length,
-                    ref reader);
-        }
     }
 }

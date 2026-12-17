@@ -191,14 +191,7 @@ namespace Nino.Core
             // Bools too: ReadUnmanagedRaw checks them (NinoLayout<T>.CopiesAsIs).
             if (!ListAccess.Direct || !NinoLayout<T>.CopiesAsIs)
             {
-                // The read checks bools and Untrusted mode's values: a new list over an uninitialized array takes the
-                // slot once filled, so its values are checked while they are copied.
-                var list = value ?? (plain ? ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true,
-                    plain: true) : ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true));
-                var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
-                reader.ReadUnmanagedRaw(span, fresh: value == null);
-                ListAccess.Close(list, length, buffer);
-                value = list;
+                NinoRuns.ReadFixedList<TList, T, NinoRuns.RawListPayload<T>>(ref value, length, ref reader, plain);
                 return;
             }
 
@@ -206,8 +199,7 @@ namespace Nino.Core
 
             // The guards above established both the wire bounds and that these values can be copied as is.
             int bytes = length * Unsafe.SizeOf<T>();
-            ref byte source = ref reader.UnsafeAdvance(bytes);
-            NinoUnsafe.CopyElements(ref Unsafe.As<T, byte>(ref first), ref source, (uint)bytes,
+            NinoRuns.CopyPrecheckedRaw(ref Unsafe.As<T, byte>(ref first), ref reader, bytes,
                 mayOverlap: Unsafe.SizeOf<T>() == 1, preferShortCopy: true);
         }
     }
@@ -237,14 +229,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoNullables<T>.Stride, out int length))
                 return;
 
-            // Uninitialized only for a block copy, after which the presence bytes are checked: a new list takes the
-            // slot once filled (see NinoElements.CopiedWhole).
-            var list = value ?? (plain ? ListAccess.CreateOverwritten<TList, T?>(length, NinoNullables<T>.Raw,
-                plain: true) : ListAccess.CreateOverwritten<TList, T?>(length, NinoNullables<T>.Raw));
-            var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
-            NinoNullables<T>.ReadPrechecked(span, ref reader, value != null);
-            ListAccess.Close(list, length, buffer);
-            value = list;
+            NinoRuns.ReadFixedList<TList, T?, NinoRuns.SlotListPayload<T>>(ref value, length, ref reader, plain);
         }
     }
 

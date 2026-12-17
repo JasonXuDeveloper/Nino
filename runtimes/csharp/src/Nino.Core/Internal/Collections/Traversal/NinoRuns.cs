@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -536,6 +537,82 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte TakeElements(ref Reader reader, int count, int stride, bool prechecked) =>
             ref (prechecked ? ref reader.UnsafeAdvance(count * stride) : ref reader.ReadElements(count, stride));
+
+        /// <summary>Copies the raw payload after the adapter has bounded its byte count and checked its layout.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyPrecheckedRaw(ref byte destination, ref Reader reader, int bytes, bool mayOverlap,
+            bool preferShortCopy = false)
+        {
+            ref byte source = ref reader.UnsafeAdvance(bytes);
+            NinoUnsafe.CopyElements(ref destination, ref source, (uint)bytes, mayOverlap, preferShortCopy);
+        }
+
+        /// <summary>Fills a fixed-width list and publishes it after the selected payload read succeeds.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadFixedList<TList, T, TPayload>(ref TList value, int length, ref Reader reader,
+            bool plain) where TList : List<T> where TPayload : struct, IFixedListPayload<T>
+        {
+            TPayload payload = default;
+            var list = value ?? (plain
+                ? ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized, plain: true)
+                : ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized));
+            var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
+            payload.Read(span, ref reader, reused: value != null);
+            ListAccess.Close(list, length, buffer);
+            value = list;
+        }
+
+        internal interface IFixedListPayload<T>
+        {
+            bool Uninitialized { get; }
+            void Read(Span<T> destination, ref Reader reader, bool reused);
+        }
+
+        internal readonly struct RawListPayload<T> : IFixedListPayload<T> where T : unmanaged
+        {
+            public bool Uninitialized => true;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(Span<T> destination, ref Reader reader, bool reused) =>
+                reader.ReadUnmanagedRaw(destination, fresh: !reused);
+        }
+
+        internal readonly struct SlotListPayload<T> : IFixedListPayload<T?> where T : unmanaged
+        {
+            public bool Uninitialized => NinoNullables<T>.Raw;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(Span<T?> destination, ref Reader reader, bool reused) =>
+                NinoNullables<T>.ReadPrechecked(destination, ref reader, reused);
+        }
+
+        /// <summary>Reads fixed nullable slots after the length check, preserving the array's publication policy.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadNullableArray<T>(ref T?[] value, int length, ref Reader reader) where T : unmanaged
+        {
+            if (NinoNullables<T>.Raw)
+            {
+                var current = value;
+                var array = NinoElements.NewOrSame(current, length);
+                NinoNullables<T>.ReadPrechecked(array, ref reader, array == current);
+                NinoElements.Publish(ref value, current, array);
+                return;
+            }
+
+            NinoNullables<T>.ReadPrechecked(
+                NinoElements.EnsureLength<T?, UnmanagedNullableFormatter<T>>(ref value, length, overwritten: true),
+                ref reader);
+        }
+
+        // Keep array preparation with the outlined read so the run call is not duplicated for each resize path.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ReadClassArray<T, TFormatter>(ref T[] value, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var array = NinoElements.EnsureLength<T, TFormatter>(ref value, length);
+            if (length != 0)
+                ReadClassElements<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length, ref reader);
+        }
 
         /// <summary>Reads <paramref name="count"/> slots (not 0), their bytes checked first unless
         /// <paramref name="prechecked"/>.</summary>
