@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="System.Collections.Immutable" VersionOverride="6.0.1" />
     <ProjectReference Include="../../src/Nino.Generator/Nino.Generator.csproj" />
     <!-- The layout baseline the layouts option writes, as the code fixes do (internal to the generator). -->
     <Compile Include="../../src/Nino.Generator/Common/LayoutBaseline.cs" Link="Shared/LayoutBaseline.cs" />
