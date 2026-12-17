@@ -106,7 +106,7 @@ namespace Nino.Core
                 return;
             }
 
-            NinoCollections.AddAllWithSlots<TStack, T, TFormatter, Adder>(stack, length, ref reader);
+            NinoCollections.AddInWireOrder<TStack, T, TFormatter, Adder>(stack, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TStack, T>

@@ -17,6 +17,43 @@ namespace Nino.UnitTests;
 public class StackQueueTests
 {
     [TestMethod]
+    public void StoragePublicFallbackKeepsQueueAndStackOrderAcrossChunks()
+    {
+        var items = Enumerable.Range(1, NinoGather<int>.Length + 3).ToArray();
+        byte[] bytes = NinoSerializer.Serialize(items);
+        var queue = new Queue<int>(new[] { -1 });
+        var stack = new Stack<int>(new[] { -1 });
+        var reader = new Reader(bytes);
+        QueueFormatter<Queue<int>, int, UnmanagedFormatter<int>>.Read(ref reader, ref queue, useBackingArray: false);
+        reader = new Reader(bytes);
+        StackFormatter<Stack<int>, int, UnmanagedFormatter<int>>.Read(ref reader, ref stack, useBackingArray: false);
+        CollectionAssert.AreEqual(items, queue.ToArray());
+        CollectionAssert.AreEqual(items.Reverse().ToArray(), stack.ToArray());
+    }
+
+    [TestMethod]
+    public void StoragePublicFallbackPublishesCheckedElementsBeforeTheFailure()
+    {
+        byte[] bytes = { 4, 0, 0, 0, 1, 0, 2, 1 };
+        var queue = new Queue<bool>(new[] { false });
+        var stack = new Stack<bool>(new[] { true });
+        Assert.ThrowsExactly<NinoDataException>(() =>
+        {
+            var reader = new Reader(bytes);
+            QueueFormatter<Queue<bool>, bool, UnmanagedFormatter<bool>>.Read(ref reader, ref queue,
+                useBackingArray: false);
+        });
+        Assert.ThrowsExactly<NinoDataException>(() =>
+        {
+            var reader = new Reader(bytes);
+            StackFormatter<Stack<bool>, bool, UnmanagedFormatter<bool>>.Read(ref reader, ref stack,
+                useBackingArray: false);
+        });
+        CollectionAssert.AreEqual(new[] { true, false }, queue.ToArray());
+        CollectionAssert.AreEqual(new[] { false, true }, stack.ToArray());
+    }
+
+    [TestMethod]
     public void LayoutsAreRecognized()
     {
         Assert.IsTrue(CollectionViews.Stack);

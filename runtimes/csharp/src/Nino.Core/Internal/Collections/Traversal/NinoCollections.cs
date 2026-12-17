@@ -245,21 +245,22 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The outlined stack and queue fallback: only slots use the chunked read.
+        /// The outlined stack and queue fallback. The adapter has bounded the full raw payload before a copy.
+        /// Checked or projected elements keep one-at-a-time publication. Slots keep their chunked wire format.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void AddAllWithSlots<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
+        internal static void AddInWireOrder<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TAdder : struct, INinoAdder<TTarget, T>
         {
-            var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-            {
-                NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader);
+            if (length == 0)
                 return;
-            }
-            NinoGather.ReadEach<T, NinoGather.Formatted<T, TFormatter>, NinoGather.Adds<TTarget, T, TAdder>>(
-                ref adds, length, ref reader);
+
+            var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
+            var kind = NinoKind.Of<T, TFormatter>();
+            bool chunks = kind == NinoElementKind.Slot || kind == NinoElementKind.Raw && NinoLayout<T>.CopiesAsIs;
+            NinoGather.ReadDelivery<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader,
+                chunks);
         }
 
         /// <summary><see cref="ReadRented{T,TFormatter}"/> for pairs.</summary>

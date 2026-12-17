@@ -101,7 +101,7 @@ namespace Nino.Core
                 return;
             }
 
-            NinoCollections.AddAllWithSlots<TQueue, T, TFormatter, Adder>(queue, length, ref reader);
+            NinoCollections.AddInWireOrder<TQueue, T, TFormatter, Adder>(queue, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TQueue, T>

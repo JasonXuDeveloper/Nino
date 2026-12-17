@@ -361,6 +361,13 @@ namespace Nino.Core
                 return;
             }
 
+            ReadSortedStaged(set, length, ref reader, canFill);
+        }
+
+        // Comparers and duplicate checks see elements only after the whole input has been decoded.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadSortedStaged(SortedSet<T> set, int length, ref Reader reader, bool canFill)
+        {
             var items = NinoCollections.ReadRented<T, TFormatter>(length, ref reader);
             try
             {
@@ -370,13 +377,18 @@ namespace Nino.Core
                     return;
                 }
 
-                for (int i = 0; i < length; i++)
-                    set.Add(items[i]);
+                new NinoGather.Adds<SortedSet<T>, T, SortedAdds>(set).Add(items.AsSpan(0, length));
             }
             finally
             {
                 NinoCollections.ReturnRented(items);
             }
+        }
+
+        private readonly struct SortedAdds : INinoAdder<SortedSet<T>, T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(SortedSet<T> target, T item) => target.Add(item);
         }
     }
 }

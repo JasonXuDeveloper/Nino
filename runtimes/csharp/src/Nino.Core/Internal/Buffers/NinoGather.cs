@@ -293,17 +293,20 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
-            if (length == 0)
-                return;
+            if (length != 0)
+                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader, ReadsChunks<T, TFormatter>());
+        }
 
-            if (ReadsChunks<T, TFormatter>())
-            {
+        /// <summary>Delivers decoded items at the commit granularity permitted by the target.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadDelivery<T, TFormatter, TTarget>(scoped ref TTarget target, int length,
+            ref Reader reader, bool chunks) where TFormatter : struct, INinoFormatter<T>
+            where TTarget : struct, INinoGatherTarget<T>
+        {
+            if (chunks)
                 Read<T, TFormatter, TTarget>(ref target, length, ref reader);
-            }
             else
-            {
                 ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
-            }
         }
 
         /// <summary>
@@ -333,6 +336,23 @@ namespace Nino.Core.Internal
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Read(ref Reader reader, ref T item) => default(TFormatter).Deserialize(ref reader, ref item);
+        }
+
+        internal readonly struct PairItems<TKey, TValue, TKeyFormatter, TValueFormatter>
+            : IElementReader<KeyValuePair<TKey, TValue>>
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref Reader reader, ref KeyValuePair<TKey, TValue> pair)
+            {
+                // A standalone block pair would check both widths before reading the key.
+                TKey key = default;
+                TValue value = default;
+                default(TKeyFormatter).Deserialize(ref reader, ref key);
+                default(TValueFormatter).Deserialize(ref reader, ref value);
+                pair = new KeyValuePair<TKey, TValue>(key, value);
+            }
         }
 
         /// <summary>A collection that takes each element through <typeparamref name="TAdder"/>'s <c>Add</c>.</summary>
