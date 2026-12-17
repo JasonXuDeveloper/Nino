@@ -6,37 +6,15 @@ using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
-    /// <summary>The value and formatter of one composite item. Its fixed projection is used by standalone and run
-    /// block layouts; the cursor projection places that same item at a member in the chain.</summary>
+    /// <summary>The size and cursor eligibility of a composite item. Fixed item operations use <see cref="NinoBlocks"/>
+    /// directly so nested blocks and generated bodies do not import a forwarding call per item.</summary>
     internal static class NinoItemPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {
         /// <summary>The fixed wire width, or -1 for a variable item.</summary>
         public static int FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => RawFormatter.Is<T, TFormatter>()
-                ? NinoLayout<T>.WireSize
-                : NinoBlockCollections.FixedSize<T, TFormatter>();
-        }
-
-        /// <summary>Writes the fixed projection into the reservation at this item's wire offset.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteFixed(in T value, ref byte destination)
-        {
-            if (RawFormatter.Is<T, TFormatter>())
-                NinoLayout<T>.Write(ref destination, in value);
-            else
-                default(TFormatter).WriteFixed(in value, ref destination);
-        }
-
-        /// <summary>Reads the fixed projection after the caller checks the whole block.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadFixed(ref T value, ref byte source)
-        {
-            if (RawFormatter.Is<T, TFormatter>())
-                value = NinoLayout<T>.Read(ref source);
-            else
-                default(TFormatter).ReadBlock(ref value, ref source);
+            get => NinoBlocks.ItemSize<T, TFormatter>();
         }
 
         internal static bool HasCursor

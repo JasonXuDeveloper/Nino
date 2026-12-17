@@ -78,6 +78,8 @@ namespace Nino.CodeGen
             /// <summary>The fixed and cursor projections of the same item and formatter.</summary>
             public string Plan(int i) => $"NinoItemPlan<{Type(i)}, TF{i}>";
 
+            public string BlockCall(string method, int i) => $"NinoBlocks.{method}<{Type(i)}, TF{i}>";
+
             /// <summary>Where item <paramref name="i"/> starts inside a block at <paramref name="block"/>.</summary>
             public string At(string block, int i) => i == 1 ? block : $"Unsafe.Add(ref {block}, At{i})";
         }
@@ -139,7 +141,7 @@ namespace Nino.CodeGen
         private static void AppendItemWrites(StringBuilder sb, Shape s, string indent, string value, string block)
         {
             foreach (int i in s.Items)
-                sb.Append($"{indent}{s.Plan(i)}.WriteFixed({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
+                sb.Append($"{indent}{s.BlockCall("WriteItem", i)}({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
         }
 
         private static void AppendValueTuple(StringBuilder sb, Shape s)
@@ -225,7 +227,7 @@ namespace Nino.CodeGen
             sb.Append($"        private static void ReadItems(ref {type} value, ref byte source)\n");
             sb.Append("        {\n");
             foreach (int i in s.Items)
-                sb.Append($"            {s.Plan(i)}.ReadFixed(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
+                sb.Append($"            {s.BlockCall("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);
             sb.Append("\n");
@@ -408,7 +410,7 @@ namespace Nino.CodeGen
             sb.Append("            {\n");
             sb.Append("                ref byte source = ref reader.ReadBlock(Size);\n");
             foreach (int i in s.Items)
-                sb.Append($"                {s.Plan(i)}.ReadFixed(ref item{i}, ref {s.At("source", i)});\n");
+                sb.Append($"                {s.BlockCall("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
             sb.Append("            }\n");
             sb.Append("            else\n");
             sb.Append("            {\n");

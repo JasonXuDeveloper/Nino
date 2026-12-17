@@ -23,7 +23,9 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ItemSize<TItem, TFormatter>() where TFormatter : struct, INinoFormatter<TItem> =>
-            NinoItemPlan<TItem, TFormatter>.FixedSize;
+            RawFormatter.Is<TItem, TFormatter>()
+                ? NinoLayout<TItem>.WireSize
+                : NinoBlockCollections.FixedSize<TItem, TFormatter>();
 
         /// <summary>
         /// Writes an item of a composite (<see cref="ItemSize{TItem, TFormatter}"/> not -1) into its bytes at
@@ -32,8 +34,13 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteItem<TItem, TFormatter>(in TItem value, ref byte destination)
-            where TFormatter : struct, INinoFormatter<TItem> =>
-            NinoItemPlan<TItem, TFormatter>.WriteFixed(in value, ref destination);
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            if (RawFormatter.Is<TItem, TFormatter>())
+                NinoLayout<TItem>.Write(ref destination, in value);
+            else
+                default(TFormatter).WriteFixed(in value, ref destination);
+        }
 
         /// <summary>
         /// Reads an item of a composite (<see cref="ItemSize{TItem, TFormatter}"/> not -1) from its bytes at
@@ -42,8 +49,13 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadItem<TItem, TFormatter>(ref TItem value, ref byte source)
-            where TFormatter : struct, INinoFormatter<TItem> =>
-            NinoItemPlan<TItem, TFormatter>.ReadFixed(ref value, ref source);
+            where TFormatter : struct, INinoFormatter<TItem>
+        {
+            if (RawFormatter.Is<TItem, TFormatter>())
+                value = NinoLayout<TItem>.Read(ref source);
+            else
+                default(TFormatter).ReadBlock(ref value, ref source);
+        }
 
         /// <summary>The next wire offset in a fixed composite, or -1 when any preceding item is variable.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
