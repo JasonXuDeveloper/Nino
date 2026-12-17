@@ -662,9 +662,6 @@ namespace Nino.Core
         /// </summary>
         private static void AddEach(IDictionary<TKey, TValue> dictionary, KeyValuePair<TKey, TValue>[] pairs,
             int length)
-        {
-            for (int i = 0; i < length; i++)
-                NinoCollections.AddUnique(dictionary, pairs[i].Key, pairs[i].Value, i);
-        }
+            => new NinoMapAdds<TKey, TValue, IDictionary<TKey, TValue>>(dictionary).Add(pairs.AsSpan(0, length));
     }
 }
