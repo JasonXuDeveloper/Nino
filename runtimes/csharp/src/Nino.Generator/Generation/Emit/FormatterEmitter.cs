@@ -105,9 +105,8 @@ internal static class FormatterEmitter
                 // reservation for the value, as a tuple's, and no depth to count; else member by member.
                 w.Line(names.Inline);
                 w.Open(Signature.Serialize(t));
-                w.Line("int size = FixedSize;");
-                w.Open("if (size > 0)");
-                w.Line("WriteFixed(in value, ref writer.Reserve(size));");
+                w.Open("if (FixedSize > 0)");
+                w.Line("WriteFixed(in value, ref writer.Reserve(FixedSize));");
                 w.Line("return;");
                 w.Close();
                 w.Line();

@@ -6,7 +6,7 @@ using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
-    /// <summary>The size and cursor eligibility of a composite item. Fixed item operations use <see cref="NinoBlocks"/>
+    /// <summary>The fixed size of a composite item. Fixed item operations use <see cref="NinoBlocks"/>
     /// directly so nested blocks and generated bodies do not import a forwarding call per item.</summary>
     internal static class NinoItemPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {
@@ -15,12 +15,6 @@ namespace Nino.Core.CompilerServices
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoBlocks.ItemSize<T, TFormatter>();
-        }
-
-        internal static bool HasCursor
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoCursor.Item<T, TFormatter>();
         }
     }
 

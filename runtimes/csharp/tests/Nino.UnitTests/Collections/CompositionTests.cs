@@ -169,18 +169,17 @@ namespace Nino.UnitTests
         [TestMethod]
         public void FixedStandaloneWritesUseTheSameItemsAsTheRun()
         {
-            Sized<(int, bool), ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+            Check<(int, bool), ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
                 (123, true), BitConverter.GetBytes(123).Append((byte)1).ToArray());
-            Sized<KeyValuePair<int, bool>, KeyValuePairFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+            Check<KeyValuePair<int, bool>, KeyValuePairFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
                 new(123, true), BitConverter.GetBytes(123).Append((byte)1).ToArray());
-            Sized<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+            Check<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
                 Tuple.Create(123, true), new byte[] { 1 }.Concat(BitConverter.GetBytes(123)).Append((byte)1).ToArray());
-            Sized<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+            Check<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
                 null, new byte[] { 0 });
 
-            static void Sized<T, TFormatter>(T value, byte[] expected) where TFormatter : struct, INinoFormatter<T>
+            static void Check<T, TFormatter>(T value, byte[] expected) where TFormatter : struct, INinoFormatter<T>
             {
-                Assert.IsTrue(NinoKind<TFormatter>.SizedWrite);
                 CollectionAssert.AreEqual(expected, NinoDirect.Serialize<T, TFormatter>(value));
                 CollectionAssert.AreEqual(BitConverter.GetBytes(2).Concat(expected).Concat(expected).ToArray(),
                     NinoDirect.Serialize<T[], ArrayFormatter<T, TFormatter>>(new[] { value, value }));

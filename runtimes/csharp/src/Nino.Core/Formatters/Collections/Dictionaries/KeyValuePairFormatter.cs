@@ -47,13 +47,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<KeyValuePair<TKey, TValue>>.Size(KeyValuePair<TKey, TValue> value) => Size;
-
-        void INinoFormatter<KeyValuePair<TKey, TValue>>.WriteSized(KeyValuePair<TKey, TValue> value,
-            ref byte destination) => WriteFixed(ref destination, in value);
-
         NinoBlockMap INinoFormatter<KeyValuePair<TKey, TValue>>.BlockMap() => Fixed
             ? new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
             : null;

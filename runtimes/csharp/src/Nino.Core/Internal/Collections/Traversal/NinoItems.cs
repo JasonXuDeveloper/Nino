@@ -302,13 +302,13 @@ namespace Nino.Core.Internal
         where TFormatter : struct, INinoFormatter<T>
         where TNext : struct, INinoItemPlan
     {
-        private readonly NinoOffset _member;
+        private readonly int _at;
         private readonly TNext _next;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoItemPlan(int at, TNext next)
         {
-            _member = new NinoOffset(at);
+            _at = at;
             _next = next;
         }
 
@@ -319,10 +319,11 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem
         {
+            var at = new NinoOffset(_at);
             if (NinoCursor.FormatterItem<TFormatter>())
-                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(_member, tail), ref writer);
+                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(at, tail), ref writer);
             else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(_member, tail),
+                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(at, tail),
                     ref writer);
         }
 
@@ -330,28 +331,31 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteLast(scoped in NinoRun run, ref Writer writer)
         {
+            var at = new NinoOffset(_at);
             if (NinoCursor.FormatterItem<TFormatter>())
-                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter>(_member), ref writer);
+                _next.Write(run, new NinoItemAt<NinoOffset, TFormatter>(at), ref writer);
             else
-                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(_member), ref writer);
+                _next.Write(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(at), ref writer);
         }
 
         /// <summary>As <see cref="WriteLast"/>, the read in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadLast(scoped in NinoRun run, ref byte data, int end)
         {
+            var at = new NinoOffset(_at);
             return NinoCursor.FormatterItem<TFormatter>()
-                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter>(_member), ref data, end)
-                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(_member), ref data, end);
+                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter>(at), ref data, end)
+                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>>(at), ref data, end);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem
         {
+            var at = new NinoOffset(_at);
             return NinoCursor.FormatterItem<TFormatter>()
-                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(_member, tail), ref data, end)
-                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(_member, tail),
+                ? _next.Read(run, new NinoItemAt<NinoOffset, TFormatter, TTail>(at, tail), ref data, end)
+                : _next.Read(run, new NinoItemAt<NinoOffset, NinoScalarCursor<T, TFormatter>, TTail>(at, tail),
                     ref data, end);
         }
     }

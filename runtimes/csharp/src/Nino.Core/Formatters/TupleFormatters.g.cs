@@ -64,13 +64,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1>>.Size(ValueTuple<T1> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1>>.WriteSized(ValueTuple<T1> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1>>.BlockMap()
         {
             if (!Fixed)
@@ -131,10 +124,10 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor;
+            NinoCursor.Item<T1, TF1>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
-            NinoItems.Write(run, Items, ref writer);
+            NinoRuns.WriteLoop<ValueTuple<T1>, ValueTupleFormatter<T1, TF1>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
 
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
@@ -161,29 +154,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1>>.Size(Tuple<T1> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1>>.WriteSized(Tuple<T1> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-        }
-
         public void Serialize(Tuple<T1> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -191,7 +161,8 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
                 return;
             }
 
@@ -293,13 +264,6 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => Fixed ? Size : -1;
         }
-
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2>>.Size(ValueTuple<T1, T2> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2>>.WriteSized(ValueTuple<T1, T2> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
 
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2>>.BlockMap()
         {
@@ -408,30 +372,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2>>.Size(Tuple<T1, T2> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2>>.WriteSized(Tuple<T1, T2> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-        }
-
         public void Serialize(Tuple<T1, T2> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -439,7 +379,9 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
                 return;
             }
 
@@ -553,13 +495,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3>>.Size(ValueTuple<T1, T2, T3> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3>>.WriteSized(ValueTuple<T1, T2, T3> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3>>.BlockMap()
         {
             if (!Fixed)
@@ -650,9 +585,9 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -689,31 +624,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3>>.Size(Tuple<T1, T2, T3> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3>>.WriteSized(Tuple<T1, T2, T3> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-        }
-
         public void Serialize(Tuple<T1, T2, T3> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -721,7 +631,10 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
                 return;
             }
 
@@ -846,13 +759,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3, T4>>.Size(ValueTuple<T1, T2, T3, T4> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3, T4>>.WriteSized(ValueTuple<T1, T2, T3, T4> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4>>.BlockMap()
         {
             if (!Fixed)
@@ -958,10 +864,10 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor &&
-            NinoItemPlan<T4, TF4>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -1001,32 +907,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3, T4>>.Size(Tuple<T1, T2, T3, T4> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3, T4>>.WriteSized(Tuple<T1, T2, T3, T4> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3, T4> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-        }
-
         public void Serialize(Tuple<T1, T2, T3, T4> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -1034,7 +914,11 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
                 return;
             }
 
@@ -1170,13 +1054,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>.Size(ValueTuple<T1, T2, T3, T4, T5> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>.WriteSized(ValueTuple<T1, T2, T3, T4, T5> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5>>.BlockMap()
         {
             if (!Fixed)
@@ -1297,11 +1174,11 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor &&
-            NinoItemPlan<T4, TF4>.HasCursor &&
-            NinoItemPlan<T5, TF5>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -1344,33 +1221,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3, T4, T5>>.Size(Tuple<T1, T2, T3, T4, T5> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3, T4, T5>>.WriteSized(Tuple<T1, T2, T3, T4, T5> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3, T4, T5> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-        }
-
         public void Serialize(Tuple<T1, T2, T3, T4, T5> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -1378,7 +1228,12 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
                 return;
             }
 
@@ -1525,13 +1380,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>.Size(ValueTuple<T1, T2, T3, T4, T5, T6> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>.WriteSized(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6>>.BlockMap()
         {
             if (!Fixed)
@@ -1667,12 +1515,12 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor &&
-            NinoItemPlan<T4, TF4>.HasCursor &&
-            NinoItemPlan<T5, TF5>.HasCursor &&
-            NinoItemPlan<T6, TF6>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -1718,34 +1566,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6>>.Size(Tuple<T1, T2, T3, T4, T5, T6> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6>>.WriteSized(Tuple<T1, T2, T3, T4, T5, T6> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3, T4, T5, T6> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-        }
-
         public void Serialize(Tuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -1753,7 +1573,13 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
                 return;
             }
 
@@ -1911,13 +1737,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.Size(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.WriteSized(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>.BlockMap()
         {
             if (!Fixed)
@@ -2068,13 +1887,13 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor &&
-            NinoItemPlan<T4, TF4>.HasCursor &&
-            NinoItemPlan<T5, TF5>.HasCursor &&
-            NinoItemPlan<T6, TF6>.HasCursor &&
-            NinoItemPlan<T7, TF7>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>() &&
+            NinoCursor.Item<T7, TF7>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
@@ -2123,35 +1942,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>() | NinoBlocks.Dispatches<TF7>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7>>.Size(Tuple<T1, T2, T3, T4, T5, T6, T7> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7>>.WriteSized(Tuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
-        }
-
         public void Serialize(Tuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -2159,7 +1949,14 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
+                NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
                 return;
             }
 
@@ -2329,13 +2126,6 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.Size(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value) => Size;
-
-        void INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.WriteSized(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte destination) =>
-            WriteItems(in value, ref destination);
-
         NinoBlockMap INinoFormatter<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.BlockMap()
         {
             if (!Fixed)
@@ -2501,17 +2291,17 @@ namespace Nino.Core
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
-            NinoItemPlan<T1, TF1>.HasCursor &&
-            NinoItemPlan<T2, TF2>.HasCursor &&
-            NinoItemPlan<T3, TF3>.HasCursor &&
-            NinoItemPlan<T4, TF4>.HasCursor &&
-            NinoItemPlan<T5, TF5>.HasCursor &&
-            NinoItemPlan<T6, TF6>.HasCursor &&
-            NinoItemPlan<T7, TF7>.HasCursor &&
-            NinoItemPlan<TRest, TF8>.HasCursor;
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>() &&
+            NinoCursor.Item<T7, TF7>() &&
+            NinoCursor.Item<TRest, TF8>();
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
-            NinoItems.Write(run, Items, ref writer);
+            NinoRuns.WriteLoop<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
 
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
@@ -2560,36 +2350,6 @@ namespace Nino.Core
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TF1>() | NinoBlocks.Dispatches<TF2>() | NinoBlocks.Dispatches<TF3>() | NinoBlocks.Dispatches<TF4>() | NinoBlocks.Dispatches<TF5>() | NinoBlocks.Dispatches<TF6>() | NinoBlocks.Dispatches<TF7>() | NinoBlocks.Dispatches<TF8>();
 
-        bool INinoFormatter.HasSizedWrite => Fixed;
-
-        int INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.Size(Tuple<T1, T2, T3, T4, T5, T6, T7, TRest> value) =>
-            value == null ? 1 : NinoBlocks.NextOffset(1, Size);
-
-        void INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>.WriteSized(Tuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte destination)
-        {
-            if (value == null)
-            {
-                destination = NinoWire.Null;
-                return;
-            }
-
-            destination = NinoWire.NotNull;
-            WriteItems(value, ref Unsafe.Add(ref destination, 1));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteItems(Tuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte destination)
-        {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
-            NinoBlocks.WriteItem<TRest, TF8>(value.Rest, ref Unsafe.Add(ref destination, At8));
-        }
-
         public void Serialize(Tuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer)
         {
             if (!writer.WritePresence(value))
@@ -2597,7 +2357,15 @@ namespace Nino.Core
 
             if (Fixed)
             {
-                WriteItems(value, ref writer.Reserve(Size));
+                ref byte destination = ref writer.Reserve(Size);
+                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
+                NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
+                NinoBlocks.WriteItem<TRest, TF8>(value.Rest, ref Unsafe.Add(ref destination, At8));
                 return;
             }
 
