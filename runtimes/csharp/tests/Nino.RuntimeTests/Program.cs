@@ -347,10 +347,21 @@ public static class Program
             if (!Expected(fieldName))
                 continue;
             var type = assembly.GetType(typeName);
+#if NET10_0_OR_GREATER
+            if (type?.IsGenericTypeDefinition == true &&
+                typeName is "Nino.Core.Internal.CollectionViews+SortedListPlan`2" or
+                    "Nino.Core.Internal.PriorityQueueHeap+Plan`2")
+                RecordPath(type.MakeGenericType(typeof(string), typeof(string)), typeName + "<string,string>", fieldName);
+#endif
             if (type?.IsGenericTypeDefinition == true)
                 type = type.GetGenericArguments().Length == 1
                     ? type.MakeGenericType(typeof(int)) // ConcurrentStack<int> exercises the raw node path.
                     : type.MakeGenericType(typeof(long), typeof(float)); // Mixed-size keys and values or priorities.
+            RecordPath(type, typeName, fieldName);
+        }
+
+        void RecordPath(Type type, string typeName, string fieldName)
+        {
             var field = type?.GetField(fieldName,
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             object found = field?.GetValue(null);

@@ -17,6 +17,34 @@ namespace Nino.UnitTests;
 public class SortedListFastPathTests
 {
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SplitAndPublicListRejectInvalidValuesBeforePublishing(bool useSplitArrays)
+    {
+        var list = new SortedList<int, bool>(Comparer<int>.Create((a, b) => b.CompareTo(a))) { [99] = true };
+        var bytes = NinoSerializer.Serialize(new Dictionary<int, bool> { [1] = true, [2] = false });
+        bytes[^1] = 2;
+        Assert.ThrowsExactly<NinoDataException>(() =>
+        {
+            if (useSplitArrays)
+            {
+                NinoDeserializer.Deserialize(bytes, ref list);
+                return;
+            }
+
+            list.Clear();
+            var reader = new Reader(bytes);
+            int count = reader.Read<int>();
+            BclDictionaries<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>.ReadPublicSortedList(
+                list, count, ref reader);
+        });
+        Assert.AreEqual(0, list.Count);
+        list.Add(1, true);
+        list.Add(2, false);
+        CollectionAssert.AreEqual(new[] { 2, 1 }, list.Keys.ToArray());
+    }
+
+    [TestMethod]
     public void SortedListWritesRawPairsAtAnUnalignedOffset()
     {
         Check<int>(i => i, i => -13 * i - 1);

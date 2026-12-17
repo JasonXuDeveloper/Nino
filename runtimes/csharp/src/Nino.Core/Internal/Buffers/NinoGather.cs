@@ -309,6 +309,26 @@ namespace Nino.Core.Internal
                 ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
         }
 
+        // A split destination can adopt checked packed bytes directly or take the same values in decoded chunks.
+        internal interface IProjectedTarget<T> : INinoGatherTarget<T>
+        {
+            bool ReadPacked(ref byte source, int count);
+            bool Validate(int count);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool ReadProjected<T, TFormatter, TTarget>(scoped ref TTarget target, int count,
+            int packedStride, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TTarget : struct, IProjectedTarget<T>
+        {
+            if (packedStride > 0)
+                return target.ReadPacked(ref reader.ReadElements(count, packedStride), count);
+
+            ReadAll<T, TFormatter, TTarget>(ref target, count, ref reader);
+            return target.Validate(count);
+        }
+
         /// <summary>
         /// Reads <paramref name="length"/> elements one at a time, each handed to <paramref name="target"/> as it is
         /// read: the one loop of reads one by one into a store (a collection's adds, a hashed collection's entries read

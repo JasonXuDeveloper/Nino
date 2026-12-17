@@ -18,6 +18,51 @@ namespace Nino.UnitTests;
 public class PriorityQueueFastPathTests
 {
     [TestMethod]
+    public void ForcedPublicHeapPreservesNaNAndTiedPriorityOrder()
+    {
+        var items = new[] { ("one", 1f), ("nan", float.NaN), ("tie", 1f), ("zero", 0f) };
+        var comparer = Comparer<float>.Create((a, b) => b.CompareTo(a));
+        var expected = new PriorityQueue<string, float>(comparer);
+        foreach (var item in items)
+            expected.Enqueue(item.Item1, item.Item2);
+
+        var queue = new PriorityQueue<string, float>(comparer);
+        var reader = new Reader(NinoSerializer.Serialize(items));
+        int count = reader.Read<int>();
+        PriorityQueueFormatter<string, float, StringFormatter, UnmanagedFormatter<float>>.ReadPublic(
+            queue, count, ref reader);
+        CollectionAssert.AreEqual(expected.UnorderedItems.ToArray(), queue.UnorderedItems.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RejectedHeapDoesNotPublishMalformedNodes(bool useHeap)
+    {
+        var pairs = new[] { (1, true), (2, false) };
+        var bytes = NinoSerializer.Serialize(pairs);
+        bytes[^1] = 2;
+        var queue = new PriorityQueue<int, bool>(pairs.Length);
+
+        Assert.ThrowsExactly<NinoDataException>(() =>
+        {
+            if (useHeap)
+            {
+                NinoDeserializer.Deserialize(bytes, ref queue);
+                return;
+            }
+
+            var reader = new Reader(bytes);
+            int count = reader.Read<int>();
+            PriorityQueueFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>.ReadPublic(
+                queue, count, ref reader);
+        });
+        Assert.AreEqual(0, queue.Count);
+        queue.Enqueue(3, true);
+        Assert.AreEqual(3, queue.Dequeue());
+    }
+
+    [TestMethod]
     public void PriorityQueueWritesRawPairsInHeapOrder()
     {
         Check(i => i * 7, i => -13 * i, Comparer<int>.Create((a, b) => b.CompareTo(a)));
