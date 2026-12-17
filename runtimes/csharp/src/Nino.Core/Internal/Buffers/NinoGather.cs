@@ -16,6 +16,12 @@ namespace Nino.Core.Internal
         void Add(Span<T> chunk);
     }
 
+    /// <summary>A destination that requires the complete decoded run before it can publish anything.</summary>
+    internal interface INinoStagedTarget<T, out TResult>
+    {
+        TResult Commit(T[] items, int count);
+    }
+
     /// <summary>
     /// The gather of the collections that are not one contiguous run (#355): their elements are walked into a chunk
     /// of Nino's own per-thread buffer (<see cref="NinoGather{T}"/>, at most <see cref="ChunkBytes"/>), and each
@@ -68,6 +74,28 @@ namespace Nino.Core.Internal
                 NinoUnsafe.WriteIn(ref destination, 0, in item);
             else
                 NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
+        }
+
+        /// <summary>Emits one item and advances within a reserved fixed-width run.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref byte WriteFixedNext<T, TFormatter>(scoped in T item, ref byte destination, int stride)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            WriteFixedItem<T, TFormatter>(in item, ref destination);
+            return ref Unsafe.Add(ref destination, stride);
+        }
+
+        /// <summary>Emits a contiguous part of a checked fixed run without calling a user formatter.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteFixedSegment<T, TFormatter>(ref byte destination, ref byte source, int count,
+            int size, bool inPlace, bool raw) where TFormatter : struct, INinoFormatter<T>
+        {
+            if (inPlace)
+                NinoUnsafe.Copy(ref destination, ref source, (uint)(count * size));
+            else if (raw)
+                NinoLayout<T>.CopyToWire(ref destination, ref source, count);
+            else
+                NinoBlockCollections.WriteMapped<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), count);
         }
 
         private static class Memory<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
@@ -295,6 +323,23 @@ namespace Nino.Core.Internal
         {
             if (length != 0)
                 ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader, ReadsChunks<T, TFormatter>());
+        }
+
+        /// <summary>Decodes the entire run before the destination can compare, link or publish its items.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static TResult ReadStaged<T, TFormatter, TTarget, TResult>(TTarget target, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TTarget : struct, INinoStagedTarget<T, TResult>
+        {
+            var items = NinoCollections.ReadRented<T, TFormatter>(length, ref reader);
+            try
+            {
+                return target.Commit(items, length);
+            }
+            finally
+            {
+                NinoCollections.ReturnRented(items);
+            }
         }
 
         /// <summary>Delivers decoded items at the commit granularity permitted by the target.</summary>

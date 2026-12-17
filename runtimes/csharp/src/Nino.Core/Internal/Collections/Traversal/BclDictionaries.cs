@@ -112,26 +112,31 @@ namespace Nino.Core
                 return walked;
             }
 
-            var pairs = NinoCollections.ReadPairsRented<TKey, TValue, TKeyFormatter, TValueFormatter>(length,
-                ref reader);
-            try
+            return NinoGather.ReadStaged<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, ConcurrentConstructor,
+                ConcurrentDictionary<TKey, TValue>>(default, length, ref reader);
+        }
+
+        private readonly struct ConcurrentConstructor :
+            INinoStagedTarget<KeyValuePair<TKey, TValue>, ConcurrentDictionary<TKey, TValue>>
+        {
+            public ConcurrentDictionary<TKey, TValue> Commit(KeyValuePair<TKey, TValue>[] pairs, int count)
             {
-                return new ConcurrentDictionary<TKey, TValue>(
-                    new RentedItems<KeyValuePair<TKey, TValue>>(pairs, length));
-            }
-            catch (ArgumentNullException)
-            {
-                NinoThrow.NullKey(typeof(ConcurrentDictionary<TKey, TValue>));
-                throw;
-            }
-            catch (ArgumentException)
-            {
-                NinoThrow.DuplicateKey(typeof(ConcurrentDictionary<TKey, TValue>));
-                throw;
-            }
-            finally
-            {
-                NinoCollections.ReturnRented(pairs);
+                try
+                {
+                    return new ConcurrentDictionary<TKey, TValue>(
+                        new RentedItems<KeyValuePair<TKey, TValue>>(pairs, count));
+                }
+                catch (ArgumentNullException)
+                {
+                    NinoThrow.NullKey(typeof(ConcurrentDictionary<TKey, TValue>));
+                    throw;
+                }
+                catch (ArgumentException)
+                {
+                    NinoThrow.DuplicateKey(typeof(ConcurrentDictionary<TKey, TValue>));
+                    throw;
+                }
             }
         }
 
@@ -372,20 +377,24 @@ namespace Nino.Core
         /// Read as an array of pairs, then built in one pass where the tree can be moved in and the keys are not null
         /// or repeated, otherwise added one by one.
         /// </summary>
-        private static void ReadSorted(SortedDictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        private static void ReadSorted(SortedDictionary<TKey, TValue> dictionary, int length, ref Reader reader) =>
+            NinoGather.ReadStaged<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, SortedDictionaryTarget,
+                SortedDictionary<TKey, TValue>>(new(dictionary), length, ref reader);
+
+        private readonly struct SortedDictionaryTarget :
+            INinoStagedTarget<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>>
         {
-            var pairs = NinoCollections.ReadPairsRented<TKey, TValue, TKeyFormatter, TValueFormatter>(length,
-                ref reader);
-            try
+            private readonly SortedDictionary<TKey, TValue> _dictionary;
+
+            public SortedDictionaryTarget(SortedDictionary<TKey, TValue> dictionary) => _dictionary = dictionary;
+
+            public SortedDictionary<TKey, TValue> Commit(KeyValuePair<TKey, TValue>[] pairs, int count)
             {
-                if (CollectionViews.SortedDictionary && !HasNullKey(pairs, length) &&
-                    TryFillSorted(dictionary, pairs, length))
-                    return;
-                AddEach(dictionary, pairs, length);
-            }
-            finally
-            {
-                NinoCollections.ReturnRented(pairs);
+                if (!CollectionViews.SortedDictionary || HasNullKey(pairs, count) ||
+                    !TryFillSorted(_dictionary, pairs, count))
+                    AddEach(_dictionary, pairs, count);
+                return _dictionary;
             }
         }
 

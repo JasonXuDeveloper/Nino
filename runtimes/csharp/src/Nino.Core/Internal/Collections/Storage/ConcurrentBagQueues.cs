@@ -59,9 +59,11 @@ namespace Nino.Core.Internal
                     int first = Math.Min(length, items.Length - start);
                     ref byte output = ref Unsafe.Add(ref destination, (nint)remaining * size);
                     ref byte source = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items));
-                    Copy<TFormatter>(ref output, ref Unsafe.Add(ref source, (nint)start * Unsafe.SizeOf<T>()), first, size, inPlace, raw);
+                    NinoGather.WriteFixedSegment<T, TFormatter>(ref output,
+                        ref Unsafe.Add(ref source, (nint)start * Unsafe.SizeOf<T>()), first, size, inPlace, raw);
                     if (first != length)
-                        Copy<TFormatter>(ref Unsafe.Add(ref output, first * size), ref source, length - first, size, inPlace, raw);
+                        NinoGather.WriteFixedSegment<T, TFormatter>(ref Unsafe.Add(ref output, first * size),
+                            ref source, length - first, size, inPlace, raw);
                 }
                 if (remaining != 0)
                     NinoThrow.ModifiedDuringWrite();
@@ -71,18 +73,6 @@ namespace Nino.Core.Internal
             {
                 Unfreeze(bag, taken);
             }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Copy<TFormatter>(ref byte destination, ref byte source, int count, int size, bool inPlace,
-            bool raw) where TFormatter : struct, INinoFormatter<T>
-        {
-            if (inPlace)
-                NinoUnsafe.Copy(ref destination, ref source, (uint)(count * size));
-            else if (raw)
-                NinoLayout<T>.CopyToWire(ref destination, ref source, count);
-            else
-                NinoBlockCollections.WriteMapped<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), count);
         }
 
         private static int QueueCount(object queue) =>
