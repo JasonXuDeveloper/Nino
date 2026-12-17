@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using Nino.UnitTests.Subset.Blocks;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
 
 #nullable disable
@@ -121,6 +123,67 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(
                     Expected<string, DispatchRoot, StringFormatter, RootFormatter>(strings),
                     NinoSerializer.Serialize(strings));
+            }
+        }
+
+        [TestMethod]
+        public void TupleRestKeepsEachPresenceAndItemInWireOrder()
+        {
+            var rest = Tuple.Create(new DispatchLeaf { A = 1, B = "leaf", C = 2 } as DispatchRoot, (int?)3);
+            var tuple = new Tuple<int, GenericBlock<string>, RcItem, DispatchRoot, string, int?, long,
+                Tuple<DispatchRoot, int?>>(7, new GenericBlock<string> { A = 8, Item = "managed", B = true },
+                new RcItem { Id = 9 }, new DispatchSibling { A = 10, D = 11 }, "text", null, -12, rest);
+            byte[] expected = new byte[] { 1 }.Concat(NinoSerializer.Serialize(tuple.Item1))
+                .Concat(NinoSerializer.Serialize(tuple.Item2)).Concat(NinoSerializer.Serialize(tuple.Item3))
+                .Concat(NinoSerializer.Serialize(tuple.Item4)).Concat(NinoSerializer.Serialize(tuple.Item5))
+                .Concat(NinoSerializer.Serialize(tuple.Item6)).Concat(NinoSerializer.Serialize(tuple.Item7))
+                .Concat(NinoSerializer.Serialize(rest)).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(tuple);
+            CollectionAssert.AreEqual(expected, bytes);
+
+            var array = new[] { tuple, null, tuple };
+            var run = NinoSerializer.Serialize(array);
+            CollectionAssert.AreEqual(BitConverter.GetBytes(3).Concat(bytes).Append((byte)0).Concat(bytes).ToArray(), run);
+            var existing = array.ToArray();
+            NinoDeserializer.Deserialize(run, ref existing);
+            Assert.IsInstanceOfType<DispatchSibling>(existing[0].Item4);
+            Assert.IsInstanceOfType<DispatchLeaf>(existing[0].Rest.Item1);
+            Assert.IsNull(existing[1]);
+            CollectionAssert.AreEqual(run, NinoSerializer.Serialize(existing));
+
+            byte[] missingRest = bytes.Take(bytes.Length - NinoSerializer.Serialize(rest).Length).Append((byte)0).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(missingRest, ref tuple));
+        }
+
+        [TestMethod]
+        public void EmptyValueTupleKeepsItsRawWireWidth()
+        {
+            byte[] single = NinoSerializer.Serialize(default(ValueTuple));
+            CollectionAssert.AreEqual(new byte[] { 0 }, single);
+            var array = new ValueTuple[3];
+            byte[] run = NinoSerializer.Serialize(array);
+            CollectionAssert.AreEqual(BitConverter.GetBytes(3).Concat(single).Concat(single).Concat(single).ToArray(), run);
+            CollectionAssert.AreEqual(array, NinoDeserializer.Deserialize<ValueTuple[]>(run));
+        }
+
+        [TestMethod]
+        public void FixedStandaloneWritesUseTheSameItemsAsTheRun()
+        {
+            Sized<(int, bool), ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+                (123, true), BitConverter.GetBytes(123).Append((byte)1).ToArray());
+            Sized<KeyValuePair<int, bool>, KeyValuePairFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+                new(123, true), BitConverter.GetBytes(123).Append((byte)1).ToArray());
+            Sized<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+                Tuple.Create(123, true), new byte[] { 1 }.Concat(BitConverter.GetBytes(123)).Append((byte)1).ToArray());
+            Sized<Tuple<int, bool>, TupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>(
+                null, new byte[] { 0 });
+
+            static void Sized<T, TFormatter>(T value, byte[] expected) where TFormatter : struct, INinoFormatter<T>
+            {
+                Assert.IsTrue(NinoKind<TFormatter>.SizedWrite);
+                CollectionAssert.AreEqual(expected, NinoDirect.Serialize<T, TFormatter>(value));
+                CollectionAssert.AreEqual(BitConverter.GetBytes(2).Concat(expected).Concat(expected).ToArray(),
+                    NinoDirect.Serialize<T[], ArrayFormatter<T, TFormatter>>(new[] { value, value }));
             }
         }
 

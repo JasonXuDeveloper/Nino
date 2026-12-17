@@ -6,6 +6,46 @@ using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
+    /// <summary>The value and formatter of one composite item. Its fixed projection is used by standalone and run
+    /// block layouts; the cursor projection places that same item at a member in the chain.</summary>
+    internal static class NinoItemPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
+    {
+        /// <summary>The fixed wire width, or -1 for a variable item.</summary>
+        public static int FixedSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RawFormatter.Is<T, TFormatter>()
+                ? NinoLayout<T>.WireSize
+                : NinoBlockCollections.FixedSize<T, TFormatter>();
+        }
+
+        /// <summary>Writes the fixed projection into the reservation at this item's wire offset.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteFixed(in T value, ref byte destination)
+        {
+            if (RawFormatter.Is<T, TFormatter>())
+                NinoLayout<T>.Write(ref destination, in value);
+            else
+                default(TFormatter).WriteFixed(in value, ref destination);
+        }
+
+        /// <summary>Reads the fixed projection after the caller checks the whole block.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadFixed(ref T value, ref byte source)
+        {
+            if (RawFormatter.Is<T, TFormatter>())
+                value = NinoLayout<T>.Read(ref source);
+            else
+                default(TFormatter).ReadBlock(ref value, ref source);
+        }
+
+        internal static bool HasCursor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoCursor.Item<T, TFormatter>();
+        }
+    }
+
     // The one item chain of #355: every composite whose members are strings, raw values, bools, slots (a raw T?) and
     // values read as one (a pair, a value tuple, a dictionary's entry, a generated flat type) is a chain of items at its
     // members, the last one without a next, and every run of such composites (or of strings alone) is moved by the same run

@@ -34,19 +34,14 @@ namespace Nino.Core.CompilerServices
         /// <typeparamref name="TFormatter"/>: raw (<see cref="RawFormatter.Is{T, TFormatter}"/>, the layout check) as
         /// its bytes, a block (<see cref="INinoFormatter{T}.BlockMap"/>) with its own map merged in, or of no fixed
         /// size, which leaves the value no block (<see cref="Size"/> -1). Its wire size is
-        /// <see cref="NinoBlocks.ItemSize{TItem, TFormatter}"/>.
+        /// <see cref="NinoItemPlan{TItem, TFormatter}.FixedSize"/>.
         /// </summary>
         public NinoBlockMap Item<TItem, TFormatter>(int memory) where TFormatter : struct, INinoFormatter<TItem>
         {
-            int size = NinoBlocks.ItemSize<TItem, TFormatter>();
-            if (_wire < 0 || size < 0)
-            {
-                _wire = -1;
-                return Fail();
-            }
-
             int wire = _wire;
-            _wire += size;
+            _wire = NinoBlocks.NextOffset(wire, NinoItemPlan<TItem, TFormatter>.FixedSize);
+            if (_wire < 0)
+                return Fail();
             if (_failed || memory < 0)
                 return Fail();
             if (RawFormatter.Is<TItem, TFormatter>())

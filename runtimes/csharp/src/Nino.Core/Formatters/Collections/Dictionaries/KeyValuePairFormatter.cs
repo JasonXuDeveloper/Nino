@@ -20,9 +20,8 @@ namespace Nino.Core
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
         // The items' wire bytes (-1: of no fixed size), and the pair's: their sum, or -1.
-        private static readonly int KeySize = NinoBlocks.ItemSize<TKey, TKeyFormatter>();
-        private static readonly int ValueSize = NinoBlocks.ItemSize<TValue, TValueFormatter>();
-        private static readonly int Size = KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
+        private static readonly int KeySize = NinoItemPlan<TKey, TKeyFormatter>.FixedSize;
+        private static readonly int Size = NinoBlocks.NextOffset(KeySize, NinoItemPlan<TValue, TValueFormatter>.FixedSize);
 
         // Where the pair keeps its key and value (-1: not known on this runtime).
         private static int KeyAt => CollectionFields.PairLayout<TKey, TValue>.Key;
@@ -48,6 +47,13 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
+        bool INinoFormatter.HasSizedWrite => Fixed;
+
+        int INinoFormatter<KeyValuePair<TKey, TValue>>.Size(KeyValuePair<TKey, TValue> value) => Size;
+
+        void INinoFormatter<KeyValuePair<TKey, TValue>>.WriteSized(KeyValuePair<TKey, TValue> value,
+            ref byte destination) => WriteFixed(ref destination, in value);
+
         NinoBlockMap INinoFormatter<KeyValuePair<TKey, TValue>>.BlockMap() => Fixed
             ? new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
             : null;
@@ -64,8 +70,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteFixed(ref byte destination, in KeyValuePair<TKey, TValue> value)
         {
-            NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
-            NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
+            NinoItemPlan<TKey, TKeyFormatter>.WriteFixed(value.Key, ref destination);
+            NinoItemPlan<TValue, TValueFormatter>.WriteFixed(value.Value, ref Unsafe.Add(ref destination, KeySize));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -74,8 +80,8 @@ namespace Nino.Core
             // Every byte of both items is read: nothing of the old pair is kept.
             TKey key = default;
             TValue item = default;
-            NinoBlocks.ReadItem<TKey, TKeyFormatter>(ref key, ref source);
-            NinoBlocks.ReadItem<TValue, TValueFormatter>(ref item, ref Unsafe.Add(ref source, KeySize));
+            NinoItemPlan<TKey, TKeyFormatter>.ReadFixed(ref key, ref source);
+            NinoItemPlan<TValue, TValueFormatter>.ReadFixed(ref item, ref Unsafe.Add(ref source, KeySize));
             value = new KeyValuePair<TKey, TValue>(key, item);
         }
 

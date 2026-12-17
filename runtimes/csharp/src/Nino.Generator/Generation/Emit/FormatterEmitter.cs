@@ -105,8 +105,9 @@ internal static class FormatterEmitter
                 // reservation for the value, as a tuple's, and no depth to count; else member by member.
                 w.Line(names.Inline);
                 w.Open(Signature.Serialize(t));
-                w.Open("if (FixedSize > 0)");
-                w.Line("WriteFixed(in value, ref writer.Reserve(FixedSize));");
+                w.Line("int size = FixedSize;");
+                w.Open("if (size > 0)");
+                w.Line("WriteFixed(in value, ref writer.Reserve(size));");
                 w.Line("return;");
                 w.Close();
                 w.Line();
@@ -114,7 +115,20 @@ internal static class FormatterEmitter
                 w.Close();
                 w.Line();
                 w.Line(names.Inline);
-                w.Line($"{Signature.Deserialize(t)} => ReadBody(ref reader, ref value);");
+                if (m.Block)
+                {
+                    w.Open(Signature.Deserialize(t));
+                    // FixedSize guards reference-containing instantiations before querying the item sizes.
+                    w.Line("int size = FixedSize;");
+                    w.Open("if (size > 0)");
+                    w.Line($"{CoreCompilerServices}NinoBlocks.ReadItem<{t}, {self}>(ref value, ref reader.ReadBlock(size));");
+                    w.Line("return;");
+                    w.Close();
+                    w.Line("ReadBody(ref reader, ref value);");
+                    w.Close();
+                }
+                else
+                    w.Line($"{Signature.Deserialize(t)} => ReadBody(ref reader, ref value);");
                 break;
             case FormatterKind.Struct:
                 w.Line(names.Inline);

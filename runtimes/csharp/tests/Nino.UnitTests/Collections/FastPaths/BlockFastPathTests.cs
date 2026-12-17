@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.UnitTests.Subset.Blocks;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -14,6 +15,13 @@ namespace Nino.UnitTests;
 [TestClass]
 public class BlockFastPathTests
 {
+    [TestMethod]
+    public void FixedRestAndGenericBlocksMatchStandaloneValues()
+    {
+        BlocksRoundTrip(i => (i, (short)i, (byte)i, -7L * i, i % 2 == 0, i * 2, (short)-i, i + 1, i % 3 == 0));
+        BlocksRoundTrip(i => new GenericBlock<(int, bool)> { A = i, Item = (-i, i % 2 == 0), B = true });
+    }
+
     private static void BlocksRoundTrip<T>(Func<int, T> make)
     {
         // Every length around the vector widths (16 and 64 bytes): the bytes are each value's own, after the count.
