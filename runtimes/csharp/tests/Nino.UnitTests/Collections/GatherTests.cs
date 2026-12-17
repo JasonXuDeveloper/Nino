@@ -23,6 +23,89 @@ namespace Nino.UnitTests
     [TestClass]
     public class GatherTests
     {
+        [TestMethod]
+        public void StoragePublicFallbackStagesSortedSetBeforeCallingItsComparer()
+        {
+            int comparisons = 0;
+            var set = new SortedSet<bool>(Comparer<bool>.Create((a, b) =>
+            {
+                comparisons++;
+                return a.CompareTo(b);
+            }));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+            {
+                var reader = new Reader(new byte[] { 0, 1, 2 });
+                BclCollections<bool, UnmanagedFormatter<bool>>.ReadSortedStaged(set, 3, ref reader, canFill: false);
+            });
+            Assert.AreEqual(0, set.Count);
+            Assert.AreEqual(0, comparisons);
+        }
+
+        [TestMethod]
+        public void StoragePublicFallbackWritesReservedSetInEnumerationOrder()
+        {
+            var set = new HashSet<int> { 9, 2, 7 };
+            var bytes = new byte[set.Count * sizeof(int)];
+            HashSetFormatter<HashSet<int>, int, UnmanagedFormatter<int>>.WriteRawEnumerated(set, set.Count,
+                ref bytes[0], sizeof(int));
+            CollectionAssert.AreEqual(set.SelectMany(BitConverter.GetBytes).ToArray(), bytes);
+
+            var reserved = new byte[sizeof(int)];
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                HashSetFormatter<HashSet<int>, int, UnmanagedFormatter<int>>.WriteRawEnumerated(set, 1,
+                    ref reserved[0], sizeof(int)));
+            Assert.AreEqual(set.First(), BitConverter.ToInt32(reserved, 0));
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void StoragePublicFallbackWritesDictionaryPairBeforeAdvancingItsEnumerator()
+        {
+            var map = new Dictionary<int, int> { [1] = 11, [2] = 22 };
+            var buffer = new NinoArrayBufferWriter();
+            int writes = 0;
+            MutatingValueFormatter.OnWrite = () =>
+            {
+                writes++;
+                map.Add(3, 33);
+            };
+            try
+            {
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                {
+                    var writer = new Writer(buffer);
+                    try
+                    {
+                        NinoDictionary<int, int, UnmanagedFormatter<int>, MutatingValueFormatter>.WriteEnumerated(
+                            map, 2, ref writer);
+                    }
+                    finally
+                    {
+                        writer.Flush();
+                    }
+                });
+            }
+            finally
+            {
+                MutatingValueFormatter.OnWrite = null;
+            }
+
+            Assert.AreEqual(1, writes);
+            CollectionAssert.AreEqual(new[] { 2, 1, 11 }.SelectMany(BitConverter.GetBytes).ToArray(), buffer.ToArray());
+        }
+
+        private struct MutatingValueFormatter : INinoFormatter<int>
+        {
+            internal static Action OnWrite;
+
+            public void Serialize(int value, ref Writer writer)
+            {
+                writer.Write(value);
+                OnWrite();
+            }
+
+            public void Deserialize(ref Reader reader, ref int value) => value = reader.Read<int>();
+        }
         private static DispatchRoot Root(int i) => (i % 5) switch
         {
             0 => new DispatchSibling { A = i, D = i * 0.5 },

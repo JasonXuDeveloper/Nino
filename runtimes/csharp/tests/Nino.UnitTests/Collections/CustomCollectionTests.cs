@@ -61,6 +61,33 @@ namespace Nino.UnitTests
     public class CustomCollectionTests
     {
         [TestMethod]
+        public void StoragePublicFallbackReportsDuplicateBeforeReadingTheNextPair()
+        {
+            var dictionary = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { ["old"] = false };
+            var buffer = new NinoArrayBufferWriter();
+            var writer = new Writer(buffer);
+            writer.WriteLength(3);
+            default(StringFormatter).Serialize("key", ref writer);
+            writer.Write(true);
+            default(StringFormatter).Serialize("KEY", ref writer);
+            writer.Write(false);
+            default(StringFormatter).Serialize("unread", ref writer);
+            writer.Write((byte)2);
+            writer.Flush();
+
+            var error = Assert.ThrowsExactly<NinoDataException>(() =>
+            {
+                var reader = new Reader(buffer.WrittenSpan);
+                default(DictionaryLikeFormatter<Dictionary<string, bool>, string, bool, StringFormatter,
+                    UnmanagedFormatter<bool>>).Deserialize(ref reader, ref dictionary);
+            });
+
+            StringAssert.Contains(error.Message, "under its comparer");
+            Assert.AreEqual(1, dictionary.Count);
+            Assert.IsFalse(dictionary["key"]);
+        }
+
+        [TestMethod]
         public void NinoTypeDerivedListKeepsItems()
         {
             var list = new SyncList<long> { 1, 2, 3 };

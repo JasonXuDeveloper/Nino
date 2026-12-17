@@ -63,21 +63,8 @@ namespace Nino.Core
                 return;
 
             var adds = new UniqueAdds(dictionary);
-            NinoGather.ReadEach<KeyValuePair<TKey, TValue>, PairReader, UniqueAdds>(ref adds, length, ref reader);
-        }
-
-        private struct PairReader : NinoGather.IElementReader<KeyValuePair<TKey, TValue>>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ref Reader reader, ref KeyValuePair<TKey, TValue> pair)
-            {
-                // Keep the key and value reads separate, even when the standalone pair has a block read.
-                TKey key = default;
-                TValue item = default;
-                default(TKeyFormatter).Deserialize(ref reader, ref key);
-                default(TValueFormatter).Deserialize(ref reader, ref item);
-                pair = new KeyValuePair<TKey, TValue>(key, item);
-            }
+            NinoGather.ReadEach<KeyValuePair<TKey, TValue>, NinoGather.PairItems<TKey, TValue, TKeyFormatter,
+                TValueFormatter>, UniqueAdds>(ref adds, length, ref reader);
         }
 
         private struct UniqueAdds : INinoGatherTarget<KeyValuePair<TKey, TValue>>

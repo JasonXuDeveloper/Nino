@@ -210,9 +210,10 @@ namespace Nino.Core
 
         /// <summary>The count and standalone pairs through the enumerator, out of line.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer writer)
+        internal static void WriteEnumerated(Dictionary<TKey, TValue> value, int count, ref Writer writer)
         {
             writer.WriteLength(count);
+            // A key or value formatter may mutate the dictionary. Write each pair before taking the next one.
             int written = 0;
             foreach (var pair in value)
             {

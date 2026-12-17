@@ -99,7 +99,7 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteRawEnumerated(TSet value, int count, ref byte destination, int size)
+        internal static void WriteRawEnumerated(TSet value, int count, ref byte destination, int size)
         {
             int written = 0;
             foreach (var item in value)
