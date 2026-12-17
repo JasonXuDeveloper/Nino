@@ -184,15 +184,19 @@ Collections/                the collection formatters, a folder per kind:
     BitArrayFormatter.cs     bit-packed arrays
   Sequences/
     ListFormatters.cs        general, unmanaged block and raw nullable lists
-    InterfaceFormatters.cs   sequence and set interfaces
+    InterfaceFormatters.cs   sequence, set and producer/consumer interfaces
     CollectionFormatter.cs   ICollection<T> enumeration and refill
     HashSetFormatter.cs      HashSet and derived sets: its entries as a run, written, and read through NinoEntries
+    FrozenSetFormatter.cs    frozen set snapshots
+    ReadOnlySetFormatter.cs  read-only set snapshots
     QueueFormatter.cs        Queue and derived queues, with a checked backing ring
     StackFormatter.cs        Stack and derived stacks, bottom-to-top wire order
     PriorityQueueFormatter.cs PriorityQueue (net8.0 and net10.0 builds only)
   Dictionaries/
     DictionaryFormatter.cs   Dictionary and derived types
     DictionaryLikeFormatter.cs any IDictionary implementation
+    FrozenDictionaryFormatter.cs frozen map snapshots
+    OrderedDictionaryFormatter.cs insertion-ordered pairs and comparer-aware refill
     InterfaceDictionaryFormatter.cs dictionary interface values
     KeyValuePairFormatter.cs standalone pairs and their block shape
     LookupFormatters.cs      groupings, lookups and their concrete backing types

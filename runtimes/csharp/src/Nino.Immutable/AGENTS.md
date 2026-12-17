@@ -19,6 +19,8 @@ Formatters/                  one formatter per collection, each written through 
                              ImmutableSortedSetFormatter.cs, ImmutableQueueFormatter.cs (its nodes, the count
                              patched), ImmutableStackFormatter.cs (its nodes, written reversed),
                              ImmutableDictionaryFormatter.cs, ImmutableSortedDictionaryFormatter.cs
+                             ImmutableInterfaceFormatters.cs (canonical concrete destinations) and
+                             ImmutableBuilderFormatters.cs (staged sequence and map snapshots)
 HashTrees.cs                 ImmutableDictionary / ImmutableHashSet built directly as their tree through mirror classes
                              (DictionaryTree, SetTree), checked at startup, the builder's Add otherwise; walked for a
                              write in the enumerator's order, each bucket's first item then the further ones of keys that

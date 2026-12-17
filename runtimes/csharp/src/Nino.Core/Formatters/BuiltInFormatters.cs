@@ -50,7 +50,15 @@ using Nino.Core;
 // Collection interfaces, read into List<T>, HashSet<T> or Dictionary<TKey, TValue> (read-only wrappers around them).
 [assembly: NinoFormatter(typeof(InterfaceListFormatter<,,>), typeof(IEnumerable<>), typeof(ICollection<>),
     typeof(IList<>), typeof(IReadOnlyCollection<>), typeof(IReadOnlyList<>), typeof(ReadOnlyCollection<>),
-    typeof(ReadOnlyObservableCollection<>))]
+    typeof(ReadOnlyObservableCollection<>), typeof(System.Collections.Concurrent.IProducerConsumerCollection<>))]
+#if NET10_0_OR_GREATER
+[assembly: NinoFormatter(typeof(ReadOnlySetFormatter<,>))]
+[assembly: NinoFormatter(typeof(OrderedDictionaryFormatter<,,,>))]
+#endif
+#if NET8_0_OR_GREATER
+[assembly: NinoFormatter(typeof(FrozenSetFormatter<,>))]
+[assembly: NinoFormatter(typeof(FrozenDictionaryFormatter<,,,>))]
+#endif
 [assembly: NinoFormatter(typeof(InterfaceSetFormatter<,,>), typeof(ISet<>)
 #if NET8_0_OR_GREATER
     , typeof(IReadOnlySet<>)

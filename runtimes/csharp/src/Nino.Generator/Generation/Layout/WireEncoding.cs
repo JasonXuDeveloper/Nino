@@ -33,12 +33,15 @@ internal static class WireEncoding
                 or "ReadOnlySequenceFormatter" or "ListFormatter" or "CollectionFormatter" or "HashSetFormatter"
                 or "QueueFormatter" or "StackFormatter" or "ProducerConsumerFormatter"
                 or "ConcurrentStackFormatter" or "BlockingCollectionFormatter"
-                or "InterfaceListFormatter" or "InterfaceSetFormatter" => $"seq({e[0]})",
+                or "InterfaceListFormatter" or "InterfaceSetFormatter" or "ReadOnlySetFormatter" or "FrozenSetFormatter"
+                or "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter" => $"seq({e[0]})",
             "UnmanagedArrayFormatter" or "UnmanagedListFormatter" => $"seq({RawLayout.Describe(types[types.Length - 1])})",
             "NullableArrayFormatter" or "NullableListFormatter" => $"seq({RawLayout.Describe(compilation
                 .GetSpecialType(SpecialType.System_Nullable_T).Construct(types[types.Length - 1]))})",
             "UnmanagedNullableFormatter" => $"nullable({RawLayout.Describe(types[types.Length - 1])})",
-            "DictionaryFormatter" or "DictionaryLikeFormatter" or "InterfaceDictionaryFormatter" =>
+            "DictionaryFormatter" or "DictionaryLikeFormatter" or "InterfaceDictionaryFormatter"
+                or "OrderedDictionaryFormatter" or "FrozenDictionaryFormatter"
+                or "ImmutableDictionaryInterfaceFormatter" or "ImmutableMapBuilderFormatter" =>
                 $"map({e[0]},{e[1]})",
             "KeyValuePairFormatter" => $"pair({e[0]},{e[1]})",
             "PriorityQueueFormatter" => $"seq(pair({e[0]},{e[1]}))",
@@ -83,7 +86,8 @@ internal static class WireEncoding
             or "ReadOnlySequenceFormatter" or "ListFormatter" or "CollectionFormatter" or "HashSetFormatter"
             or "QueueFormatter" or "StackFormatter" or "ProducerConsumerFormatter"
             or "ConcurrentStackFormatter" or "BlockingCollectionFormatter"
-            or "InterfaceListFormatter" or "InterfaceSetFormatter"
+            or "InterfaceListFormatter" or "InterfaceSetFormatter" or "ReadOnlySetFormatter" or "FrozenSetFormatter"
+            or "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter"
             or "Array2DFormatter" or "Array3DFormatter" or "Array4DFormatter" => 0,
         "GroupingFormatter" or "LookupFormatter" => 1,
         _ => -1,
