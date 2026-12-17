@@ -57,6 +57,11 @@ namespace Nino.Core.CompilerServices
                 default(TFormatter).ReadBlock(ref value, ref source);
         }
 
+        /// <summary>The next wire offset in a fixed composite, or -1 when any preceding item is variable.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int NextOffset(int offset, int size) =>
+            offset < 0 || size < 0 || size > int.MaxValue - offset ? -1 : offset + size;
+
         /// <summary>
         /// <see cref="NinoBodyTraits.Dispatches"/> where <typeparamref name="TFormatter"/> (an item's) dispatches its
         /// values' subtypes, else 0: a composite with such an item carries the bit in its own

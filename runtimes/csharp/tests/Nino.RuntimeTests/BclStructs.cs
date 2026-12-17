@@ -52,6 +52,9 @@ public static class BclStructs
         Bcl("(int,IntPtr)", (1, new IntPtr(-2)), (3, new IntPtr(int.MaxValue)));
         Bcl("(byte,UIntPtr)", ((byte)1, new UIntPtr(2)), ((byte)3, new UIntPtr(uint.MaxValue)));
         Bcl("ValueTuple<long>", new ValueTuple<long>(-7), new ValueTuple<long>(8));
+        Composite("ValueTuple", default(ValueTuple), "00");
+        Composite("Tuple rest", Tuple.Create((byte)1, (byte)2, (byte)3, (byte)4, (byte)5, (byte)6, (byte)7,
+            (byte)8), "01010203040506070108");
         Bcl("(int,DateTime)", (1, dt1), (-2, dt2));
         Bcl("(byte,DateTime,int)", ((byte)1, dt1, 2), ((byte)3, dt2, -4));
         Bcl("(int,TimeSpan)", (1, TimeSpan.FromTicks(-5)), (2, TimeSpan.MaxValue));
@@ -195,6 +198,20 @@ public static class BclStructs
     }
 
     private static void Top<T>(string name, T value) => Fixture(name, value);
+
+    private static void Composite<T>(string name, T value, string hex)
+    {
+        byte[] single = BclFixtures.FromHex(hex);
+        byte[] run = new byte[] { 2, 0, 0, 0 }.Concat(single).Concat(single).ToArray();
+        var values = new[] { value, value };
+        bool ok = NinoSerializer.Serialize(value).SequenceEqual(single) &&
+                  NinoSerializer.Serialize(values).SequenceEqual(run) &&
+                  Contents(NinoDeserializer.Deserialize<T>(single)) == Contents(value) &&
+                  Contents(NinoDeserializer.Deserialize<T[]>(run)) == Contents(values);
+        if (!ok)
+            Failed++;
+        Console.WriteLine($"bcl {name,-44} {(ok ? "ok" : "WRONG COMPOSITE BYTES OR VALUES")}");
+    }
 
     /// <summary>
     /// Writing and reading <typeparamref name="T"/> (it holds a <c>Vector&lt;T&gt;</c>) throw

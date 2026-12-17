@@ -41,13 +41,15 @@ namespace Nino.CodeGen
 
             sb.Append("\n");
             AppendValueTuple(sb, new Shape(MaxArity + 1, rest: true));
+            sb.Append("\n");
+            AppendTuple(sb, new Shape(MaxArity + 1, rest: true));
             sb.Append("}\n");
             return sb.ToString();
         }
 
         /// <summary>
-        /// The items of a tuple: <c>T1</c>.. with their formatters <c>TF1</c>.., the last one <c>TRest</c> in a value
-        /// tuple of eight items or more (itself a value tuple, the rest's items).
+        /// The items of a tuple: <c>T1</c>.. with their formatters <c>TF1</c>.., the last one <c>TRest</c> in a
+        /// tuple of eight items or more (the nested tuple that holds the remaining items).
         /// </summary>
         private readonly struct Shape
         {
@@ -59,7 +61,7 @@ namespace Nino.CodeGen
 
             public int Arity { get; }
 
-            /// <summary>Whether the last item is the rest of a long value tuple.</summary>
+            /// <summary>Whether the last item is the rest of a long tuple.</summary>
             public bool Rest { get; }
 
             public IEnumerable<int> Items => Enumerable.Range(1, Arity);
@@ -73,16 +75,18 @@ namespace Nino.CodeGen
             /// <summary><c>T1, T2, TF1, TF2</c>: the item types, then their formatters.</summary>
             public string TypeParameters => Types + ", " + string.Join(", ", Items.Select(i => $"TF{i}"));
 
-            /// <summary><c>NinoBlocks.ItemSize&lt;T1, TF1&gt;()</c>: the method of item <paramref name="i"/> called with its types.</summary>
-            public string Call(string method, int i) => $"NinoBlocks.{method}<{Type(i)}, TF{i}>";
+            /// <summary>The fixed and cursor projections of the same item and formatter.</summary>
+            public string Plan(int i) => $"NinoItemPlan<{Type(i)}, TF{i}>";
+
+            public string BlockCall(string method, int i) => $"NinoBlocks.{method}<{Type(i)}, TF{i}>";
 
             /// <summary>Where item <paramref name="i"/> starts inside a block at <paramref name="block"/>.</summary>
             public string At(string block, int i) => i == 1 ? block : $"Unsafe.Add(ref {block}, At{i})";
         }
 
-        private static void AppendConstraints(StringBuilder sb, Shape s)
+        private static void AppendConstraints(StringBuilder sb, Shape s, bool valueTuple)
         {
-            if (s.Rest)
+            if (s.Rest && valueTuple)
                 sb.Append("        where TRest : struct\n");
             foreach (int i in s.Items)
                 sb.Append($"        where TF{i} : struct, INinoFormatter<{s.Type(i)}>\n");
@@ -99,16 +103,15 @@ namespace Nino.CodeGen
             sb.Append("        // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.\n");
             if (s.Arity == 1)
             {
-                sb.Append($"        private static readonly int Size = {s.Call("ItemSize", 1)}();\n");
+                sb.Append($"        private static readonly int Size = {s.Plan(1)}.FixedSize;\n");
             }
             else
             {
                 foreach (int i in s.Items)
-                    sb.Append($"        private static readonly int Size{i} = {s.Call("ItemSize", i)}();\n");
+                    sb.Append($"        private static readonly int Size{i} = {s.Plan(i)}.FixedSize;\n");
                 for (int i = 2; i <= s.Arity; i++)
-                    sb.Append($"        private static readonly int At{i} = {(i == 2 ? "Size1" : $"At{i - 1} + Size{i - 1}")};\n");
-                string anyVaries = string.Join(" || ", s.Items.Select(i => $"Size{i} < 0"));
-                sb.Append($"        private static readonly int Size = {anyVaries} ? -1 : At{s.Arity} + Size{s.Arity};\n");
+                    sb.Append($"        private static readonly int At{i} = {(i == 2 ? "Size1" : $"NinoBlocks.NextOffset(At{i - 1}, Size{i - 1})")};\n");
+                sb.Append($"        private static readonly int Size = NinoBlocks.NextOffset(At{s.Arity}, Size{s.Arity});\n");
             }
             sb.Append("\n");
             sb.Append("        /// <summary>Whether every item is raw or a block: the items are written and read at their offsets in one block.</summary>\n");
@@ -138,7 +141,7 @@ namespace Nino.CodeGen
         private static void AppendItemWrites(StringBuilder sb, Shape s, string indent, string value, string block)
         {
             foreach (int i in s.Items)
-                sb.Append($"{indent}{s.Call("WriteItem", i)}({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
+                sb.Append($"{indent}{s.BlockCall("WriteItem", i)}({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
         }
 
         private static void AppendValueTuple(StringBuilder sb, Shape s)
@@ -152,7 +155,7 @@ namespace Nino.CodeGen
             sb.Append("    /// </summary>\n");
             AppendPreservesReadContext(sb);
             sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
-            AppendConstraints(sb, s);
+            AppendConstraints(sb, s, valueTuple: true);
             sb.Append("    {\n");
             AppendSizes(sb, s, $"!RuntimeHelpers.IsReferenceOrContainsReferences<{type}>()");
             AppendBodyTraits(sb, s);
@@ -193,10 +196,9 @@ namespace Nino.CodeGen
             sb.Append("        {\n");
             sb.Append("            if (!Fixed)\n");
             sb.Append("                return null;\n");
-            sb.Append($"            var value = default({type});\n");
             sb.Append("            return new NinoBlockMap()");
             foreach (int i in s.Items)
-                sb.Append($"\n                .Item<{s.Type(i)}, TF{i}>(NinoBlocks.Offset(ref value, ref value.{s.Name(i)}))");
+                sb.Append($"\n                .Item<{s.Type(i)}, TF{i}>(Offset{i})");
             sb.Append(";\n");
             sb.Append("        }\n");
             sb.Append("\n");
@@ -218,12 +220,16 @@ namespace Nino.CodeGen
             sb.Append($"        private static void ReadItems(ref {type} value, ref byte source)\n");
             sb.Append("        {\n");
             foreach (int i in s.Items)
-                sb.Append($"            {s.Call("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
+                sb.Append($"            {s.BlockCall("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);
-            if (s.Arity == 2 && !s.Rest)
-                AppendPairRuns(sb, type);
-            else if (s.Arity > 2 && !s.Rest)
+            sb.Append("\n");
+            sb.Append("        // The memory offsets used for both the block map and cursor runs.\n");
+            foreach (int i in s.Items)
+                AppendOffset(sb, type, s, i);
+            if (s.Arity == 2)
+                AppendPairRuns(sb);
+            else
                 AppendItemRuns(sb, s, type);
             sb.Append("    }\n");
         }
@@ -251,7 +257,7 @@ namespace Nino.CodeGen
         }
 
         /// <summary>The getter of <c>Offset{i}</c>: where item <paramref name="i"/> lies in the tuple, a JIT-time constant.</summary>
-        private static void AppendOffset(StringBuilder sb, string type, int i)
+        private static void AppendOffset(StringBuilder sb, string type, Shape s, int i)
         {
             sb.Append($"        private static int Offset{i}\n");
             sb.Append("        {\n");
@@ -259,22 +265,18 @@ namespace Nino.CodeGen
             sb.Append("            get\n");
             sb.Append("            {\n");
             sb.Append($"                var value = default({type});\n");
-            sb.Append($"                return NinoBlocks.Offset(ref value, ref value.Item{i});\n");
+            sb.Append($"                return NinoBlocks.Offset(ref value, ref value.{s.Name(i)});\n");
             sb.Append("            }\n");
             sb.Append("        }\n");
             sb.Append("\n");
         }
 
         /// <summary>
-        /// What a value tuple of three items or more does on a run (<c>NinoItems</c>): the cursor form of a run whose
+        /// The general value tuple run (<c>NinoItems</c>): the cursor form of a run whose
         /// items are each a string or an item the run kernels move beside one, its items the one chain of items.
         /// </summary>
         private static void AppendItemRuns(StringBuilder sb, Shape s, string type)
         {
-            sb.Append("\n");
-            sb.Append("        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.\n");
-            foreach (int i in s.Items)
-                AppendOffset(sb, type, i);
             // The plan lists the items from the last to the first: each puts its item in front of the chain after it.
             string chain = "NinoItemPlanEnd";
             for (int i = 1; i <= s.Arity; i++)
@@ -296,7 +298,10 @@ namespace Nino.CodeGen
                 s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()")) + ";\n");
             sb.Append("\n");
             sb.Append("        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>\n");
-            sb.Append("            NinoItems.Write(run, Items, ref writer);\n");
+            if (s.Arity == 1 || s.Rest)
+                sb.Append($"            NinoRuns.WriteLoop<{type}, ValueTupleFormatter<{s.TypeParameters}>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);\n");
+            else
+                sb.Append("            NinoItems.Write(run, Items, ref writer);\n");
             sb.Append("\n");
             sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append("            NinoItems.Read(run, Items, ref data, end);\n");
@@ -306,13 +311,8 @@ namespace Nino.CodeGen
         /// What a value tuple of two does on a run, composed from its items as a <c>KeyValuePair</c> is
         /// (<c>NinoItems</c>): the cursor form of a run holding strings and the run loop of a polymorphic second item.
         /// </summary>
-        private static void AppendPairRuns(StringBuilder sb, string type)
+        private static void AppendPairRuns(StringBuilder sb)
         {
-            sb.Append("\n");
-            sb.Append("        // Where each item lies in the tuple: JIT-time constants, also in code shared over a class.\n");
-            foreach (int i in new[] { 1, 2 })
-                AppendOffset(sb, type, i);
-
             const string pairs = "NinoItems";
             const string items = "<T1, T2, TF1, TF2>";
             sb.Append("        // A run of tuples with a string among their items through the string run kernels, one call per run; a\n");
@@ -348,7 +348,7 @@ namespace Nino.CodeGen
             sb.Append("    /// is raw or a block).</summary>\n");
             AppendPreservesReadContext(sb);
             sb.Append($"    public struct TupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
-            AppendConstraints(sb, s);
+            AppendConstraints(sb, s, valueTuple: false);
             sb.Append("    {\n");
             AppendSizes(sb, s, noReferences);
             AppendBodyTraits(sb, s);
@@ -365,7 +365,7 @@ namespace Nino.CodeGen
             sb.Append("            }\n");
             sb.Append("\n");
             foreach (int i in s.Items)
-                sb.Append($"            default(TF{i}).Serialize(value.Item{i}, ref writer);\n");
+                sb.Append($"            default(TF{i}).Serialize(value.{s.Name(i)}, ref writer);\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
@@ -379,12 +379,12 @@ namespace Nino.CodeGen
             sb.Append("\n");
             sb.Append("            // Tuples are immutable: the items are read into locals and the tuple is replaced.\n");
             foreach (int i in s.Items)
-                sb.Append($"            T{i} item{i} = default;\n");
+                sb.Append($"            {s.Type(i)} item{i} = default;\n");
             sb.Append("            if (Fixed)\n");
             sb.Append("            {\n");
             sb.Append("                ref byte source = ref reader.ReadBlock(Size);\n");
             foreach (int i in s.Items)
-                sb.Append($"                {s.Call("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
+                sb.Append($"                {s.BlockCall("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
             sb.Append("            }\n");
             sb.Append("            else\n");
             sb.Append("            {\n");
@@ -392,6 +392,12 @@ namespace Nino.CodeGen
                 sb.Append($"                default(TF{i}).Deserialize(ref reader, ref item{i});\n");
             sb.Append("            }\n");
             sb.Append("\n");
+            if (s.Rest)
+            {
+                sb.Append($"            if (item{s.Arity} is null)\n");
+                sb.Append("                NinoThrow.InvalidData(\"a reference tuple's rest must be present.\");\n");
+                sb.Append("\n");
+            }
             sb.Append($"            NinoRecycler.Replace<{type}, {formatter}>(ref value, new {type}({string.Join(", ", s.Items.Select(i => $"item{i}"))}));\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);

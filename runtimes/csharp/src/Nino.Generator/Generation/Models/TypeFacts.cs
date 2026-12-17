@@ -364,8 +364,8 @@ internal sealed class TypeFacts
         type.IsValueType && TypeNames.ContainsTypeParameter(type);
 
     /// <summary>
-    /// Whether <paramref name="type"/> is a value tuple (up to seven items) or a <c>KeyValuePair</c> whose items are
-    /// all raw values of the same layout on every runtime (<see cref="RawLayout.IsPortable"/>), written by Nino.Core's
+    /// Whether <paramref name="type"/> is a value tuple or a <c>KeyValuePair</c> whose leaves are
+    /// raw values of the same layout on every runtime (<see cref="RawLayout.IsPortable"/>), written by Nino.Core's
     /// formatter: its block members write it as a block of the items' bytes (<c>NinoBlocks</c>), the
     /// same bytes as its <c>Serialize</c>, of the same size on every runtime.
     /// </summary>
@@ -374,7 +374,7 @@ internal sealed class TypeFacts
         if (type is not INamedTypeSymbol { IsGenericType: true } named || !named.IsValueType)
             return false;
         var definition = named.OriginalDefinition;
-        if (!(TypeNames.IsValueTuple(definition) && named.Arity <= 7 ||
+        if (!(TypeNames.IsValueTuple(definition) ||
               TypeNames.HasMetadataName(definition, "System.Collections.Generic.KeyValuePair`2")))
             return false;
         if (Resolver.Resolve(named, false) is not { Traits: var traits } || (traits & FormatterTraits.Core) == 0)
@@ -382,9 +382,9 @@ internal sealed class TypeFacts
         foreach (var item in named.TypeArguments)
         {
             // Bound to a raw formatter: Nino.Core's for an unmanaged value, the generated one of a raw struct.
-            if (!Raw.IsRawUnmanaged(item) || !RawLayout.IsPortable(item) ||
+            if (!IsBlockItem(item) && (!Raw.IsRawUnmanaged(item) || !RawLayout.IsPortable(item) ||
                 Resolver.Resolve(item, false) is not { Traits: var itemTraits } ||
-                (itemTraits & (FormatterTraits.Raw | FormatterTraits.Generated)) == 0)
+                (itemTraits & (FormatterTraits.Raw | FormatterTraits.Generated)) == 0))
                 return false;
         }
 

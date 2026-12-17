@@ -20,9 +20,8 @@ namespace Nino.Core
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
         // The items' wire bytes (-1: of no fixed size), and the pair's: their sum, or -1.
-        private static readonly int KeySize = NinoBlocks.ItemSize<TKey, TKeyFormatter>();
-        private static readonly int ValueSize = NinoBlocks.ItemSize<TValue, TValueFormatter>();
-        private static readonly int Size = KeySize < 0 || ValueSize < 0 ? -1 : KeySize + ValueSize;
+        private static readonly int KeySize = NinoItemPlan<TKey, TKeyFormatter>.FixedSize;
+        private static readonly int Size = NinoBlocks.NextOffset(KeySize, NinoItemPlan<TValue, TValueFormatter>.FixedSize);
 
         // Where the pair keeps its key and value (-1: not known on this runtime).
         private static int KeyAt => CollectionFields.PairLayout<TKey, TValue>.Key;

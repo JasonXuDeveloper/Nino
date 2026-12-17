@@ -369,6 +369,32 @@ namespace Nino.UnitTests
             Assert.IsTrue(NinoKind<ValueTupleFormatter<string, int, long?, string, byte, Guid, string, StringFormatter,
                 UnmanagedFormatter<int>, UnmanagedNullableFormatter<long>, Utf8StringFormatter, UnmanagedFormatter<byte>,
                 UnmanagedFormatter<Guid>, StringFormatter>>.Cursor);
+
+            RestWithFixedItems();
+        }
+
+        private static void RestWithFixedItems()
+        {
+            var values = Enumerable.Range(0, 64)
+                .Select(i => (Text(i), (byte)i, (short)-i, i, (long)i, Guid.Empty, i % 2 == 0, i * 3, i % 3 == 0))
+                .ToArray();
+            Tuples<(string, byte, short, int, long, Guid, bool, int, bool),
+                ValueTupleFormatter<string, byte, short, int, long, Guid, bool, (int, bool),
+                    StringFormatter, UnmanagedFormatter<byte>, UnmanagedFormatter<short>, UnmanagedFormatter<int>,
+                    UnmanagedFormatter<long>, UnmanagedFormatter<Guid>, UnmanagedFormatter<bool>,
+                    ValueTupleFormatter<int, bool, UnmanagedFormatter<int>, UnmanagedFormatter<bool>>>>(
+                values, (ref Writer writer, (string, byte, short, int, long, Guid, bool, int, bool) value) =>
+                {
+                    default(StringFormatter).Serialize(value.Item1, ref writer);
+                    writer.Write(value.Item2);
+                    writer.Write(value.Item3);
+                    writer.Write(value.Item4);
+                    writer.Write(value.Item5);
+                    writer.Write(value.Item6);
+                    writer.Write(value.Item7);
+                    writer.Write(value.Item8);
+                    writer.Write(value.Item9);
+                });
         }
 
         private delegate void ItemsWrite<T>(ref Writer writer, T value);
@@ -376,6 +402,7 @@ namespace Nino.UnitTests
         private static void Tuples<T, TFormatter>(T[] values, ItemsWrite<T> items)
             where TFormatter : struct, INinoFormatter<T>
         {
+            Assert.IsTrue(NinoKind<TFormatter>.Cursor);
             var buffer = new NinoArrayBufferWriter();
             var writer = new Writer(buffer);
             writer.WriteLength(values.Length);

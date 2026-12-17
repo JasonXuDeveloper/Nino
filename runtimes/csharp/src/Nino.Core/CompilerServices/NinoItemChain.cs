@@ -6,6 +6,18 @@ using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
+    /// <summary>The fixed size of a composite item. Fixed item operations use <see cref="NinoBlocks"/>
+    /// directly so nested blocks and generated bodies do not import a forwarding call per item.</summary>
+    internal static class NinoItemPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
+    {
+        /// <summary>The fixed wire width, or -1 for a variable item.</summary>
+        public static int FixedSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoBlocks.ItemSize<T, TFormatter>();
+        }
+    }
+
     // The one item chain of #355: every composite whose members are strings, raw values, bools, slots (a raw T?) and
     // values read as one (a pair, a value tuple, a dictionary's entry, a generated flat type) is a chain of items at its
     // members, the last one without a next, and every run of such composites (or of strings alone) is moved by the same run

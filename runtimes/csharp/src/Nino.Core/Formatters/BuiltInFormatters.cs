@@ -72,7 +72,7 @@ using Nino.Core;
 [assembly: NinoFormatter(typeof(ProducerConsumerFormatter<,,>), Priority = 5)]
 [assembly: NinoFormatter(typeof(CollectionFormatter<,,>))]
 
-// Tuples (up to 7 elements; a value tuple of 8 or more holds the rest in its eighth).
+// Tuples of eight or more hold the rest in their eighth slot.
 [assembly: NinoFormatter(typeof(ValueTupleFormatter<,>))]
 [assembly: NinoFormatter(typeof(ValueTupleFormatter<,,,>))]
 [assembly: NinoFormatter(typeof(ValueTupleFormatter<,,,,,>))]
@@ -88,3 +88,4 @@ using Nino.Core;
 [assembly: NinoFormatter(typeof(TupleFormatter<,,,,,,,,,>))]
 [assembly: NinoFormatter(typeof(TupleFormatter<,,,,,,,,,,,>))]
 [assembly: NinoFormatter(typeof(TupleFormatter<,,,,,,,,,,,,,>))]
+[assembly: NinoFormatter(typeof(TupleFormatter<,,,,,,,,,,,,,,,>))]
