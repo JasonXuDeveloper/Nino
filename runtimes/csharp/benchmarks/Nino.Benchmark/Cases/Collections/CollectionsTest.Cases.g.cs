@@ -163,6 +163,22 @@ partial class CollectionsTest
     private static readonly byte[] NinoImmutableDictionaryPolymorphicBytes;
     private static readonly byte[] NinoSelfTreeBytes;
     private static readonly byte[] MemoryPackSelfTreeBytes;
+    private static readonly byte[] NinoJaggedIntsBytes;
+    private static readonly byte[] MemoryPackJaggedIntsBytes;
+    private static readonly byte[] MessagePackJaggedIntsBytes;
+    private static readonly byte[] LuminPackJaggedIntsBytes;
+    private static readonly byte[] NinoNestedListsBytes;
+    private static readonly byte[] MemoryPackNestedListsBytes;
+    private static readonly byte[] MessagePackNestedListsBytes;
+    private static readonly byte[] LuminPackNestedListsBytes;
+    private static readonly byte[] NinoNestedStringListsBytes;
+    private static readonly byte[] MemoryPackNestedStringListsBytes;
+    private static readonly byte[] MessagePackNestedStringListsBytes;
+    private static readonly byte[] LuminPackNestedStringListsBytes;
+    private static readonly byte[] NinoDictionaryOfListsBytes;
+    private static readonly byte[] MemoryPackDictionaryOfListsBytes;
+    private static readonly byte[] MessagePackDictionaryOfListsBytes;
+    private static readonly byte[] LuminPackDictionaryOfListsBytes;
     private static readonly byte[] NinoNullableQueueIntsBytes;
     private static readonly byte[] NinoNullableNullableQueueIntsBytes;
     private static readonly byte[] MemoryPackNullableQueueIntsBytes;
@@ -388,6 +404,26 @@ partial class CollectionsTest
         NinoSelfTreeBytes = NinoSerializer.Serialize(SelfTree);
         MemoryPackSelfTreeBytes = MemoryPackSerializer.Serialize(SelfTree);
 
+        NinoJaggedIntsBytes = NinoSerializer.Serialize(JaggedInts);
+        MemoryPackJaggedIntsBytes = MemoryPackSerializer.Serialize(JaggedInts);
+        MessagePackJaggedIntsBytes = MessagePackSerializer.Serialize(JaggedInts);
+        LuminPackJaggedIntsBytes = LuminPackBuffers.Bytes(JaggedInts, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNestedListsBytes = NinoSerializer.Serialize(NestedLists);
+        MemoryPackNestedListsBytes = MemoryPackSerializer.Serialize(NestedLists);
+        MessagePackNestedListsBytes = MessagePackSerializer.Serialize(NestedLists);
+        LuminPackNestedListsBytes = LuminPackBuffers.Bytes(NestedLists, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNestedStringListsBytes = NinoSerializer.Serialize(NestedStringLists);
+        MemoryPackNestedStringListsBytes = MemoryPackSerializer.Serialize(NestedStringLists);
+        MessagePackNestedStringListsBytes = MessagePackSerializer.Serialize(NestedStringLists);
+        LuminPackNestedStringListsBytes = LuminPackBuffers.Bytes(NestedStringLists, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoDictionaryOfListsBytes = NinoSerializer.Serialize(DictionaryOfLists);
+        MemoryPackDictionaryOfListsBytes = MemoryPackSerializer.Serialize(DictionaryOfLists);
+        MessagePackDictionaryOfListsBytes = MessagePackSerializer.Serialize(DictionaryOfLists);
+        LuminPackDictionaryOfListsBytes = LuminPackBuffers.Bytes(DictionaryOfLists, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoNullableQueueIntsBytes = NinoSerializer.Serialize(NullableQueueInts);
         NinoNullableNullableQueueIntsBytes = NinoSerializer.Serialize(NullableQueueIntsAsNinoNullable);
         MemoryPackNullableQueueIntsBytes = MemoryPackSerializer.Serialize(NullableQueueIntsAsSafeNullable);
@@ -494,6 +530,10 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentDictionaryPolymorphic), NinoConcurrentDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableDictionaryPolymorphic), NinoImmutableDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSelfTree), NinoSelfTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeJaggedInts), NinoJaggedIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNestedLists), NinoNestedListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNestedStringLists), NinoNestedStringListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDictionaryOfLists), NinoDictionaryOfListsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableQueueInts), NinoNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableHashSetInts), NinoNullableHashSetIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableGridInts), NinoNullableGridIntsBytes);
@@ -533,6 +573,10 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSortedList), MemoryPackSortedListBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeConcurrentDictionary), MemoryPackConcurrentDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSelfTree), MemoryPackSelfTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeJaggedInts), MemoryPackJaggedIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNestedLists), MemoryPackNestedListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNestedStringLists), MemoryPackNestedStringListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeDictionaryOfLists), MemoryPackDictionaryOfListsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNullableQueueInts), MemoryPackNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNullableHashSetInts), MemoryPackNullableHashSetIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNullableGridInts), MemoryPackNullableGridIntsBytes);
@@ -584,6 +628,10 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeSortedDictionary), MessagePackSortedDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeSortedList), MessagePackSortedListBytes);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeConcurrentDictionary), MessagePackConcurrentDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeJaggedInts), MessagePackJaggedIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeNestedLists), MessagePackNestedListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeNestedStringLists), MessagePackNestedStringListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeDictionaryOfLists), MessagePackDictionaryOfListsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeNullableQueueInts), MessagePackNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeNullableHashSetInts), MessagePackNullableHashSetIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeNullableGridInts), MessagePackNullableGridIntsBytes);
@@ -651,6 +699,10 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentDictionary), LuminPackConcurrentDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentQueue), LuminPackConcurrentQueueBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentBag), LuminPackConcurrentBagBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeJaggedInts), LuminPackJaggedIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNestedLists), LuminPackNestedListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNestedStringLists), LuminPackNestedStringListsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeDictionaryOfLists), LuminPackDictionaryOfListsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableQueueInts), LuminPackNullableQueueIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableHashSetInts), LuminPackNullableHashSetIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableGridInts), LuminPackNullableGridIntsBytes);
@@ -2453,6 +2505,238 @@ partial class CollectionsTest
     public SelfTree MemoryPackDeserializeSelfTree()
     {
         return MemoryPackSerializer.Deserialize<SelfTree>(MemoryPackSelfTreeBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("JaggedIntsSerialize")]
+    public int NinoSerializeJaggedInts()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(JaggedInts, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsSerialize")]
+    public int MemoryPackSerializeJaggedInts()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, JaggedInts);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsSerialize")]
+    public int MessagePackSerializeJaggedInts()
+    {
+        _messagePackBuffer.ResetWrittenCount();
+        MessagePackSerializer.Serialize(_messagePackBuffer, JaggedInts);
+        return _messagePackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsSerialize")]
+    public int LuminPackSerializeJaggedInts()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(JaggedInts, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("JaggedIntsDeserialize")]
+    public int[][] NinoDeserializeJaggedInts()
+    {
+        return NinoDeserializer.Deserialize<int[][]>(NinoJaggedIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsDeserialize")]
+    public int[][] MemoryPackDeserializeJaggedInts()
+    {
+        return MemoryPackSerializer.Deserialize<int[][]>(MemoryPackJaggedIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsDeserialize")]
+    public int[][] MessagePackDeserializeJaggedInts()
+    {
+        return MessagePackSerializer.Deserialize<int[][]>(MessagePackJaggedIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("JaggedIntsDeserialize")]
+    public int[][] LuminPackDeserializeJaggedInts()
+    {
+        int[][] result = default;
+        LuminPackSerializer.Deserialize(LuminPackJaggedIntsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NestedListsSerialize")]
+    public int NinoSerializeNestedLists()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NestedLists, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsSerialize")]
+    public int MemoryPackSerializeNestedLists()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NestedLists);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsSerialize")]
+    public int MessagePackSerializeNestedLists()
+    {
+        _messagePackBuffer.ResetWrittenCount();
+        MessagePackSerializer.Serialize(_messagePackBuffer, NestedLists);
+        return _messagePackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsSerialize")]
+    public int LuminPackSerializeNestedLists()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NestedLists, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NestedListsDeserialize")]
+    public List<List<int>> NinoDeserializeNestedLists()
+    {
+        return NinoDeserializer.Deserialize<List<List<int>>>(NinoNestedListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsDeserialize")]
+    public List<List<int>> MemoryPackDeserializeNestedLists()
+    {
+        return MemoryPackSerializer.Deserialize<List<List<int>>>(MemoryPackNestedListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsDeserialize")]
+    public List<List<int>> MessagePackDeserializeNestedLists()
+    {
+        return MessagePackSerializer.Deserialize<List<List<int>>>(MessagePackNestedListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedListsDeserialize")]
+    public List<List<int>> LuminPackDeserializeNestedLists()
+    {
+        List<List<int>> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNestedListsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NestedStringListsSerialize")]
+    public int NinoSerializeNestedStringLists()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NestedStringLists, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsSerialize")]
+    public int MemoryPackSerializeNestedStringLists()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NestedStringLists);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsSerialize")]
+    public int MessagePackSerializeNestedStringLists()
+    {
+        _messagePackBuffer.ResetWrittenCount();
+        MessagePackSerializer.Serialize(_messagePackBuffer, NestedStringLists);
+        return _messagePackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsSerialize")]
+    public int LuminPackSerializeNestedStringLists()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NestedStringLists, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NestedStringListsDeserialize")]
+    public List<List<string>> NinoDeserializeNestedStringLists()
+    {
+        return NinoDeserializer.Deserialize<List<List<string>>>(NinoNestedStringListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsDeserialize")]
+    public List<List<string>> MemoryPackDeserializeNestedStringLists()
+    {
+        return MemoryPackSerializer.Deserialize<List<List<string>>>(MemoryPackNestedStringListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsDeserialize")]
+    public List<List<string>> MessagePackDeserializeNestedStringLists()
+    {
+        return MessagePackSerializer.Deserialize<List<List<string>>>(MessagePackNestedStringListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NestedStringListsDeserialize")]
+    public List<List<string>> LuminPackDeserializeNestedStringLists()
+    {
+        List<List<string>> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNestedStringListsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DictionaryOfListsSerialize")]
+    public int NinoSerializeDictionaryOfLists()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DictionaryOfLists, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsSerialize")]
+    public int MemoryPackSerializeDictionaryOfLists()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, DictionaryOfLists);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsSerialize")]
+    public int MessagePackSerializeDictionaryOfLists()
+    {
+        _messagePackBuffer.ResetWrittenCount();
+        MessagePackSerializer.Serialize(_messagePackBuffer, DictionaryOfLists);
+        return _messagePackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsSerialize")]
+    public int LuminPackSerializeDictionaryOfLists()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(DictionaryOfLists, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DictionaryOfListsDeserialize")]
+    public Dictionary<int, List<int>> NinoDeserializeDictionaryOfLists()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, List<int>>>(NinoDictionaryOfListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsDeserialize")]
+    public Dictionary<int, List<int>> MemoryPackDeserializeDictionaryOfLists()
+    {
+        return MemoryPackSerializer.Deserialize<Dictionary<int, List<int>>>(MemoryPackDictionaryOfListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsDeserialize")]
+    public Dictionary<int, List<int>> MessagePackDeserializeDictionaryOfLists()
+    {
+        return MessagePackSerializer.Deserialize<Dictionary<int, List<int>>>(MessagePackDictionaryOfListsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DictionaryOfListsDeserialize")]
+    public Dictionary<int, List<int>> LuminPackDeserializeDictionaryOfLists()
+    {
+        Dictionary<int, List<int>> result = default;
+        LuminPackSerializer.Deserialize(LuminPackDictionaryOfListsBytes, ref result);
+        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("NullableQueueIntsSerialize")]

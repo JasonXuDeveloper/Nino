@@ -77,6 +77,10 @@ namespace Nino.Benchmark;
 [BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ImmutableDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
+[BenchCase("JaggedInts", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("NestedStringLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("DictionaryOfLists", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Order = "case")]
 [NinoJob]
 public partial class CollectionsTest
@@ -84,6 +88,14 @@ public partial class CollectionsTest
     private const int N = 1000;
     private static readonly List<(int, long)> TupleList = Enumerable.Range(0, N).Select(i => (i, (long)i * 31)).ToList();
 #if !NINO_BENCH_V3
+    private static readonly int[][] JaggedInts = Enumerable.Range(0, 80)
+        .Select(i => Enumerable.Range(i, i % 24 + 1).ToArray()).ToArray();
+    private static readonly List<List<int>> NestedLists = JaggedInts.Select(items => items.ToList()).ToList();
+    private static readonly List<List<string>> NestedStringLists = JaggedInts
+        .Select(items => items.Select(i => i % 2 == 0 ? "member " + i : "成员 " + i).ToList()).ToList();
+    private static readonly Dictionary<int, List<int>> DictionaryOfLists = NestedLists
+        .Select((items, key) => (key, items)).ToDictionary(pair => pair.key, pair => pair.items);
+
     private static readonly List<(int, DateTimeOffset)> DateTimeOffsetTupleList = Enumerable.Range(0, N)
         .Select(i => (i, new DateTimeOffset(637_000_000_000_000_000 + i * 1_000_003L,
             TimeSpan.FromMinutes((i % 29 - 14) * 30)))).ToList();
