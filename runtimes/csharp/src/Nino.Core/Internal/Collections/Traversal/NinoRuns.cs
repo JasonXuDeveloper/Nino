@@ -167,7 +167,13 @@ namespace Nino.Core.Internal
             // formatter on every target; a pair of them, its value's loop (KeyValuePairFormatter). The intrinsic
             // itself, not NinoUnsafe's: one inlinee more in this method, inlined into every collection's write, left
             // the writer of block arrays' top-level writes in memory (asm.py: ByteIntPairs32 10 to 38 stack accesses).
-            if ((RuntimeHelpers.IsReferenceOrContainsReferences<T>() || block <= 0) && NinoKind<TFormatter>.Runs)
+            // For reference-free pairs, the offset-based loop spills the entry pointer and count on x64.
+            // Arm64 keeps the nullable pair write win from runner A/B 50283880385.
+            bool valueRuns = false;
+#if NET8_0_OR_GREATER
+            valueRuns = NinoSimd.HasArm64 && block <= 0;
+#endif
+            if ((RuntimeHelpers.IsReferenceOrContainsReferences<T>() || valueRuns) && NinoKind<TFormatter>.Runs)
             {
                 if (counted)
                     writer.WriteLength(length);

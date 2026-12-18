@@ -782,15 +782,6 @@ namespace Nino.Core
                 return;
             }
 
-            if ((typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter)) &&
-                unpublished && length != 0 && HashTables.GuardsStringMaps &&
-                NinoKind<TValueFormatter>.SealedRunItem && reader.Depth < NinoDepth.Inline)
-            {
-                reader.UnsafeAdvance(NinoItems.ReadGuardedSealedValues<TValue, TKeyFormatter, TValueFormatter>(
-                    Unsafe.As<Dictionary<string, TValue>>(dictionary), length, ref reader.Peek(), reader.Remaining));
-                return;
-            }
-
             NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
                 .Read(new MapTable<TKey, TValue>(dictionary), length, ref reader, unpublished);
         }

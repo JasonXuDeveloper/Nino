@@ -185,20 +185,6 @@ namespace Nino.Core.Internal
                 ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary));
         }
 
-        /// <summary>Reads a key and a fresh sealed value before the dictionary guards and adds the pair.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int ReadGuardedSealedValues<TValue, TKeyItem, TValueItem>(Dictionary<string, TValue> dictionary,
-            int count, ref byte data, int end)
-            where TKeyItem : struct, INinoItem
-            where TValueItem : struct, INinoItem
-        {
-            var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var pair = default(NinoItemAt<NinoStringRuns.StringKey<TValue>.KeyMember, TKeyItem,
-                NinoItemAt<NinoStringRuns.StringKey<TValue>.ValueMember, TValueItem>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedKeyAdds<TValue>(dictionary),
-                default(NinoStringRuns.StringKey<TValue>));
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadStringSlot<TItemA, TItemB, TStore>(scoped in NinoRun run, ref byte data, int end,
             TStore store)

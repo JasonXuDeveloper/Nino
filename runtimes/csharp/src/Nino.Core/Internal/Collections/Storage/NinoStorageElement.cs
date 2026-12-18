@@ -149,7 +149,10 @@ namespace Nino.Core.Internal
         internal static bool Mixed => NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported;
 
         bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
-        bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
+        // Keep the scalar entry read for string keys and inline sealed values. The shared pair read
+        // spills between the decoder and the hash-table work (runner A/B 50283880385).
+        bool INinoFormatter.HasReadRun =>
+            KeyedRead || Mixed && !(NinoKind<TKeyFormatter>.Strings && NinoKind<TValueFormatter>.SealedRunItem);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
