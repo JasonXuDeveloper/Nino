@@ -283,12 +283,25 @@ internal sealed class FormatterResolver
                     }
                     : CachedFormatter(type);
             case IArrayTypeSymbol array:
-                return FirstMatch(_rules.ForArray(array.IsSZArray ? 1 : -array.Rank), type, utf8);
+                return FirstMatch(_rules.ForArray(array.IsSZArray ? 1 : -array.Rank), type, utf8)
+                       ?? (array.Rank > 4 ? ResolveHigherRankArray(array, utf8) : null);
             case INamedTypeSymbol named:
                 return ResolveNamed(named, utf8);
             default:
                 return null; // pointers
         }
+    }
+
+    private ResolvedFormatter? ResolveHigherRankArray(IArrayTypeSymbol array, bool utf8)
+    {
+        const string name = Core + "HigherRankArrayFormatter";
+        if (_compilation.GetTypeByMetadataName("Nino.Core.HigherRankArrayFormatter`3") == null ||
+            ResolveBinding(array.ElementType, utf8) is not { } element)
+            return null;
+
+        var code = FormatterRef.Generic(name, new[] { FormatterRef.Of(array), FormatterRef.Of(array.ElementType), element.Code });
+        return new ResolvedFormatter(code, true, $"grid({array.Rank},{element.Slot ?? element.Encoding})",
+            element.Factories, element.OpensBodies, Elements: ImmutableArray.Create(array.ElementType));
     }
 
     private ResolvedFormatter? ResolveNamed(INamedTypeSymbol type, bool utf8)
