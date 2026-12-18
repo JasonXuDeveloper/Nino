@@ -79,6 +79,21 @@ using Nino.Core;
 [assembly: NinoFormatter(typeof(InterfaceDictionaryFormatter<,,,,>), typeof(IDictionary<,>),
     typeof(IReadOnlyDictionary<,>), typeof(ReadOnlyDictionary<,>))]
 
+// Legacy BCL collections keep object slots on ObjectFormatter and named strings on the string runs.
+[assembly: NinoFormatter(typeof(LegacySequenceFormatter<>), typeof(System.Collections.IEnumerable),
+    typeof(System.Collections.ICollection), typeof(System.Collections.IList), typeof(System.Collections.ArrayList),
+    typeof(System.Collections.Queue), typeof(System.Collections.Stack))]
+[assembly: NinoFormatter(typeof(LegacyDictionaryFormatter<>), typeof(System.Collections.IDictionary),
+    typeof(System.Collections.Specialized.IOrderedDictionary), typeof(System.Collections.Hashtable),
+    typeof(System.Collections.Specialized.OrderedDictionary), typeof(System.Collections.Specialized.HybridDictionary),
+    typeof(System.Collections.Specialized.ListDictionary), typeof(System.Collections.SortedList))]
+[assembly: NinoFormatter(typeof(LegacyCollectionBaseFormatter<>))]
+[assembly: NinoFormatter(typeof(LegacyDictionaryBaseFormatter<>))]
+[assembly: NinoFormatter(typeof(DictionaryEntryFormatter))]
+[assembly: NinoFormatter(typeof(StringCollectionFormatter))]
+[assembly: NinoFormatter(typeof(StringDictionaryFormatter))]
+[assembly: NinoFormatter(typeof(NameValueCollectionFormatter))]
+
 // Any other collection, by what it derives from or implements (higher priority wins).
 [assembly: NinoFormatter(typeof(UnmanagedListFormatter<,>), Priority = 60)]
 [assembly: NinoFormatter(typeof(NullableListFormatter<,>), Priority = 50)]

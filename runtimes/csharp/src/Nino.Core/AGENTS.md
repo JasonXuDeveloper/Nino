@@ -201,6 +201,12 @@ Collections/                the collection formatters, a folder per kind:
     InterfaceDictionaryFormatter.cs dictionary interface values
     KeyValuePairFormatter.cs standalone pairs and their block shape
     LookupFormatters.cs      groupings, lookups and their concrete backing types
+  Legacy/
+    LegacySequences.cs       non-generic object sequences, string lists and the enumerator adapter
+    LegacyDictionaries.cs    non-generic object maps and DictionaryEntry, with staged commits
+    LegacyHashGuard.cs       checks legacy hash collisions against the destination's equality comparer
+    LegacyOrderedStorage.cs  checked ListDictionary linking and ordered SortedList delivery
+    SpecializedStrings.cs    string pairs and ordered sequences of names with multiple values
   Concurrent/
     ProducerConsumerFormatter.cs concurrent collection snapshots and refill
     ConcurrentStackFormatter.cs concrete stack refill for the producer/consumer format
