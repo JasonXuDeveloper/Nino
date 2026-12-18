@@ -155,8 +155,7 @@ namespace Nino.Core
                 if (formatter != null || type.GetArrayRank() <= 4)
                     return formatter;
 
-                var element = type.GetElementType()!;
-                return typeof(HigherRankArrayFormatter<,,>).MakeGenericType(type, element, ElementFormatter(element));
+                return BindHigherRankArray(type);
             }
 
             var definition = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
@@ -169,6 +168,15 @@ namespace Nino.Core
             if (NinoReflection.IsRawUnmanaged(type))
                 return typeof(UnmanagedFormatter<>).MakeGenericType(type);
             return FirstMatch(rules.Open, type);
+        }
+
+        [RequiresDynamicCode(DynamicCodeMessage)]
+        [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = ValueTypeConstraintJustification)]
+        [UnconditionalSuppressMessage("Trimming", "IL2076", Justification = ValueTypeConstraintJustification)]
+        private static Type BindHigherRankArray(Type array)
+        {
+            var element = array.GetElementType()!;
+            return typeof(HigherRankArrayFormatter<,,>).MakeGenericType(array, element, ElementFormatter(element));
         }
 
         private static int ArrayKey(Type array)
