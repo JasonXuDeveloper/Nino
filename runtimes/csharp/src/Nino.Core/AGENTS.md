@@ -191,9 +191,10 @@ Collections/                the collection formatters, a folder per kind:
     ReadOnlySetFormatter.cs  read-only set snapshots
     QueueFormatter.cs        Queue and derived queues, with a checked backing ring
     StackFormatter.cs        Stack and derived stacks, bottom-to-top wire order
-    PriorityQueueFormatter.cs PriorityQueue (net8.0 and net10.0 builds only)
+    PriorityQueueFormatter.cs PriorityQueue and its unordered items view (net8.0 and net10.0 builds only)
   Dictionaries/
     DictionaryFormatter.cs   Dictionary and derived types
+    DictionaryViewFormatters.cs concrete dictionary key and value views through the sequence drivers
     DictionaryLikeFormatter.cs any IDictionary implementation
     FrozenDictionaryFormatter.cs frozen map snapshots
     OrderedDictionaryFormatter.cs insertion-ordered pairs and comparer-aware refill

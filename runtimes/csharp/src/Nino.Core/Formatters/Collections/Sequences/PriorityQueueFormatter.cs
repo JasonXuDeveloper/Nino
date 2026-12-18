@@ -45,18 +45,18 @@ namespace Nino.Core
                 PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(value, ref writer);
                 return;
             }
-            NinoGather.Write<(TElement, TPriority),
-                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
-                NinoGathered.Enumerated<(TElement, TPriority),
-                    PriorityQueue<TElement, TPriority>.UnorderedItemsCollection.Enumerator>>(
-                new(value.UnorderedItems.GetEnumerator()), value.Count, ref writer);
+            PriorityQueueItemsFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
+                .WriteItems(value.UnorderedItems, ref writer);
         }
+
+        internal static int MinPairSize =>
+            NinoElements.MinSingleSize<TElement, TElementFormatter>() +
+            NinoElements.MinSingleSize<TPriority, TPriorityFormatter>();
 
         public void Deserialize(ref Reader reader, ref PriorityQueue<TElement, TPriority> value)
         {
             // Each pair takes at least its fewest bytes, which bounds what the queue allocates ahead of them.
-            int minPair = NinoElements.MinSingleSize<TElement, TElementFormatter>() +
-                          NinoElements.MinSingleSize<TPriority, TPriorityFormatter>();
+            int minPair = MinPairSize;
             if (!reader.TryReadLengthOrDiscard(ref value, minPair, out int length))
                 return;
 
@@ -122,6 +122,41 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
                 target.Enqueue(item.Item1, item.Item2);
+        }
+    }
+
+    /// <summary>A priority queue's unordered items as a sequence of (element, priority) pairs.</summary>
+    public struct PriorityQueueItemsFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
+        : INinoFormatter<PriorityQueue<TElement, TPriority>.UnorderedItemsCollection>
+        where TElementFormatter : struct, INinoFormatter<TElement>
+        where TPriorityFormatter : struct, INinoFormatter<TPriority>
+    {
+        public void Serialize(PriorityQueue<TElement, TPriority>.UnorderedItemsCollection value, ref Writer writer)
+        {
+            if (!writer.TryWriteNullLength(value))
+                WriteItems(value, ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteItems(PriorityQueue<TElement, TPriority>.UnorderedItemsCollection value,
+            ref Writer writer) =>
+            NinoGather.Write<(TElement, TPriority),
+                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
+                NinoGathered.Enumerated<(TElement, TPriority),
+                    PriorityQueue<TElement, TPriority>.UnorderedItemsCollection.Enumerator>>(
+                new(value.GetEnumerator()), value.Count, ref writer);
+
+        public void Deserialize(ref Reader reader,
+            ref PriorityQueue<TElement, TPriority>.UnorderedItemsCollection value)
+        {
+            int minPair = PriorityQueueFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>.MinPairSize;
+            if (!reader.TryReadLengthOrDiscard(ref value, minPair, out int length))
+                return;
+
+            var queue = new PriorityQueue<TElement, TPriority>();
+            PriorityQueueFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
+                .ReadPublic(queue, length, ref reader);
+            NinoRecycler.Replace(ref value, queue.UnorderedItems);
         }
     }
 }

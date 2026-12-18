@@ -47,7 +47,7 @@ internal readonly struct SymbolTypeSystem : INinoTypeSystem<ITypeSymbol>
             if (named.IsTupleType && named.TupleUnderlyingType is { } underlying)
                 named = underlying;
             definition = named.OriginalDefinition;
-            arguments = named.TypeArguments;
+            arguments = TypeNames.AllTypeArguments(named);
             return !SymbolEqualityComparer.Default.Equals(named, definition);
         }
 
@@ -80,6 +80,31 @@ internal readonly struct SymbolTypeSystem : INinoTypeSystem<ITypeSymbol>
     public ITypeSymbol MakeArray(ITypeSymbol element, int key) =>
         _compilation.CreateArrayTypeSymbol(element, key == 1 ? 1 : -key);
 
-    public ITypeSymbol Construct(ITypeSymbol definition, ITypeSymbol[] arguments) =>
-        ((INamedTypeSymbol)definition).Construct(arguments);
+    public ITypeSymbol Construct(ITypeSymbol definition, ITypeSymbol[] arguments)
+    {
+        var named = (INamedTypeSymbol)definition;
+        if (named.ContainingType == null)
+            return named.Construct(arguments);
+
+        int offset = 0;
+        return Construct(named, arguments, ref offset);
+    }
+
+    private static INamedTypeSymbol Construct(INamedTypeSymbol definition, ITypeSymbol[] arguments, ref int offset)
+    {
+        var type = definition;
+        if (definition.ContainingType is { } parent)
+        {
+            var containing = Construct(parent, arguments, ref offset);
+            type = containing.GetTypeMembers(definition.Name, definition.Arity).Single(candidate =>
+                SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, definition));
+        }
+
+        if (type.Arity == 0)
+            return type;
+        var ownArguments = new ITypeSymbol[type.Arity];
+        System.Array.Copy(arguments, offset, ownArguments, 0, ownArguments.Length);
+        offset += ownArguments.Length;
+        return type.Construct(ownArguments);
+    }
 }
