@@ -11,6 +11,15 @@ namespace Nino.Core
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedArrayFormatter<[NinoRaw] T> : INinoFormatter<T[]>, INinoRawArrayFormatter where T : unmanaged
     {
+        bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasReadRun => true;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<T[], UnmanagedArrayFormatter<T>>(run, ref writer);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            NinoRuns.ReadLoop<T[], UnmanagedArrayFormatter<T>>(ref run.First, run.Count, Unsafe.SizeOf<T[]>(), ref reader);
+
         // Elements with a non-canonical layout take the formatter path, which converts them.
         int INinoRawArrayFormatter.ElementSize => NinoLayout<T>.IsCanonical ? Unsafe.SizeOf<T>() : 0;
 

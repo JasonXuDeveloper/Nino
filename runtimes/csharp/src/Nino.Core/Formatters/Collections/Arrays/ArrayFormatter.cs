@@ -13,6 +13,15 @@ namespace Nino.Core
     public struct ArrayFormatter<T, TFormatter> : INinoFormatter<T[]>
         where TFormatter : struct, INinoFormatter<T>
     {
+        bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasReadRun => true;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<T[], ArrayFormatter<T, TFormatter>>(run, ref writer);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            NinoRuns.ReadLoop<T[], ArrayFormatter<T, TFormatter>>(ref run.First, run.Count, Unsafe.SizeOf<T[]>(), ref reader);
+
         bool INinoFormatter.HasSizedWrite => true;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

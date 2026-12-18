@@ -46,8 +46,8 @@ namespace Nino.Core
 
         /// <summary>
         /// Whether <see cref="WriteRun"/> writes the values of a run of a collection's storage in one loop (false, the
-        /// default): generated formatters of non-generic polymorphic bases, whose loop has the subtype dispatch inline
-        /// and the writer in a local. Called once.
+        /// default): generated polymorphic formatters and built-in groups such as arrays and lists. Each handles its
+        /// inner payload with the writer in a local. Called once.
         /// </summary>
         bool HasRunLoop => false;
 
@@ -73,7 +73,7 @@ namespace Nino.Core
         /// Whether <see cref="ReadRun"/> reads the values of a run in one loop (false, the default): generated formatters
         /// of non-generic polymorphic roots (the switch inline in the loop), and of generic polymorphic bases over a
         /// closed instance whose code is shared (a type argument holding a class), whose loop lies in that instance's
-        /// own dispatch, where nothing is shared code. Called once.
+        /// own dispatch. Built-in groups also use it to bring the inner read into the outer loop. Called once.
         /// </summary>
         bool HasReadRun => false;
 

@@ -54,7 +54,7 @@ namespace Nino.UnitTests
             Assert.AreEqual((false, true), CachedHooks<FieldBlockBase>());
             Assert.AreEqual((false, false), CachedHooks<FlatManyProps>());
             Assert.AreEqual((false, false), CachedHooks<FlatPointTwin>());
-            Assert.AreEqual((false, false), CachedHooks<List<int>>());
+            Assert.AreEqual((false, true), CachedHooks<List<int>>());
 
             foreach (int count in Counts)
             foreach (bool mixed in new[] { false, true })
