@@ -407,7 +407,7 @@ internal sealed class FormatterRules
             case INamedTypeSymbol n:
             {
                 bool added = false;
-                foreach (var arg in n.TypeArguments)
+                foreach (var arg in TypeNames.AllTypeArguments(n))
                     added |= Collect(arg, known);
                 return added;
             }
@@ -420,7 +420,7 @@ internal sealed class FormatterRules
     {
         ITypeParameterSymbol p => known.Contains(p),
         IArrayTypeSymbol a => AllKnown(a.ElementType, known),
-        INamedTypeSymbol n => n.TypeArguments.All(a => AllKnown(a, known)),
+        INamedTypeSymbol n => TypeNames.AllTypeArguments(n).All(a => AllKnown(a, known)),
         _ => true,
     };
 }

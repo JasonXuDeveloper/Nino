@@ -34,6 +34,8 @@ internal static class WireEncoding
                 or "QueueFormatter" or "StackFormatter" or "ProducerConsumerFormatter"
                 or "ConcurrentStackFormatter" or "BlockingCollectionFormatter"
                 or "InterfaceListFormatter" or "InterfaceSetFormatter" or "ReadOnlySetFormatter" or "FrozenSetFormatter"
+                or "DictionaryKeysFormatter" or "SortedDictionaryKeysFormatter" or "ReadOnlyDictionaryKeysFormatter"
+                or "OrderedDictionaryKeysFormatter" or "DictionaryValuesFormatter"
                 or "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter" => $"seq({e[0]})",
             "UnmanagedArrayFormatter" or "UnmanagedListFormatter" => $"seq({RawLayout.Describe(types[types.Length - 1])})",
             "NullableArrayFormatter" or "NullableListFormatter" => $"seq({RawLayout.Describe(compilation
@@ -50,7 +52,7 @@ internal static class WireEncoding
             "NameValueCollectionFormatter" => "seq(pair(string,seq(string)))",
             "DictionaryEntryFormatter" => "pair(object,object)",
             "KeyValuePairFormatter" => $"pair({e[0]},{e[1]})",
-            "PriorityQueueFormatter" => $"seq(pair({e[0]},{e[1]}))",
+            "PriorityQueueFormatter" or "PriorityQueueItemsFormatter" => $"seq(pair({e[0]},{e[1]}))",
             "GroupingFormatter" => $"group({e[0]},{e[1]})",
             "LookupFormatter" => $"seq(group({e[0]},{e[1]}))",
             "NullableFormatter" or "LazyFormatter" => $"nullable({e[0]})",
@@ -93,6 +95,8 @@ internal static class WireEncoding
             or "QueueFormatter" or "StackFormatter" or "ProducerConsumerFormatter"
             or "ConcurrentStackFormatter" or "BlockingCollectionFormatter"
             or "InterfaceListFormatter" or "InterfaceSetFormatter" or "ReadOnlySetFormatter" or "FrozenSetFormatter"
+            or "DictionaryKeysFormatter" or "SortedDictionaryKeysFormatter" or "ReadOnlyDictionaryKeysFormatter"
+            or "OrderedDictionaryKeysFormatter" or "DictionaryValuesFormatter"
             or "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter"
             or "Array2DFormatter" or "Array3DFormatter" or "Array4DFormatter" => 0,
         "GroupingFormatter" or "LookupFormatter" => 1,
