@@ -61,7 +61,6 @@ internal static class WireEncoding
             "Array2DFormatter" => $"grid(2,{e[0]})",
             "Array3DFormatter" => $"grid(3,{e[0]})",
             "Array4DFormatter" => $"grid(4,{e[0]})",
-            _ when HigherRank(formatter) is int rank && rank != 0 => $"grid({rank},{e[0]})",
             "IntPtrFormatter" or "UIntPtrFormatter" => "raw(8)",
             "UriFormatter" or "CultureInfoFormatter" or "StringBuilderFormatter" => String,
             "DateTimeOffsetFormatter" => "datetimeoffset",
@@ -101,20 +100,8 @@ internal static class WireEncoding
             or "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter"
             or "Array2DFormatter" or "Array3DFormatter" or "Array4DFormatter" => 0,
         "GroupingFormatter" or "LookupFormatter" => 1,
-        _ => HigherRank(formatter) != 0 ? 0 : -1,
+        _ => -1,
     };
-
-    private static int HigherRank(string formatter)
-    {
-        const string prefix = "Array";
-        const string suffix = "DFormatter";
-        if (!formatter.StartsWith(prefix, System.StringComparison.Ordinal) ||
-            !formatter.EndsWith(suffix, System.StringComparison.Ordinal) ||
-            formatter.Length <= prefix.Length + suffix.Length)
-            return 0;
-        return int.TryParse(formatter.Substring(prefix.Length, formatter.Length - prefix.Length - suffix.Length),
-            out int rank) && rank is >= 5 and <= 32 ? rank : 0;
-    }
 
     /// <summary>
     /// The items of a value tuple of eight or more: the seven, then those of its rest (a value tuple), as one tuple of

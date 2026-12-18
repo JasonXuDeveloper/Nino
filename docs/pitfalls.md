@@ -85,6 +85,11 @@ host's memory:
   loaded by then (the entry assembly always is).
 - `Vector<T>` is not serializable (next section).
 
+### High-rank arrays on Unity 2022.3
+
+Unity 2022.3's IL2CPP backend can generate invalid C++ when user code names an array of rank 19 or higher.
+Use lower-rank or jagged arrays on that Unity version. Nino resolves ranks above four only when requested.
+
 ### IL2CPP places a generic struct's fields in two ways when it holds a packed struct
 
 IL2CPP keeps `[StructLayout(Pack)]` for primitive fields but never lowers the alignment of a BCL struct field

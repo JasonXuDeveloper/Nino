@@ -150,7 +150,14 @@ namespace Nino.Core
 
             var rules = _rules;
             if (type.IsArray)
-                return FirstMatch(rules.ForArray(ArrayKey(type)), type);
+            {
+                var formatter = FirstMatch(rules.ForArray(ArrayKey(type)), type);
+                if (formatter != null || type.GetArrayRank() <= 4)
+                    return formatter;
+
+                var element = type.GetElementType()!;
+                return typeof(HigherRankArrayFormatter<,,>).MakeGenericType(type, element, ElementFormatter(element));
+            }
 
             var definition = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
             var registered = FirstMatch(rules.ForDefinition(definition), type);

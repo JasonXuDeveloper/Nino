@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 
 namespace Nino.UnitTests;
 
@@ -17,6 +18,14 @@ public class ArrayRankTests
         value.Grid[0, 0, 0, 0, 1] = 42;
         var read = NinoDeserializer.Deserialize<RankedMember>(NinoSerializer.Serialize(value));
         Assert.AreEqual(42, read.Grid[0, 0, 0, 0, 1]);
+    }
+
+    [TestMethod]
+    public void HigherRankFormatterRejectsMismatchedElementType()
+    {
+        var array = new int[1, 1, 1, 1, 1];
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            NinoDirect.Serialize<int[,,,,], HigherRankArrayFormatter<int[,,,,], long, UnmanagedFormatter<long>>>(array));
     }
 
     [TestMethod]
