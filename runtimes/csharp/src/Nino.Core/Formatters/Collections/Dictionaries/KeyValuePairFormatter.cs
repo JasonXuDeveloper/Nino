@@ -90,17 +90,32 @@ namespace Nino.Core
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref data, end);
 
-        bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
-
-        bool INinoFormatter.HasReadRun =>
+        private static bool KeyedWrite => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        private static bool KeyedRead =>
             NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
+        private static bool Mixed =>
+            NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
+
+        bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
+        bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
+        {
+            if (KeyedRead)
+                NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+            else
+                NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer)
+        {
+            if (KeyedWrite)
+                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+            else
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref writer);
+        }
 
         bool INinoFormatter.RecyclesItems => true;
 

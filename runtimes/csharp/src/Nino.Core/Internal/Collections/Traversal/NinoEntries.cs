@@ -321,6 +321,8 @@ namespace Nino.Core.Internal
             var run = table.Run(length);
             if (NinoKind<TFormatter>.ReadRuns)
                 default(TFormatter).ReadRun(in run, ref reader);
+            else if (NinoKind<TFormatter>.StridedFlat)
+                default(TFormatter).ReadFlat(in run, ref reader);
             else
                 NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
             table.LinkEach(length);

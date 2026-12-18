@@ -76,6 +76,13 @@ namespace Nino.Benchmark;
 [BenchCase("SortedDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ImmutableDictionaryPolymorphic", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("MixedPairsPolymorphicKey", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("MixedPairsStringManaged", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("MixedPairsStringSealed", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("MixedPairsNullableRaw", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("FlatEntriesManagedSet", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("FlatEntriesSealedSet", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("FlatEntriesManagedMap", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
 [BenchCase("JaggedInts", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
@@ -124,6 +131,34 @@ public partial class CollectionsTest
         new(PolymorphicValues);
     private static readonly ImmutableDictionary<int, PolymorphicFooBase> ImmutableDictionaryPolymorphic =
         ImmutableDictionary.CreateRange(PolymorphicValues);
+    private static readonly Dictionary<PolymorphicFooBase, int> MixedPairsPolymorphicKey =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayPolymorphic[i], i => i);
+    private static readonly Dictionary<string, ManagedStruct> MixedPairsStringManaged =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayStrings[i], CreateManagedEntry);
+    private static readonly Dictionary<string, ScatteredItem> MixedPairsStringSealed =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayStrings[i], i => i % 5 == 0 ? null : CreateSealedEntry(i));
+    private static readonly Dictionary<int, int?> MixedPairsNullableRaw =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => i % 5 == 0 ? (int?)null : i * 31);
+    private static readonly HashSet<ManagedStruct> FlatEntriesManagedSet =
+        CreateSparseSet(CreateManagedEntry);
+    private static readonly HashSet<ScatteredItem> FlatEntriesSealedSet =
+        CreateSparseSet(CreateSealedEntry);
+    private static readonly Dictionary<int, ManagedStruct> FlatEntriesManagedMap =
+        Enumerable.Range(0, N).ToDictionary(i => i, CreateManagedEntry);
+
+    private static ManagedStruct CreateManagedEntry(int i) => new() { Id = i, Name = ImmutableArrayStrings[i] };
+
+    private static ScatteredItem CreateSealedEntry(int i) =>
+        new() { Id = i, Name = ImmutableArrayStrings[i], Value = i * 31L };
+
+    private static HashSet<T> CreateSparseSet<T>(Func<int, T> create)
+    {
+        var items = Enumerable.Range(0, N).Select(create).ToArray();
+        var set = new HashSet<T>(items);
+        for (int i = 0; i < items.Length; i += 5)
+            set.Remove(items[i]);
+        return set;
+    }
     private static readonly SortedList<short, long> SortedListMixed =
         new(Enumerable.Range(0, N).ToDictionary(i => (short)i, i => (long)i * 3001));
     private static readonly SortedList<int, long> SortedListIntLong =

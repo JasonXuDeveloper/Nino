@@ -264,6 +264,75 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB> =>
             default(TFormatterB).WriteRun(run.Items(b, NinoRuns.KeyOf<TA, TFormatterA>() + ((a - b) << 8)), ref writer);
 
+        /// <summary>Whether a pair needs the reader or writer while composing its two items.</summary>
+        internal static class Mixed<TA, TB, TFormatterA, TFormatterB>
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+        {
+            public static readonly bool Supported = !Pair<TA, TB, TFormatterA, TFormatterB>() &&
+                (NinoKind<TFormatterA>.Flat || NinoKind<TFormatterB>.Flat ||
+                 !typeof(TA).IsValueType && (NinoKind<TFormatterA>.ReadRuns || NinoKind<TFormatterA>.Runs) ||
+                 Nullable.GetUnderlyingType(typeof(TA)) != null || Nullable.GetUnderlyingType(typeof(TB)) != null);
+
+            public static readonly bool InlineSealedValue =
+                NinoKind<TFormatterB>.SealedRunItem && NinoCursor.Item<TA, TFormatterA>();
+        }
+
+        /// <summary>Writes pairs in wire order with each formatter bound once for the run.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void WriteMixed<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Writer writer)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+        {
+            if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && writer.Depth < NinoDepth.Inline)
+            {
+                var items = run.Items(a);
+                if (NinoCursor.FormatterItem<TFormatterA>())
+                    NinoStringRuns.Write(items, From<TFormatterA, TFormatterB>(b - a), ref writer);
+                else
+                    NinoStringRuns.Write(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a), ref writer);
+                return;
+            }
+
+            int stride = run.Stride, inUse = run.InUse;
+            ref byte pair = ref run.First;
+            for (int left = run.Count; left > 0; left--, pair = ref Unsafe.Add(ref pair, stride))
+            {
+                if (inUse != NinoRun.AllInUse && NinoRun.Skips(ref pair, inUse))
+                    continue;
+                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref Unsafe.Add(ref pair, a)), ref writer);
+                default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref pair, b)), ref writer);
+            }
+        }
+
+        /// <summary>Reads pairs directly into fresh or guarded entries in wire order.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void ReadMixed<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Reader reader)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+        {
+            if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
+            {
+                // Fresh pairs hold no object that a null value could leave for the recycler.
+                var items = run.Items(a);
+                int read = NinoCursor.FormatterItem<TFormatterA>()
+                    ? NinoStringRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
+                        reader.Remaining, default(NinoStringRuns.InPlace))
+                    : NinoStringRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
+                        ref reader.Peek(), reader.Remaining, default(NinoStringRuns.InPlace));
+                reader.UnsafeAdvance(read);
+                return;
+            }
+
+            int stride = run.Stride;
+            ref byte pair = ref run.First;
+            for (int left = run.Count; left > 0; left--, pair = ref Unsafe.Add(ref pair, stride))
+            {
+                default(TFormatterA).Deserialize(ref reader, ref Unsafe.As<byte, TA>(ref Unsafe.Add(ref pair, a)));
+                default(TFormatterB).Deserialize(ref reader, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref pair, b)));
+            }
+        }
+
         /// <summary>The first item can be decoded together with the second item's type id.</summary>
         internal static class KeyedRead<TA, TFormatterA, TFormatterB>
             where TFormatterA : struct, INinoFormatter<TA>
