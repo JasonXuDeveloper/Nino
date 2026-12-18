@@ -384,8 +384,8 @@ namespace Nino.Core.Internal
                     }
                     var fields = Unsafe.As<Node<TKey, TValue>>(node);
                     var pair = new KeyValuePair<TKey, TValue>(fields._key, fields._value);
-                    NinoGather.WriteFixedItem<KeyValuePair<TKey, TValue>, TFormatter>(in pair, ref destination);
-                    destination = ref Unsafe.Add(ref destination, size);
+                    destination = ref NinoGather.WriteFixedNext<KeyValuePair<TKey, TValue>, TFormatter>(
+                        in pair, ref destination, size);
                     room -= size;
                     inBuffer += size;
                     written++;

@@ -117,8 +117,7 @@ namespace Nino.Core
                     if (node == null)
                         NinoThrow.ModifiedDuringWrite();
                     var fields = Unsafe.As<CollectionFields.LinkedNode<T>>(node);
-                    NinoGather.WriteFixedItem<T, TFormatter>(in fields.item, ref destination);
-                    destination = ref Unsafe.Add(ref destination, size);
+                    destination = ref NinoGather.WriteFixedNext<T, TFormatter>(in fields.item, ref destination, size);
                     node = fields.next;
                 }
                 if (node != head || Volatile.Read(ref version) != before)
@@ -188,24 +187,26 @@ namespace Nino.Core
             if (typeof(TCollection) != typeof(ConcurrentStack<T>) && typeof(TCollection) != typeof(ConcurrentQueue<T>) &&
                 typeof(TCollection) != typeof(ConcurrentBag<T>))
                 return null;
-            var items = NinoCollections.ReadRented<T, TFormatter>(length, ref reader);
-            try
+            return NinoGather.ReadStaged<T, TFormatter, ConcurrentCollection<TCollection>, TCollection>(
+                default, length, ref reader);
+        }
+
+        private readonly struct ConcurrentCollection<TCollection> : INinoStagedTarget<T, TCollection>
+            where TCollection : class
+        {
+            public TCollection Commit(T[] items, int count)
             {
                 if (typeof(TCollection) == typeof(ConcurrentQueue<T>))
                     // Its first segment sized for them, filled without contention.
-                    return (TCollection)(object)new ConcurrentQueue<T>(new RentedItems<T>(items, length));
+                    return (TCollection)(object)new ConcurrentQueue<T>(new RentedItems<T>(items, count));
                 if (typeof(TCollection) == typeof(ConcurrentBag<T>))
                     // Added to this thread's own queue by the constructor, in the order TryAdd would add them.
-                    return (TCollection)(object)new ConcurrentBag<T>(new RentedItems<T>(items, length));
-                // One linked chain swapped in at once, where a push per element swaps the top each time (2x faster).
+                    return (TCollection)(object)new ConcurrentBag<T>(new RentedItems<T>(items, count));
+                // Publish one chain in place of a compare-exchange for each item.
                 var stack = new ConcurrentStack<T>();
-                if (length != 0)
-                    stack.PushRange(items, 0, length);
+                if (count != 0)
+                    stack.PushRange(items, 0, count);
                 return (TCollection)(object)stack;
-            }
-            finally
-            {
-                NinoCollections.ReturnRented(items);
             }
         }
 
@@ -366,22 +367,27 @@ namespace Nino.Core
 
         // Comparers and duplicate checks see elements only after the whole input has been decoded.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadSortedStaged(SortedSet<T> set, int length, ref Reader reader, bool canFill)
-        {
-            var items = NinoCollections.ReadRented<T, TFormatter>(length, ref reader);
-            try
-            {
-                if (canFill)
-                {
-                    SortedSetTrees.Fill(set, items, length);
-                    return;
-                }
+        internal static void ReadSortedStaged(SortedSet<T> set, int length, ref Reader reader, bool canFill) =>
+            NinoGather.ReadStaged<T, TFormatter, SortedSetTarget, SortedSet<T>>(new(set, canFill), length, ref reader);
 
-                new NinoGather.Adds<SortedSet<T>, T, SortedAdds>(set).Add(items.AsSpan(0, length));
-            }
-            finally
+        private readonly struct SortedSetTarget : INinoStagedTarget<T, SortedSet<T>>
+        {
+            private readonly SortedSet<T> _set;
+            private readonly bool _canFill;
+
+            public SortedSetTarget(SortedSet<T> set, bool canFill)
             {
-                NinoCollections.ReturnRented(items);
+                _set = set;
+                _canFill = canFill;
+            }
+
+            public SortedSet<T> Commit(T[] items, int count)
+            {
+                if (_canFill)
+                    SortedSetTrees.Fill(_set, items, count);
+                else
+                    new NinoGather.Adds<SortedSet<T>, T, SortedAdds>(_set).Add(items.AsSpan(0, count));
+                return _set;
             }
         }
 

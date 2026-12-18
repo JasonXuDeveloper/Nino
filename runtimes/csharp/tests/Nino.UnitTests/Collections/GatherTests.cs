@@ -42,6 +42,24 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void SortedDictionaryDecodesAllPairsBeforeCallingItsComparer()
+        {
+            int comparisons = 0;
+            var map = new SortedDictionary<int, bool>(Comparer<int>.Create((a, b) =>
+            {
+                comparisons++;
+                return a.CompareTo(b);
+            }));
+            var pairs = Enumerable.Range(0, 8).Select(i => new KeyValuePair<int, bool>(i, true)).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(pairs);
+            bytes[^1] = 2;
+
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref map));
+            Assert.AreEqual(0, map.Count);
+            Assert.AreEqual(0, comparisons);
+        }
+
+        [TestMethod]
         public void StoragePublicFallbackWritesReservedSetInEnumerationOrder()
         {
             var set = new HashSet<int> { 9, 2, 7 };

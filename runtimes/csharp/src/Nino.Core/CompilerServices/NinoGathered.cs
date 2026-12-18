@@ -287,11 +287,9 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoFormatter<T>
             where TNodes : struct, INinoTreeNodes<T>
         {
-            var kind = NinoKind.Of<T, TFormatter>();
-            if (kind != NinoElementKind.Raw && kind != NinoElementKind.Block)
+            int size = NinoGather.FixedSize<T, TFormatter>();
+            if (size == 0)
                 return false;
-
-            int size = NinoKind.Stride<T, TFormatter>();
             ref byte destination = ref writer.ReserveCounted(count, size);
             int written = _end == null
                 ? WriteFixed<T, TFormatter, TNodes, NullLeaf>(_node, MaxDepth, nodes, ref destination, count, 0)
