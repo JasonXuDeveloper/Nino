@@ -147,8 +147,9 @@ namespace Nino.Core
             public FieldInfo Key, Value, Next;
 
 #if NET8_0_OR_GREATER
+            // String-based dependencies use documentation signatures for nested types.
             [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields,
-                "System.Collections.Specialized.ListDictionary+DictionaryNode", "System.Collections.Specialized")]
+                "System.Collections.Specialized.ListDictionary.DictionaryNode", "System.Collections.Specialized")]
 #endif
             [UnconditionalSuppressMessage("Trimming", "IL2070",
                 Justification = "The node constructor and fields are kept explicitly on trimmed .NET.")]

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -239,6 +240,21 @@ public static class Program
             _failures++;
     }
 
+    private static void CheckListDictionary(int count, string what)
+    {
+        var comparer = Comparer<Plain>.Create((left, right) => left.Id.CompareTo(right.Id));
+        var source = new ListDictionary(comparer);
+        for (int i = count - 1; i >= 0; i--)
+            source.Add(new Plain { Id = i }, null);
+
+        var original = new ListDictionary(comparer) { { new Plain { Id = -1 }, null } };
+        var destination = original;
+        NinoDeserializer.Deserialize(Ser(source), ref destination);
+        Check(ReferenceEquals(original, destination) &&
+              destination.Keys.Cast<Plain>().Select(key => key.Id).SequenceEqual(Enumerable.Range(0, count).Reverse()) &&
+              destination.Contains(new Plain { Id = 0 }) && !destination.Contains(new Plain { Id = -1 }), what);
+    }
+
     public static int Main()
     {
         var p = new Plain
@@ -396,6 +412,9 @@ public static class Program
         Check(iset.Count == 2 && iset.Contains(5), "immutable hash set top level");
         var iarr = NinoDeserializer.Deserialize<ImmutableArray<Point>>(Ser(ImmutableArray.Create(new Point { X = 1, Y = 2 })));
         Check(iarr.Length == 1 && iarr[0].Y == 2, "immutable array of structs top level");
+
+        CheckListDictionary(2, "ListDictionary public-API refill");
+        CheckListDictionary(NinoSettings.DefaultMaxHashCollisions + 2, "ListDictionary checked node refill");
 
         // Block types are moved by a 16-byte shuffle where Ssse3.IsSupported, a check made at run time here: NativeAOT
         // compiles x64 code for SSE2 and emits pshufb only behind that check, else a software form (1,000 (int, long)
