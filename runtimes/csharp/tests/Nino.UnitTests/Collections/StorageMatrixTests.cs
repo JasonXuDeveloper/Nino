@@ -22,33 +22,42 @@ namespace Nino.UnitTests;
 [TestClass]
 public class StorageMatrixTests
 {
-    private static readonly Type[] Kinds =
+    private static readonly Dictionary<string, Type> Kinds = new()
     {
-        typeof(int), typeof(MatrixManaged), typeof(MatrixSealed), typeof(MatrixBase), typeof(string), typeof(int?),
+        ["Int32"] = typeof(int),
+        [nameof(MatrixManaged)] = typeof(MatrixManaged),
+        [nameof(MatrixSealed)] = typeof(MatrixSealed),
+        [nameof(MatrixBase)] = typeof(MatrixBase),
+        ["String"] = typeof(string),
+        ["NullableInt32"] = typeof(int?),
     };
 
     public static IEnumerable<object[]> Cases()
     {
-        yield return new object[] { null, null };
-        foreach (var type in Kinds)
-            yield return new object[] { type, null };
-        foreach (var key in Kinds)
-        foreach (var value in Kinds)
+        // MSTest must be able to serialize each row during test discovery for the shard counts to agree.
+        yield return new object[] { nameof(LegacyAndPacked), "" };
+        foreach (var kind in Kinds.Keys)
+            yield return new object[] { kind, "" };
+        foreach (var key in Kinds.Keys)
+        foreach (var value in Kinds.Keys)
             yield return new object[] { key, value };
     }
 
     [TestMethod]
     [DynamicData(nameof(Cases))]
-    public void StorageMatrix(Type element, Type value)
+    public void StorageMatrix(string element, string value)
     {
         var matrix = new Matrix();
-        var method = typeof(StorageMatrixTests).GetMethod(value == null ? nameof(Sequences) : nameof(Maps),
-            BindingFlags.NonPublic | BindingFlags.Static);
-        if (element == null)
+        if (element == nameof(LegacyAndPacked))
             LegacyAndPacked(matrix);
         else
-            method.MakeGenericMethod(value == null ? new[] { element } : new[] { element, value })
-                .Invoke(null, new object[] { matrix });
+        {
+            bool sequence = value.Length == 0;
+            var method = typeof(StorageMatrixTests).GetMethod(sequence ? nameof(Sequences) : nameof(Maps),
+                BindingFlags.NonPublic | BindingFlags.Static);
+            var types = sequence ? new[] { Kinds[element] } : new[] { Kinds[element], Kinds[value] };
+            method.MakeGenericMethod(types).Invoke(null, new object[] { matrix });
+        }
         Assert.AreEqual("", string.Join("\n", matrix.Failures));
     }
 
