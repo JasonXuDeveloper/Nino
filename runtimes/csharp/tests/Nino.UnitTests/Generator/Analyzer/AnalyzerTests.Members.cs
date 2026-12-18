@@ -10,9 +10,85 @@ using Verify = Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerVerifier<
 
 namespace Nino.UnitTests;
 
-// Members (NINO007-NINO013, NINO022, NINO023, NINO028).
+// Members (NINO007-NINO013, NINO022, NINO023, NINO028, NINO046).
 public partial class AnalyzerTests
 {
+    [TestMethod]
+    public async Task NINO046_DictionaryValueViewMembers()
+    {
+        var code = """
+            using System.Collections.Generic;
+            using System.Collections.ObjectModel;
+            using Nino.Core;
+
+            [NinoType]
+            public class Holder
+            {
+                public Dictionary<int, string>.ValueCollection {|#0:Values|};
+                public SortedDictionary<int, string>.ValueCollection {|#1:Sorted|} { get; set; }
+                public ReadOnlyDictionary<int, string>.ValueCollection {|#2:ReadOnly|};
+                [NinoIgnore] public Dictionary<int, string>.ValueCollection Ignored;
+            }
+
+            public class Derived : Holder { }
+            """;
+
+        await SetUpAnalyzerTest(code,
+            Verify.Diagnostic("NINO046").WithLocation(0).WithArguments("Values", "Holder"),
+            Verify.Diagnostic("NINO046").WithLocation(1).WithArguments("Sorted", "Holder"),
+            Verify.Diagnostic("NINO046").WithLocation(2).WithArguments("ReadOnly", "Holder")).RunAsync();
+    }
+
+    [TestMethod]
+    public async Task NINO046_NestedGenericArgument()
+    {
+        var code = """
+            using System.Collections.Generic;
+            using Nino.Core;
+
+            [NinoType]
+            public class Box<T> { public T Value; }
+
+            [NinoType]
+            public class Tag<T> { public int Id; }
+
+            [NinoType]
+            public class Holder
+            {
+                public Box<List<Dictionary<int, string>.ValueCollection>> {|#0:Nested|};
+                public Tag<Dictionary<int, string>.ValueCollection> Unused;
+                public Dictionary<int, Dictionary<int, string>.ValueCollection>.KeyCollection OnlyKeys;
+            }
+            """;
+
+        await SetUpAnalyzerTest(code,
+            Verify.Diagnostic("NINO046").WithLocation(0).WithArguments("Nested", "Holder")).RunAsync();
+    }
+
+    [TestMethod]
+    public async Task NINO046_KeyAndPriorityQueueViewsDoNotReport()
+    {
+        var code = """
+            using System.Collections.Generic;
+            using System.Collections.ObjectModel;
+            using Nino.Core;
+
+            [NinoType]
+            public class Holder
+            {
+                public Dictionary<int, string>.KeyCollection Keys;
+                public SortedDictionary<int, string>.KeyCollection Sorted;
+                public ReadOnlyDictionary<int, string>.KeyCollection ReadOnly;
+            """;
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        code += "\n    public PriorityQueue<string, int>.UnorderedItemsCollection Items;";
+#endif
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        code += "\n    public OrderedDictionary<int, string>.KeyCollection Ordered;";
+#endif
+        await SetUpAnalyzerTest(code + "\n}").RunAsync();
+    }
+
     [TestMethod]
     public async Task NINO007_UnserializableMember()
     {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
@@ -28,6 +29,17 @@ public class BclBindingTests
             StringAssert.Contains(members.Single(entry => entry.StartsWith(member + ":", StringComparison.Ordinal)), ":seq(");
         foreach (var member in new[] { "Map", "Dictionary", "SortedDictionary", "KeyMap", "KeyBuilder", "SortedKeyBuilder" })
             StringAssert.Contains(members.Single(entry => entry.StartsWith(member + ":", StringComparison.Ordinal)), ":map(");
+        foreach (var member in new[] { "DictionaryKeys", "SortedDictionaryKeys", "ReadOnlyDictionaryKeys" })
+            StringAssert.Contains(members.Single(entry => entry.StartsWith(member + ":", StringComparison.Ordinal)), ":seq(");
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        StringAssert.Contains(members.Single(entry => entry.StartsWith("QueueItems:", StringComparison.Ordinal)), ":seq(pair(");
+#endif
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        StringAssert.Contains(members.Single(entry => entry.StartsWith("OrderedDictionaryKeys:", StringComparison.Ordinal)), ":seq(");
+#endif
+        var valueLayout = type.Assembly.GetCustomAttributes<NinoTypeLayoutAttribute>()
+            .Single(layout => layout.Type == typeof(BclValueViewFixture));
+        StringAssert.Contains(valueLayout.Members, ":seq(");
     }
 
     [TestMethod]
@@ -56,8 +68,97 @@ public class BclBindingTests
             Assert.AreEqual(1, result.Array.Count);
             Assert.AreEqual(1, result.Dictionary.Count);
             CollectionAssert.AreEqual(bytes, write(result));
+
+            var values = new Dictionary<Action, T> { [static () => { }] = fixture.Array[0] };
+            var expected = NinoSerializer.Serialize(new[] { fixture.Array[0] });
+            CheckValues(values.Values, expected);
+            var sorted = new SortedDictionary<int, T> { [1] = fixture.Array[0] };
+            CheckValues(sorted.Values, expected);
+            CheckValues(new ReadOnlyDictionary<Action, T>(values).Values, expected);
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+            var ordered = new OrderedDictionary<Action, T> { [static () => { }] = fixture.Array[0] };
+            CheckValues(ordered.Values, expected);
+#endif
         }
     }
+
+    private static void CheckValues<TView>(TView view, byte[] expected)
+    {
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(view));
+        var error = Assert.ThrowsExactly<NotSupportedException>(() => NinoDeserializer.Deserialize<TView>(expected));
+        StringAssert.Contains(error.Message, "List<TValue>");
+    }
+
+    [TestMethod]
+    public void ViewsOnlyRequireAFormatterForTheirElements()
+    {
+        var source = new Dictionary<Vector<int>, int?> { [new Vector<int>(1)] = 42 };
+        var fixture = new BclValueViewFixture { Values = source.Values };
+        var bytes = NinoSerializer.Serialize(fixture);
+        Assert.ThrowsExactly<NotSupportedException>(() => NinoDeserializer.Deserialize<BclValueViewFixture>(bytes));
+
+        var keys = new Dictionary<int, Vector<int>> { [42] = default }.Keys;
+        var sequence = NinoSerializer.Serialize(new[] { 42 });
+        CollectionAssert.AreEqual(sequence, NinoSerializer.Serialize(keys));
+        CollectionAssert.AreEqual(sequence, NinoSerializer.SerializeBoxed(keys, keys.GetType()));
+        CollectionAssert.AreEqual(new[] { 42 },
+            NinoDeserializer.Deserialize<Dictionary<int, Vector<int>>.KeyCollection>(sequence).ToArray());
+    }
+
+    [TestMethod]
+    public void KeyViewsReadSequencesAndReplaceTheirOwners()
+    {
+        // Action has no formatter. The value type of a key view is outside the wire shape.
+        var dictionary = new Dictionary<string, Action> { ["b"] = null, ["a"] = null };
+        var unsorted = NinoSerializer.Serialize(new[] { "b", "a" });
+        var sorted = NinoSerializer.Serialize(new[] { "a", "b" });
+        CollectionAssert.AreEqual(unsorted, NinoSerializer.Serialize(dictionary.Keys));
+        var keys = dictionary.Keys;
+        NinoDeserializer.Deserialize(unsorted, ref keys);
+        Assert.AreNotSame(dictionary.Keys, keys);
+        CollectionAssert.AreEqual(new[] { "b", "a" }, keys.ToArray());
+        CollectionAssert.AreEqual(new[] { "a", "b" },
+            NinoDeserializer.Deserialize<SortedDictionary<string, Action>.KeyCollection>(unsorted).ToArray());
+        var readOnly = NinoDeserializer.Deserialize<ReadOnlyDictionary<string, Action>.KeyCollection>(unsorted);
+        CollectionAssert.AreEqual(unsorted, NinoSerializer.Serialize(readOnly));
+        var sortedView = new SortedDictionary<string, Action>(dictionary).Keys;
+        CollectionAssert.AreEqual(sorted, NinoSerializer.Serialize(sortedView));
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        var orderedView = NinoDeserializer.Deserialize<OrderedDictionary<string, Action>.KeyCollection>(unsorted);
+        CollectionAssert.AreEqual(unsorted, NinoSerializer.Serialize(orderedView));
+#endif
+        Assert.IsNull(NinoDeserializer.Deserialize<Dictionary<string, Action>.KeyCollection>(
+            NinoSerializer.Serialize((string[])null)));
+        Assert.AreEqual(0, NinoDeserializer.Deserialize<Dictionary<string, Action>.KeyCollection>(
+            NinoSerializer.Serialize(System.Array.Empty<string>())).Count);
+        Assert.IsFalse(NinoSerializer.IsSupported(typeof(KeyedCollection<int, string>)));
+
+        Assert.ThrowsExactly<NinoDataException>(() => Read(NinoSerializer.Serialize(new[] { "a", "a" })));
+        Assert.ThrowsExactly<NinoDataException>(() => Read(NinoSerializer.Serialize(new string[] { null })));
+        Assert.ThrowsExactly<NinoDataException>(() => Read(BitConverter.GetBytes(int.MaxValue)));
+        CollectionAssert.AreEqual(new[] { "b", "a" }, keys.ToArray());
+
+        void Read(byte[] bytes) => NinoDeserializer.Deserialize(bytes, ref keys);
+    }
+
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+    [TestMethod]
+    public void PriorityQueueViewUsesPairBytesAndEnqueuesInANewOwner()
+    {
+        var queue = new PriorityQueue<int?, int?>();
+        queue.Enqueue(42, 9);
+        queue.Enqueue(null, null);
+        queue.Enqueue(7, 3);
+        var bytes = NinoSerializer.Serialize(queue.UnorderedItems.ToArray());
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(queue.UnorderedItems));
+        var items = NinoDeserializer.Deserialize<PriorityQueue<int?, int?>.UnorderedItemsCollection>(bytes);
+        Assert.AreNotSame(queue.UnorderedItems, items);
+        CollectionAssert.AreEquivalent(queue.UnorderedItems.ToArray(), items.ToArray());
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(
+            BitConverter.GetBytes(int.MaxValue), ref items));
+        CollectionAssert.AreEquivalent(queue.UnorderedItems.ToArray(), items.ToArray());
+    }
+#endif
 
     [TestMethod]
     public void ProducerConsumerQueueReusesItsDestination()
@@ -137,6 +238,14 @@ public class BclBindingTests
 }
 
 [NinoType]
+public sealed class BclValueViewFixture
+{
+#pragma warning disable NINO046 // The test exercises the write-only formatter and its runtime exception.
+    public Dictionary<Vector<int>, int?>.ValueCollection Values;
+#pragma warning restore NINO046
+}
+
+[NinoType]
 public sealed class BclBindingFixture<T>
 {
     public IProducerConsumerCollection<T> Producer;
@@ -154,15 +263,20 @@ public sealed class BclBindingFixture<T>
     public IImmutableDictionary<T, int> KeyMap;
     public ImmutableDictionary<T, int>.Builder KeyBuilder;
     public ImmutableSortedDictionary<T, int>.Builder SortedKeyBuilder;
+    public Dictionary<T, Action>.KeyCollection DictionaryKeys;
+    public SortedDictionary<T, Action>.KeyCollection SortedDictionaryKeys;
+    public ReadOnlyDictionary<T, Action>.KeyCollection ReadOnlyDictionaryKeys;
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     public FrozenSet<T> Frozen;
     public FrozenDictionary<int, T> FrozenMap;
     public FrozenDictionary<T, int> FrozenKeyMap;
+    public PriorityQueue<T, T>.UnorderedItemsCollection QueueItems;
 #endif
 #if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     public ReadOnlySet<T> ReadOnly;
     public OrderedDictionary<int, T> Ordered;
     public OrderedDictionary<T, int> OrderedKeyMap;
+    public OrderedDictionary<T, Action>.KeyCollection OrderedDictionaryKeys;
 #endif
 
     public static BclBindingFixture<T> Create(T item)
@@ -186,6 +300,7 @@ public sealed class BclBindingFixture<T>
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
             Frozen = items.ToFrozenSet(),
             FrozenMap = pairs.ToFrozenDictionary(),
+            QueueItems = new PriorityQueue<T, T>(new[] { (item, item) }).UnorderedItems,
 #endif
 #if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
             ReadOnly = new ReadOnlySet<T>(new HashSet<T>(items)),
@@ -198,11 +313,16 @@ public sealed class BclBindingFixture<T>
             fixture.KeyMap = ImmutableDictionary.CreateRange(keys);
             fixture.KeyBuilder = ImmutableDictionary.CreateRange(keys).ToBuilder();
             fixture.SortedKeyBuilder = ImmutableSortedDictionary.CreateRange(keys).ToBuilder();
+            var dictionary = new Dictionary<T, Action> { [item] = null };
+            fixture.DictionaryKeys = dictionary.Keys;
+            fixture.SortedDictionaryKeys = new SortedDictionary<T, Action> { [item] = null }.Keys;
+            fixture.ReadOnlyDictionaryKeys = new ReadOnlyDictionary<T, Action>(dictionary).Keys;
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
             fixture.FrozenKeyMap = keys.ToFrozenDictionary();
 #endif
 #if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
             fixture.OrderedKeyMap = new OrderedDictionary<T, int> { [item] = 1 };
+            fixture.OrderedDictionaryKeys = new OrderedDictionary<T, Action> { [item] = null }.Keys;
 #endif
         }
         return fixture;

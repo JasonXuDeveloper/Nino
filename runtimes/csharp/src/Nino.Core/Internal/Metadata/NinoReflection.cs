@@ -155,7 +155,12 @@ namespace Nino.Core.Internal
                 return null;
             if (type.IsGenericType)
             {
-                foreach (var argument in type.GetGenericArguments())
+                var arguments = type.GetGenericArguments();
+                if (type.DeclaringType is { } owner &&
+                    NinoFormatterBinding.DictionaryViewElement(type.Name, owner.Name, owner.Namespace) is >= 0 and var element)
+                    return HostSizedVectorIn(arguments[element], seen ??= new HashSet<Type> { type });
+
+                foreach (var argument in arguments)
                 {
                     if (HostSizedVectorIn(argument, seen ??= new HashSet<Type> { type }) is { } found)
                         return found;

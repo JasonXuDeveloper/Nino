@@ -80,6 +80,16 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoFormatterBinding
     {
+        /// <summary>The only owner type argument written by a dictionary view, or -1 for other types.</summary>
+        internal static int DictionaryViewElement(string view, string owner, string ownerNamespace)
+        {
+            if (ownerNamespace == "System.Collections.Generic"
+                ? owner is "Dictionary`2" or "SortedDictionary`2" or "OrderedDictionary`2"
+                : ownerNamespace == "System.Collections.ObjectModel" && owner == "ReadOnlyDictionary`2")
+                return view switch { "KeyCollection" => 0, "ValueCollection" => 1, _ => -1 };
+
+            return -1;
+        }
         // Specialize only after choosing a registration, so an open user formatter keeps its priority.
         internal static bool HasPlainListVariant(string metadataName) =>
             metadataName is "ListFormatter`3" or "UnmanagedListFormatter`2" or "NullableListFormatter`2";

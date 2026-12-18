@@ -38,10 +38,21 @@ using Nino.Core;
 
 // Collections of a specific definition.
 [assembly: NinoFormatter(typeof(DictionaryFormatter<,,,>))]
+[assembly: NinoFormatter(typeof(DictionaryKeysFormatter<,,>))]
+[assembly: NinoFormatter(typeof(SortedDictionaryKeysFormatter<,,>))]
+[assembly: NinoFormatter(typeof(ReadOnlyDictionaryKeysFormatter<,,>))]
+[assembly: NinoFormatter(typeof(DictionaryValuesFormatter<,,>),
+    typeof(Dictionary<,>.ValueCollection), typeof(SortedDictionary<,>.ValueCollection),
+    typeof(ReadOnlyDictionary<,>.ValueCollection)
+#if NET10_0_OR_GREATER
+    , typeof(OrderedDictionary<,>.ValueCollection)
+#endif
+)]
 [assembly: NinoFormatter(typeof(QueueFormatter<,>))]
 [assembly: NinoFormatter(typeof(StackFormatter<,>))]
 #if NET8_0_OR_GREATER
 [assembly: NinoFormatter(typeof(PriorityQueueFormatter<,,,>))]
+[assembly: NinoFormatter(typeof(PriorityQueueItemsFormatter<,,,>))]
 #endif
 [assembly: NinoFormatter(typeof(BlockingCollectionFormatter<,>))]
 [assembly: NinoFormatter(typeof(GroupingFormatter<,,,>))]
@@ -54,6 +65,7 @@ using Nino.Core;
 #if NET10_0_OR_GREATER
 [assembly: NinoFormatter(typeof(ReadOnlySetFormatter<,>))]
 [assembly: NinoFormatter(typeof(OrderedDictionaryFormatter<,,,>))]
+[assembly: NinoFormatter(typeof(OrderedDictionaryKeysFormatter<,,>))]
 #endif
 #if NET8_0_OR_GREATER
 [assembly: NinoFormatter(typeof(FrozenSetFormatter<,>))]

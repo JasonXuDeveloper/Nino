@@ -93,7 +93,7 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              interceptors that route them there (PrefetchTests), the gather of collections that are not
                              one run across its chunks, SortedList and PriorityQueue read into their storage for any pair,
                              and rejected reads that leave them empty (GatherTests), and BclBindingTests.cs for
-                             producer/consumer, frozen, read-only, ordered and immutable bindings
+                             producer/consumer, frozen, read-only, ordered, immutable and collection-view bindings
   FastPaths/                 the collection fast paths (arrays, blocks, dictionaries, linked lists, priority queues,
                              sorted collections and lists; CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
