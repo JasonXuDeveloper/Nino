@@ -18,7 +18,7 @@
     {"id": "o", "filters": ["*.NullableTest.*NullableFields*"]},
     {"id": "p", "filters": ["*.NullableTest.*NullableObject*", "*.CollectionsTest.*NullableLongs", "*.CollectionsTest.*NullableInts"]},
     {"id": "q", "filters": ["*.ExternalBufferTest.*", "*.BclTypesTest.*BitArray", "*.CollectionsTest.*TupleList", "*.CollectionsTest.*KeyValuePairs", "*.CollectionsTest.Nino*DateTimeOffsetTupleArray", "*.CollectionsTest.Nino*DateTimeOffsetTupleDictionary", "*.CollectionsTest.Nino*KeyValuePairsOfBlocks", "*.CollectionsTest.*ConcurrentDictionary"]},
-    {"id": "r", "filters": ["*.NullableTest.*ManagedStruct*", "*.CollectionsTest.Nino*MixedPairs*", "*.CollectionsTest.Nino*FlatEntries*"]},
+    {"id": "r", "filters": ["*.NullableTest.*ManagedStruct*", "*.CollectionsTest.Nino*MixedPairs*", "*.CollectionsTest.Nino*FlatEntries*", "*.CollectionsTest.Nino*ManagedSlots*", "*.CollectionsTest.Nino*DirectSequence*"]},
     {"id": "s", "filters": ["*.CollectionsTest.*NullableQueueInts", "*.CollectionsTest.*NullableHashSetInts", "*.CollectionsTest.*NullableLinkedListInts"]},
     {"id": "t", "filters": ["*.CollectionsTest.*NullableGridInts", "*.CollectionsTest.*NullableMemoryInts", "*.NullableTest.*RawNullable*"]},
     {"id": "u", "filters": ["*.CollectionsTest.*NullableCollectionInts", "*.CollectionsTest.*NullableConcurrentQueueInts", "*.CollectionsTest.*NullableIListInts", "*.NullableTest.*NullableStrings"]},

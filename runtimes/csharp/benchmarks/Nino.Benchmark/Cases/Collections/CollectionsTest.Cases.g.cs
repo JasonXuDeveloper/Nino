@@ -38,6 +38,11 @@ partial class CollectionsTest
     private ArrayBufferWriter<byte> _jsonBuffer;
     private Utf8JsonWriter _jsonWriter;
     private LuminBufferWriter _luminPackBuffer;
+    private ManagedStruct?[] _ninoManagedSlotsArrayRefill;
+    private List<ManagedStruct?> _ninoManagedSlotsListRefill;
+    private Dictionary<int, ManagedStruct?> _ninoManagedSlotsMapRefill;
+    private HashSet<ManagedStruct> _ninoManagedSlotsSetRefill;
+    private Dictionary<int, int?> _ninoManagedSlotsRawMapRefill;
 
     private static readonly P.NullableLongList NullableLongsProto;
     private static readonly byte[] NinoNullableLongsBytes;
@@ -168,6 +173,16 @@ partial class CollectionsTest
     private static readonly byte[] NinoFlatEntriesManagedSetBytes;
     private static readonly byte[] NinoFlatEntriesSealedSetBytes;
     private static readonly byte[] NinoFlatEntriesManagedMapBytes;
+    private static readonly byte[] NinoManagedSlotsListBytes;
+    private static readonly byte[] NinoManagedSlotsMapBytes;
+    private static readonly byte[] NinoManagedSlotsArrayRefillBytes;
+    private static readonly byte[] NinoManagedSlotsListRefillBytes;
+    private static readonly byte[] NinoManagedSlotsMapRefillBytes;
+    private static readonly byte[] NinoManagedSlotsSetRefillBytes;
+    private static readonly byte[] NinoManagedSlotsRawMapRefillBytes;
+    private static readonly byte[] NinoDirectSequenceQueueSmallBytes;
+    private static readonly byte[] NinoDirectSequenceStackSmallBytes;
+    private static readonly byte[] NinoDirectSequenceBagSmallBytes;
     private static readonly byte[] NinoSelfTreeBytes;
     private static readonly byte[] MemoryPackSelfTreeBytes;
     private static readonly byte[] NinoJaggedIntsBytes;
@@ -422,6 +437,26 @@ partial class CollectionsTest
 
         NinoFlatEntriesManagedMapBytes = NinoSerializer.Serialize(FlatEntriesManagedMap);
 
+        NinoManagedSlotsListBytes = NinoSerializer.Serialize(ManagedSlotsList);
+
+        NinoManagedSlotsMapBytes = NinoSerializer.Serialize(ManagedSlotsMap);
+
+        NinoManagedSlotsArrayRefillBytes = NinoSerializer.Serialize(ManagedSlotsArrayRefill);
+
+        NinoManagedSlotsListRefillBytes = NinoSerializer.Serialize(ManagedSlotsListRefill);
+
+        NinoManagedSlotsMapRefillBytes = NinoSerializer.Serialize(ManagedSlotsMapRefill);
+
+        NinoManagedSlotsSetRefillBytes = NinoSerializer.Serialize(ManagedSlotsSetRefill);
+
+        NinoManagedSlotsRawMapRefillBytes = NinoSerializer.Serialize(ManagedSlotsRawMapRefill);
+
+        NinoDirectSequenceQueueSmallBytes = NinoSerializer.Serialize(DirectSequenceQueueSmall);
+
+        NinoDirectSequenceStackSmallBytes = NinoSerializer.Serialize(DirectSequenceStackSmall);
+
+        NinoDirectSequenceBagSmallBytes = NinoSerializer.Serialize(DirectSequenceBagSmall);
+
         NinoSelfTreeBytes = NinoSerializer.Serialize(SelfTree);
         MemoryPackSelfTreeBytes = MemoryPackSerializer.Serialize(SelfTree);
 
@@ -557,6 +592,16 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesManagedSet), NinoFlatEntriesManagedSetBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesSealedSet), NinoFlatEntriesSealedSetBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesManagedMap), NinoFlatEntriesManagedMapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsList), NinoManagedSlotsListBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsMap), NinoManagedSlotsMapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsArrayRefill), NinoManagedSlotsArrayRefillBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsListRefill), NinoManagedSlotsListRefillBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsMapRefill), NinoManagedSlotsMapRefillBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsSetRefill), NinoManagedSlotsSetRefillBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsRawMapRefill), NinoManagedSlotsRawMapRefillBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceQueueSmall), NinoDirectSequenceQueueSmallBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceStackSmall), NinoDirectSequenceStackSmallBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceBagSmall), NinoDirectSequenceBagSmallBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSelfTree), NinoSelfTreeBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeJaggedInts), NinoJaggedIntsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNestedLists), NinoNestedListsBytes.Length);
@@ -754,6 +799,11 @@ partial class CollectionsTest
         // What JsonSerializer's own writers use: no validation of the writer's calls.
         _jsonWriter = new Utf8JsonWriter(_jsonBuffer, new JsonWriterOptions { SkipValidation = true });
         _luminPackBuffer = LuminPackBuffers.Rent();
+        _ninoManagedSlotsArrayRefill = NinoDeserializer.Deserialize<ManagedStruct?[]>(NinoManagedSlotsArrayRefillBytes);
+        _ninoManagedSlotsListRefill = NinoDeserializer.Deserialize<List<ManagedStruct?>>(NinoManagedSlotsListRefillBytes);
+        _ninoManagedSlotsMapRefill = NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct?>>(NinoManagedSlotsMapRefillBytes);
+        _ninoManagedSlotsSetRefill = NinoDeserializer.Deserialize<HashSet<ManagedStruct>>(NinoManagedSlotsSetRefillBytes);
+        _ninoManagedSlotsRawMapRefill = NinoDeserializer.Deserialize<Dictionary<int, int?>>(NinoManagedSlotsRawMapRefillBytes);
     }
 
     /// <summary>The class's own setup, before the buffers'.</summary>
@@ -2603,6 +2653,151 @@ partial class CollectionsTest
     public Dictionary<int, ManagedStruct> NinoDeserializeFlatEntriesManagedMap()
     {
         return NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct>>(NinoFlatEntriesManagedMapBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsListSerialize")]
+    public int NinoSerializeManagedSlotsList()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsList, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsListDeserialize")]
+    public List<ManagedStruct?> NinoDeserializeManagedSlotsList()
+    {
+        return NinoDeserializer.Deserialize<List<ManagedStruct?>>(NinoManagedSlotsListBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsMapSerialize")]
+    public int NinoSerializeManagedSlotsMap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsMap, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsMapDeserialize")]
+    public Dictionary<int, ManagedStruct?> NinoDeserializeManagedSlotsMap()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct?>>(NinoManagedSlotsMapBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsArrayRefillSerialize")]
+    public int NinoSerializeManagedSlotsArrayRefill()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsArrayRefill, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsArrayRefillDeserialize")]
+    public ManagedStruct?[] NinoDeserializeManagedSlotsArrayRefill()
+    {
+        NinoDeserializer.Deserialize(NinoManagedSlotsArrayRefillBytes, ref _ninoManagedSlotsArrayRefill);
+        return _ninoManagedSlotsArrayRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsListRefillSerialize")]
+    public int NinoSerializeManagedSlotsListRefill()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsListRefill, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsListRefillDeserialize")]
+    public List<ManagedStruct?> NinoDeserializeManagedSlotsListRefill()
+    {
+        NinoDeserializer.Deserialize(NinoManagedSlotsListRefillBytes, ref _ninoManagedSlotsListRefill);
+        return _ninoManagedSlotsListRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsMapRefillSerialize")]
+    public int NinoSerializeManagedSlotsMapRefill()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsMapRefill, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsMapRefillDeserialize")]
+    public Dictionary<int, ManagedStruct?> NinoDeserializeManagedSlotsMapRefill()
+    {
+        NinoDeserializer.Deserialize(NinoManagedSlotsMapRefillBytes, ref _ninoManagedSlotsMapRefill);
+        return _ninoManagedSlotsMapRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsSetRefillSerialize")]
+    public int NinoSerializeManagedSlotsSetRefill()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsSetRefill, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsSetRefillDeserialize")]
+    public HashSet<ManagedStruct> NinoDeserializeManagedSlotsSetRefill()
+    {
+        NinoDeserializer.Deserialize(NinoManagedSlotsSetRefillBytes, ref _ninoManagedSlotsSetRefill);
+        return _ninoManagedSlotsSetRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsRawMapRefillSerialize")]
+    public int NinoSerializeManagedSlotsRawMapRefill()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ManagedSlotsRawMapRefill, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsRawMapRefillDeserialize")]
+    public Dictionary<int, int?> NinoDeserializeManagedSlotsRawMapRefill()
+    {
+        NinoDeserializer.Deserialize(NinoManagedSlotsRawMapRefillBytes, ref _ninoManagedSlotsRawMapRefill);
+        return _ninoManagedSlotsRawMapRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceQueueSmallSerialize")]
+    public int NinoSerializeDirectSequenceQueueSmall()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DirectSequenceQueueSmall, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceQueueSmallDeserialize")]
+    public ConcurrentQueue<int> NinoDeserializeDirectSequenceQueueSmall()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentQueue<int>>(NinoDirectSequenceQueueSmallBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceStackSmallSerialize")]
+    public int NinoSerializeDirectSequenceStackSmall()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DirectSequenceStackSmall, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceStackSmallDeserialize")]
+    public ConcurrentStack<int> NinoDeserializeDirectSequenceStackSmall()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentStack<int>>(NinoDirectSequenceStackSmallBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceBagSmallSerialize")]
+    public int NinoSerializeDirectSequenceBagSmall()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DirectSequenceBagSmall, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceBagSmallDeserialize")]
+    public ConcurrentBag<int> NinoDeserializeDirectSequenceBagSmall()
+    {
+        return NinoDeserializer.Deserialize<ConcurrentBag<int>>(NinoDirectSequenceBagSmallBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("SelfTreeSerialize")]
