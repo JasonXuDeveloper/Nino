@@ -161,6 +161,13 @@ partial class CollectionsTest
     private static readonly byte[] NinoSortedDictionaryPolymorphicBytes;
     private static readonly byte[] NinoConcurrentDictionaryPolymorphicBytes;
     private static readonly byte[] NinoImmutableDictionaryPolymorphicBytes;
+    private static readonly byte[] NinoMixedPairsPolymorphicKeyBytes;
+    private static readonly byte[] NinoMixedPairsStringManagedBytes;
+    private static readonly byte[] NinoMixedPairsStringSealedBytes;
+    private static readonly byte[] NinoMixedPairsNullableRawBytes;
+    private static readonly byte[] NinoFlatEntriesManagedSetBytes;
+    private static readonly byte[] NinoFlatEntriesSealedSetBytes;
+    private static readonly byte[] NinoFlatEntriesManagedMapBytes;
     private static readonly byte[] NinoSelfTreeBytes;
     private static readonly byte[] MemoryPackSelfTreeBytes;
     private static readonly byte[] NinoJaggedIntsBytes;
@@ -401,6 +408,20 @@ partial class CollectionsTest
 
         NinoImmutableDictionaryPolymorphicBytes = NinoSerializer.Serialize(ImmutableDictionaryPolymorphic);
 
+        NinoMixedPairsPolymorphicKeyBytes = NinoSerializer.Serialize(MixedPairsPolymorphicKey);
+
+        NinoMixedPairsStringManagedBytes = NinoSerializer.Serialize(MixedPairsStringManaged);
+
+        NinoMixedPairsStringSealedBytes = NinoSerializer.Serialize(MixedPairsStringSealed);
+
+        NinoMixedPairsNullableRawBytes = NinoSerializer.Serialize(MixedPairsNullableRaw);
+
+        NinoFlatEntriesManagedSetBytes = NinoSerializer.Serialize(FlatEntriesManagedSet);
+
+        NinoFlatEntriesSealedSetBytes = NinoSerializer.Serialize(FlatEntriesSealedSet);
+
+        NinoFlatEntriesManagedMapBytes = NinoSerializer.Serialize(FlatEntriesManagedMap);
+
         NinoSelfTreeBytes = NinoSerializer.Serialize(SelfTree);
         MemoryPackSelfTreeBytes = MemoryPackSerializer.Serialize(SelfTree);
 
@@ -529,6 +550,13 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSortedDictionaryPolymorphic), NinoSortedDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeConcurrentDictionaryPolymorphic), NinoConcurrentDictionaryPolymorphicBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableDictionaryPolymorphic), NinoImmutableDictionaryPolymorphicBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMixedPairsPolymorphicKey), NinoMixedPairsPolymorphicKeyBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMixedPairsStringManaged), NinoMixedPairsStringManagedBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMixedPairsStringSealed), NinoMixedPairsStringSealedBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMixedPairsNullableRaw), NinoMixedPairsNullableRawBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesManagedSet), NinoFlatEntriesManagedSetBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesSealedSet), NinoFlatEntriesSealedSetBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesManagedMap), NinoFlatEntriesManagedMapBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSelfTree), NinoSelfTreeBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeJaggedInts), NinoJaggedIntsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNestedLists), NinoNestedListsBytes.Length);
@@ -2477,6 +2505,104 @@ partial class CollectionsTest
     public ImmutableDictionary<int, PolymorphicFooBase> NinoDeserializeImmutableDictionaryPolymorphic()
     {
         return NinoDeserializer.Deserialize<ImmutableDictionary<int, PolymorphicFooBase>>(NinoImmutableDictionaryPolymorphicBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsPolymorphicKeySerialize")]
+    public int NinoSerializeMixedPairsPolymorphicKey()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MixedPairsPolymorphicKey, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsPolymorphicKeyDeserialize")]
+    public Dictionary<PolymorphicFooBase, int> NinoDeserializeMixedPairsPolymorphicKey()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<PolymorphicFooBase, int>>(NinoMixedPairsPolymorphicKeyBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsStringManagedSerialize")]
+    public int NinoSerializeMixedPairsStringManaged()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MixedPairsStringManaged, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsStringManagedDeserialize")]
+    public Dictionary<string, ManagedStruct> NinoDeserializeMixedPairsStringManaged()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<string, ManagedStruct>>(NinoMixedPairsStringManagedBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsStringSealedSerialize")]
+    public int NinoSerializeMixedPairsStringSealed()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MixedPairsStringSealed, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsStringSealedDeserialize")]
+    public Dictionary<string, ScatteredItem> NinoDeserializeMixedPairsStringSealed()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<string, ScatteredItem>>(NinoMixedPairsStringSealedBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsNullableRawSerialize")]
+    public int NinoSerializeMixedPairsNullableRaw()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MixedPairsNullableRaw, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("MixedPairsNullableRawDeserialize")]
+    public Dictionary<int, int?> NinoDeserializeMixedPairsNullableRaw()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, int?>>(NinoMixedPairsNullableRawBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesManagedSetSerialize")]
+    public int NinoSerializeFlatEntriesManagedSet()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(FlatEntriesManagedSet, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesManagedSetDeserialize")]
+    public HashSet<ManagedStruct> NinoDeserializeFlatEntriesManagedSet()
+    {
+        return NinoDeserializer.Deserialize<HashSet<ManagedStruct>>(NinoFlatEntriesManagedSetBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesSealedSetSerialize")]
+    public int NinoSerializeFlatEntriesSealedSet()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(FlatEntriesSealedSet, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesSealedSetDeserialize")]
+    public HashSet<ScatteredItem> NinoDeserializeFlatEntriesSealedSet()
+    {
+        return NinoDeserializer.Deserialize<HashSet<ScatteredItem>>(NinoFlatEntriesSealedSetBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesManagedMapSerialize")]
+    public int NinoSerializeFlatEntriesManagedMap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(FlatEntriesManagedMap, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FlatEntriesManagedMapDeserialize")]
+    public Dictionary<int, ManagedStruct> NinoDeserializeFlatEntriesManagedMap()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct>>(NinoFlatEntriesManagedMapBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("SelfTreeSerialize")]
