@@ -380,6 +380,8 @@ namespace Nino.Core.Internal
             Read<T, TFormatter>(values, ref reader, fresh: true);
         }
 
+        // CA1517 (newer SDKs) sees only the ReadOnlySpan conversion: ReadRun fills the values the run points at.
+#pragma warning disable CA1517
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadFreshPairs<T, TFormatter>(Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
@@ -387,6 +389,7 @@ namespace Nino.Core.Internal
             var run = NinoRun.Unscoped(NinoRun.Of((ReadOnlySpan<T>)values));
             default(TFormatter).ReadRun(in run, ref reader);
         }
+#pragma warning restore CA1517
 
         /// <summary>
         /// The one read of values in a row (#355), every entry point's: an array's, a list's backing array, a ring's
