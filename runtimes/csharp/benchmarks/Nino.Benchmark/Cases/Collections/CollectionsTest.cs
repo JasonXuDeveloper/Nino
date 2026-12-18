@@ -83,6 +83,16 @@ namespace Nino.Benchmark;
 [BenchCase("FlatEntriesManagedSet", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("FlatEntriesSealedSet", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("FlatEntriesManagedMap", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ManagedSlotsList", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ManagedSlotsMap", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ManagedSlotsArrayRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsListRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsSetRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsRawMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("DirectSequenceQueueSmall", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("DirectSequenceStackSmall", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("DirectSequenceBagSmall", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
 [BenchCase("JaggedInts", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
@@ -145,6 +155,17 @@ public partial class CollectionsTest
         CreateSparseSet(CreateSealedEntry);
     private static readonly Dictionary<int, ManagedStruct> FlatEntriesManagedMap =
         Enumerable.Range(0, N).ToDictionary(i => i, CreateManagedEntry);
+    private static readonly ManagedStruct?[] ManagedSlotsArrayRefill = ManagedStruct.CreateNullableArray(N);
+    private static readonly List<ManagedStruct?> ManagedSlotsList = new(ManagedSlotsArrayRefill);
+    private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMap =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => ManagedSlotsArrayRefill[i]);
+    private static readonly List<ManagedStruct?> ManagedSlotsListRefill = ManagedSlotsList;
+    private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMapRefill = ManagedSlotsMap;
+    private static readonly HashSet<ManagedStruct> ManagedSlotsSetRefill = FlatEntriesManagedSet;
+    private static readonly Dictionary<int, int?> ManagedSlotsRawMapRefill = MixedPairsNullableRaw;
+    private static readonly ConcurrentQueue<int> DirectSequenceQueueSmall = new(Enumerable.Range(0, 24));
+    private static readonly ConcurrentStack<int> DirectSequenceStackSmall = new(Enumerable.Range(0, 24));
+    private static readonly ConcurrentBag<int> DirectSequenceBagSmall = new(Enumerable.Range(0, 24));
 
     private static ManagedStruct CreateManagedEntry(int i) => new() { Id = i, Name = ImmutableArrayStrings[i] };
 

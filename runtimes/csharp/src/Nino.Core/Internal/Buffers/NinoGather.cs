@@ -364,6 +364,23 @@ namespace Nino.Core.Internal
                 ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
         }
 
+        // Native delivery takes a value directly, so a scalar need not be spilled into a one-element span.
+        internal interface INativeTarget<T>
+        {
+            void Add(T item);
+        }
+
+        /// <summary>Bounds-checks and delivers a native wire run directly to a collection.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, ref Reader reader)
+            where TTarget : struct, INativeTarget<T>
+        {
+            int stride = Unsafe.SizeOf<T>();
+            ref byte source = ref reader.ReadElements(count, stride);
+            for (int i = 0; i < count; i++, source = ref Unsafe.Add(ref source, stride))
+                target.Add(NinoUnsafe.Read<T>(ref source));
+        }
+
         // A split destination can adopt checked packed bytes directly or take the same values in decoded chunks.
         internal interface IProjectedTarget<T> : INinoGatherTarget<T>
         {
@@ -431,11 +448,15 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>A collection that takes each element through <typeparamref name="TAdder"/>'s <c>Add</c>.</summary>
-        internal struct Adds<TCollection, T, TAdder> : INinoGatherTarget<T> where TAdder : struct, INinoAdder<TCollection, T>
+        internal struct Adds<TCollection, T, TAdder> : INinoGatherTarget<T>, INativeTarget<T>
+            where TAdder : struct, INinoAdder<TCollection, T>
         {
             private readonly TCollection _collection;
 
             public Adds(TCollection collection) => _collection = collection;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(T item) => default(TAdder).Add(_collection, item);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(Span<T> chunk)

@@ -107,6 +107,11 @@ namespace Nino.Core.Internal
 
         public static readonly bool CursorItem = default(TFormatter).HasCursorItem;
 
+        // Managed nullable items compose in maps and on writes. A standalone sequence's scalar
+        // read keeps less state live while it reads the nullable body (A/B 50342941440).
+        public static readonly bool ScalarSequenceRead = typeof(TFormatter).IsGenericType &&
+            typeof(TFormatter).GetGenericTypeDefinition() == typeof(NullableFormatter<,>);
+
         public static readonly bool SealedRunItem = default(TFormatter).HasSealedRunItem;
 
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one

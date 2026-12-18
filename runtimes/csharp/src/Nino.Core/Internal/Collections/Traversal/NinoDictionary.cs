@@ -372,7 +372,7 @@ namespace Nino.Core
                 length == before && length > 0 && TryRefillOrderedStringKeys(dictionary, length, ref reader))
                 return;
 
-            // Also when the keys read (into an array of the length) would take far more memory than the data.
+            // The capacity check keeps a heavy key run from renting too much memory.
             if (before == 0 || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
@@ -381,6 +381,9 @@ namespace Nino.Core
                 Read(dictionary, length, ref reader);
                 return;
             }
+
+            if (KeyKind == NinoElementKind.Raw && NullableValueRun && TryRefillNullable(dictionary, length, ref reader))
+                return;
 
 #if NET8_0_OR_GREATER
             // Small merges use a bounded, GC-tracked local for their keys. Larger keys or runs rent as before.
@@ -400,6 +403,21 @@ namespace Nino.Core
             {
                 NinoCollections.ReturnRented(seen);
             }
+        }
+
+        private static readonly bool NullableValueRun = ValueKind == NinoElementKind.Slot ||
+            NinoKind<TValueFormatter>.CursorItem && Nullable.GetUnderlyingType(typeof(TValue)) != null;
+
+        // Keep the bulk reset and both fill branches out of the generated refill caller.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryRefillNullable(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        {
+            if (!ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) || PairsMayRecycle)
+                return false;
+
+            Reset(dictionary, length, reader.Remaining);
+            Read(dictionary, length, ref reader);
+            return true;
         }
 
         // Fixed-size raw values can be replayed by the normal merge if a later key does not match.

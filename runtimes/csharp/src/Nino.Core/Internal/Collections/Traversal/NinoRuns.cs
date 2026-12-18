@@ -476,7 +476,7 @@ namespace Nino.Core.Internal
             // which stays in the caller's registers. Raw values and blocks that reach here are read one by one with
             // their checks, as before.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
-                !ShortFlatValues<T, TFormatter>(count))
+                !NinoKind<TFormatter>.ScalarSequenceRead && !ShortFlatValues<T, TFormatter>(count))
             {
                 ReadCursorRun<T, TFormatter>(run, ref reader);
                 return;

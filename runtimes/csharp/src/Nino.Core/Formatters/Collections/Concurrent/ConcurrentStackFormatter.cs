@@ -49,7 +49,7 @@ namespace Nino.Core
             NinoCollections.AddAll<ConcurrentStack<T>, T, TFormatter, Adder>(stack, length, ref reader);
         }
 
-        private struct Adder : INinoAdder<ConcurrentStack<T>, T>
+        internal struct Adder : INinoAdder<ConcurrentStack<T>, T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(ConcurrentStack<T> target, T item) => target.Push(item);
