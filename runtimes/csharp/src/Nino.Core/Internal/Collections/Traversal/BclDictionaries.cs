@@ -160,7 +160,7 @@ namespace Nino.Core
             }
 #endif
             NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
-                length, ref reader);
+                length, ref reader, readRuns: true);
             return builds.Concurrent;
         }
 

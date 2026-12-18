@@ -311,7 +311,7 @@ namespace Nino.Core.Internal
                 if (!NinoElements.ReadOverwrites<T, TFormatter>())
                     part.Clear();
                 // Fresh: the chunk's values are copies the collection already took.
-                NinoRuns.Read<T, TFormatter>(part, ref reader, fresh: true);
+                NinoRuns.ReadFresh<T, TFormatter>(part, ref reader);
                 target.Add(part);
                 left -= count;
             }
@@ -325,12 +325,14 @@ namespace Nino.Core.Internal
         /// setup took registers and stack from every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader,
+            bool readRuns = false)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
             if (length != 0)
-                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader, ReadsChunks<T, TFormatter>());
+                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader,
+                    ReadsChunks<T, TFormatter>() || readRuns && NinoKind<TFormatter>.ReadRuns);
         }
 
         /// <summary>Decodes the entire run before the destination can compare, link or publish its items.</summary>

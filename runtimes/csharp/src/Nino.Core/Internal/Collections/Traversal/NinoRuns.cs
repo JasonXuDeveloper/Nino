@@ -364,6 +364,30 @@ namespace Nino.Core.Internal
             Read<T, TFormatter>(new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
                 NinoRun.NoKey, NinoRun.AllInUse), ref reader, prechecked, fresh);
 
+        /// <summary>Reads into unpublished scratch storage, where the keyed run can fill each pair in place.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadFresh<T, TFormatter>(Span<T> values, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<TFormatter>.ReadRuns)
+            {
+                if (!values.IsEmpty)
+                    ReadFreshPairs<T, TFormatter>(values, ref reader);
+                return;
+            }
+
+            Read<T, TFormatter>(values, ref reader, fresh: true);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadFreshPairs<T, TFormatter>(Span<T> values, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var run = NinoRun.Unscoped(NinoRun.Of((ReadOnlySpan<T>)values));
+            default(TFormatter).ReadRun(in run, ref reader);
+        }
+
         /// <summary>
         /// The one read of values in a row (#355), every entry point's: an array's, a list's backing array, a ring's
         /// from its start, a chunk, reusing the existing values; the caller publishes what it filled (a list's count,
