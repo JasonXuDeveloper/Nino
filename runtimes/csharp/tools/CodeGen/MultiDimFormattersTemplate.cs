@@ -7,8 +7,10 @@ namespace Nino.CodeGen
 {
     internal static class MultiDimFormattersTemplate
     {
-        /// <summary>The ranks generated: <c>T[,]</c> to <c>T[,,,]</c> (<c>ArrayShape</c> holds four lengths).</summary>
-        public const int MinRank = 2, MaxRank = 4;
+        /// <summary>The ranks generated, through the CLR's maximum array rank.</summary>
+        public const int MinRank = 2, MaxRank = 32;
+
+        private const int SpecializedRank = 4;
 
         /// <summary>Path of the output, relative to the repository root.</summary>
         public const string OutputPath = "src/Nino.Core/Formatters/MultiDimFormatters.g.cs";
@@ -24,17 +26,23 @@ namespace Nino.CodeGen
             sb.Append("//     dotnet run --project runtimes/csharp/tools/CodeGen\n");
             sb.Append("// from the repository root. MultiDimFormattersGenerationTests fails while this file is out of date.\n");
             sb.Append("// </auto-generated>\n");
+            sb.Append("using System;\n");
             sb.Append("using System.Runtime.CompilerServices;\n");
             sb.Append("#if NET8_0_OR_GREATER\nusing System.Buffers;\nusing System.Runtime.InteropServices;\n#endif\n");
             sb.Append("using Nino.Core.Internal;\n");
             sb.Append("\n");
-            sb.Append("namespace Nino.Core\n");
+            for (int rank = SpecializedRank + 1; rank <= MaxRank; rank++)
+                sb.Append($"[assembly: Nino.Core.NinoFormatter(typeof(Nino.Core.Array{rank}DFormatter<,>))]\n");
+            sb.Append("\nnamespace Nino.Core\n");
             sb.Append("{\n");
             for (int rank = MinRank; rank <= MaxRank; rank++)
             {
                 if (rank > MinRank)
                     sb.Append("\n");
-                AppendFormatter(sb, rank);
+                if (rank <= SpecializedRank)
+                    AppendFormatter(sb, rank);
+                else
+                    AppendHigherRank(sb, rank);
             }
 
             sb.Append("}\n");
@@ -49,6 +57,8 @@ namespace Nino.CodeGen
             string name = $"Array{rank}DFormatter<T, TFormatter>";
 
             sb.Append($"    /// <summary><c>{type}</c>: {RankNames[rank]} (first is -1 for null), then the elements in row-major order.</summary>\n");
+            sb.Append("    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.\n");
+            sb.Append("    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>\n");
             sb.Append($"    public struct {name} : INinoFormatter<{type}>\n");
             sb.Append("        where TFormatter : struct, INinoFormatter<T>\n");
             sb.Append("    {\n");
@@ -109,6 +119,25 @@ namespace Nino.CodeGen
             sb.Append("            NinoRecycler.Replace(ref value, array);\n");
             sb.Append("        }\n");
             sb.Append("    }\n");
+        }
+        private static void AppendHigherRank(StringBuilder sb, int rank)
+        {
+            string type = "T[" + new string(',', rank - 1) + "]";
+            string first = string.Join(", ", Enumerable.Range(0, rank).Select(i => $"array.GetLowerBound({i})"));
+            string lengths = string.Join(", ", Enumerable.Range(0, rank).Select(i => $"lengths[{i}]"));
+            string driver = $"HigherRankArray<T, {type}, TFormatter, Shape>";
+
+            sb.Append($"    /// <summary>A rank-{rank} array, with one length per dimension and row-major elements.</summary>\n");
+            sb.Append("    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>\n");
+            sb.Append($"    public struct Array{rank}DFormatter<T, TFormatter> : INinoFormatter<{type}>\n");
+            sb.Append("        where TFormatter : struct, INinoFormatter<T>\n    {\n");
+            sb.Append($"        public void Serialize({type} value, ref Writer writer) => {driver}.Write(value, ref writer);\n");
+            sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value) => {driver}.Read(ref reader, ref value);\n\n");
+            sb.Append($"        private readonly struct Shape : IRankedArray<T, {type}>\n        {{\n");
+            sb.Append($"            public int Rank => {rank};\n");
+            sb.Append($"            public {type} Create(ReadOnlySpan<int> lengths) => new T[{lengths}];\n");
+            sb.Append($"            public ref T First({type} array) => ref array[{first}];\n");
+            sb.Append("        }\n    }\n");
         }
     }
 }

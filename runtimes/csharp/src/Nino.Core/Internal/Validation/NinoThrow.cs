@@ -130,10 +130,21 @@ namespace Nino.Core.Internal
                 "Mark it with [NinoType].");
 
         [MethodImpl(Cold)]
-        public static void NoFormatter(Type type) =>
+        public static void NoFormatter(Type type)
+        {
+            // A rank-one array with explicit bounds is a different CLR type from the supported vector.
+            if (type.IsArray && type.GetArrayRank() == 1 &&
+#if NET8_0_OR_GREATER
+                !type.IsSZArray)
+#else
+                type != type.GetElementType().MakeArrayType())
+#endif
+                throw new NotSupportedException("Nino: rank-one arrays with explicit bounds are not supported.");
+
             throw new InvalidOperationException(
                 $"Nino: no formatter for {type.FullName}. Mark it with [NinoType], or declare a struct formatter with " +
                 "[assembly: NinoFormatter] (or [NinoMemberFormatter] on the member).");
+        }
 
         [MethodImpl(Cold)]
         public static void MissingCapability(Type valueType, string member) =>

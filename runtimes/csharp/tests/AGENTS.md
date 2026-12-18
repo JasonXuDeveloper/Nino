@@ -70,7 +70,8 @@ Serialization/               round trips of the public API: private members, cus
   Types/                     primitives, BCL types, DateTimeOffset, tuples and pairs, records, generics
   Strings/                   string encodings (StringEncodingTests) and UTF-8 on the wire (Utf8WireTests)
 Collections/                 arrays, BCL and user collections, empty ones, Stack/Queue through their arrays, the
-                             legacy string and object bindings in LegacyCollectionTests.cs,
+                             legacy string and object bindings in LegacyCollectionTests.cs, the rank and bounds
+                             checks in ArrayRankTests.cs, the BCL storage matrix in StorageMatrixTests.cs,
                              runs every contiguous collection writes through (RunTests: every collection with every
                              element kind, free entries, the polymorphic run loop's keys and bytes, composites'
                              dispatch bit, pairs in lists and arrays taking a dictionary's paths, hostile pairs on every
