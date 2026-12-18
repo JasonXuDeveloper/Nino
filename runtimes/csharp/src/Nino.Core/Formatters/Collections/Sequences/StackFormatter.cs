@@ -49,26 +49,39 @@ namespace Nino.Core
                 return;
             }
 
-            writer.WriteLength(count);
-            if (count != 0)
+            if (count == 0)
+                writer.WriteLength(0);
+            else
                 WriteReversed(value, count, ref writer);
         }
 
         /// <summary>
-        /// Enumeration is top to bottom; written bottom to top so reading is a sequence of pushes: the snapshot
-        /// reversed, then written as a span (a block for elements of a fixed size). Out of line, where the stack's
-        /// fields are not known.
+        /// The public stack API exposes top-to-bottom order. Copy a short stack once, or gather it into capped
+        /// chunks, then write the runs from bottom to top.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteReversed(TStack value, int count, ref Writer writer)
+        internal static void WriteReversed(TStack value, int count, ref Writer writer)
         {
+            if (count > NinoGather<T>.Length)
+            {
+                var source = new NinoGathered.Enumerated<T, Stack<T>.Enumerator>(value.GetEnumerator());
+                int stride = NinoKind.Stride<T, TFormatter>();
+                if (stride > 0)
+                    NinoGather.WriteReversedFixed<T, TFormatter, NinoGathered.Enumerated<T, Stack<T>.Enumerator>>(
+                        source, count, stride, ref writer);
+                else
+                    NinoGather.WriteReversed<T, TFormatter, NinoGathered.Enumerated<T, Stack<T>.Enumerator>>(
+                        source, ref writer);
+                return;
+            }
+
             var buffer = ArrayPool<T>.Shared.Rent(count);
             try
             {
                 value.CopyTo(buffer, 0);
                 var items = new Span<T>(buffer, 0, count);
                 items.Reverse();
-                NinoRuns.Write<T, TFormatter>(items, ref writer);
+                NinoCollections.WriteSpan<T, TFormatter>(items, ref writer);
             }
             finally
             {

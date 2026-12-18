@@ -74,8 +74,22 @@ namespace Nino.Immutable
                 return cached;
 
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
-            var built = HashTrees.Usable ? SetTree<T>.Create(input) : Build(input.ToArray());
+            var built = HashTrees.Usable ? SetTree<T>.Create(input) : BuildAligned(input);
             return ImmutableReadCache<ImmutableHashSet<T>>.Remember(payload, built);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableHashSet<T> BuildAligned(NinoTreeInput<T> input)
+        {
+            var items = ImmutableCollections.RentAligned(input);
+            try
+            {
+                return Build(items.AsSpan(0, input.Count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
         }
 
         // Built as its tree where it can be (HashTrees), else added one by one to a builder (CreateRange enumerates

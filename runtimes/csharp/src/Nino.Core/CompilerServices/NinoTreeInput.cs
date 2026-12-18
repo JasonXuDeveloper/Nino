@@ -83,12 +83,31 @@ namespace Nino.Core.CompilerServices
         /// <summary>Copies the items into aligned storage.</summary>
         public void CopyTo(Span<T> destination)
         {
+            destination = destination.Slice(0, Count);
             if (_wire.IsEmpty)
-                _items.CopyTo(destination);
+                CopyChunks(_items, destination, NinoGather<T>.Length);
             else
-                _wire.CopyTo(MemoryMarshal.CreateSpan(
-                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)),
-                    checked(destination.Length * Unsafe.SizeOf<T>())));
+                CopyChunks(_wire, MemoryMarshal.CreateSpan(
+                        ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(destination)), _wire.Length),
+                    NinoGather<T>.Length * Unsafe.SizeOf<T>());
+        }
+
+        private static void CopyChunks<TItem>(ReadOnlySpan<TItem> source, Span<TItem> destination, int cap)
+        {
+            // An overlapping destination needs one move so a chunk cannot overwrite the next source chunk.
+            if (source.Length <= cap || source.Overlaps(destination))
+            {
+                source.CopyTo(destination);
+                return;
+            }
+
+            while (!source.IsEmpty)
+            {
+                int count = Math.Min(source.Length, cap);
+                source.Slice(0, count).CopyTo(destination);
+                source = source.Slice(count);
+                destination = destination.Slice(count);
+            }
         }
 
         /// <summary>Returns an aligned copy of the run for a builder that needs an array.</summary>

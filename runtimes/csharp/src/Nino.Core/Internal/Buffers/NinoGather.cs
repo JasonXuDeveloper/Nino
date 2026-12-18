@@ -55,6 +55,16 @@ namespace Nino.Core.Internal
         public static bool InPlace<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Memory<T, TFormatter>.Is;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool PreferInPlaceOnArm64<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>
+        {
+#if NET10_0_OR_GREATER
+            return System.Runtime.Intrinsics.Arm.ArmBase.Arm64.IsSupported && InPlace<T, TFormatter>();
+#else
+            return false;
+#endif
+        }
+
         /// <summary>The size of a raw or fixed-width block item, or zero for other items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int FixedSize<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>
@@ -218,6 +228,31 @@ namespace Nino.Core.Internal
             if (count >= 0 && total != count)
                 NinoThrow.ModifiedDuringWrite();
             return (int)total;
+        }
+
+        /// <summary>Writes a counted fixed-width run in reverse with one reusable chunk.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteReversedFixed<T, TFormatter, TSource>(TSource source, int count, int stride,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TSource : struct, INinoGatherSource<T>
+        {
+            ref byte output = ref writer.ReserveCounted(count, stride);
+            var chunk = NinoGather<T>.Take();
+            var span = chunk.Span;
+            for (int left = count; left > 0;)
+            {
+                var part = span.Slice(0, Math.Min(left, span.Length));
+                if (source.Fill(part) != part.Length)
+                    NinoThrow.ModifiedDuringWrite();
+
+                part.Reverse();
+                left -= part.Length;
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref output, left * stride), part);
+            }
+
+            source.Finish();
+            NinoGather<T>.Return(chunk, Math.Min(count, span.Length));
         }
 
         /// <summary>

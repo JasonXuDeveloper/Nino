@@ -407,6 +407,20 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void ImmutableUnorderedRawSetsReadAcrossAlignmentChunks()
+        {
+            var items = Enumerable.Range(0, NinoGather<int>.Length + 3).Reverse().ToArray();
+            var bytes = NinoSerializer.Serialize(items);
+            Assert.IsTrue(NinoDeserializer.Deserialize<ImmutableHashSet<int>>(bytes).SetEquals(items));
+            Assert.IsTrue(NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(bytes).SetEquals(items));
+
+            items[^1] = items[0];
+            bytes = NinoSerializer.Serialize(items);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableHashSet<int>>(bytes));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(bytes));
+        }
+
+        [TestMethod]
         public void ImmutableHashBucketsOfEqualHashesAreWalkedInTheirOrder()
         {
             // A long's hash is its halves XORed: every i | (i << 32) hashes to 0, one bucket of them all.
