@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
@@ -177,6 +178,8 @@ namespace Nino.Core
             ObjectFields.At<int>(builder, CollectionViews.BuilderVersion)++;
         }
 
+        private static readonly bool DirectShortStack = RuntimeInformation.ProcessArchitecture != Architecture.X64;
+
         /// <summary>
         /// A new <typeparamref name="TCollection"/> of the <paramref name="length"/> elements that follow, if it is a
         /// concurrent stack, queue or bag, which the runtime builds faster from an array than element by element;
@@ -190,13 +193,9 @@ namespace Nino.Core
             if (!bag && !queue && typeof(TCollection) != typeof(ConcurrentStack<T>))
                 return null;
 
-            // PushRange and the bag's constructor amortize node publication and queue lookup.
-            // Keep direct delivery for short queues and stacks, and for long Arm64 bags.
-            bool direct = !bag && length <= 32;
-#if NET8_0_OR_GREATER
-            direct |= bag && length > 32 && NinoSimd.HasArm64;
-#endif
-            if (direct && NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            // The bag constructor amortizes queue lookup. On x64, PushRange also beats the
+            // short private stack chain (A/B 50367424116).
+            if (length <= 32 && (queue || !bag && DirectShortStack) && NinoTreeInput<T>.ReadsRaw<TFormatter>())
                 return CreateFromNative<TCollection>(length, ref reader);
 
             // Keep each constructor in its own staged target. A shared generic Commit can
@@ -218,9 +217,6 @@ namespace Nino.Core
             if (typeof(TCollection) == typeof(ConcurrentQueue<T>))
                 return (TCollection)(object)FillNative<ConcurrentQueue<T>, Enqueue>(
                     new ConcurrentQueue<T>(), length, ref reader);
-            if (typeof(TCollection) == typeof(ConcurrentBag<T>))
-                return (TCollection)(object)FillNative<ConcurrentBag<T>, AddToBag>(
-                    new ConcurrentBag<T>(), length, ref reader);
 #if NET8_0_OR_GREATER
             var stack = ConcurrentStackNodes<T>.TryReadNative(length, ref reader);
             if (stack != null)
@@ -242,11 +238,6 @@ namespace Nino.Core
         private readonly struct Enqueue : INinoAdder<ConcurrentQueue<T>, T>
         {
             public void Add(ConcurrentQueue<T> target, T item) => target.Enqueue(item);
-        }
-
-        private readonly struct AddToBag : INinoAdder<ConcurrentBag<T>, T>
-        {
-            public void Add(ConcurrentBag<T> target, T item) => target.Add(item);
         }
 
         private readonly struct StagedQueue : INinoStagedTarget<T, ConcurrentQueue<T>>
