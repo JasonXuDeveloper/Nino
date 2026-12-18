@@ -7,7 +7,7 @@ namespace Nino.CodeGen
 {
     internal static class MultiDimFormattersTemplate
     {
-        /// <summary>The ranks generated: <c>T[,]</c> to <c>T[,,,]</c> (<c>ArrayShape</c> holds four lengths).</summary>
+        /// <summary>The ranks with specialized formatters.</summary>
         public const int MinRank = 2, MaxRank = 4;
 
         /// <summary>Path of the output, relative to the repository root.</summary>
@@ -49,6 +49,8 @@ namespace Nino.CodeGen
             string name = $"Array{rank}DFormatter<T, TFormatter>";
 
             sb.Append($"    /// <summary><c>{type}</c>: {RankNames[rank]} (first is -1 for null), then the elements in row-major order.</summary>\n");
+            sb.Append("    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.\n");
+            sb.Append("    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>\n");
             sb.Append($"    public struct {name} : INinoFormatter<{type}>\n");
             sb.Append("        where TFormatter : struct, INinoFormatter<T>\n");
             sb.Append("    {\n");

@@ -13,6 +13,8 @@ using Nino.Core.Internal;
 namespace Nino.Core
 {
     /// <summary><c>T[,]</c>: both lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
+    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
     public struct Array2DFormatter<T, TFormatter> : INinoFormatter<T[,]>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -77,6 +79,8 @@ namespace Nino.Core
     }
 
     /// <summary><c>T[,,]</c>: the three lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
+    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
     public struct Array3DFormatter<T, TFormatter> : INinoFormatter<T[,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -141,6 +145,8 @@ namespace Nino.Core
     }
 
     /// <summary><c>T[,,,]</c>: the four lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
+    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
     public struct Array4DFormatter<T, TFormatter> : INinoFormatter<T[,,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
