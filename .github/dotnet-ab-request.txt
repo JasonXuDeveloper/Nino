@@ -616,4 +616,5 @@
 # done: cpu='EPYC|Xeon|Neoverse' 8efe0bbd 701fc1cf 3 *DictionaryPolymorphic* *DeserializeIntDictionary* *DeserializeSortedDictionary* *DeserializeConcurrentDictionary* *DeserializeImmutableDictionary*
 # done: cpu='EPYC|Xeon|Neoverse' 15d1733e 53d07dc1 3 *MixedPairs* *FlatEntries* *DictionaryPolymorphic* *StringDictionary* *IntDictionary* *HashSet*
 # done: cpu='EPYC|Xeon|Neoverse' 15d1733e 99959c50 3 *MixedPairs* *FlatEntries*
-cpu='EPYC|Xeon|Neoverse' 15d1733e 99959c50 5 *MixedPairsNullableRaw*
+# done: cpu='EPYC|Xeon|Neoverse' 15d1733e 99959c50 5 *MixedPairsNullableRaw*
+cpu='EPYC|Xeon|Neoverse' cefd82dc d913671a 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
