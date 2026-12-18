@@ -72,6 +72,8 @@ namespace Nino.Core.CompilerServices
 #endif
             marks[typeof(ListFormatter<,,>)] = new[] { CreatedParameter };
             marks[typeof(CollectionFormatter<,,>)] = new[] { CreatedParameter };
+            marks[typeof(LegacyCollectionBaseFormatter<>)] = new[] { CreatedParameter };
+            marks[typeof(LegacyDictionaryBaseFormatter<>)] = new[] { CreatedParameter };
             marks[typeof(HashSetFormatter<,,>)] = new[] { CreatedParameter };
             marks[typeof(QueueFormatter<,,>)] = new[] { CreatedParameter };
             marks[typeof(StackFormatter<,,>)] = new[] { CreatedParameter };

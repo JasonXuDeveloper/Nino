@@ -243,6 +243,7 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "ReadOnlyCollectionBuilder"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "Queue"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedList"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.LegacyOrderedStorage", "ListUsable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedSet"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedDictionary"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "LinkedList"),

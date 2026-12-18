@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
@@ -97,6 +98,28 @@ namespace Nino.Fuzz
             if (!t.IsValueType && !seen.Add(o)) { sb.Append("<ref ").Append(Name(t)).Append('>'); return; }
             if (IsDefaultStruct(o)) { sb.Append("default"); return; }
             sb.Append(Name(t));
+            if (o is NameValueCollection names)
+            {
+                sb.Append('[');
+                for (int i = 0; i < names.Count; i++)
+                {
+                    Print(names.GetKey(i), sb, seen, depth + 1);
+                    sb.Append('=');
+                    Print(names.GetValues(i), sb, seen, depth + 1);
+                    sb.Append(';');
+                }
+                sb.Append(']');
+                return;
+            }
+            if (o is DictionaryEntry entry)
+            {
+                sb.Append('(');
+                Print(entry.Key, sb, seen, depth + 1);
+                sb.Append('=');
+                Print(entry.Value, sb, seen, depth + 1);
+                sb.Append(')');
+                return;
+            }
             if (o is IEnumerable e)
             {
                 var items = new List<string>();
@@ -135,7 +158,8 @@ namespace Nino.Fuzz
         static bool IsUnordered(Type t)
         {
             if (t.Name.StartsWith("Sorted", StringComparison.Ordinal) || t.Name.StartsWith("ImmutableSorted", StringComparison.Ordinal)) return false;
-            if (typeof(IDictionary).IsAssignableFrom(t)) return true;
+            if (typeof(IOrderedDictionary).IsAssignableFrom(t) || t == typeof(ListDictionary)) return false;
+            if (typeof(IDictionary).IsAssignableFrom(t) || t == typeof(StringDictionary)) return true;
             return t.GetInterfaces().Any(i => i.IsGenericType &&
                 (i.GetGenericTypeDefinition() == typeof(ISet<>) || i.GetGenericTypeDefinition() == typeof(IReadOnlySet<>) ||
                  i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))) ||
