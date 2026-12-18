@@ -457,13 +457,13 @@ internal sealed class WrittenParameters
                     yield return pattern;
                 yield break;
             case INamedTypeSymbol named:
-                var arguments = TypeNames.AllTypeArguments(named);
+                var arguments = RawRules.WrittenTypeArguments(named);
                 if (arguments.Count == 0)
                     yield break;
                 var definition = named.OriginalDefinition;
                 if (definition.GetNinoTypeOptions() == null)
                 {
-                    // Not a [NinoType]: Nino.Core writes (or refuses) every type argument.
+                    // For a BCL collection, follow only the type arguments its wire shape uses.
                     foreach (var argument in arguments)
                     {
                         foreach (var pattern in Find(argument, parameter, pending))

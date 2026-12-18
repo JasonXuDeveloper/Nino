@@ -26,6 +26,17 @@ internal sealed class RawRules
         _computeRawStruct = s => ComputeIsRawStruct((INamedTypeSymbol)s);
     }
 
+    /// <summary>Type arguments that can reach the bytes of the given type.</summary>
+    internal static IReadOnlyList<ITypeSymbol> WrittenTypeArguments(INamedTypeSymbol type)
+    {
+        if (type.Arity == 0 && type.ContainingType is { Arity: 2 } owner &&
+            NinoFormatterBinding.DictionaryViewElement(type.MetadataName, owner.MetadataName,
+                owner.ContainingNamespace.ToDisplayString()) is >= 0 and var element)
+            return [owner.TypeArguments[element]];
+
+        return TypeNames.AllTypeArguments(type);
+    }
+
     /// <summary>Whether values of <paramref name="type"/> are written as their raw bytes.</summary>
     public bool IsRawUnmanaged(ITypeSymbol type)
     {
@@ -171,7 +182,7 @@ internal sealed class RawRules
                 if (named.TypeKind == TypeKind.Enum || named.IsRefLikeType ||
                     named.SpecialType is not (SpecialType.None or SpecialType.System_Nullable_T))
                     return null;
-                var arguments = TypeNames.AllTypeArguments(named);
+                var arguments = WrittenTypeArguments(named);
                 if (definition.GetNinoTypeOptions() != null)
                 {
                     // Its formatter writes the values WrittenParameters finds in its arguments (an argument, or a
@@ -237,7 +248,7 @@ internal sealed class RawRules
             case IArrayTypeSymbol array:
                 return VectorInside(value, array.ElementType, ref searched);
             case INamedTypeSymbol named:
-                foreach (var argument in TypeNames.AllTypeArguments(named))
+                foreach (var argument in WrittenTypeArguments(named))
                 {
                     if (VectorInside(value, argument, ref searched) is { } inArgument)
                         return inArgument;

@@ -76,9 +76,13 @@ public sealed partial class NinoAnalyzer
         // The generator skips types it cannot name from outside them.
         if (!Visibility.IsEligible(type))
             sink.Report(NinoDiagnostics.InaccessibleType, type, type.ToDisplayString());
-        else if (ModelBuilder.Build(type, facts, context.CancellationToken, sink) is { } model &&
-                 LayoutCheck.For(context.Compilation, facts) is { Error: null } layouts)
-            CheckLayout(context, type, model, layouts, facts);
+        else
+        {
+            if (ModelBuilder.Build(type, facts, context.CancellationToken, sink) is { } model &&
+                LayoutCheck.For(context.Compilation, facts) is { Error: null } layouts)
+                CheckLayout(context, type, model, layouts, facts);
+            ReportDictionaryValueViews(sink, type, attr, facts);
+        }
 
         if (NinoSymbols.Has(type, facts.Symbols.Pooled))
         {
@@ -98,6 +102,55 @@ public sealed partial class NinoAnalyzer
         int duplicates = 0;
         foreach (var finding in findings)
             Report(sink, type, finding, facts.Symbols, ref duplicates);
+    }
+
+    /// <summary>Reports a write-only dictionary value view on the declaration that serializes it.</summary>
+    private static void ReportDictionaryValueViews(DiagnosticSink sink, INamedTypeSymbol type, NinoTypeOptions attr,
+        TypeFacts facts)
+    {
+        foreach (var member in facts.Members.Of(type, attr))
+        {
+            if (!SymbolEqualityComparer.Default.Equals(member.ContainingType, type) ||
+                facts.Symbols.HasCustomFormatter(member) ||
+                type.TypeKind == TypeKind.Interface && !facts.ImplementsAsInterface(member) ||
+                MemberCollector.MemberType(member) is not { } memberType)
+                continue;
+
+            HashSet<ITypeSymbol>? seen = null;
+            if (ReadsDictionaryValueView(memberType, facts, facts.Symbols.WritesUtf8(member), ref seen))
+                sink.Report(NinoDiagnostics.DictionaryValueView, member, member.Name, type.ToDisplayString());
+        }
+    }
+
+    private static bool ReadsDictionaryValueView(ITypeSymbol type, TypeFacts facts, bool utf8,
+        ref HashSet<ITypeSymbol>? seen)
+    {
+        if (type.SpecialType is not (SpecialType.None or SpecialType.System_Nullable_T) ||
+            facts.Resolver.Resolve(type, utf8) is not { } formatter)
+            return false;
+        if (formatter.Code.Name == TypeNames.Core + "DictionaryValuesFormatter")
+            return true;
+
+        // Follow the resolved formatter's elements so arguments outside the wire shape stay opaque.
+        if (!formatter.Elements.IsDefaultOrEmpty)
+        {
+            if (!(seen ??= new(SymbolEqualityComparer.Default)).Add(type))
+                return false;
+            foreach (var element in formatter.Elements)
+                if (ReadsDictionaryValueView(element, facts, utf8, ref seen))
+                    return true;
+        }
+        else if (type is INamedTypeSymbol { IsGenericType: true } named &&
+                 (formatter.Code.Generated || formatter.Code.Name == TypeNames.Core + "CachedFormatter") &&
+                 (seen ??= new(SymbolEqualityComparer.Default)).Add(type))
+        {
+            // A closed generated formatter can write some of its arguments. Its declaration reports its own members.
+            foreach (var (value, _) in facts.WrittenParameters.ValuesOf(named))
+                if (ReadsDictionaryValueView(value, facts, false, ref seen))
+                    return true;
+        }
+
+        return false;
     }
 
     /// <summary>
