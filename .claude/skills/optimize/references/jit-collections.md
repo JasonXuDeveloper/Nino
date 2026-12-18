@@ -706,3 +706,11 @@ Rules in short:
   constant and passed still-empty fields by reference. It removed spills in the Haswell listings, yet in runner A/B
   48883286500 no class read gained beyond noise, and MediaContent (0.91–1.00) and Zoos (0.94–1.00) leaned slower.
   It was reverted.
+- Write a lookup, a jagged array or a list of lists through its own direct loop, never through the shared
+  group traversal; use the keyed run only for dictionaries of lists. #355 step 5d sent all four through one
+  outer traversal. The Lookup version first stored each grouping in a chunk and then walked the chunk to write it.
+  The generic loop checked a key and a slot per group, and left `Writer.Write<int>(int[])` or a list `Serialize`
+  call per inner value on x64. Runner A/B 50219006172 put `SerializeLookup` at 0.69–0.81 on every CPU, and
+  `SerializeJaggedInts` and `SerializeNestedLists` at 0.80–0.91 on x64. N2 was on par. Base's writes brought
+  them back to 0.99–1.04 (A/B 50234023560). The keyed run for `Dictionary<int, List<int>>` wrote 1.5–2.35× as
+  fast in both A/Bs.

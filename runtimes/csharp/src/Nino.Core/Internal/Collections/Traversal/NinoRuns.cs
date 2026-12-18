@@ -270,6 +270,17 @@ namespace Nino.Core.Internal
             WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }
 
+        /// <summary>Writes nested groups through their counted runs with one local writer for the outer run.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteNested<T, TFormatter>(NinoRun run, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            Writer local = default;
+            writer.CopyTo(ref local);
+            WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref local);
+            local.CopyTo(ref writer);
+        }
+
         /// <summary>
         /// The one loop that writes a run's values one by one (the other kinds are kernels: blocks, slots, strings, a
         /// polymorphic base's generated loop): <paramref name="count"/> entries <paramref name="stride"/> bytes apart

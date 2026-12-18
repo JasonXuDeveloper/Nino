@@ -48,19 +48,35 @@ namespace Nino.Core
         private static void WriteSegments(ReadOnlySequence<T> value, ref Writer writer)
         {
             int length = checked((int)value.Length);
-            int size = Unsafe.SizeOf<T>();
-            // Raw elements without padding can fill one reservation across all segments.
-            if (RawFormatter.Is<T, TFormatter>() && !NinoLayout<T>.HasPadding &&
-                (long)length * size <= int.MaxValue - NinoWire.LengthSize)
+            int stride = NinoKind.Stride<T, TFormatter>();
+            if (stride > 0 && (long)length * stride <= int.MaxValue - NinoWire.LengthSize)
             {
-                var destination = MemoryMarshal.CreateSpan(ref writer.ReserveCounted(length, size), length * size);
+                ref byte destination = ref writer.ReserveCounted(length, stride);
+                bool raw = RawFormatter.Is<T, TFormatter>() && !NinoLayout<T>.HasPadding;
+                int remaining = length;
                 foreach (var segment in value)
                 {
-                    var bytes = MemoryMarshal.CreateReadOnlySpan(
-                        ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(segment.Span)), segment.Length * size);
-                    bytes.CopyTo(destination);
-                    destination = destination.Slice(bytes.Length);
+                    int count = segment.Length;
+                    // A custom segment's RunningIndex can disagree with the lengths walked by the enumerator.
+                    if (count > remaining)
+                        NinoThrow.ModifiedDuringWrite();
+                    if (count == 0)
+                        continue;
+                    int bytes = count * stride;
+                    if (raw)
+                    {
+                        // The supplied segments may overlap the output.
+                        var source = MemoryMarshal.CreateReadOnlySpan(
+                            ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(segment.Span)), bytes);
+                        source.CopyTo(MemoryMarshal.CreateSpan(ref destination, bytes));
+                    }
+                    else
+                        NinoElements.WriteBlock<T, TFormatter>(ref destination, segment.Span);
+                    destination = ref Unsafe.Add(ref destination, bytes);
+                    remaining -= count;
                 }
+                if (remaining != 0)
+                    NinoThrow.ModifiedDuringWrite();
                 return;
             }
             writer.WriteLength(length);

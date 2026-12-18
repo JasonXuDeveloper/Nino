@@ -588,6 +588,34 @@ public class BclTypeTests
         }
     }
 
+    [TestMethod]
+    public void FixedSequencesKeepTheirBytesAcrossAnEmptySegment()
+    {
+        Check(Enumerable.Range(0, 1100).Select(i => new PaddedPlain { A = (byte)i, B = i }).ToArray());
+        Check(Enumerable.Range(0, 1100).Select(i => i % 3 == 0 ? (int?)null : i).ToArray());
+        Check(Enumerable.Range(0, 1100).Select(i => (i, (long)i << 32)).ToArray());
+
+        foreach (int offset in new[] { -1, 1 })
+        {
+            var first = new Segment<PaddedPlain>(new PaddedPlain[2]);
+            var last = first.Append(new PaddedPlain[2], offset);
+            var inconsistent = new ReadOnlySequence<PaddedPlain>(first, 0, last, last.Memory.Length);
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(inconsistent));
+        }
+
+        static void Check<T>(T[] values)
+        {
+            var first = new Segment<T>(values[..17]);
+            var last = first.Append(Array.Empty<T>()).Append(values[17..]);
+            var sequence = new ReadOnlySequence<T>(first, 0, last, last.Memory.Length);
+            byte[] bytes = NinoSerializer.Serialize(sequence);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(new ReadOnlySequence<T>(values)), bytes);
+            CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<ReadOnlySequence<T>>(bytes).ToArray());
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<ReadOnlySequence<T>>(bytes[..^1]));
+        }
+    }
+
     private sealed class Segment<T> : ReadOnlySequenceSegment<T>
     {
         public Segment(T[] items) => Memory = items;

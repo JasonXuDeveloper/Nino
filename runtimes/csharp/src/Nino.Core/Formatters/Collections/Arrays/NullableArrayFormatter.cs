@@ -17,6 +17,15 @@ namespace Nino.Core
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct NullableArrayFormatter<[NinoRaw] T> : INinoFormatter<T?[]> where T : unmanaged
     {
+        bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasReadRun => true;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<T?[], NullableArrayFormatter<T>>(run, ref writer);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            NinoRuns.ReadLoop<T?[], NullableArrayFormatter<T>>(ref run.First, run.Count, Unsafe.SizeOf<T?[]>(), ref reader);
+
         public void Serialize(T?[] value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))

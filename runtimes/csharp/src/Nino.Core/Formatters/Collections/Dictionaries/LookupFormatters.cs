@@ -25,6 +25,12 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TElementFormatter : struct, INinoFormatter<TElement>
     {
+        bool INinoFormatter.HasRunLoop => true;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<IGrouping<TKey, TElement>,
+                GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>>(run, ref writer);
+
         public void Serialize(IGrouping<TKey, TElement> value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))
@@ -96,13 +102,16 @@ namespace Nino.Core
         {
             TKey key = default;
             default(TKeyFormatter).Deserialize(ref reader, ref key);
+            if ((ulong)(uint)count * (uint)NinoElements.MinWireSize<TElement, TElementFormatter>() >
+                (uint)reader.Remaining)
+                NinoThrow.InvalidLength(count);
             TElement[] elements;
             if (Unsafe.SizeOf<TElement>() <= NinoElements.Amplification ||
                 !NinoKind<TElement, TElementFormatter>.Heavy)
             {
                 elements = NinoUnsafe.NewArray<TElement>(count,
                     NinoElements.CopiedWhole<TElement, TElementFormatter>());
-                NinoRuns.Read<TElement, TElementFormatter>(elements, ref reader);
+                NinoRuns.Read<TElement, TElementFormatter>(elements, ref reader, prechecked: true);
             }
             else
             {
@@ -154,15 +163,30 @@ namespace Nino.Core
                     ? NinoElements.Capacity(count, Unsafe.SizeOf<KeyValuePair<TKey, object>>() + NinoElements.HashSlot,
                         reader.Remaining)
                     : count);
-            for (int i = 0; i < count; i++)
+            var target = new NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>(lookup);
+            NinoGather.ReadEach<NinoGrouping<TKey, TElement>, GroupReader,
+                NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>>(
+                ref target, count, ref reader);
+
+            value = lookup;
+        }
+
+        private readonly struct GroupReader : NinoGather.IElementReader<NinoGrouping<TKey, TElement>>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref Reader reader, ref NinoGrouping<TKey, TElement> item)
             {
                 int length = reader.ReadLength(NinoElements.MinWireSize<TElement, TElementFormatter>());
                 if (length < 0)
                     NinoThrow.InvalidLength(length);
-                lookup.Add(GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>.Read(length, ref reader));
+                item = GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>.Read(length, ref reader);
             }
+        }
 
-            value = lookup;
+        private readonly struct GroupAdder : INinoAdder<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>>
+        {
+            public void Add(NinoLookup<TKey, TElement> lookup, NinoGrouping<TKey, TElement> grouping) =>
+                lookup.Add(grouping);
         }
     }
 

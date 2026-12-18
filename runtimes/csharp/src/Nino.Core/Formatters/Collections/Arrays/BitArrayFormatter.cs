@@ -61,7 +61,7 @@ namespace Nino.Core
                     NinoUnsafe.CopyOver64(ref payload, ref first, (uint)size);
             }
             else
-                NinoUnsafe.Copy(ref payload, ref first, (uint)size);
+                NinoGather.WritePackedBytes(ref payload, ref first, size);
             MaskTail(target, count);
 #else
             int size = (int)(((uint)count + 7) / 8);

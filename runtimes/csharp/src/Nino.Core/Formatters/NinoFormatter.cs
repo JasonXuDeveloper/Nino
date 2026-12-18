@@ -46,16 +46,20 @@ namespace Nino.Core
 
         /// <summary>
         /// Whether <see cref="WriteRun"/> writes the values of a run of a collection's storage in one loop (false, the
-        /// default): generated formatters of non-generic polymorphic bases, whose loop has the subtype dispatch inline
-        /// and the writer in a local. Called once.
+        /// default): generated polymorphic formatters and built-in groups such as arrays and lists. Each handles its
+        /// inner payload with the writer in a local. Called once.
         /// </summary>
         bool HasRunLoop => false;
+
+        /// <summary>Whether <see cref="WriteRun"/> handles a keyed run even when an unkeyed run uses the ordinary loop.</summary>
+        internal bool HasKeyedRunLoop => false;
 
         /// <summary>
         /// Writes each value of <paramref name="run"/> (a reference of the formatter's type: an array's, a list's, a
         /// ring half's, a set's or a dictionary's values, each after its key where <see cref="NinoRun.Key"/> says one
         /// is there) as <see cref="INinoFormatter{T}.Serialize"/> writes one, skipping free entries. Called only where
-        /// <see cref="HasRunLoop"/> is true, with the run not empty and the count already written. Not generic: one
+        /// <see cref="HasRunLoop"/> is true or a keyed run has <see cref="HasKeyedRunLoop"/>, with the run not empty
+        /// and the count already written. Not generic: one
         /// member serves every collection and every key Nino.Core writes as its bytes or a string, through a
         /// constrained call even from code shared over a class (IL2CPP 2022.3 cannot build a generic default member,
         /// #405).
@@ -73,7 +77,7 @@ namespace Nino.Core
         /// Whether <see cref="ReadRun"/> reads the values of a run in one loop (false, the default): generated formatters
         /// of non-generic polymorphic roots (the switch inline in the loop), and of generic polymorphic bases over a
         /// closed instance whose code is shared (a type argument holding a class), whose loop lies in that instance's
-        /// own dispatch, where nothing is shared code. Called once.
+        /// own dispatch. Built-in groups also use it to bring the inner read into the outer loop. Called once.
         /// </summary>
         bool HasReadRun => false;
 
