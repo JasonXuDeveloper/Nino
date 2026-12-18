@@ -618,4 +618,5 @@
 # done: cpu='EPYC|Xeon|Neoverse' 15d1733e 99959c50 3 *MixedPairs* *FlatEntries*
 # done: cpu='EPYC|Xeon|Neoverse' 15d1733e 99959c50 5 *MixedPairsNullableRaw*
 # done: cpu='EPYC|Xeon|Neoverse' cefd82dc d913671a 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
-cpu='EPYC|Xeon|Neoverse' cefd82dc 6888162b 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
+# done: cpu='EPYC|Xeon|Neoverse' cefd82dc 6888162b 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
+cpu='EPYC|Xeon|Neoverse' cefd82dc 726e28a1 3 *DeserializeConcurrent* *DirectSequence*
