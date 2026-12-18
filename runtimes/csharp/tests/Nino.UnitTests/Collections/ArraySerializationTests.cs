@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -20,6 +21,47 @@ public class JaggedArrays
 [TestClass]
 public class ArraySerializationTests
 {
+    [TestMethod]
+    public void NestedRunsKeepTheirLengthPrefixesAndReuse()
+    {
+        int[][] jagged = { new[] { 1, 2 }, null, Array.Empty<int>() };
+        var expected = BitConverter.GetBytes(jagged.Length)
+            .Concat(jagged.SelectMany(group => NinoSerializer.Serialize(group))).ToArray();
+        CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(jagged));
+
+        int[] inner = new int[2];
+        int[][] existing = { inner, new[] { 3 }, Array.Empty<int>() };
+        var outer = existing;
+        NinoDeserializer.Deserialize(expected, ref existing);
+        Assert.AreSame(outer, existing);
+        Assert.AreSame(inner, existing[0]);
+        Assert.IsNull(existing[1]);
+        CollectionAssert.AreEqual(jagged[0], inner);
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<int[][]>(expected[..^1]));
+
+        var strings = new List<List<string>> { new() { "abc", "文字", null }, null, new() };
+        var nestedBytes = BitConverter.GetBytes(strings.Count)
+            .Concat(strings.SelectMany(group => NinoSerializer.Serialize(group))).ToArray();
+        CollectionAssert.AreEqual(nestedBytes, NinoSerializer.Serialize(strings));
+        var innerList = new List<string> { "old" };
+        var lists = new List<List<string>> { innerList };
+        NinoDeserializer.Deserialize(nestedBytes, ref lists);
+        Assert.AreSame(innerList, lists[0]);
+        CollectionAssert.AreEqual(strings[0], innerList);
+        Assert.IsNull(lists[1]);
+        Assert.AreEqual(0, lists[2].Count);
+
+        var map = new Dictionary<int, List<int>> { [1] = new() { 4, 5 }, [2] = null, [3] = new() };
+        var mapBytes = BitConverter.GetBytes(map.Count)
+            .Concat(map.SelectMany(pair => BitConverter.GetBytes(pair.Key).Concat(NinoSerializer.Serialize(pair.Value))))
+            .ToArray();
+        CollectionAssert.AreEqual(mapBytes, NinoSerializer.Serialize(map));
+        var restored = NinoDeserializer.Deserialize<Dictionary<int, List<int>>>(mapBytes);
+        CollectionAssert.AreEqual(map[1], restored[1]);
+        Assert.IsNull(restored[2]);
+        Assert.AreEqual(0, restored[3].Count);
+    }
+
     [TestMethod]
     public void ArraySegmentBytes()
     {

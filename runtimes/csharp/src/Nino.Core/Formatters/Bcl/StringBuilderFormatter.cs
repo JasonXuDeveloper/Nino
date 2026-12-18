@@ -79,8 +79,7 @@ namespace Nino.Core
             foreach (var chunk in value.GetChunks())
             {
                 var bytes = MemoryMarshal.AsBytes(chunk.Span);
-                NinoUnsafe.Copy(ref body, ref MemoryMarshal.GetReference(bytes), (uint)bytes.Length);
-                body = ref Unsafe.Add(ref body, bytes.Length);
+                body = ref NinoGather.WritePackedBytes(ref body, ref MemoryMarshal.GetReference(bytes), bytes.Length);
             }
         }
 #endif

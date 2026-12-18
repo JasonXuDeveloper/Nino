@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.Internal;
 using Nino.UnitTests.Subset.FieldBlocks;
 using Nino.UnitTests.Subset.Flat;
 
@@ -55,6 +56,7 @@ namespace Nino.UnitTests
             Assert.AreEqual((false, false), CachedHooks<FlatManyProps>());
             Assert.AreEqual((false, false), CachedHooks<FlatPointTwin>());
             Assert.AreEqual((false, false), CachedHooks<List<int>>());
+            Assert.IsTrue(NinoKind<UnmanagedListFormatter<List<int>, int>>.KeyedRuns);
 
             foreach (int count in Counts)
             foreach (bool mixed in new[] { false, true })

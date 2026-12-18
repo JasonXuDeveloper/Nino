@@ -91,11 +91,19 @@ namespace Nino.Core.Internal
             int size, bool inPlace, bool raw) where TFormatter : struct, INinoFormatter<T>
         {
             if (inPlace)
-                NinoUnsafe.Copy(ref destination, ref source, (uint)(count * size));
+                WritePackedBytes(ref destination, ref source, count * size);
             else if (raw)
                 NinoLayout<T>.CopyToWire(ref destination, ref source, count);
             else
                 NinoBlockCollections.WriteMapped<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), count);
+        }
+
+        /// <summary>Copies a packed segment into a reserved payload and returns the next write position.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref byte WritePackedBytes(ref byte destination, ref byte source, int bytes)
+        {
+            NinoUnsafe.Copy(ref destination, ref source, (uint)bytes);
+            return ref Unsafe.Add(ref destination, bytes);
         }
 
         private static class Memory<T, TFormatter> where TFormatter : struct, INinoFormatter<T>

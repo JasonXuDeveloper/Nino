@@ -110,6 +110,8 @@ namespace Nino.Core.Internal
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>
         public static readonly bool Runs = default(TFormatter).HasRunLoop;
+
+        public static readonly bool KeyedRuns = Runs || default(TFormatter).HasKeyedRunLoop;
 #if NET8_0_OR_GREATER
         public static readonly bool DenseWriteRuns = default(TFormatter).HasDenseWriteRun;
 #endif
