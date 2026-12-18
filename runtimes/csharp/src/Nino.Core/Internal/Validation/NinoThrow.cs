@@ -159,6 +159,18 @@ namespace Nino.Core.Internal
             throw new InvalidOperationException($"Nino: cannot create an instance of {type.FullName}: {reason}.");
 
         [MethodImpl(Cold)]
+        public static void LegacyStorageUnavailable(Type type) =>
+            throw new NinoDataException($"Nino: this runtime does not expose the storage needed for a large {type.FullName} read.");
+
+        [MethodImpl(Cold)]
+        public static void InvalidLegacyKey(Type type) =>
+            throw new NinoDataException($"Nino: the key in the data is incompatible with the comparer for {type.FullName}.");
+
+        [MethodImpl(Cold)]
+        public static void InvalidNameValues() =>
+            throw new NinoDataException("Nino: invalid NameValueCollection entry. An empty entry is null, and only the first value can be null.");
+
+        [MethodImpl(Cold)]
         public static void ReadOnlyCollection(Type type) =>
             throw new InvalidOperationException(
                 $"Nino: {type.FullName} is read-only (IsReadOnly is true), so it cannot be deserialized into.");

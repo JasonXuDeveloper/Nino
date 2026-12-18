@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
@@ -12,6 +13,17 @@ namespace Nino.Fuzz
     /// </summary>
     public static class Samples
     {
+        public static NameValueCollection LegacyNames()
+        {
+            var names = new NameValueCollection { { null, "first" }, { "name", "value" }, { "name", "value" } };
+            names.Set("null", null);
+            names.Add("null", "second");
+            names.Add("empty", null);
+            return names;
+        }
+
+        public static StringDictionary LegacyStringMap() => new() { { "Mixed", "value" }, { "É", null } };
+
         public static Prims Prims() => new()
         {
             B = true, C = Color.Blue, Bg = Big.B, Dec = 12.345m, Dt = new DateTime(2024, 5, 6, 7, 8, 9, DateTimeKind.Utc),

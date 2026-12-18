@@ -49,6 +49,8 @@ namespace Nino.Fuzz
             Make("Prims", "primitives, enums, BCL value types, Nullable, BigInteger, Uri, Version, CultureInfo, StringBuilder, BitArray, Lazy, Half, Int128, Rune",
                 Samples.Prims, Samples.PrimsSparse),
             Make("Strings", "ASCII, Latin-1, UTF-16 and [NinoUtf8] strings, string collections, chars", Samples.Strings),
+            Make("LegacyNames", "NameValueCollection with a null name, repeated values and a null value", Samples.LegacyNames),
+            Make("LegacyStringMap", "StringDictionary key normalization and nullable values", Samples.LegacyStringMap),
             Make("Raws", "raw (unmanaged) structs, arrays and lists of them, blittable tuples, Guid and decimal arrays, BCL structs inside raw structs (tuples, pairs, DateTimeOffset, nint, Int128, nullables, Vector64 to Vector512)", Samples.RawRoot),
             Untrusted(Make("RawsUntrusted", "Untrusted mode's checks of raw structs: nullables' flags, bools, dates and decimals inside them, BCL structs inside them",
                 Samples.RawUntrusted)),

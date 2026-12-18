@@ -45,6 +45,12 @@ internal static class WireEncoding
                 or "OrderedDictionaryFormatter" or "FrozenDictionaryFormatter"
                 or "ImmutableDictionaryInterfaceFormatter" or "ImmutableMapBuilderFormatter" =>
                 $"map({e[0]},{e[1]})",
+            "LegacySequenceFormatter" or "LegacyCollectionBaseFormatter" => "seq(object)",
+            "LegacyDictionaryFormatter" or "LegacyDictionaryBaseFormatter" => "map(object,object)",
+            "StringCollectionFormatter" => "seq(string)",
+            "StringDictionaryFormatter" => "map(string,string)",
+            "NameValueCollectionFormatter" => "seq(pair(string,seq(string)))",
+            "DictionaryEntryFormatter" => "pair(object,object)",
             "KeyValuePairFormatter" => $"pair({e[0]},{e[1]})",
             "PriorityQueueFormatter" or "PriorityQueueItemsFormatter" => $"seq(pair({e[0]},{e[1]}))",
             "GroupingFormatter" => $"group({e[0]},{e[1]})",
