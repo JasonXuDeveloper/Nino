@@ -222,9 +222,14 @@ namespace Nino.Core
                     count, ref writer);
             else if (NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
             {
-                // The value's run loop.
                 writer.WriteLength(count);
-                NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
+                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
+            }
+            else if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
+            {
+                writer.WriteLength(count);
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyOffset, ValueOffset,
+                    ref writer);
             }
             else if (!CursorPairs)
                 NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
@@ -774,6 +779,15 @@ namespace Nino.Core
                 if (length != 0)
                     reader.UnsafeAdvance(ReadCursor(dictionary, length, ref reader.Peek(), reader.Remaining,
                         unpublished));
+                return;
+            }
+
+            if ((typeof(TKeyFormatter) == typeof(StringFormatter) || typeof(TKeyFormatter) == typeof(Utf8StringFormatter)) &&
+                unpublished && length != 0 && HashTables.GuardsStringMaps &&
+                NinoKind<TValueFormatter>.SealedRunItem && reader.Depth < NinoDepth.Inline)
+            {
+                reader.UnsafeAdvance(NinoItems.ReadGuardedSealedValues<TValue, TKeyFormatter, TValueFormatter>(
+                    Unsafe.As<Dictionary<string, TValue>>(dictionary), length, ref reader.Peek(), reader.Remaining));
                 return;
             }
 

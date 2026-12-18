@@ -142,15 +142,23 @@ namespace Nino.Core.Internal
             NinoBlocks.ReadItem<TValue, TValueFormatter>(ref value.Value, ref Unsafe.Add(ref source, KeySize));
         }
 
-        bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(
-            CollectionFields.MapEntry<TKey, TValue>.KeyOffset, CollectionFields.MapEntry<TKey, TValue>.ValueOffset);
+        private static int KeyAt => CollectionFields.MapEntry<TKey, TValue>.KeyOffset;
+        private static int ValueAt => CollectionFields.MapEntry<TKey, TValue>.ValueOffset;
+        private static bool KeyedWrite => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        private static bool KeyedRead => NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported;
+        internal static bool Mixed => NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported;
 
-        bool INinoFormatter.HasReadRun => NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported;
+        bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
+        bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoItems.ReadKeyedRun<TValueFormatter>(in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
-                CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref reader);
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
+        {
+            if (KeyedRead)
+                NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+            else
+                NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => WriteRun(run, ref writer);
@@ -162,10 +170,13 @@ namespace Nino.Core.Internal
         /// layer calls it), its offsets the entry's fields', constants there too.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun(NinoRun run, ref Writer writer) =>
-            NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run,
-                CollectionFields.MapEntry<TKey, TValue>.KeyOffset, CollectionFields.MapEntry<TKey, TValue>.ValueOffset,
-                ref writer);
+        public static void WriteRun(NinoRun run, ref Writer writer)
+        {
+            if (KeyedWrite)
+                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+            else
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(CollectionFields.MapEntry<TKey, TValue> value, ref Writer writer)

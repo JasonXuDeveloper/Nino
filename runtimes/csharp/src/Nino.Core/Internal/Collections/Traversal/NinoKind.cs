@@ -107,6 +107,8 @@ namespace Nino.Core.Internal
 
         public static readonly bool CursorItem = default(TFormatter).HasCursorItem;
 
+        public static readonly bool SealedRunItem = default(TFormatter).HasSealedRunItem;
+
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>
         public static readonly bool Runs = default(TFormatter).HasRunLoop;
@@ -122,6 +124,8 @@ namespace Nino.Core.Internal
 
         /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the flat kernels move.</summary>
         public static readonly bool Flat = default(TFormatter).HasFlat;
+
+        public static readonly bool StridedFlat = default(TFormatter).HasStridedFlat;
 
         /// <summary>
         /// Whether the formatter is <see cref="CachedFormatter{T}"/>, which forwards a run to the registered formatter's

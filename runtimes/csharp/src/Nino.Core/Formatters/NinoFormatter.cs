@@ -25,6 +25,9 @@ namespace Nino.Core
         /// </summary>
         bool HasCursorItem => false;
 
+        /// <summary>Whether the formatter supplies a positional sealed item that opens one inline body.</summary>
+        bool HasSealedRunItem => false;
+
         bool INinoItem.Leaves => false;
         int INinoItem.RequiredWriteSpace => throw new NotSupportedException();
         long INinoItem.MaxSize(ref byte item) => throw new NotSupportedException();
@@ -96,6 +99,9 @@ namespace Nino.Core
         /// <see cref="NinoFlatValues{TBody}"/>, #355), a constant. Called once.
         /// </summary>
         bool HasFlat => false;
+
+        /// <summary>Whether the flat hooks also accept strided storage and skip free entries when writing.</summary>
+        bool HasStridedFlat => false;
 
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) through
@@ -501,6 +507,8 @@ namespace Nino.Core
         /// <summary><see cref="INinoFormatter.HasFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
         internal virtual bool HasFlat => false;
 
+        internal virtual bool HasStridedFlat => false;
+
         /// <summary><see cref="INinoFormatter.WriteFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
         internal virtual void WriteFlat(in NinoRun run, ref Writer writer) =>
             NinoThrow.MissingCapability(typeof(T), nameof(WriteFlat));
@@ -607,6 +615,8 @@ namespace Nino.Core
             default(TFormatter).ReadRun(in run, ref reader);
 
         internal sealed override bool HasFlat => NinoKind<TFormatter>.Flat;
+
+        internal sealed override bool HasStridedFlat => NinoKind<TFormatter>.StridedFlat;
 
         internal sealed override void WriteFlat(in NinoRun run, ref Writer writer) =>
             default(TFormatter).WriteFlat(in run, ref writer);
@@ -762,6 +772,8 @@ namespace Nino.Core
             NinoTopFormatter<T>.Formatter.ReadRun(in run, ref reader);
 
         bool INinoFormatter.HasFlat => NinoTopFormatter<T>.Formatter.HasFlat;
+
+        bool INinoFormatter.HasStridedFlat => NinoTopFormatter<T>.Formatter.HasStridedFlat;
 
         // A single value as one: the kernels' entry on top of the forward wrote one flat class in up to 1.19 times the
         // time of its virtual call (local, alternated). A read of one is told apart before the run is built

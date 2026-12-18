@@ -87,6 +87,46 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void MixedPairsAndSparseFlatEntriesMatchStandaloneElements()
+        {
+            var map = new Dictionary<string, ForwardB>();
+            var set = new HashSet<ForwardB>();
+            var values = Enumerable.Range(0, 20).Select(i => new ForwardB { A = i, B = i + 1, D = $"value-{i}" }).ToArray();
+            foreach (var value in values)
+            {
+                map.Add($"key-{value.A:D2}", value.A % 3 == 0 ? null : value);
+                set.Add(value);
+            }
+            map.Remove("key-07");
+            set.Remove(values[7]);
+            set.Add(null);
+
+            var buffer = new NinoArrayBufferWriter();
+            var writer = new Writer(buffer);
+            writer.WriteLength(map.Count);
+            foreach (var pair in map)
+            {
+                writer.Write(pair.Key);
+                NinoSerializer.Serialize(pair.Value, ref writer);
+            }
+            writer.Flush();
+            byte[] bytes = buffer.ToArray();
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(map));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(
+                NinoDeserializer.Deserialize<Dictionary<string, ForwardB>>(bytes)));
+
+            byte[] setBytes = NinoSerializer.Serialize(set.ToArray());
+            CollectionAssert.AreEqual(setBytes, NinoSerializer.Serialize(set));
+            CollectionAssert.AreEqual(setBytes, NinoSerializer.Serialize(
+                NinoDeserializer.Deserialize<HashSet<ForwardB>>(setBytes)));
+
+            Dictionary<string, ForwardB> fresh = null;
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref fresh));
+            Assert.IsNull(fresh);
+        }
+
+        [TestMethod]
         public void StoragePublicFallbackWritesReservedSetInEnumerationOrder()
         {
             var set = new HashSet<int> { 9, 2, 7 };
