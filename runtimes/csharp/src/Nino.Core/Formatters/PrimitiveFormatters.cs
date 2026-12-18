@@ -228,6 +228,66 @@ namespace Nino.Core
         where T : struct
         where TFormatter : struct, INinoFormatter<T>
     {
+        bool INinoFormatter.HasCursorItem =>
+            RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<TFormatter>.CursorItem;
+
+        int INinoItem.RequiredWriteSpace => 1;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        long INinoItem.MaxSize(ref byte item)
+        {
+            ref T? slot = ref Unsafe.As<byte, T?>(ref item);
+            if (!slot.HasValue)
+                return 1;
+
+            T body = slot.GetValueOrDefault();
+            return 1 + default(TFormatter).MaxSize(ref Unsafe.As<T, byte>(ref body));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.WriteAt(ref byte destination, int available, ref byte item)
+        {
+            ref T? slot = ref Unsafe.As<byte, T?>(ref item);
+            if (!slot.HasValue)
+            {
+                destination = NinoWire.Null;
+                return 1;
+            }
+
+            T body = slot.GetValueOrDefault();
+            if (available - 1 < default(TFormatter).RequiredWriteSpace)
+                NinoThrow.ModifiedDuringWrite();
+            destination = NinoWire.NotNull;
+            return 1 + default(TFormatter).WriteAt(ref Unsafe.Add(ref destination, 1), available - 1,
+                ref Unsafe.As<T, byte>(ref body));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        {
+            if (available <= 0)
+                NinoThrow.EndOfData();
+
+            ref T? slot = ref Unsafe.As<byte, T?>(ref item);
+            byte flag = source;
+            if (flag != NinoWire.NotNull)
+            {
+                if (flag != NinoWire.Null)
+                    NinoThrow.InvalidPresence(flag);
+                if (fresh)
+                    slot = null;
+                else
+                    NinoRecycler.Discard(ref slot);
+                return 1;
+            }
+
+            T body = fresh ? default : slot.GetValueOrDefault();
+            int read = default(TFormatter).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                ref Unsafe.As<T, byte>(ref body), fresh);
+            slot = body;
+            return 1 + read;
+        }
+
         /// <summary>
         /// Whether <typeparamref name="TFormatter"/> writes T as its bytes, which the reader and writer take with the
         /// presence byte at once (converting a layout that is not canonical, as TFormatter would). On .NET 8+ a struct

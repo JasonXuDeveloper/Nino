@@ -182,13 +182,65 @@ namespace Nino.Core
         /// concurrent stack, queue or bag, which the runtime builds faster from an array than element by element;
         /// otherwise null, and nothing is read.
         /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static TCollection TryCreate<TCollection>(int length, ref Reader reader) where TCollection : class
         {
             if (typeof(TCollection) != typeof(ConcurrentStack<T>) && typeof(TCollection) != typeof(ConcurrentQueue<T>) &&
                 typeof(TCollection) != typeof(ConcurrentBag<T>))
                 return null;
+            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+#if NET8_0_OR_GREATER
+                if (typeof(TCollection) == typeof(ConcurrentStack<T>))
+                {
+                    var stack = ConcurrentStackNodes<T>.TryReadNative(length, ref reader);
+                    if (stack != null)
+                        return (TCollection)(object)stack;
+                }
+
+                // Arm64 gains from direct bag delivery at a full run. Larger queues retain
+                // the constructor's pre-sized first segment; an unproved stack retains PushRange.
+                if (typeof(TCollection) == typeof(ConcurrentBag<T>) && NinoSimd.HasArm64)
+                    return CreateFromNative<TCollection>(length, ref reader);
+#endif
+                if (length <= 32)
+                    return CreateFromNative<TCollection>(length, ref reader);
+            }
             return NinoGather.ReadStaged<T, TFormatter, ConcurrentCollection<TCollection>, TCollection>(
                 default, length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static TCollection CreateFromNative<TCollection>(int length, ref Reader reader)
+            where TCollection : class
+        {
+            if (typeof(TCollection) == typeof(ConcurrentQueue<T>))
+                return (TCollection)(object)FillNative<ConcurrentQueue<T>, Enqueue>(
+                    new ConcurrentQueue<T>(), length, ref reader);
+            if (typeof(TCollection) == typeof(ConcurrentBag<T>))
+                return (TCollection)(object)FillNative<ConcurrentBag<T>, AddToBag>(
+                    new ConcurrentBag<T>(), length, ref reader);
+            return (TCollection)(object)FillNative<ConcurrentStack<T>, ConcurrentStackFormatter<T, TFormatter>.Adder>(
+                new ConcurrentStack<T>(), length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TCollection FillNative<TCollection, TAdder>(TCollection collection, int length, ref Reader reader)
+            where TAdder : struct, INinoAdder<TCollection, T>
+        {
+            var adds = new NinoGather.Adds<TCollection, T, TAdder>(collection);
+            NinoGather.ReadNative<T, NinoGather.Adds<TCollection, T, TAdder>>(ref adds, length, ref reader);
+            return collection;
+        }
+
+        private readonly struct Enqueue : INinoAdder<ConcurrentQueue<T>, T>
+        {
+            public void Add(ConcurrentQueue<T> target, T item) => target.Enqueue(item);
+        }
+
+        private readonly struct AddToBag : INinoAdder<ConcurrentBag<T>, T>
+        {
+            public void Add(ConcurrentBag<T> target, T item) => target.Add(item);
         }
 
         private readonly struct ConcurrentCollection<TCollection> : INinoStagedTarget<T, TCollection>
@@ -279,16 +331,42 @@ namespace Nino.Core
             public void Add(Span<T> chunk)
             {
                 var last = _last;
-                foreach (var item in chunk)
+                foreach (T item in chunk)
                 {
-                    var node = new LinkedListNode<T>(item);
-                    CollectionFields.Append(_list, node, last);
-                    _first ??= node;
-                    last = node;
+                    last = Append(item, last);
+                    _first ??= last;
                 }
-
                 _last = last;
                 _count += chunk.Length;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private LinkedListNode<T> Append(T item, LinkedListNode<T> last)
+            {
+                var node = new LinkedListNode<T>(item);
+                CollectionFields.Append(_list, node, last);
+                return node;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public void ReadNative(int length, ref Reader reader)
+            {
+                if (length == 0)
+                    return;
+
+                int size = Unsafe.SizeOf<T>();
+                ref byte source = ref reader.ReadElements(length, size);
+                var first = Append(NinoUnsafe.Read<T>(ref source), null);
+                var last = first;
+                for (int i = 1; i < length; i++)
+                {
+                    source = ref Unsafe.Add(ref source, size);
+                    last = Append(NinoUnsafe.Read<T>(ref source), last);
+                }
+
+                _first = first;
+                _last = last;
+                _count = length;
             }
 
             public void Close()
@@ -325,7 +403,10 @@ namespace Nino.Core
             }
 
             var links = new Links(linked);
-            NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
+            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
+                links.ReadNative(length, ref reader);
+            else
+                NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
             links.Close();
         }
 

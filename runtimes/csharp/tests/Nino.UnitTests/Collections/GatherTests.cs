@@ -126,6 +126,72 @@ namespace Nino.UnitTests
             Assert.IsNull(fresh);
         }
 
+        [NinoType]
+        public struct ManagedSlot
+        {
+            public int Number;
+            public string Name;
+        }
+
+        [TestMethod]
+        public void ManagedNullableRunsKeepWireAndReuseExistingBodies()
+        {
+            var name = new string('n', 23);
+            var item = new ManagedSlot { Number = 7, Name = name };
+            ManagedSlot?[] source = { item, null, item, item, null, item, item, item };
+            var buffer = new NinoArrayBufferWriter();
+            var writer = new Writer(buffer);
+            writer.WriteLength(source.Length);
+            foreach (var value in source)
+                NinoSerializer.Serialize(value, ref writer);
+            writer.Flush();
+
+            byte[] bytes = NinoSerializer.Serialize(source);
+            CollectionAssert.AreEqual(buffer.ToArray(), bytes);
+            var array = (ManagedSlot?[])source.Clone();
+            var list = new List<ManagedSlot?>(source);
+            var map = Enumerable.Range(0, source.Length).ToDictionary(i => i, i => source[i]);
+            var existingMap = map;
+            byte[] mapBytes = NinoSerializer.Serialize(map);
+            array[1] = item;
+            list[1] = item;
+            map[1] = item;
+
+            NinoDeserializer.Deserialize(bytes, ref array);
+            NinoDeserializer.Deserialize(bytes, ref list);
+            NinoDeserializer.Deserialize(mapBytes, ref map);
+            Assert.AreSame(name, array[0].Value.Name);
+            Assert.AreSame(name, list[0].Value.Name);
+            Assert.AreSame(existingMap, map);
+            CollectionAssert.AreEqual(mapBytes, NinoSerializer.Serialize(map));
+            Assert.IsNull(array[1]);
+            Assert.IsNull(list[1]);
+            Assert.IsNull(map[1]);
+
+            bytes[sizeof(int)] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ManagedSlot?[]>(bytes));
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void NativeConcurrentStackReadBuildsNodesThatSurviveCompaction()
+        {
+            var values = Enumerable.Range(0, 129).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(new ConcurrentStack<int>(values));
+            var unaligned = new byte[bytes.Length + 1];
+            bytes.CopyTo(unaligned, 1);
+            var stack = NinoDeserializer.Deserialize<ConcurrentStack<int>>(unaligned.AsSpan(1));
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+            stack.Push(-1);
+            Assert.IsTrue(stack.TryPop(out int top));
+            Assert.AreEqual(-1, top);
+            var popped = new int[values.Length];
+            Assert.AreEqual(values.Length, stack.TryPopRange(popped));
+            CollectionAssert.AreEqual(values.Reverse().ToArray(), popped);
+            Assert.IsTrue(stack.IsEmpty);
+        }
+
         [TestMethod]
         public void StoragePublicFallbackWritesReservedSetInEnumerationOrder()
         {

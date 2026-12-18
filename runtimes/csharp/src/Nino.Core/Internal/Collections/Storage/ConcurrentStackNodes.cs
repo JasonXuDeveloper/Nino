@@ -10,7 +10,7 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    /// <summary>Read-only snapshots of the published chain of an exact CoreLib concurrent stack.</summary>
+    /// <summary>Snapshots and private construction of an exact CoreLib concurrent stack's chain.</summary>
     internal static class ConcurrentStackNodes<T>
     {
 #pragma warning disable CS0649 // Mirrors, never instantiated with assigned fields.
@@ -26,7 +26,42 @@ namespace Nino.Core.Internal
         }
 #pragma warning restore CS0649
 
+        private static IntPtr _buildType;
         public static readonly bool Usable = ObjectTypes.Passes(Check);
+
+        /// <summary>Fills a private chain straight from a native-layout wire run.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ConcurrentStack<T> TryReadNative(int count, ref Reader reader)
+        {
+            if (!Usable || _buildType == IntPtr.Zero)
+                return null;
+
+            var chain = new Chain(_buildType);
+            NinoGather.ReadNative<T, Chain>(ref chain, count, ref reader);
+            var stack = new ConcurrentStack<T>();
+            Volatile.Write(ref Unsafe.As<StackView>(stack).Head, chain.Head);
+            return stack;
+        }
+
+        private struct Chain : NinoGather.INativeTarget<T>
+        {
+            private readonly IntPtr _type;
+            public Node Head;
+
+            public Chain(IntPtr type)
+            {
+                _type = type;
+                Head = null;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(T item)
+            {
+                var node = new Node { Value = item, Next = Head };
+                ObjectTypes.Retype(node, _type);
+                Head = node;
+            }
+        }
 
         /// <summary>Writes elements from bottom to top, or returns false when this layout is unavailable.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -146,6 +181,17 @@ namespace Nino.Core.Internal
             for (int i = 0; i < chain.Length; i++)
                 if (!ObjectFields.Holds(chain[i], next, i + 1 < chain.Length ? chain[i + 1] : null))
                     return false;
+
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ObjectTypes.Usable)
+            {
+                var nodeTypeWord = ObjectTypes.TypeOf(chain[0]);
+                var built = new Chain(nodeTypeWord);
+                built.Add(values[0]);
+                built.Add(values[1]);
+                Unsafe.As<StackView>(probe).Head = built.Head;
+                if (probe.Count == 2 && probe.TryPop(out _) && probe.TryPop(out _) && probe.IsEmpty)
+                    _buildType = nodeTypeWord;
+            }
 
             return true;
         }
