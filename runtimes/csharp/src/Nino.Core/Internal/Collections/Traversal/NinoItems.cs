@@ -240,19 +240,19 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Whether a run of composites of two items is written in one loop (<see cref="INinoFormatter.HasRunLoop"/>):
-        /// the second item is a polymorphic base's with a run loop, and the first is written by that loop
+        /// the second item supports a keyed run loop, and the first is written by that loop
         /// (<see cref="NinoRuns.KeyOf{TKey,TKeyFormatter}"/>). A JIT-time constant where the offsets are.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool RunLoop<TA, TB, TFormatterA, TFormatterB>(int a, int b)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
-            !typeof(TB).IsValueType && NinoKind<TFormatterB>.Runs &&
+            !typeof(TB).IsValueType && NinoKind<TFormatterB>.KeyedRuns &&
             NinoRuns.KeyOf<TA, TFormatterA>() != NinoRun.NoKey && a >= 0 && b >= 0;
 
         /// <summary>
         /// Writes a run of composites of two items (<see cref="RunLoop{TA,TB,TFormatterA,TFormatterB}"/>; the count is
-        /// the caller's): the second item's generated loop over the run of the second items (<see cref="NinoRun.Items"/>),
+        /// the caller's): the second item's loop over the run of the second items (<see cref="NinoRun.Items"/>),
         /// each written after its first.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

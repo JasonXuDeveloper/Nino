@@ -31,7 +31,6 @@ namespace Nino.Core
             NinoRuns.WriteNested<IGrouping<TKey, TElement>,
                 GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>>(run, ref writer);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(IGrouping<TKey, TElement> value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))
@@ -140,10 +139,10 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            int count = value.Count;
-            NinoGather.Write<IGrouping<TKey, TElement>, GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>,
-                NinoGathered.Enumerated<IGrouping<TKey, TElement>, IEnumerator<IGrouping<TKey, TElement>>>>(
-                new(value.GetEnumerator()), count, ref writer);
+            writer.WriteLength(value.Count);
+            foreach (var grouping in value)
+                default(GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>).Serialize(grouping,
+                    ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref ILookup<TKey, TElement> value)

@@ -51,11 +51,15 @@ namespace Nino.Core
         /// </summary>
         bool HasRunLoop => false;
 
+        /// <summary>Whether <see cref="WriteRun"/> handles a keyed run even when an unkeyed run uses the ordinary loop.</summary>
+        internal bool HasKeyedRunLoop => false;
+
         /// <summary>
         /// Writes each value of <paramref name="run"/> (a reference of the formatter's type: an array's, a list's, a
         /// ring half's, a set's or a dictionary's values, each after its key where <see cref="NinoRun.Key"/> says one
         /// is there) as <see cref="INinoFormatter{T}.Serialize"/> writes one, skipping free entries. Called only where
-        /// <see cref="HasRunLoop"/> is true, with the run not empty and the count already written. Not generic: one
+        /// <see cref="HasRunLoop"/> is true or a keyed run has <see cref="HasKeyedRunLoop"/>, with the run not empty
+        /// and the count already written. Not generic: one
         /// member serves every collection and every key Nino.Core writes as its bytes or a string, through a
         /// constrained call even from code shared over a class (IL2CPP 2022.3 cannot build a generic default member,
         /// #405).

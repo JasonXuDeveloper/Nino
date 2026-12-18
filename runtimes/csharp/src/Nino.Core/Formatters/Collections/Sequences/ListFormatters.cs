@@ -128,7 +128,7 @@ namespace Nino.Core
         where TList : List<T>
         where T : unmanaged
     {
-        bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
 
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
@@ -299,7 +299,7 @@ namespace Nino.Core
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedListFormatter<[NinoRaw] T> : INinoFormatter<List<T>> where T : unmanaged
     {
-        bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
 
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
