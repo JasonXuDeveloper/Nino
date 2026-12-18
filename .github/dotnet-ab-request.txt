@@ -609,4 +609,5 @@
 # done (run 50055609832): cpu='EPYC|Xeon|Neoverse' 8b9b3d41 57b635af 3 *Deserialize*Dictionary* *SortedList* *Serialize*Dictionary*
 # done: cpu='EPYC|Xeon|Neoverse' a974e86d 32c66fc2 3 *SortedList* *PriorityQueue* *ImmutableSorted*
 # done (run 50132095252): cpu='EPYC|Xeon|Neoverse' 26364912 11aa8816 3 *SortedSet* *SortedDictionary* *LinkedList* *Concurrent* *BlockingCollection*
-cpu='9V74' 26364912 11aa8816 3 *SortedSet* *SortedDictionary* *LinkedList* *ConcurrentQueue*
+# done: cpu='9V74' 26364912 11aa8816 3 *SortedSet* *SortedDictionary* *LinkedList* *ConcurrentQueue*
+cpu='EPYC|Xeon|Neoverse' 60eb40bd 8b3e49bb 3 *Jagged* *Nested* *DictionaryOfLists* *Lookup* *ReadOnlySequence* *BitArray* *StringBuilder* *Ints10000* *IntList*
