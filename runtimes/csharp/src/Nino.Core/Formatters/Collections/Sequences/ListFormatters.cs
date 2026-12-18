@@ -66,7 +66,8 @@ namespace Nino.Core
             }
 
             // Keep dense leaf reads straight into the list. Flat bodies keep their run driver.
-            if (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat)
+            if (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem &&
+                !NinoKind<TFormatter>.ScalarSequenceRead && !NinoKind<TFormatter>.Flat)
             {
                 reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
                 return;

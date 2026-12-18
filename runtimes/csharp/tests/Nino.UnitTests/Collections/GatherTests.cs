@@ -176,7 +176,7 @@ namespace Nino.UnitTests
         [DoNotParallelize]
         public void NativeConcurrentStackReadBuildsNodesThatSurviveCompaction()
         {
-            var values = Enumerable.Range(0, 129).ToArray();
+            var values = Enumerable.Range(0, 29).ToArray();
             byte[] bytes = NinoSerializer.Serialize(new ConcurrentStack<int>(values));
             var unaligned = new byte[bytes.Length + 1];
             bytes.CopyTo(unaligned, 1);

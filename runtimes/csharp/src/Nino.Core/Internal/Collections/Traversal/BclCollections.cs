@@ -185,28 +185,29 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static TCollection TryCreate<TCollection>(int length, ref Reader reader) where TCollection : class
         {
-            if (typeof(TCollection) != typeof(ConcurrentStack<T>) && typeof(TCollection) != typeof(ConcurrentQueue<T>) &&
-                typeof(TCollection) != typeof(ConcurrentBag<T>))
+            bool bag = typeof(TCollection) == typeof(ConcurrentBag<T>);
+            bool queue = typeof(TCollection) == typeof(ConcurrentQueue<T>);
+            if (!bag && !queue && typeof(TCollection) != typeof(ConcurrentStack<T>))
                 return null;
-            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
-            {
-#if NET8_0_OR_GREATER
-                if (typeof(TCollection) == typeof(ConcurrentStack<T>))
-                {
-                    var stack = ConcurrentStackNodes<T>.TryReadNative(length, ref reader);
-                    if (stack != null)
-                        return (TCollection)(object)stack;
-                }
 
-                // Arm64 gains from direct bag delivery at a full run. Larger queues retain
-                // the constructor's pre-sized first segment; an unproved stack retains PushRange.
-                if (typeof(TCollection) == typeof(ConcurrentBag<T>) && NinoSimd.HasArm64)
-                    return CreateFromNative<TCollection>(length, ref reader);
+            // PushRange and the bag's constructor amortize node publication and queue lookup.
+            // Keep direct delivery for short queues and stacks, and for long Arm64 bags.
+            bool direct = !bag && length <= 32;
+#if NET8_0_OR_GREATER
+            direct |= bag && length > 32 && NinoSimd.HasArm64;
 #endif
-                if (length <= 32)
-                    return CreateFromNative<TCollection>(length, ref reader);
-            }
-            return NinoGather.ReadStaged<T, TFormatter, ConcurrentCollection<TCollection>, TCollection>(
+            if (direct && NinoTreeInput<T>.ReadsRaw<TFormatter>())
+                return CreateFromNative<TCollection>(length, ref reader);
+
+            // Keep each constructor in its own staged target. A shared generic Commit can
+            // inline three unrelated constructors into the same Tier1 body.
+            if (bag)
+                return (TCollection)(object)NinoGather.ReadStaged<T, TFormatter, StagedBag, ConcurrentBag<T>>(
+                    default, length, ref reader);
+            if (queue)
+                return (TCollection)(object)NinoGather.ReadStaged<T, TFormatter, StagedQueue, ConcurrentQueue<T>>(
+                    default, length, ref reader);
+            return (TCollection)(object)NinoGather.ReadStaged<T, TFormatter, StagedStack, ConcurrentStack<T>>(
                 default, length, ref reader);
         }
 
@@ -220,6 +221,11 @@ namespace Nino.Core
             if (typeof(TCollection) == typeof(ConcurrentBag<T>))
                 return (TCollection)(object)FillNative<ConcurrentBag<T>, AddToBag>(
                     new ConcurrentBag<T>(), length, ref reader);
+#if NET8_0_OR_GREATER
+            var stack = ConcurrentStackNodes<T>.TryReadNative(length, ref reader);
+            if (stack != null)
+                return (TCollection)(object)stack;
+#endif
             return (TCollection)(object)FillNative<ConcurrentStack<T>, ConcurrentStackFormatter<T, TFormatter>.Adder>(
                 new ConcurrentStack<T>(), length, ref reader);
         }
@@ -243,22 +249,26 @@ namespace Nino.Core
             public void Add(ConcurrentBag<T> target, T item) => target.Add(item);
         }
 
-        private readonly struct ConcurrentCollection<TCollection> : INinoStagedTarget<T, TCollection>
-            where TCollection : class
+        private readonly struct StagedQueue : INinoStagedTarget<T, ConcurrentQueue<T>>
         {
-            public TCollection Commit(T[] items, int count)
+            public ConcurrentQueue<T> Commit(T[] items, int count) =>
+                new(new RentedItems<T>(items, count));
+        }
+
+        private readonly struct StagedBag : INinoStagedTarget<T, ConcurrentBag<T>>
+        {
+            public ConcurrentBag<T> Commit(T[] items, int count) =>
+                new(new RentedItems<T>(items, count));
+        }
+
+        private readonly struct StagedStack : INinoStagedTarget<T, ConcurrentStack<T>>
+        {
+            public ConcurrentStack<T> Commit(T[] items, int count)
             {
-                if (typeof(TCollection) == typeof(ConcurrentQueue<T>))
-                    // Its first segment sized for them, filled without contention.
-                    return (TCollection)(object)new ConcurrentQueue<T>(new RentedItems<T>(items, count));
-                if (typeof(TCollection) == typeof(ConcurrentBag<T>))
-                    // Added to this thread's own queue by the constructor, in the order TryAdd would add them.
-                    return (TCollection)(object)new ConcurrentBag<T>(new RentedItems<T>(items, count));
-                // Publish one chain in place of a compare-exchange for each item.
                 var stack = new ConcurrentStack<T>();
                 if (count != 0)
                     stack.PushRange(items, 0, count);
-                return (TCollection)(object)stack;
+                return stack;
             }
         }
 
@@ -331,11 +341,14 @@ namespace Nino.Core
             public void Add(Span<T> chunk)
             {
                 var last = _last;
-                foreach (T item in chunk)
+                foreach (var item in chunk)
                 {
-                    last = Append(item, last);
-                    _first ??= last;
+                    var node = new LinkedListNode<T>(item);
+                    CollectionFields.Append(_list, node, last);
+                    _first ??= node;
+                    last = node;
                 }
+
                 _last = last;
                 _count += chunk.Length;
             }
