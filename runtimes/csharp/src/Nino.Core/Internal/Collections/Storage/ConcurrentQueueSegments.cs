@@ -56,8 +56,7 @@ namespace Nino.Core.Internal
                     // An enqueue may have claimed this slot before the snapshot froze its segment.
                     if ((Volatile.Read(ref slot.Sequence) & mask) != ((index + 1) & mask))
                         Wait(ref slot.Sequence, mask, (index + 1) & mask);
-                    NinoGather.WriteFixedItem<T, TFormatter>(in slot.Item, ref destination);
-                    destination = ref Unsafe.Add(ref destination, size);
+                    destination = ref NinoGather.WriteFixedNext<T, TFormatter>(in slot.Item, ref destination, size);
                 }
                 if (current == snapshot.Tail)
                     return true;
