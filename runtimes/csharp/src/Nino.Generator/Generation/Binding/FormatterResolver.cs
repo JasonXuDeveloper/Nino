@@ -366,12 +366,17 @@ internal sealed class FormatterResolver
             : new EquatableArray<FactoryRegistration>(created.Distinct());
         // Nino.Core's formatters open no class body themselves (object is ObjectFormatter's, resolved above), only
         // through their element formatters; any other library's formatter may.
-        if (!_symbols.IsCoreFormatter(rule.Formatter))
-            return new ResolvedFormatter(code, true, WireEncoding.Formatter(code.ToString()), factories);
-        string encoding = WireEncoding.OfCore(rule.Formatter.Name, types,
-            ElementEncodings(formatters, parameters.Encodings, parameters.Slots,
-                WireEncoding.SequenceElement(rule.Formatter.Name)), _compilation) ??
-                          WireEncoding.Formatter(code.ToString());
+        bool core = _symbols.IsCoreFormatter(rule.Formatter);
+        bool immutableBinding = rule.Formatter.ContainingAssembly.Name == "Nino.Immutable" &&
+            rule.Formatter.Name is "ImmutableSequenceInterfaceFormatter" or "ImmutableSequenceBuilderFormatter"
+                or "ImmutableDictionaryInterfaceFormatter" or "ImmutableMapBuilderFormatter";
+        string encoding = (core || immutableBinding
+            ? WireEncoding.OfCore(rule.Formatter.Name, types,
+                ElementEncodings(formatters, parameters.Encodings, parameters.Slots,
+                    WireEncoding.SequenceElement(rule.Formatter.Name)), _compilation)
+            : null) ?? WireEncoding.Formatter(code.ToString());
+        if (!core)
+            return new ResolvedFormatter(code, true, encoding, factories);
         int count = formatters.Length;
         Span<FormatterTraits?> argumentTraits = count <= 32
             ? stackalloc FormatterTraits?[count]

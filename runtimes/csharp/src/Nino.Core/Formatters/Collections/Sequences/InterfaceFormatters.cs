@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
@@ -22,6 +23,15 @@ namespace Nino.Core
 
         public void Deserialize(ref Reader reader, ref TInterface value)
         {
+            if (typeof(TInterface) == typeof(IProducerConsumerCollection<T>))
+            {
+                var queue = value as ConcurrentQueue<T>;
+                default(ProducerConsumerFormatter<ConcurrentQueue<T>, T, TFormatter>)
+                    .Deserialize(ref reader, ref queue);
+                NinoRecycler.Replace(ref value, (TInterface)(object)queue);
+                return;
+            }
+
             // The read-only wrappers: a new one over what is read, never a List (an array wraps without a copy).
             if (typeof(TInterface) == typeof(ReadOnlyCollection<T>) ||
                 typeof(TInterface) == typeof(ReadOnlyObservableCollection<T>))
