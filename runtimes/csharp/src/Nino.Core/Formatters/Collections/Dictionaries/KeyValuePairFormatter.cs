@@ -92,6 +92,13 @@ namespace Nino.Core
 
         bool INinoFormatter.HasRunLoop => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
 
+        bool INinoFormatter.HasReadRun =>
+            NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
 

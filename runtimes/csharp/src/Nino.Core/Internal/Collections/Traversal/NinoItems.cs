@@ -1,4 +1,7 @@
+using System;
+using System.CodeDom.Compiler;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -260,6 +263,27 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
             default(TFormatterB).WriteRun(run.Items(b, NinoRuns.KeyOf<TA, TFormatterA>() + ((a - b) << 8)), ref writer);
+
+        /// <summary>The first item can be decoded together with the second item's type id.</summary>
+        internal static class KeyedRead<TA, TFormatterA, TFormatterB>
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter
+        {
+            public static readonly bool Supported = BitConverter.IsLittleEndian &&
+                RawFormatter.Is<TA, TFormatterA>() && Unsafe.SizeOf<TA>() == sizeof(int) &&
+                NinoLayout<TA>.CopiesAsIs && NinoKind<TFormatterB>.ReadRuns &&
+                typeof(TFormatterB).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
+                    { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
+        }
+
+        /// <summary>Reads a dense run of pairs through the value's keyed polymorphic loop.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadKeyedRun<TFormatterB>(in NinoRun run, int key, int value, ref Reader reader)
+            where TFormatterB : struct, INinoFormatter
+        {
+            var values = run.Items(value, NinoRun.KeyAt(key - value, sizeof(int)));
+            default(TFormatterB).ReadRun(in values, ref reader);
+        }
     }
 
     /// <summary>

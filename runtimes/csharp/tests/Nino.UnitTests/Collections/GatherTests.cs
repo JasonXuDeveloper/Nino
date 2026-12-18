@@ -60,6 +60,33 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void PolymorphicPairsStayUnpublishedOnTruncation()
+        {
+            var pairs = Enumerable.Range(0, 8).Select(i => new KeyValuePair<int, DispatchRoot>(i, Root(i))).ToArray();
+            byte[] bytes = NinoSerializer.Serialize(pairs);
+            int comparisons = 0;
+            var sorted = new SortedDictionary<int, DispatchRoot>(Comparer<int>.Create((a, b) =>
+            {
+                comparisons++;
+                return a.CompareTo(b);
+            }));
+            ConcurrentDictionary<int, DispatchRoot> concurrent = null;
+            var previous = ImmutableDictionary<int, DispatchRoot>.Empty.Add(-1, Root(0));
+            var immutable = previous;
+
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref sorted));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref concurrent));
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref immutable));
+            Assert.AreEqual(0, sorted.Count);
+            Assert.AreEqual(0, comparisons);
+            Assert.IsNull(concurrent);
+            Assert.AreSame(previous, immutable);
+        }
+
+        [TestMethod]
         public void StoragePublicFallbackWritesReservedSetInEnumerationOrder()
         {
             var set = new HashSet<int> { 9, 2, 7 };

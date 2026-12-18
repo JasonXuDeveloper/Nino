@@ -201,7 +201,7 @@ namespace Nino.Core.Internal
             bool read = false;
             try
             {
-                NinoRuns.Read<T, TFormatter>(span, ref reader, fresh: true);
+                NinoRuns.ReadFresh<T, TFormatter>(span, ref reader);
                 read = true;
             }
             finally
