@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 #if !NINO_BENCH_V3
 using System.Collections.Immutable;
 #endif
@@ -33,6 +34,10 @@ namespace Nino.Benchmark;
 [BenchCase("TaggedUnionArray", Libraries = "Nino", Builds = "v4")]
 [BenchCase("PolymorphicFooImmutableList", Libraries = "Nino", Builds = "v4", Returns = "object")]
 [BenchCase("PolymorphicFooImmutableStack", Libraries = "Nino", Builds = "v4", Returns = "object")]
+[BenchCase("PolymorphicFooLinkedList", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
+[BenchCase("PolymorphicFooLinkedListSmall", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
+[BenchCase("PolymorphicFooHashSet", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
+[BenchCase("PolymorphicWideArray", Libraries = "Nino LuminPack", Builds = "v4", Export = false)]
 [NinoJob]
 public partial class PolymorphicTest
 {
@@ -42,12 +47,18 @@ public partial class PolymorphicTest
     private static readonly PolymorphicFooBase[] PolymorphicFooShuffled = CreateShuffledFooArray();
     private static readonly PolymorphicClassBase[] PolymorphicClassArray = CreateClassArray();
 #if !NINO_BENCH_V3
+    private static readonly WidePolymorphicBase[] PolymorphicWideArray =
+        Enumerable.Range(0, 1000).Select(WidePolymorphicBase.Create).ToArray();
     private static readonly UnionValue[] UnionArray = CreateUnionArray();
     private static readonly UnionTagged[] TaggedUnionArray = CreateTaggedUnionArray();
     private static readonly ImmutableList<PolymorphicFooBase> PolymorphicFooImmutableList =
         ImmutableList.CreateRange(PolymorphicFooArray);
     private static readonly ImmutableStack<PolymorphicFooBase> PolymorphicFooImmutableStack =
         ImmutableStack.CreateRange(PolymorphicFooArray);
+    private static readonly LinkedList<PolymorphicFooBase> PolymorphicFooLinkedList = new(PolymorphicFooArray);
+    private static readonly LinkedList<PolymorphicFooBase> PolymorphicFooLinkedListSmall =
+        new(PolymorphicFooArray.Take(8));
+    private static readonly HashSet<PolymorphicFooBase> PolymorphicFooHashSet = new(PolymorphicFooArray);
 #endif
 
     /// <summary>One polymorphic class holding 1,000 polymorphic elements.</summary>

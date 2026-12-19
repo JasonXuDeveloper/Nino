@@ -237,14 +237,20 @@ public class PrefetchTests
         for (int i = 0; i < count; i++)
             shapes[i] = (i % 11) switch
             {
-                0 => null,
                 < 6 => new PrefetchCircle { Tag = "c" + i, Radius = i },
                 _ => new PrefetchSquare { Tag = i % 2 == 0 ? null : "s" + i, Side = -i },
             };
         Shuffle(shapes, new Random(3));
-        var back = NinoDeserializer.Deserialize<PrefetchShape[]>(NinoSerializer.Serialize(shapes));
+        // Keep the sample non-null so the prefetch gate can take the generated run.
+        shapes[17] = null;
+        var bytes = NinoSerializer.Serialize(shapes);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(new LinkedList<PrefetchShape>(shapes)));
+        var back = NinoDeserializer.Deserialize<PrefetchShape[]>(bytes);
+        var refill = (PrefetchShape[])shapes.Clone();
+        NinoDeserializer.Deserialize(bytes, ref refill);
         for (int i = 0; i < count; i++)
         {
+            Assert.AreSame(shapes[i], refill[i]);
             Assert.AreEqual(shapes[i]?.GetType(), back[i]?.GetType(), $"[{i}]");
             Assert.AreEqual(shapes[i]?.Tag, back[i]?.Tag, $"[{i}]");
             if (shapes[i] is PrefetchCircle c)

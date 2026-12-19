@@ -5,6 +5,7 @@ using MemoryPack;
 using MessagePack;
 #if !NINO_BENCH_V3
 using Nino.Core;
+using System.Collections.Generic;
 #endif
 using ProtoBuf;
 
@@ -37,6 +38,35 @@ public class ScatteredTest
 
 #if !NINO_BENCH_V3
     private ScatteredItem[] _ninoTarget;
+    private Shape[] _shapeTarget;
+
+    private static class ShapePayload
+    {
+        internal static readonly byte[] Bytes = NinoSerializer.Serialize(ScatteredShapes);
+    }
+
+    private static class LinkedShapeInput
+    {
+        internal static readonly LinkedList<Shape> Shapes = new(ScatteredShapes);
+    }
+
+    private static class SetShapeInput
+    {
+        internal static readonly HashSet<Shape> Shapes = new(ScatteredShapes);
+    }
+
+    private static class MapShapeInput
+    {
+        internal static readonly Dictionary<int, Shape> Shapes = Make();
+
+        private static Dictionary<int, Shape> Make()
+        {
+            var dictionary = new Dictionary<int, Shape>(Count);
+            for (int i = 0; i < Count; i++)
+                dictionary.Add(i, ScatteredShapes[i]);
+            return dictionary;
+        }
+    }
 #endif
     private ScatteredItem[] _memoryPackTarget;
 #if NINO_BENCH_V3
@@ -147,6 +177,47 @@ public class ScatteredTest
 #endif
         return _ninoBuffer.WrittenCount;
     }
+
+#if !NINO_BENCH_V3
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredLinkedShapesSerialize")]
+    public int NinoSerializeScatteredLinkedShapes()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(LinkedShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapeSetSerialize")]
+    public int NinoSerializeScatteredShapeSet()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SetShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapeMapSerialize")]
+    public int NinoSerializeScatteredShapeMap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MapShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapesDeserializeInto")]
+    public Shape[] NinoDeserializeScatteredShapesInto()
+    {
+        _shapeTarget ??= MakeShapeTarget();
+        NinoDeserializer.Deserialize(ShapePayload.Bytes, ref _shapeTarget);
+        return _shapeTarget;
+    }
+
+    private static Shape[] MakeShapeTarget()
+    {
+        var shapes = Array.ConvertAll(InOrderShapes, static shape => shape is Circle ? (Shape)new Circle() : new Rect());
+        new Random(20240607).Shuffle(shapes);
+        return shapes;
+    }
+#endif
 
     [Benchmark, BenchmarkCategory("ScatteredShapesSerialize")]
     public int MemoryPackSerializeScatteredShapes()

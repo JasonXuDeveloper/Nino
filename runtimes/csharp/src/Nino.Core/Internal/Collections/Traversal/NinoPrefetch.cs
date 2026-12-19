@@ -18,14 +18,15 @@ namespace Nino.Core.Internal
     /// shuffled or sorted after they were allocated), each one is a cache miss the hardware prefetcher cannot predict,
     /// and the loop waits on each in turn.
     /// <para>
-    /// Opt-in per project (the MSBuild property <c>NinoPrefetchLargeCollections</c>), and only top-level calls
-    /// prefetch: the generated interceptors of such a project call <see cref="NinoDirect"/>'s <c>...Prefetched</c>
+    /// Opt-in per project (the MSBuild property <c>NinoPrefetchLargeCollections</c>). The generated interceptors
+    /// of such a project call <see cref="NinoDirect"/>'s <c>...Prefetched</c>
     /// methods for an array or a list of a class whose formatter reports <see cref="INinoFormatter.PrefetchBytes"/>,
     /// which write it, or read into its existing objects, here when it is longer than <see cref="NinoKind{TFormatter}.PrefetchThreshold"/> and its first objects are not in
     /// allocation order (<see cref="Takes{T,TFormatter}"/>): the ordinary element loop with its own writer or reader,
     /// in runs of <see cref="Run"/>, before each of which <see cref="Ahead"/> (out of line, keyed by the formatter)
-    /// prefetches the objects two runs ahead and the objects the members of the next run point to. Collections nested
-    /// in a value never do: a test in the shared element loops cost every short collection of such a class (CommonTypes
+    /// prefetches the objects two runs ahead and the objects the members of the next run point to. A counted gather
+    /// can prefetch within each filled chunk when its class has a generated run. Nested contiguous collections skip
+    /// the gate: a test in the shared element loops cost every short collection of such a class (CommonTypes
     /// Orders and Tree, one short list per object, 2-7 % slower), and a collection that outgrows the cache is
     /// almost always the value written or read. The length test of the top-level call itself, a compare and a branch
     /// before its loop, cost NonGenericBase and PolymorphicClassArray 3-7 % on AMD EPYC 7763 (a placebo with the
@@ -125,6 +126,14 @@ namespace Nino.Core.Internal
                 return false;
             var writer = new Writer(buffer);
             writer.WriteLength(values.Length);
+            if (NinoKind<TFormatter>.Runs)
+            {
+                WriteRuns<T, TFormatter>(values, ref writer);
+                writer.Flush();
+                writer.ReleaseReferences();
+                return true;
+            }
+
             ref T item = ref MemoryMarshal.GetReference(values);
             int ahead = values.Length;
             for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
@@ -141,6 +150,30 @@ namespace Nino.Core.Internal
             writer.Flush();
             writer.ReleaseReferences();
             return true;
+        }
+
+        // The gather tested the full collection's length. Sample only chunks with enough room to prefetch ahead.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryWriteGathered<T, TFormatter>(ReadOnlySpan<T> items, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (items.Length < 3 * Run || !Scattered(items, reverseIsLocal: false))
+                return false;
+            WriteRuns<T, TFormatter>(items, ref writer);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteRuns<T, TFormatter>(ReadOnlySpan<T> remaining, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            while (!remaining.IsEmpty)
+            {
+                int count = Math.Min(remaining.Length, Run);
+                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref MemoryMarshal.GetReference(remaining)), remaining.Length);
+                NinoRuns.Write<T, TFormatter>(remaining.Slice(0, count), ref writer);
+                remaining = remaining.Slice(count);
+            }
         }
 
         /// <summary>
@@ -197,6 +230,12 @@ namespace Nino.Core.Internal
         private static void Read<T, TFormatter>(Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (NinoKind<TFormatter>.ReadRuns)
+            {
+                ReadRuns<T, TFormatter>(values, ref reader);
+                return;
+            }
+
             ref T item = ref MemoryMarshal.GetReference(values);
             int ahead = values.Length;
             for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
@@ -210,6 +249,20 @@ namespace Nino.Core.Internal
                 default(TFormatter).Deserialize(ref reader, ref item);
             }
 
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadRuns<T, TFormatter>(Span<T> remaining, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            while (!remaining.IsEmpty)
+            {
+                int count = Math.Min(remaining.Length, Run);
+                ref T first = ref MemoryMarshal.GetReference(remaining);
+                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref first), remaining.Length);
+                NinoRuns.ReadClassElements<T, TFormatter>(ref first, count, ref reader);
+                remaining = remaining.Slice(count);
+            }
         }
 
         /// <summary>

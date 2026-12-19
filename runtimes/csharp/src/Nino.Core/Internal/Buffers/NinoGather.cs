@@ -149,7 +149,8 @@ namespace Nino.Core.Internal
                 targetWriter.WriteLength(count);
             else
                 patch = targetWriter.ReserveInt32();
-            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter);
+            bool prefetch = !typeof(T).IsValueType && NinoPrefetch.Long<TFormatter>(count) && NinoKind<TFormatter>.Runs;
+            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, prefetch);
             if (patch >= 0)
                 targetWriter.PatchInt32(patch, total);
         }
@@ -163,7 +164,8 @@ namespace Nino.Core.Internal
         /// gather's out-of-line writes, where the writer is a local.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer)
+        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer,
+            bool prefetch = false)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
@@ -206,7 +208,9 @@ namespace Nino.Core.Internal
                         used = filled;
                     if (total > limit)
                         NinoThrow.ModifiedDuringWrite();
-                    NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)span.Slice(0, filled), ref writer);
+                    var items = (ReadOnlySpan<T>)span.Slice(0, filled);
+                    if (!prefetch || !NinoPrefetch.TryWriteGathered<T, TFormatter>(items, ref writer))
+                        NinoRuns.Write<T, TFormatter>(items, ref writer);
                     if (filled < span.Length)
                         break;
                 }
@@ -359,6 +363,13 @@ namespace Nino.Core.Internal
                 ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader,
                     ReadsChunks<T, TFormatter>() || readRuns && NinoKind<TFormatter>.ReadRuns);
         }
+
+        // Keep the generated-run and scalar delivery frames separate when the caller can select either.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ReadGeneratedRun<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TTarget : struct, INinoGatherTarget<T> =>
+            Read<T, TFormatter, TTarget>(ref target, length, ref reader);
 
         /// <summary>Decodes the entire run before the destination can compare, link or publish its items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
