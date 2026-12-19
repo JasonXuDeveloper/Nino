@@ -3,6 +3,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -12,6 +14,8 @@ namespace Nino.Core.Internal
     internal static class ConcurrentBagQueues<T>
     {
         private static int _queues, _next, _array, _head, _added, _stolen;
+        private static Func<ConcurrentBag<T>, bool, object> _local;
+        private static int _tail, _mask;
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
 
         [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "FreezeBag")]
@@ -75,6 +79,32 @@ namespace Nino.Core.Internal
             }
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ConcurrentBag<T> TryReadNative(int length, ref Reader reader)
+        {
+            if (!Usable || _local == null || length >= 1 << 30)
+                return null;
+            ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
+            var bag = new ConcurrentBag<T>();
+            if (length == 0)
+                return bag;
+
+            object queue = _local(bag, true);
+            var items = ObjectFields.At<T[]>(queue, _array);
+            if (items.Length <= length)
+            {
+                items = GC.AllocateUninitializedArray<T>((int)BitOperations.RoundUpToPowerOf2((uint)length + 1));
+                ObjectFields.At<T[]>(queue, _array) = items;
+                ObjectFields.At<int>(queue, _mask) = items.Length - 1;
+            }
+
+            NinoUnsafe.Copy(ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items)), ref source,
+                (uint)length * (uint)Unsafe.SizeOf<T>());
+            ObjectFields.At<int>(queue, _tail) = length;
+            ObjectFields.At<int>(queue, _added) = length;
+            return bag;
+        }
+
         private static int QueueCount(object queue) =>
             ObjectFields.At<int>(queue, _added) - ObjectFields.At<int>(queue, _stolen);
 
@@ -106,6 +136,32 @@ namespace Nino.Core.Internal
             _head = ObjectFields.OffsetOfField<int>(queue, type.GetField("_headIndex", fields));
             _added = ObjectFields.OffsetOfField<int>(queue, type.GetField("_addTakeCount", fields));
             _stolen = ObjectFields.OffsetOfField<int>(queue, type.GetField("_stealCount", fields));
+            var local = typeof(ConcurrentBag<T>).GetMethod("GetCurrentThreadWorkStealingQueue",
+                fields, binder: null, new[] { typeof(bool) }, modifiers: null);
+            var tail = type.GetField("_tailIndex", fields);
+            var mask = type.GetField("_mask", fields);
+            if (local?.ReturnType == type && tail?.FieldType == typeof(int) && mask?.FieldType == typeof(int) &&
+                !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                _tail = ObjectFields.OffsetOfField<int>(queue, tail);
+                _mask = ObjectFields.OffsetOfField<int>(queue, mask);
+                var method = new DynamicMethod("GetBagLocalQueue", typeof(object),
+                    new[] { typeof(ConcurrentBag<T>), typeof(bool) }, typeof(ConcurrentBagQueues<T>), true);
+                var il = method.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Call, local);
+                il.Emit(OpCodes.Ret);
+                var get = method.CreateDelegate<Func<ConcurrentBag<T>, bool, object>>();
+                var empty = new ConcurrentBag<T>();
+                var own = get(empty, true);
+                if (own != null && ReferenceEquals(own, ObjectFields.At<object>(empty, _queues)) &&
+                    ObjectFields.At<int>(own, _head) == 0 && ObjectFields.At<int>(own, _tail) == 0 &&
+                    ObjectFields.At<int>(own, _added) == 0 && ObjectFields.At<int>(own, _stolen) == 0 &&
+                    ObjectFields.At<int>(own, _mask) == ObjectFields.At<T[]>(own, _array).Length - 1)
+                    _local = get;
+            }
+
             bool taken = false;
             try
             {

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -27,7 +28,48 @@ namespace Nino.Core.Internal
 
         private static Func<ConcurrentQueue<T>, Snapshot> _capture;
         private static Func<object, Segment> _segment;
+        private static Func<int, object> _create;
+        private static Action<object, int> _publishTail;
+        private static int _queueHead, _queueTail;
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ConcurrentQueue<T> TryReadNative(int length, ref Reader reader)
+        {
+            if (!Usable || _create == null || length > 1 << 30)
+                return null;
+            ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
+            var queue = new ConcurrentQueue<T>();
+            object segment = ObjectFields.At<object>(queue, _queueHead);
+            var slots = Unsafe.As<Slot[]>(_segment(segment).Slots);
+            if (length > slots.Length)
+            {
+                segment = _create((int)BitOperations.RoundUpToPowerOf2((uint)length));
+                slots = Unsafe.As<Slot[]>(_segment(segment).Slots);
+                ObjectFields.At<object>(queue, _queueHead) = ObjectFields.At<object>(queue, _queueTail) = segment;
+            }
+
+            var target = new NativeSlots(slots);
+            NinoGather.ReadNative<T, NativeSlots>(ref target, length, ref source);
+            _publishTail(segment, length);
+            return queue;
+        }
+
+        private struct NativeSlots : NinoGather.INativeTarget<T>
+        {
+            private readonly Slot[] _slots;
+            private int _at;
+
+            internal NativeSlots(Slot[] slots) => _slots = slots;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(T item)
+            {
+                ref Slot slot = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_slots), _at);
+                slot.Item = item;
+                slot.Sequence = ++_at;
+            }
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryWrite<TFormatter>(ConcurrentQueue<T> queue, ref Writer writer)
@@ -159,6 +201,30 @@ namespace Nino.Core.Internal
             _segment = readSegment.CreateDelegate<Func<object, Segment>>();
 
             var queue = new ConcurrentQueue<T>();
+            var constructor = segmentType.GetConstructor(Fields, binder: null, new[] { typeof(int) }, modifiers: null);
+            var headField = type.GetField("_head", Fields);
+            var tailField = type.GetField("_tail", Fields);
+            if (constructor != null && headField?.FieldType == segmentType && tailField?.FieldType == segmentType)
+            {
+                var make = new DynamicMethod("CreateQueueSegment", typeof(object), new[] { typeof(int) }, typeof(Slot), true);
+                il = make.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Newobj, constructor);
+                il.Emit(OpCodes.Ret);
+                _create = make.CreateDelegate<Func<int, object>>();
+                var publish = new DynamicMethod("SetQueueTail", null, new[] { typeof(object), typeof(int) }, typeof(Slot), true);
+                il = publish.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Castclass, segmentType);
+                il.Emit(OpCodes.Ldflda, indices!);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Stfld, tail!);
+                il.Emit(OpCodes.Ret);
+                _publishTail = publish.CreateDelegate<Action<object, int>>();
+                _queueHead = ObjectFields.OffsetOfField<object>(queue, headField);
+                _queueTail = ObjectFields.OffsetOfField<object>(queue, tailField);
+            }
+
             for (int i = 0; i < 137; i++)
                 queue.Enqueue(default);
             for (int i = 0; i < 11; i++)

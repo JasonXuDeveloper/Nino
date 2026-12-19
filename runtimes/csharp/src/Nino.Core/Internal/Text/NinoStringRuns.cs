@@ -42,11 +42,16 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadInline<TFormatter>(scoped in NinoRun run, ref byte data, int end)
+        internal static int ReadInline<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
             where TFormatter : struct, INinoFormatter
         {
-            return ReadCore(run, default(TFormatter), ref data, end, default(InPlace), default(byte), 0, false, out _);
+            return ReadDense<T, TFormatter>(run, default, ref data, end);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int end)
+            where TItem : struct, INinoItem =>
+            ReadCore(run, item, ref data, end, default(InPlace), default(byte), 0, false, out _, Unsafe.SizeOf<T>());
 
         /// <summary>
         /// The write: <paramref name="run"/>'s elements in use (not none), each <paramref name="item"/>, written into
@@ -290,14 +295,15 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, TItem item, ref byte data, int end,
-            TStore store, TSlot slot, int next, bool allowLeave, out int left)
+            TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
             ref byte source = ref data;
             // A store that adds each element uses this method's typed local. When the item and store inline, the
             // JIT can promote its fields and knows their assignments do not need heap write barriers.
-            int stride = store.OneSlot ? 0 : run.Stride, available = end;
+            int stride = store.OneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
+            int available = end;
             ref byte element = ref (typeof(TSlot) != typeof(byte)
                 ? ref Unsafe.As<TSlot, byte>(ref slot)
                 : ref Unsafe.Add(ref run.First, (nint)next * stride));

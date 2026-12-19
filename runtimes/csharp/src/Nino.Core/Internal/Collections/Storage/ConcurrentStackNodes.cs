@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics.X86;
 using System.Threading;
@@ -26,41 +27,59 @@ namespace Nino.Core.Internal
         }
 #pragma warning restore CS0649
 
-        private static IntPtr _buildType;
+        private delegate object BuildNative(ref byte source, int count);
+        private static BuildNative _build;
         public static readonly bool Usable = ObjectTypes.Passes(Check);
 
-        /// <summary>Fills a private chain straight from a native-layout wire run.</summary>
+        /// <summary>Fills and publishes a private chain from a checked native-layout wire run.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static ConcurrentStack<T> TryReadNative(int count, ref Reader reader)
         {
-            if (!Usable || _buildType == IntPtr.Zero)
+            if (!Usable || _build == null)
                 return null;
 
-            var chain = new Chain(_buildType);
-            NinoGather.ReadNative<T, Chain>(ref chain, count, ref reader);
+            ref byte source = ref reader.ReadElements(count, Unsafe.SizeOf<T>());
             var stack = new ConcurrentStack<T>();
-            Volatile.Write(ref Unsafe.As<StackView>(stack).Head, chain.Head);
+            Volatile.Write(ref Unsafe.As<StackView>(stack).Head, Unsafe.As<Node>(_build(ref source, count)));
             return stack;
         }
 
-        private struct Chain : NinoGather.INativeTarget<T>
+        [UnconditionalSuppressMessage("Aot", "IL3050", Justification = "The verified builder requires dynamic code.")]
+        private static BuildNative CompileBuilder(Type node, ConstructorInfo constructor, FieldInfo next)
         {
-            private readonly IntPtr _type;
-            public Node Head;
-
-            public Chain(IntPtr type)
-            {
-                _type = type;
-                Head = null;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(T item)
-            {
-                var node = new Node { Value = item, Next = Head };
-                ObjectTypes.Retype(node, _type);
-                Head = node;
-            }
+            var method = new DynamicMethod("NinoBuildStack", typeof(object),
+                new[] { typeof(byte).MakeByRefType(), typeof(int) }, typeof(ConcurrentStackNodes<T>), true);
+            ILGenerator il = method.GetILGenerator();
+            var head = il.DeclareLocal(node);
+            var item = il.DeclareLocal(node);
+            var test = il.DefineLabel();
+            var loop = il.DefineLabel();
+            il.Emit(OpCodes.Br_S, test);
+            il.MarkLabel(loop);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Unaligned, (byte)1);
+            il.Emit(OpCodes.Ldobj, typeof(T));
+            il.Emit(OpCodes.Newobj, constructor);
+            il.Emit(OpCodes.Stloc, item);
+            il.Emit(OpCodes.Ldloc, item);
+            il.Emit(OpCodes.Ldloc, head);
+            il.Emit(OpCodes.Stfld, next);
+            il.Emit(OpCodes.Ldloc, item);
+            il.Emit(OpCodes.Stloc, head);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I4, Unsafe.SizeOf<T>());
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Starg_S, (byte)0);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(OpCodes.Sub);
+            il.Emit(OpCodes.Starg_S, (byte)1);
+            il.MarkLabel(test);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Brtrue_S, loop);
+            il.Emit(OpCodes.Ldloc, head);
+            il.Emit(OpCodes.Ret);
+            return (BuildNative)method.CreateDelegate(typeof(BuildNative));
         }
 
         /// <summary>Writes elements from bottom to top, or returns false when this layout is unavailable.</summary>
@@ -182,15 +201,14 @@ namespace Nino.Core.Internal
                 if (!ObjectFields.Holds(chain[i], next, i + 1 < chain.Length ? chain[i + 1] : null))
                     return false;
 
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ObjectTypes.Usable)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                nodeType.GetConstructor(fields, binder: null, new[] { typeof(T) }, modifiers: null) is { } constructor)
             {
-                var nodeTypeWord = ObjectTypes.TypeOf(chain[0]);
-                var built = new Chain(nodeTypeWord);
-                built.Add(values[0]);
-                built.Add(values[1]);
-                Unsafe.As<StackView>(probe).Head = built.Head;
+                var build = CompileBuilder(nodeType, constructor, nodeFields[1]);
+                Unsafe.As<StackView>(probe).Head =
+                    Unsafe.As<Node>(build(ref Unsafe.As<T, byte>(ref values[0]), 2));
                 if (probe.Count == 2 && probe.TryPop(out _) && probe.TryPop(out _) && probe.IsEmpty)
-                    _buildType = nodeTypeWord;
+                    _build = build;
             }
 
             return true;

@@ -280,10 +280,20 @@ namespace Nino.Core.Internal
 
         /// <summary>Writes pairs in wire order with each formatter bound once for the run.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteMixed<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Writer writer)
+        public static void WriteMixed<TA, TB, TFormatterA, TFormatterB, TOffsets>(in NinoRun run, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
+            where TOffsets : struct, INinoPairOffsets
         {
+            int a = default(TOffsets).First, b = default(TOffsets).Second;
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
+                !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
+                NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
+            {
+                Write<TA, TB, TFormatterA, TFormatterB>(run, a, b, ref writer);
+                return;
+            }
+
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && writer.Depth < NinoDepth.Inline)
             {
                 var items = run.Items(a);
@@ -296,7 +306,8 @@ namespace Nino.Core.Internal
 
             int stride = run.Stride, inUse = run.InUse;
             ref byte pair = ref run.First;
-            for (int left = run.Count; left > 0; left--, pair = ref Unsafe.Add(ref pair, stride))
+            ref byte limit = ref Unsafe.Add(ref pair, (nint)stride * run.Count);
+            for (; !Unsafe.AreSame(ref pair, ref limit); pair = ref Unsafe.Add(ref pair, stride))
             {
                 if (inUse != NinoRun.AllInUse && NinoRun.Skips(ref pair, inUse))
                     continue;
@@ -353,6 +364,12 @@ namespace Nino.Core.Internal
             var values = run.Items(value, NinoRun.KeyAt(key - value, sizeof(int)));
             default(TFormatterB).ReadRun(in values, ref reader);
         }
+    }
+
+    internal interface INinoPairOffsets
+    {
+        int First { get; }
+        int Second { get; }
     }
 
     /// <summary>

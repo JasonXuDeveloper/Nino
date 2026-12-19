@@ -582,6 +582,38 @@ public class CollectionSerializationTests
 
 #if NET10_0_OR_GREATER
     [TestMethod]
+    public void NativeConcurrentCollectionsKeepTheirOrderAndCanGrow()
+    {
+        foreach (int count in new[] { 0, 1, 24, 32, 33, 64, 513 })
+        {
+            var items = Enumerable.Range(1, count).ToArray();
+            byte[] wire = NinoSerializer.Serialize(items);
+
+            var queue = NinoDeserializer.Deserialize<ConcurrentQueue<int>>(wire);
+            queue.Enqueue(0);
+            CollectionAssert.AreEqual(items.Append(0).ToArray(), queue.ToArray());
+            while (queue.TryDequeue(out _)) { }
+            Assert.IsTrue(queue.IsEmpty);
+            queue.Enqueue(-1);
+            Assert.IsTrue(queue.TryDequeue(out int next));
+            Assert.AreEqual(-1, next);
+
+            var stack = NinoDeserializer.Deserialize<ConcurrentStack<int>>(wire);
+            stack.Push(0);
+            CollectionAssert.AreEqual(items.Reverse().Prepend(0).ToArray(), stack.ToArray());
+            Assert.IsTrue(stack.TryPop(out next));
+            Assert.AreEqual(0, next);
+
+            var bag = NinoDeserializer.Deserialize<ConcurrentBag<int>>(wire);
+            bag.Add(0);
+            CollectionAssert.AreEqual(items.Reverse().Prepend(0).ToArray(), bag.ToArray());
+            Assert.IsTrue(bag.TryTake(out next));
+            Assert.AreEqual(0, next);
+            Assert.AreEqual(count, bag.Count);
+        }
+    }
+
+    [TestMethod]
     public void FixedConcurrentQueueKeepsTheCapturedSegmentsAcrossClear()
     {
         Assert.IsTrue(ConcurrentQueueSegments<int>.Usable);

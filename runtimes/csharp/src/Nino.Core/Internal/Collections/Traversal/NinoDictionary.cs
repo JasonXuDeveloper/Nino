@@ -228,8 +228,7 @@ namespace Nino.Core
             else if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
             {
                 writer.WriteLength(count);
-                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyOffset, ValueOffset,
-                    ref writer);
+                NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
             }
             else if (!CursorPairs)
                 NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
@@ -1101,7 +1100,6 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>();
         }
-
     }
 
     internal static class NinoDictionary

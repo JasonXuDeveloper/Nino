@@ -133,14 +133,7 @@ namespace Nino.Core.Internal
         {
             if (count >= 0 && InPlace<T, TFormatter>())
             {
-                Writer writer = default;
-                targetWriter.CopyTo(ref writer);
-                // The writer's free space is the chunk: no copy but the walk's.
-                ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
-                if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref at), count)) != count)
-                    NinoThrow.ModifiedDuringWrite();
-                source.Finish();
-                writer.CopyTo(ref targetWriter);
+                WriteInPlace<T, TSource>(ref source, count, ref targetWriter);
                 return;
             }
 
@@ -153,6 +146,17 @@ namespace Nino.Core.Internal
             int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, prefetch);
             if (patch >= 0)
                 targetWriter.PatchInt32(patch, total);
+        }
+
+        /// <summary>Fills the writer's reservation where the elements' native layout is their wire layout.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteInPlace<T, TSource>(scoped ref TSource source, int count, ref Writer writer)
+            where TSource : struct, INinoGatherSource<T>
+        {
+            ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
+            if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref at), count)) != count)
+                NinoThrow.ModifiedDuringWrite();
+            source.Finish();
         }
 
         /// <summary>
@@ -406,13 +410,12 @@ namespace Nino.Core.Internal
             void Add(T item);
         }
 
-        /// <summary>Bounds-checks and delivers a native wire run directly to a collection.</summary>
+        /// <summary>Delivers an already bounded native wire run directly to a collection.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, ref Reader reader)
+        internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, scoped ref byte source)
             where TTarget : struct, INativeTarget<T>
         {
             int stride = Unsafe.SizeOf<T>();
-            ref byte source = ref reader.ReadElements(count, stride);
             for (int i = 0; i < count; i++, source = ref Unsafe.Add(ref source, stride))
                 target.Add(NinoUnsafe.Read<T>(ref source));
         }
