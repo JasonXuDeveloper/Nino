@@ -625,4 +625,5 @@
 # done: cpu='EPYC|Xeon|Neoverse' 8cab5572 94a41947 3 *Polymorphic* *Scattered* *LinkedList*
 # done: cpu='EPYC|Xeon|Neoverse' 8cab5572 94a41947 5 *PolymorphicFooImmutable* *ScatteredShapesInto *PolymorphicWideArray *DeserializePolymorphicClass *SerializeGenericOpenClassTupleBase *MixedPairsPolymorphicKey
 # done: cpu='EPYC|Xeon|Neoverse' 94a41947 09db8648 3 *Concurrent* *DirectSequence* *LinkedList* *MixedPairs* *ManagedSlots* *NullableManagedStructs* *SortedSet* *NonContiguous*
-cpu='EPYC|Xeon|Neoverse' 94a41947 09db8648 5 *SerializeMixedPairsPolymorphicKey *SerializeNonContiguousEnumerable *SerializeNonContiguousReadOnly *SerializeNullableManagedStructs *DeserializeManagedSlotsRawMapRefill *DeserializeMixedPairsNullableRaw
+# done: cpu='EPYC|Xeon|Neoverse' 94a41947 09db8648 5 *SerializeMixedPairsPolymorphicKey *SerializeNonContiguousEnumerable *SerializeNonContiguousReadOnly *SerializeNullableManagedStructs *DeserializeManagedSlotsRawMapRefill *DeserializeMixedPairsNullableRaw
+cpu='EPYC|Xeon|Neoverse' 09db8648 8b7ea64f 3 *Concurrent* *SortedList* *Lookup* *Jagged* *DictionaryOfLists* *NestedList* *ReadOnlySequence* *NonContiguous* *Stack* *Queue* *PriorityQueue* *Immutable*
