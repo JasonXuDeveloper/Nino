@@ -139,10 +139,8 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            writer.WriteLength(value.Count);
-            foreach (var grouping in value)
-                default(GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>).Serialize(grouping,
-                    ref writer);
+            NinoRuns.WriteNested<IGrouping<TKey, TElement>,
+                GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>>(value, value.Count, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref ILookup<TKey, TElement> value)

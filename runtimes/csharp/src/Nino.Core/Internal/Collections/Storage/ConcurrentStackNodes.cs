@@ -5,7 +5,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics.X86;
 using System.Threading;
 using Nino.Core.CompilerServices;
 
@@ -87,59 +86,66 @@ namespace Nino.Core.Internal
         public static bool TryWrite<TFormatter>(ConcurrentStack<T> stack, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // A contiguous snapshot avoids staging and clearing GC references in reverse-gather chunks.
-            // This includes compound values such as (string, int), whose formatter has no cursor item.
-            if (X86Base.IsSupported && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
-                (typeof(T).IsValueType || NinoKind<TFormatter>.CursorItem))
-                return false;
             if (!Usable)
                 return false;
 
             // Push publishes new nodes, and pop and clear only replace the head.
             var head = Volatile.Read(ref Unsafe.As<StackView>(stack).Head);
-            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw)
+            if (!NinoGather.InPlace<T, TFormatter>())
             {
-                NinoGather.WriteReversed<T, TFormatter, Items>(new Items(head), ref writer);
+                NinoGather.WriteReversed<T, TFormatter, Items<Partial>>(new Items<Partial>(head), ref writer,
+                    fillsBackwards: true);
                 return true;
             }
 
-            // Only raw writes count before writing the chain backwards into the reservation.
+            // A wire-layout run can go backwards straight into the reservation.
             long length = 0;
             for (var node = head; node != null; node = node.Next)
                 length++;
             if (length > int.MaxValue)
                 NinoThrow.TooLarge();
-            int count = (int)length, stride = Unsafe.SizeOf<T>();
-            ref byte first = ref writer.ReserveCounted(count, stride);
-            ref byte end = ref Unsafe.Add(ref first, count * stride);
-            for (var node = head; node != null; node = node.Next)
-            {
-                end = ref Unsafe.Subtract(ref end, stride);
-                NinoUnsafe.WriteValueIn(ref end, 0, in node.Value);
-            }
-
+            var source = new Items<Counted>(head);
+            NinoGather.WriteInPlace<T, Items<Counted>>(ref source, (int)length, ref writer);
             return true;
         }
 
-        private struct Items : INinoGatherSource<T>
+        private struct Counted { }
+        private struct Partial { }
+
+        private struct Items<TLength> : INinoGatherSource<T> where TLength : struct
         {
             private Node _node;
 
             internal Items(Node head) => _node = head;
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Fill(Span<T> chunk)
             {
-                int count = 0;
-                while (count < chunk.Length && _node != null)
+                ref T first = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
+                var node = _node;
+                int remaining = chunk.Length;
+                ref T at = ref Unsafe.Add(ref first, remaining);
+                // The counted source walks the same immutable chain it just sized.
+                while (node != null && (typeof(TLength) == typeof(Counted) || remaining != 0))
                 {
-                    chunk[count++] = _node.Value;
-                    _node = _node.Next;
+                    // In a partial chunk the index stays live across the GC barrier, while the slot dies at the store.
+                    if (typeof(TLength) == typeof(Counted))
+                        at = ref Unsafe.Subtract(ref at, 1);
+                    else
+                        at = ref Unsafe.Add(ref first, --remaining);
+                    at = node.Value;
+                    node = node.Next;
                 }
 
-                return count;
+                _node = node;
+                return typeof(TLength) == typeof(Counted) ? chunk.Length : chunk.Length - remaining;
             }
 
-            public void Finish() { }
+            public void Finish()
+            {
+                if (_node != null)
+                    NinoThrow.ModifiedDuringWrite();
+            }
         }
 
         [UnconditionalSuppressMessage("Trimming", "IL2075",

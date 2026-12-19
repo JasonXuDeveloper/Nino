@@ -345,58 +345,6 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>Writes fixed-width pairs directly while observing the enumerator's bucket order.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryWriteFixedPairs<TKey, TValue, TFormatter>(ConcurrentDictionary<TKey, TValue> dictionary,
-            ref Writer writer) where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>>
-        {
-            int size = NinoGather.FixedSize<KeyValuePair<TKey, TValue>, TFormatter>();
-            if (size == 0)
-                return false;
-
-            object tables = TablesOf(dictionary);
-            object buckets = ObjectFields.At<object>(tables, BucketsAt);
-            var counts = ObjectFields.At<int[]>(tables, CountPerLockAt);
-            long estimate = 0;
-            foreach (int count in counts)
-                estimate += count;
-
-            // The counts are only a capacity hint. A writer can add or remove nodes during the weakly consistent
-            // walk, so the header is patched from the pairs visited and capacity is still checked as needed.
-            if (estimate > 0 && estimate <= (int.MaxValue - NinoWire.LengthSize) / size)
-                writer.Ensure(NinoWire.LengthSize + (int)estimate * size);
-            int patch = writer.ReserveInt32();
-
-            int length = Unsafe.As<Array>(buckets).Length;
-            ref object heads = ref ObjectFields.At<object>(buckets, ElementsAt);
-            ref byte destination = ref writer.FreeSpace(out int room);
-            int written = 0, inBuffer = 0;
-            for (int i = 0; i < length; i++)
-            {
-                for (object node = Volatile.Read(ref Unsafe.Add(ref heads, i)); node != null;)
-                {
-                    if (room < size)
-                    {
-                        writer.Commit(inBuffer);
-                        writer.Ensure(size);
-                        destination = ref writer.FreeSpace(out room);
-                        inBuffer = 0;
-                    }
-                    var fields = Unsafe.As<Node<TKey, TValue>>(node);
-                    var pair = new KeyValuePair<TKey, TValue>(fields._key, fields._value);
-                    destination = ref NinoGather.WriteFixedNext<KeyValuePair<TKey, TValue>, TFormatter>(
-                        in pair, ref destination, size);
-                    room -= size;
-                    inBuffer += size;
-                    written++;
-                    node = fields._next;
-                }
-            }
-            writer.Commit(inBuffer);
-            writer.PatchInt32(patch, written);
-            return true;
-        }
-
         /// <summary>Walks one table's live bucket heads in enumerator order, a chunk at a time.</summary>
         public struct Pairs<TKey, TValue> : INinoGatherSource<KeyValuePair<TKey, TValue>>
         {
@@ -413,6 +361,8 @@ namespace Nino.Core.Internal
                 _node = null;
             }
 
+            // Keep the bucket cursor out of the writer's register allocation for this bounded step.
+            [MethodImpl(MethodImplOptions.NoInlining)]
             public int Fill(Span<KeyValuePair<TKey, TValue>> chunk)
             {
                 // An array of nodes, or of structs holding one (VolatileNode): either way one reference per bucket.
@@ -420,25 +370,35 @@ namespace Nino.Core.Internal
                 int next = _next, length = _length;
                 object node = _node;
                 ref var at = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
-                int filled = 0;
-                while (filled < chunk.Length)
+                ref var first = ref at;
+                ref var limit = ref Unsafe.Add(ref at, chunk.Length);
+                bool referenceFree = !RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>();
+                int keyOffset = referenceFree ? CollectionFields.PairLayout<TKey, TValue>.Key : -1;
+                int valueOffset = referenceFree ? CollectionFields.PairLayout<TKey, TValue>.Value : -1;
+                while (!Unsafe.AreSame(ref at, ref limit))
                 {
-                    if (node == null)
-                    {
-                        if (next >= length)
-                            break;
+                    while (node == null && next < length)
                         node = Volatile.Read(ref Unsafe.Add(ref heads, next++));
-                        continue;
-                    }
+                    if (node == null)
+                        break;
 
                     var pair = Unsafe.As<Node<TKey, TValue>>(node);
-                    Unsafe.Add(ref at, filled++) = new KeyValuePair<TKey, TValue>(pair._key, pair._value);
+                    if (referenceFree && keyOffset >= 0 && valueOffset >= 0)
+                    {
+                        ref byte entry = ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref at);
+                        Unsafe.As<byte, TKey>(ref Unsafe.Add(ref entry, keyOffset)) = pair._key;
+                        Unsafe.As<byte, TValue>(ref Unsafe.Add(ref entry, valueOffset)) = pair._value;
+                    }
+                    else
+                        at = new KeyValuePair<TKey, TValue>(pair._key, pair._value);
+
+                    at = ref Unsafe.Add(ref at, 1);
                     node = pair._next;
                 }
 
                 _next = next;
                 _node = node;
-                return filled;
+                return (int)(Unsafe.ByteOffset(ref first, ref at).ToInt64() / Unsafe.SizeOf<KeyValuePair<TKey, TValue>>());
             }
 
             public void Finish()

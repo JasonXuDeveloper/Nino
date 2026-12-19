@@ -243,6 +243,41 @@ namespace Nino.Core.Internal
                     count, NinoBlockCollections.FixedSize<T, TFormatter>());
         }
 
+        // A frozen collection can use a validated map for the tail without entering a formatter callback.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref byte WriteBlockRange<T, TFormatter>(ref byte destination, ref T first, int count,
+            int stride, bool mayOverlap = false, bool mappedOnly = false)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (count == 0)
+                return ref destination;
+
+            int bytes = count * stride;
+            if (mayOverlap && RawFormatter.Is<T, TFormatter>() && !NinoLayout<T>.HasPadding)
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<T, byte>(ref first), bytes)
+                    .CopyTo(MemoryMarshal.CreateSpan(ref destination, bytes));
+            else if (mappedOnly && !RawFormatter.Is<T, TFormatter>())
+            {
+                if (NinoGather.InPlace<T, TFormatter>())
+                    NinoGather.WritePackedBytes(ref destination, ref Unsafe.As<T, byte>(ref first), bytes);
+                else
+                    NinoBlockCollections.WriteMapped<T, TFormatter>(ref destination, ref first, count);
+            }
+            else
+                WriteBlock<T, TFormatter>(ref destination, ref first, count);
+            return ref Unsafe.Add(ref destination, bytes);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteBlockRanges<T, TFormatter>(ref byte destination, ref T first, int firstCount,
+            ref T second, int secondCount, int stride, bool mappedOnly = false)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            ref byte next = ref WriteBlockRange<T, TFormatter>(ref destination, ref first, firstCount, stride,
+                mappedOnly: mappedOnly);
+            WriteBlockRange<T, TFormatter>(ref next, ref second, secondCount, stride, mappedOnly: mappedOnly);
+        }
+
         /// <summary>
         /// The bytes of a collection of <paramref name="count"/> elements (-1: null) written as its length and one
         /// block (<see cref="INinoSizedFormatter{T}"/>), or -1 when its elements are not, or it is too large for an

@@ -62,12 +62,9 @@ namespace Nino.Core.Internal
                     int start = ObjectFields.At<int>(queue, _head) & (items.Length - 1);
                     int first = Math.Min(length, items.Length - start);
                     ref byte output = ref Unsafe.Add(ref destination, (nint)remaining * size);
-                    ref byte source = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items));
-                    NinoGather.WriteFixedSegment<T, TFormatter>(ref output,
-                        ref Unsafe.Add(ref source, (nint)start * Unsafe.SizeOf<T>()), first, size, inPlace, raw);
-                    if (first != length)
-                        NinoGather.WriteFixedSegment<T, TFormatter>(ref Unsafe.Add(ref output, first * size),
-                            ref source, length - first, size, inPlace, raw);
+                    ref T source = ref NinoUnsafe.GetArrayDataReference(items);
+                    NinoElements.WriteBlockRanges<T, TFormatter>(ref output, ref Unsafe.Add(ref source, start), first,
+                        ref source, length - first, size, mappedOnly: true);
                 }
                 if (remaining != 0)
                     NinoThrow.ModifiedDuringWrite();

@@ -85,19 +85,6 @@ namespace Nino.Core.Internal
             return ref Unsafe.Add(ref destination, stride);
         }
 
-        /// <summary>Emits a contiguous part of a checked fixed run without calling a user formatter.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void WriteFixedSegment<T, TFormatter>(ref byte destination, ref byte source, int count,
-            int size, bool inPlace, bool raw) where TFormatter : struct, INinoFormatter<T>
-        {
-            if (inPlace)
-                WritePackedBytes(ref destination, ref source, count * size);
-            else if (raw)
-                NinoLayout<T>.CopyToWire(ref destination, ref source, count);
-            else
-                NinoBlockCollections.WriteMapped<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), count);
-        }
-
         /// <summary>Copies a packed segment into a reserved payload and returns the next write position.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static ref byte WritePackedBytes(ref byte destination, ref byte source, int bytes)
@@ -246,7 +233,8 @@ namespace Nino.Core.Internal
 
                 part.Reverse();
                 left -= part.Length;
-                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref output, left * stride), part);
+                NinoElements.WriteBlockRange<T, TFormatter>(ref Unsafe.Add(ref output, left * stride),
+                    ref MemoryMarshal.GetReference(part), part.Length, stride);
             }
 
             source.Finish();
@@ -256,12 +244,14 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
         /// (a stack walked from its top, written bottom to top): walked into chunks first, as many as it holds (the
-        /// first in a local, any more in an array of them), then each chunk from the last reversed in place and
-        /// written by the run loops. A walk per chunk from the far end would walk the collection once per chunk, and
+        /// first in a local, any more in an array of them), then written from the last chunk by the run loops.
+        /// With <paramref name="fillsBackwards"/> each fill uses the end of its chunk in wire order. Otherwise
+        /// each used range is reversed in place. A walk per chunk from the far end would walk the collection once per chunk, and
         /// a count taken first walks its nodes twice, which is what costs (#305). Out of line, as <see cref="Write{T,TFormatter,TSource}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer)
+        public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer,
+            bool fillsBackwards = false)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
@@ -283,26 +273,23 @@ namespace Nino.Core.Internal
             }
 
             source.Finish();
-            var tail = chunk.Span.Slice(0, last);
-            tail.Reverse();
-            if (fullCount == 0)
-                NinoCollections.WriteSpan<T, TFormatter>(tail, ref writer);
-            else
-            {
-                writer.WriteLength(fullCount * NinoGather<T>.Length + last);
-                NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)tail, ref writer);
-                for (int i = fullCount - 1; i >= 0; i--)
-                {
-                    var span = full[i].Span;
-                    span.Reverse();
-                    NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)span, ref writer);
-                }
+            writer.WriteLength(fullCount * NinoGather<T>.Length + last);
+            WriteReversedChunk<T, TFormatter>(chunk, last, fillsBackwards, ref writer);
+            for (int i = fullCount - 1; i >= 0; i--)
+                WriteReversedChunk<T, TFormatter>(full[i], NinoGather<T>.Length, fillsBackwards, ref writer);
+        }
 
-                for (int i = 0; i < fullCount; i++)
-                    NinoGather<T>.Return(full[i], NinoGather<T>.Length);
-            }
-
-            NinoGather<T>.Return(chunk, last);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteReversedChunk<T, TFormatter>(NinoGather<T>.Chunk chunk, int count, bool fillsBackwards,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int offset = fillsBackwards ? NinoGather<T>.Length - count : 0;
+            var span = chunk.Span.Slice(offset, count);
+            if (!fillsBackwards)
+                span.Reverse();
+            NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)span, ref writer);
+            NinoGather<T>.Return(chunk, count, offset);
         }
 
         /// <summary>
@@ -562,14 +549,14 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Gives <paramref name="chunk"/> back, its first <paramref name="used"/> elements cleared where they may hold
+        /// Gives <paramref name="chunk"/> back, its used range cleared where it may hold
         /// references. A chunk not given back (a write or read that threw) is left to the collector.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Return(Chunk chunk, int used)
+        public static void Return(Chunk chunk, int used, int offset = 0)
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                System.Array.Clear(chunk.Array, chunk.Start, used);
+                System.Array.Clear(chunk.Array, chunk.Start + offset, used);
             int count = t_count;
             if (count == Kept)
                 return;
