@@ -80,29 +80,43 @@ namespace Nino.Immutable
         /// </summary>
         public static void CheckCollisions<T>(ReadOnlySpan<T> items, Type collection)
         {
-            var hashes = new int[items.Length];
-            ref var first = ref MemoryMarshal.GetReference(items);
-            for (int i = 0; i < hashes.Length; i++)
+            var hashes = ArrayPool<int>.Shared.Rent(items.Length);
+            try
             {
-                var item = Unsafe.Add(ref first, i);
-                hashes[i] = item == null ? 0 : EqualityComparer<T>.Default.GetHashCode(item);
+                ref var first = ref MemoryMarshal.GetReference(items);
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var item = Unsafe.Add(ref first, i);
+                    hashes[i] = item == null ? 0 : EqualityComparer<T>.Default.GetHashCode(item);
+                }
+                Array.Sort(hashes, 0, items.Length);
+                CheckSortedCollisions(hashes.AsSpan(0, items.Length), collection);
             }
-            Array.Sort(hashes);
-            CheckSortedCollisions(hashes, collection);
+            finally
+            {
+                ArrayPool<int>.Shared.Return(hashes);
+            }
         }
 
         /// <summary>As <see cref="CheckCollisions{T}(ReadOnlySpan{T}, Type)"/>, for the keys of pairs.</summary>
         public static void CheckCollisions<TKey, TValue>(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs, Type collection)
         {
-            var hashes = new int[pairs.Length];
-            ref var first = ref MemoryMarshal.GetReference(pairs);
-            for (int i = 0; i < hashes.Length; i++)
+            var hashes = ArrayPool<int>.Shared.Rent(pairs.Length);
+            try
             {
-                var key = Unsafe.Add(ref first, i).Key;
-                hashes[i] = key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(key);
+                ref var first = ref MemoryMarshal.GetReference(pairs);
+                for (int i = 0; i < pairs.Length; i++)
+                {
+                    var key = Unsafe.Add(ref first, i).Key;
+                    hashes[i] = key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(key);
+                }
+                Array.Sort(hashes, 0, pairs.Length);
+                CheckSortedCollisions(hashes.AsSpan(0, pairs.Length), collection);
             }
-            Array.Sort(hashes);
-            CheckSortedCollisions(hashes, collection);
+            finally
+            {
+                ArrayPool<int>.Shared.Return(hashes);
+            }
         }
 
         private static bool Check()
@@ -227,16 +241,17 @@ namespace Nino.Immutable
         /// than <c>NinoSettings.MaxHashCollisions</c> items with one hash are invalid data
         /// (<see cref="HashTrees.CheckCollisions"/>).
         /// </summary>
-        public static Node Build(TItem[] items, int[] hashes, Node empty, Type collection)
+        public static Node Build(TItem[] items, int[] hashes, int count, Node empty, Type collection)
         {
-            if (!ImmutableCollections.Increasing(ref NinoUnsafe.GetArrayDataReference(hashes), hashes.Length))
+            var keys = hashes.AsSpan(0, count);
+            if (!ImmutableCollections.Increasing(ref MemoryMarshal.GetReference(keys), count))
             {
-                Array.Sort(hashes, items, 0, hashes.Length);
-                if (!HashTrees.CheckSortedCollisions(hashes, collection))
+                Array.Sort(hashes, items, 0, count);
+                if (!HashTrees.CheckSortedCollisions(keys, collection))
                     return null;
             }
 
-            return BuildOrdered(new NinoTreeInput<TItem>(items.AsSpan(0, hashes.Length)), hashes, empty);
+            return BuildOrdered(new NinoTreeInput<TItem>(items.AsSpan(0, count)), keys, empty);
         }
 
         public static Node BuildOrdered(NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, Node empty,
@@ -550,23 +565,22 @@ namespace Nino.Immutable
         public static ImmutableDictionary<TKey, TValue> Create(KeyValuePair<TKey, TValue>[] pairs, int count,
             out bool checkedCollisions)
         {
-            checkedCollisions = false;
-            var comparer = EqualityComparer<TKey>.Default;
-            var hashes = new int[count];
-            // As long as pairs: written through a cursor, without a bounds check per pair.
-            ref int hash = ref NinoUnsafe.GetArrayDataReference(hashes);
-            for (int i = 0; i < count; i++)
+            var empty = ViewOf(ImmutableDictionary<TKey, TValue>.Empty);
+            var hashes = ArrayPool<int>.Shared.Rent(count);
+            HashTree<KeyValuePair<TKey, TValue>>.Node root;
+            try
             {
-                var key = pairs[i].Key;
-                if (key == null)
+                checkedCollisions = HashKeys(pairs, count, hashes);
+                if (!checkedCollisions)
                     return null;
-                Unsafe.Add(ref hash, i) = comparer.GetHashCode(key);
+                root = HashTree<KeyValuePair<TKey, TValue>>.Build(pairs, hashes, count, empty._root,
+                    typeof(ImmutableDictionary<TKey, TValue>));
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(hashes);
             }
 
-            checkedCollisions = true;
-            var empty = ViewOf(ImmutableDictionary<TKey, TValue>.Empty);
-            var root = HashTree<KeyValuePair<TKey, TValue>>.Build(pairs, hashes, empty._root,
-                typeof(ImmutableDictionary<TKey, TValue>));
             if (root == null)
                 return null;
             var view = new View();
@@ -575,6 +589,22 @@ namespace Nino.Immutable
             view._root = root;
             view._comparers = empty._comparers;
             return Unsafe.As<ImmutableDictionary<TKey, TValue>>(view);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool HashKeys(KeyValuePair<TKey, TValue>[] pairs, int count, int[] hashes)
+        {
+            var comparer = EqualityComparer<TKey>.Default;
+            // The rented array has one slot per pair.
+            ref int hash = ref NinoUnsafe.GetArrayDataReference(hashes);
+            for (int i = 0; i < count; i++)
+            {
+                var key = pairs[i].Key;
+                if (key == null)
+                    return false;
+                Unsafe.Add(ref hash, i) = comparer.GetHashCode(key);
+            }
+            return true;
         }
     }
 
@@ -626,15 +656,10 @@ namespace Nino.Immutable
                     previous = hash;
                 }
 
-                var keys = hashes.AsSpan(0, count);
                 if (!ordered)
-                {
-                    var aligned = new T[count];
-                    items.CopyTo(aligned);
-                    Array.Sort(hashes, aligned, 0, count);
-                    return CreateBuckets(new NinoTreeInput<T>(aligned), keys);
-                }
+                    return SortAndCreateBuckets(items, hashes);
 
+                var keys = hashes.AsSpan(0, count);
                 return distinct
                     ? Publish(HashTree<T>.BuildOrdered(items, keys, End), count)
                     : CreateBuckets(items, keys);
@@ -642,6 +667,22 @@ namespace Nino.Immutable
             finally
             {
                 ArrayPool<int>.Shared.Return(hashes);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableHashSet<T> SortAndCreateBuckets(NinoTreeInput<T> items, int[] hashes)
+        {
+            int count = items.Count;
+            var aligned = ImmutableCollections.RentAligned(items);
+            try
+            {
+                Array.Sort(hashes, aligned, 0, count);
+                return CreateBuckets(new NinoTreeInput<T>(aligned.AsSpan(0, count)), hashes.AsSpan(0, count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(aligned);
             }
         }
 

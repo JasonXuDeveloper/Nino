@@ -107,7 +107,7 @@ namespace Nino.Core
                 int size = NinoGather.FixedSize<T, TFormatter>();
                 if (size == 0)
                 {
-                    NinoGather.Write<T, TFormatter, Ring>(new Ring(linked), count, ref writer);
+                    NinoGather.Write<T, TFormatter, Ring>(new Ring(linked, head, count, before), count, ref writer);
                     return;
                 }
 
@@ -276,12 +276,12 @@ namespace Nino.Core
             private int _left;
             private readonly int _version;
 
-            public Ring(LinkedList<T> list)
+            public Ring(LinkedList<T> list, LinkedListNode<T> head, int count, int version)
             {
                 _list = list;
-                _head = _node = CollectionFields.Head(list);
-                _left = list.Count;
-                _version = CollectionFields.Version(list);
+                _head = _node = head;
+                _left = count;
+                _version = version;
             }
 
             public int Fill(Span<T> chunk)
@@ -305,7 +305,7 @@ namespace Nino.Core
 
             public void Finish()
             {
-                if (_node != _head || CollectionFields.Version(_list) != _version)
+                if (_node != _head || Volatile.Read(ref CollectionFields.Version(_list)) != _version)
                     NinoThrow.ModifiedDuringWrite();
             }
         }

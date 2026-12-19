@@ -17,6 +17,29 @@ namespace Nino.UnitTests;
 public class StackQueueTests
 {
     [TestMethod]
+    public void StoragePublicFallbackWritesStackBottomToTopAcrossChunks()
+    {
+        Check<int, UnmanagedFormatter<int>>(i => i);
+        Check<int?, UnmanagedNullableFormatter<int>>(i => i % 7 == 0 ? null : i);
+        Check<string, StringFormatter>(i => i % 7 == 0 ? null : i.ToString());
+
+        static void Check<T, TFormatter>(System.Func<int, T> create)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int cap = NinoGather<T>.Length;
+            foreach (int count in new[] { cap, cap + 1, 2 * cap, 2 * cap + 3 })
+            {
+                var items = Enumerable.Range(0, count).Select(create).ToArray();
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                StackFormatter<Stack<T>, T, TFormatter>.WriteReversed(new Stack<T>(items), count, ref writer);
+                writer.Flush();
+                CollectionAssert.AreEqual(NinoSerializer.Serialize(items), buffer.WrittenSpan.ToArray());
+            }
+        }
+    }
+
+    [TestMethod]
     public void StoragePublicFallbackKeepsQueueAndStackOrderAcrossChunks()
     {
         var items = Enumerable.Range(1, NinoGather<int>.Length + 3).ToArray();

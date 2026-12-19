@@ -220,6 +220,31 @@ namespace Nino.Core.Internal
             return (int)total;
         }
 
+        /// <summary>Writes a counted fixed-width run in reverse with one reusable chunk.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteReversedFixed<T, TFormatter, TSource>(TSource source, int count, int stride,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TSource : struct, INinoGatherSource<T>
+        {
+            ref byte output = ref writer.ReserveCounted(count, stride);
+            var chunk = NinoGather<T>.Take();
+            var span = chunk.Span;
+            for (int left = count; left > 0;)
+            {
+                var part = span.Slice(0, Math.Min(left, span.Length));
+                if (source.Fill(part) != part.Length)
+                    NinoThrow.ModifiedDuringWrite();
+
+                part.Reverse();
+                left -= part.Length;
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref output, left * stride), part);
+            }
+
+            source.Finish();
+            NinoGather<T>.Return(chunk, Math.Min(count, span.Length));
+        }
+
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
         /// (a stack walked from its top, written bottom to top): walked into chunks first, as many as it holds (the

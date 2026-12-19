@@ -75,8 +75,22 @@ namespace Nino.Immutable
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
             var built = SortedTrees.Usable && input.Increasing()
                 ? SortedSetTree<T>.CreateOrdered(input)
-                : Build(new ArraySegment<T>(input.ToArray()));
+                : BuildAligned(input);
             return ImmutableReadCache<ImmutableSortedSet<T>>.Remember(payload, built);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableSortedSet<T> BuildAligned(NinoTreeInput<T> input)
+        {
+            var items = ImmutableCollections.RentAligned(input);
+            try
+            {
+                return Build(new ArraySegment<T>(items, 0, input.Count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
         }
 
         // Built as its tree where it can be (SortedTrees), else by CreateRange, which sorts the elements.

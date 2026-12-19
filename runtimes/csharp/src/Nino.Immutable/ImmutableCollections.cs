@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -9,6 +10,14 @@ namespace Nino.Immutable
 {
     internal static class ImmutableCollections
     {
+        // Sorting and some public builders need random access to the whole run.
+        internal static T[] RentAligned<T>(NinoTreeInput<T> input)
+        {
+            var items = ArrayPool<T>.Shared.Rent(input.Count);
+            input.CopyTo(items);
+            return items;
+        }
+
         /// <summary>Reads a new <c>T[]</c> (null for a null length).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T[] Read<T, TFormatter>(ref Reader reader) where TFormatter : struct, INinoFormatter<T>

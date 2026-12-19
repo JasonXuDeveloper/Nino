@@ -65,6 +65,15 @@ namespace Nino.Benchmark;
 [BenchCase("Lazy", Without = "Protobuf", Builds = "v4")]
 [BenchCase("Memory", Without = "Protobuf")]
 [BenchCase("ReadOnlySequence", Without = "Protobuf")]
+[BenchCase("NonContiguousSequenceInts", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousSequenceStrings", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousStack", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousStackStrings", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousEnumerable", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousCollectionAtCap", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousCollectionOverCap", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousReadOnly", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousImmutableList", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ReadOnlyCollection", Without = "Protobuf")]
 [BenchCase("InterfaceStrings", Without = "Protobuf")]
 [BenchCase("Lookup", Without = "Protobuf", Builds = "v4")]
@@ -114,6 +123,57 @@ public partial class BclTypesTest
     private static readonly ImmutableSortedDictionary<int, int> ImmutableSortedDictionaryValue = ImmutableSortedDictionary.CreateRange(Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)));
 
 #if !NINO_BENCH_V3
+    private static readonly ReadOnlySequence<int> NonContiguousSequenceIntsValue =
+        Segmented(Enumerable.Range(0, N).ToArray());
+    private static readonly ReadOnlySequence<string> NonContiguousSequenceStringsValue =
+        Segmented(Enumerable.Range(0, N).Select(i => "element-" + i).ToArray());
+    private static readonly Stack<int> NonContiguousStackValue = new(Enumerable.Range(0, 4097));
+    private static readonly Stack<string> NonContiguousStackStringsValue =
+        new(Enumerable.Range(0, 2049).Select(i => "element-" + i));
+    private static readonly IEnumerable<int> NonContiguousEnumerableValue = Enumerated(4097);
+    private static readonly ICollection<int> NonContiguousCollectionAtCapValue =
+        new ReadOnlyCollection<int>(Enumerable.Range(0, 4096).ToList());
+    private static readonly ICollection<int> NonContiguousCollectionOverCapValue =
+        new ReadOnlyCollection<int>(Enumerable.Range(0, 4097).ToList());
+    private static readonly IReadOnlyCollection<int> NonContiguousReadOnlyValue = new ReadOnlyCounted(4097);
+    private static readonly ImmutableList<int> NonContiguousImmutableListValue =
+        ImmutableList.CreateRange(Enumerable.Range(0, N));
+
+    private static IEnumerable<int> Enumerated(int count)
+    {
+        for (int i = 0; i < count; i++)
+            yield return i;
+    }
+
+    private sealed class ReadOnlyCounted : IReadOnlyCollection<int>
+    {
+        public ReadOnlyCounted(int count) => Count = count;
+
+        public int Count { get; }
+        public IEnumerator<int> GetEnumerator() => Enumerated(Count).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static ReadOnlySequence<T> Segmented<T>(T[] items)
+    {
+        var first = new Segment<T>(items.AsMemory(0, 17));
+        var second = first.Append(items.AsMemory(17, 383));
+        var last = second.Append(items.AsMemory(400));
+        return new ReadOnlySequence<T>(first, 0, last, last.Memory.Length);
+    }
+
+    private sealed class Segment<T> : ReadOnlySequenceSegment<T>
+    {
+        public Segment(ReadOnlyMemory<T> memory) => Memory = memory;
+
+        public Segment<T> Append(ReadOnlyMemory<T> memory)
+        {
+            var next = new Segment<T>(memory) { RunningIndex = RunningIndex + Memory.Length };
+            Next = next;
+            return next;
+        }
+    }
+
     private const int VaryingCount = 16;
 
     private sealed class VaryingInputs
@@ -140,6 +200,8 @@ public partial class BclTypesTest
     }
 
     private VaryingInputs _varyingHashSet, _varyingSortedSet, _varyingDictionary, _varyingSortedDictionary;
+    private byte[][] _unorderedSetInputs;
+    private int _unorderedSetAt;
 
     partial void OnSetup()
     {
@@ -151,10 +213,28 @@ public partial class BclTypesTest
             value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
         _varyingSortedDictionary = VaryingInputs.Create(start => ImmutableSortedDictionary.CreateRange(VaryingPairs(start)),
             value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
+        _unorderedSetInputs = Enumerable.Range(0, VaryingCount)
+            .Select(i => NinoSerializer.Serialize(Enumerable.Range(i * 4097, 4097).Reverse().ToArray())).ToArray();
     }
 
     private static IEnumerable<KeyValuePair<int, int>> VaryingPairs(int start) =>
         Enumerable.Range(start, N).Select(i => new KeyValuePair<int, int>(i, i * 7));
+
+    // Distinct payloads bypass the raw read cache and reach the sorting workspace.
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousUnorderedHashSetDeserialize")]
+    public object NinoDeserializeNonContiguousUnorderedHashSet() =>
+        NinoDeserializer.Deserialize<ImmutableHashSet<int>>(
+            _unorderedSetInputs[_unorderedSetAt++ & (VaryingCount - 1)]);
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousUnorderedSortedSetDeserialize")]
+    public object NinoDeserializeNonContiguousUnorderedSortedSet() =>
+        NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(
+            _unorderedSetInputs[_unorderedSetAt++ & (VaryingCount - 1)]);
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousImmutableListVaryingDeserialize")]
+    public object NinoDeserializeNonContiguousImmutableListVarying() =>
+        NinoDeserializer.Deserialize<ImmutableList<int>>(
+            _unorderedSetInputs[_unorderedSetAt++ & (VaryingCount - 1)]);
 
     [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetVaryingDeserialize")]
     public object NinoDeserializeImmutableHashSetVarying() =>

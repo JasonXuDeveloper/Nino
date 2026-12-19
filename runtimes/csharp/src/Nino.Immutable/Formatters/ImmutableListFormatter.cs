@@ -73,8 +73,22 @@ namespace Nino.Immutable
                 return cached;
 
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
-            var built = SortedTrees.Usable ? ListTree<T>.Create(input) : ImmutableList.CreateRange(input.ToArray());
+            var built = SortedTrees.Usable ? ListTree<T>.Create(input) : BuildPublic(input);
             return ImmutableReadCache<ImmutableList<T>>.Remember(payload, built);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ImmutableList<T> BuildPublic(NinoTreeInput<T> input)
+        {
+            var items = ImmutableCollections.RentAligned(input);
+            try
+            {
+                return ImmutableList.CreateRange(new ArraySegment<T>(items, 0, input.Count));
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
         }
 
     }
