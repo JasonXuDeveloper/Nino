@@ -55,16 +55,6 @@ namespace Nino.Core.Internal
         public static bool InPlace<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Memory<T, TFormatter>.Is;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool PreferInPlaceOnArm64<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>
-        {
-#if NET10_0_OR_GREATER
-            return System.Runtime.Intrinsics.Arm.ArmBase.Arm64.IsSupported && InPlace<T, TFormatter>();
-#else
-            return false;
-#endif
-        }
-
         /// <summary>The size of a raw or fixed-width block item, or zero for other items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int FixedSize<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>

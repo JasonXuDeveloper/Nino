@@ -76,9 +76,7 @@ namespace Nino.Core
             int before = Volatile.Read(ref version);
             object root = CollectionFields.Root(tree);
             int count = tree.Count;
-            if ((NinoGather.PreferInPlaceOnArm64<T, TFormatter>() &&
-                 NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw) ||
-                !NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, count, ref writer))
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, count, ref writer))
                 SortedSetNodes<T>.Items(root).Write<TFormatter>(count, ref writer);
             if (Volatile.Read(ref version) != before)
                 NinoThrow.ModifiedDuringWrite();
@@ -107,7 +105,7 @@ namespace Nino.Core
                 int count = linked.Count;
                 var head = CollectionFields.Head(linked);
                 int size = NinoGather.FixedSize<T, TFormatter>();
-                if (size == 0 || NinoGather.PreferInPlaceOnArm64<T, TFormatter>())
+                if (size == 0)
                 {
                     NinoGather.Write<T, TFormatter, Ring>(new Ring(linked, head, count, before), count, ref writer);
                     return;
