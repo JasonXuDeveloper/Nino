@@ -620,4 +620,5 @@
 # done: cpu='EPYC|Xeon|Neoverse' cefd82dc d913671a 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
 # done: cpu='EPYC|Xeon|Neoverse' cefd82dc 6888162b 3 *NullableManagedStructs* *ManagedSlots* *DirectSequence* *LinkedList* *DeserializeConcurrent* *DeserializeIntDictionary*
 # done: cpu='EPYC|Xeon|Neoverse' cefd82dc 726e28a1 3 *DeserializeConcurrent* *DirectSequence*
-cpu='EPYC|Xeon|Neoverse' 73b571da 1494f5ca 3 *NonContiguous* *LinkedList* *SortedSet* *Immutable* *Stack* *Queue*
+# done: cpu='EPYC|Xeon|Neoverse' 73b571da 1494f5ca 3 *NonContiguous* *LinkedList* *SortedSet* *Immutable* *Stack* *Queue*
+cpu='Neoverse' 73b571da 1a10ae2f 5 *SerializeSortedSet *SerializeLinkedList
