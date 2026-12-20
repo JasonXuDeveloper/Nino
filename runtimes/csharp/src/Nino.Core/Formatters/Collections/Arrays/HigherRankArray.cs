@@ -49,8 +49,10 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             NinoRuns.Write<T, TFormatter>(ref First(array), count, ref writer);
 #else
-            var source = new ArraySource(array);
-            NinoGather.WriteItems<T, TFormatter, ArraySource>(ref source, count, ref writer);
+            var source = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayUntilEnd>(
+                array.GetEnumerator());
+            NinoGather.WriteItems<T, TFormatter, LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>,
+                LegacyItems.ArrayUntilEnd>>(ref source, count, ref writer);
 #endif
         }
 
@@ -155,27 +157,6 @@ namespace Nino.Core
 #if !NET8_0_OR_GREATER
         // Older runtimes expose no public ref to the first element of an arbitrary rectangular array.
         // Go through Array's public API and keep the codec on the shared run loops.
-        private struct ArraySource : INinoGatherSource<T>
-        {
-            private readonly IEnumerator _items;
-
-            public ArraySource(Array array) => _items = array.GetEnumerator();
-
-            public int Fill(Span<T> chunk)
-            {
-                int count = 0;
-                while (count < chunk.Length && _items.MoveNext())
-                    chunk[count++] = (T)_items.Current;
-                return count;
-            }
-
-            public void Finish()
-            {
-                if (_items.MoveNext())
-                    NinoThrow.ModifiedDuringWrite();
-            }
-        }
-
         private readonly struct ArrayTarget : INinoGatherTarget<T>
         {
             private readonly Array _array;
@@ -221,24 +202,21 @@ namespace Nino.Core
                 return;
             }
 
-            var old = array.GetEnumerator();
+            var old = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayExact>(array.GetEnumerator());
             var chunk = NinoGather<T>.Take();
             var span = chunk.Span;
             for (int left = length; left > 0;)
             {
                 int count = Math.Min(left, span.Length);
                 var part = span.Slice(0, count);
-                for (int i = 0; i < count; i++)
-                {
-                    old.MoveNext();
-                    part[i] = (T)old.Current;
-                }
+                old.Fill(part);
                 NinoRuns.Read<T, TFormatter>(part, ref reader);
                 target.Add(part);
                 left -= count;
             }
             NinoGather<T>.Return(chunk, Math.Min(length, span.Length));
         }
+
 #endif
     }
 }

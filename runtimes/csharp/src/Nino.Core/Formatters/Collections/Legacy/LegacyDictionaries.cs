@@ -87,7 +87,7 @@ namespace Nino.Core
             if (!writer.TryWriteNullLength(value))
                 NinoGather.Write<KeyValuePair<object, object>,
                     KeyValuePairFormatter<object, object, ObjectFormatter, ObjectFormatter>,
-                    LegacyItems.Enumerated<KeyValuePair<object, object>, ObjectPair>>(new(value.GetEnumerator()),
+                    LegacyItems.Enumerated<KeyValuePair<object, object>, ObjectPair, LegacyItems.ProjectUntilEnd>>(new(value.GetEnumerator()),
                     value.Count, ref writer);
         }
 

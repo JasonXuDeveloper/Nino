@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -15,7 +16,7 @@ namespace Nino.Core
             if (!writer.TryWriteNullLength(value))
             {
                 if (typeof(T) == typeof(Stack))
-                    NinoGather.WriteReversed<object, ObjectFormatter, LegacyItems.Enumerated<object, LegacyItems.AsObject>>(
+                    NinoGather.WriteReversed<object, ObjectFormatter, LegacyItems.Enumerated<object, LegacyItems.AsObject, LegacyItems.ProjectUntilEnd>>(
                         new(value.GetEnumerator()), ref writer);
                 else
                     LegacyItems.Write<object, ObjectFormatter, LegacyItems.AsObject>(value, ref writer);
@@ -128,7 +129,7 @@ namespace Nino.Core
         public static void Write<T, TFormatter, TProjection>(IEnumerable value, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TProjection : struct, IProjection<T> =>
-            NinoGather.Write<T, TFormatter, Enumerated<T, TProjection>>(new(value.GetEnumerator()),
+            NinoGather.Write<T, TFormatter, Enumerated<T, TProjection, ProjectUntilEnd>>(new(value.GetEnumerator()),
                 value is ICollection counted ? counted.Count : -1, ref writer);
 
         public static void FillList(IList list, object[] items, int count)
@@ -174,22 +175,47 @@ namespace Nino.Core
             T Get(IEnumerator items);
         }
 
-        public struct Enumerated<T, TProjection> : INinoGatherSource<T> where TProjection : struct, IProjection<T>
+        public readonly struct ArrayUntilEnd { }
+        public readonly struct ArrayExact { }
+        public readonly struct ProjectUntilEnd { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Fill<T, TProjection, TMode>(IEnumerator items, Span<T> chunk)
+            where TProjection : struct, IProjection<T>
+            where TMode : struct
+        {
+            ref T destination = ref MemoryMarshal.GetReference(chunk);
+            int left = chunk.Length;
+            for (; left > 0 && (items.MoveNext() || typeof(TMode) == typeof(ArrayExact)); left--)
+            {
+                destination = typeof(TMode) == typeof(ProjectUntilEnd)
+                    ? default(TProjection).Get(items)
+                    : ArrayItem<T>.Read(items);
+                destination = ref Unsafe.Add(ref destination, 1);
+            }
+            return chunk.Length - left;
+        }
+
+        public struct Enumerated<T, TProjection, TMode> : INinoGatherSource<T>
+            where TProjection : struct, IProjection<T>
+            where TMode : struct
         {
             private readonly IEnumerator _items;
 
             public Enumerated(IEnumerator items) => _items = items;
 
-            public int Fill(Span<T> chunk)
-            {
-                int count = 0;
-                while (count < chunk.Length && _items.MoveNext())
-                    chunk[count++] = default(TProjection).Get(_items);
-                return count;
-            }
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public int Fill(Span<T> chunk) => LegacyItems.Fill<T, TProjection, TMode>(_items, chunk);
 
             public void Finish()
             {
+                if (typeof(TMode) != typeof(ProjectUntilEnd))
+                {
+                    if (_items.MoveNext())
+                        NinoThrow.ModifiedDuringWrite();
+                    return;
+                }
+
                 bool more;
                 try
                 {
@@ -202,6 +228,22 @@ namespace Nino.Core
 
                 if (more)
                     NinoThrow.ModifiedDuringWrite();
+            }
+        }
+
+        public readonly struct ArrayItem<T> : IProjection<T>
+        {
+            public T Get(IEnumerator items) => Read(items);
+
+            // The ranked formatter checks the array's element type. A covariant array
+            // can only supply a subtype of T, so reference values already have the right type.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static T Read(IEnumerator items)
+            {
+                object item = items.Current;
+                if (typeof(T).IsValueType)
+                    return (T)item;
+                return Unsafe.As<object, T>(ref item);
             }
         }
 
