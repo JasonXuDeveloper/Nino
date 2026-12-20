@@ -285,34 +285,63 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TOffsets : struct, INinoPairOffsets
         {
-            int a = default(TOffsets).First, b = default(TOffsets).Second;
+            int first = default(TOffsets).First, second = default(TOffsets).Second;
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
                 !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
                 NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
             {
-                Write<TA, TB, TFormatterA, TFormatterB>(run, a, b, ref writer);
+                Write<TA, TB, TFormatterA, TFormatterB>(run, first, second, ref writer);
                 return;
             }
 
+            int valueOffset = second - first;
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && writer.Depth < NinoDepth.Inline)
             {
-                var items = run.Items(a);
+                var items = run.Items(first);
                 if (NinoCursor.FormatterItem<TFormatterA>())
-                    NinoStringRuns.Write(items, From<TFormatterA, TFormatterB>(b - a), ref writer);
+                    NinoStringRuns.Write(items, From<TFormatterA, TFormatterB>(valueOffset), ref writer);
                 else
-                    NinoStringRuns.Write(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a), ref writer);
+                    NinoStringRuns.Write(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(valueOffset),
+                        ref writer);
                 return;
             }
 
-            int stride = run.Stride, inUse = run.InUse;
-            ref byte pair = ref run.First;
-            ref byte limit = ref Unsafe.Add(ref pair, (nint)stride * run.Count);
-            for (; !Unsafe.AreSame(ref pair, ref limit); pair = ref Unsafe.Add(ref pair, stride))
+            nint stride = run.Stride;
+            ref byte key = ref Unsafe.Add(ref run.First, first);
+            if (run.InUse == NinoRun.AllInUse)
+                WriteMixedValues<TA, TB, TFormatterA, TFormatterB, Dense>(ref key, run.Count, stride, valueOffset,
+                    NinoRun.AllInUse, ref writer);
+            else
+                WriteMixedValues<TA, TB, TFormatterA, TFormatterB, Sparse>(ref key, run.Count, stride, valueOffset,
+                    NinoRun.Rebase(run.InUse, first), ref writer);
+        }
+
+        private struct Dense { }
+        private struct Sparse { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteMixedValues<TA, TB, TFormatterA, TFormatterB, TStorage>(scoped ref byte key,
+            int count, nint stride, nint valueOffset, int inUse, ref Writer writer)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+            where TStorage : struct
+        {
+            ref byte limit = ref Unsafe.Add(ref key, stride * count);
+            for (; !Unsafe.AreSame(ref key, ref limit); key = ref Unsafe.Add(ref key, stride))
             {
-                if (inUse != NinoRun.AllInUse && NinoRun.Skips(ref pair, inUse))
+                if (typeof(TStorage) == typeof(Sparse) && NinoRun.Skips(ref key, inUse))
                     continue;
-                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref Unsafe.Add(ref pair, a)), ref writer);
-                default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref pair, b)), ref writer);
+
+                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref writer);
+                if (RawFormatter.Is<TB, TFormatterB>())
+                {
+                    ref byte destination = ref writer.Reserve(Unsafe.SizeOf<TB>());
+                    NinoBlocks.WriteItem<TB, TFormatterB>(
+                        in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
+                }
+                else
+                    default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)),
+                        ref writer);
             }
         }
 

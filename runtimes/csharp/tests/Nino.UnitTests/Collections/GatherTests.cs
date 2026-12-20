@@ -87,6 +87,32 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void PolymorphicKeysAndRawValuesKeepTheirWireOrderWithFreeEntries()
+        {
+            var keys = Enumerable.Range(0, 40).Select(Root).Where(key => key != null).ToArray();
+            var map = keys.ToDictionary(key => key, key => -key.A);
+
+            CheckBytes();
+            Assert.IsTrue(map.Remove(keys[1]));
+            Assert.IsTrue(map.Remove(keys[^2]));
+            CheckBytes();
+
+            void CheckBytes()
+            {
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                writer.WriteLength(map.Count);
+                foreach (var pair in map)
+                {
+                    NinoSerializer.Serialize(pair.Key, ref writer);
+                    writer.WriteValue(pair.Value);
+                }
+                writer.Flush();
+                CollectionAssert.AreEqual(buffer.ToArray(), NinoSerializer.Serialize(map));
+            }
+        }
+
+        [TestMethod]
         public void MixedPairsAndSparseFlatEntriesMatchStandaloneElements()
         {
             var map = new Dictionary<string, ForwardB>();

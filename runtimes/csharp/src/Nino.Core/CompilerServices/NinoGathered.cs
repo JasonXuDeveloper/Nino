@@ -86,17 +86,19 @@ namespace Nino.Core.CompilerServices
                 // By reference: the chunk's length is not known to the JIT to bound what the enumerator gives. The
                 // enumerator in a local for the loop, written back once: a field of the source, reached through it,
                 // is read and written in memory each step.
-                ref T at = ref MemoryMarshal.GetReference(chunk);
+                ref T first = ref MemoryMarshal.GetReference(chunk);
+                nuint length = (uint)chunk.Length;
                 var items = _items;
-                int filled = 0;
-                while (filled < chunk.Length && items.MoveNext())
+                // The nonnegative native index lets the store use a scaled address without widening each time.
+                nuint filled = 0;
+                while (filled < length && items.MoveNext())
                 {
-                    Unsafe.Add(ref at, filled) = items.Current;
+                    Unsafe.Add(ref first, (nint)filled) = items.Current;
                     filled++;
                 }
 
                 _items = items;
-                return filled;
+                return (int)filled;
             }
 
             /// <inheritdoc/>
