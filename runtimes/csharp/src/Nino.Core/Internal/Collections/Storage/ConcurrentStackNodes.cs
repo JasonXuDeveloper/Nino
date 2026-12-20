@@ -104,8 +104,10 @@ namespace Nino.Core.Internal
                 length++;
             if (length > int.MaxValue)
                 NinoThrow.TooLarge();
-            var source = new Items<Counted>(head);
-            NinoGather.WriteInPlace<T, Items<Counted>>(ref source, (int)length, ref writer);
+            int count = (int)length;
+            ref byte payload = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
+            // The reservation and the fill cover the same immutable chain, so there is no chunk to finish.
+            new Items<Counted>(head).Fill(ref Unsafe.As<byte, T>(ref payload), count);
             return true;
         }
 
@@ -119,11 +121,14 @@ namespace Nino.Core.Internal
             internal Items(Node head) => _node = head;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(Span<T> chunk)
+            public int Fill(Span<T> chunk) =>
+                Fill(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk), chunk.Length);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal int Fill(ref T first, int count)
             {
-                ref T first = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
                 var node = _node;
-                int remaining = chunk.Length;
+                int remaining = count;
                 ref T at = ref Unsafe.Add(ref first, remaining);
                 // The counted source walks the same immutable chain it just sized.
                 while (node != null && (typeof(TLength) == typeof(Counted) || remaining != 0))
@@ -138,7 +143,7 @@ namespace Nino.Core.Internal
                 }
 
                 _node = node;
-                return typeof(TLength) == typeof(Counted) ? chunk.Length : chunk.Length - remaining;
+                return typeof(TLength) == typeof(Counted) ? count : count - remaining;
             }
 
             public void Finish()

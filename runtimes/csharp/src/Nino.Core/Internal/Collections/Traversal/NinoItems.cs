@@ -335,9 +335,17 @@ namespace Nino.Core.Internal
                 default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref writer);
                 if (RawFormatter.Is<TB, TFormatterB>())
                 {
-                    ref byte destination = ref writer.Reserve(Unsafe.SizeOf<TB>());
+                    int size = Unsafe.SizeOf<TB>();
+                    // Retain the free-byte count across the raw write so advancing cannot reload it.
+                    ref byte destination = ref writer.FreeSpace(out int available);
+                    if ((uint)available < (uint)size)
+                    {
+                        writer.UnsafeGrowAt(ref destination, available, size);
+                        destination = ref writer.FreeSpace(out available);
+                    }
                     NinoBlocks.WriteItem<TB, TFormatterB>(
                         in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
+                    writer.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
                 }
                 else
                     default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)),
