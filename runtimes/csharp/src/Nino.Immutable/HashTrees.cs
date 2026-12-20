@@ -78,7 +78,15 @@ namespace Nino.Immutable
         /// <see cref="CheckSortedCollisions(ReadOnlySpan{int}, Type)"/> for items about to be added to a builder one by one, where they
         /// were not built as a tree (the default comparer's hash codes, null's 0).
         /// </summary>
-        public static void CheckCollisions<T>(ReadOnlySpan<T> items, Type collection)
+        public static void CheckCollisions<T>(ReadOnlySpan<T> items, Type collection) =>
+            CheckCollisions<T, T, ItemKey<T>>(items, collection);
+
+        /// <summary>As <see cref="CheckCollisions{T}(ReadOnlySpan{T}, Type)"/>, for the keys of pairs.</summary>
+        public static void CheckCollisions<TKey, TValue>(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs, Type collection) =>
+            CheckCollisions<KeyValuePair<TKey, TValue>, TKey, PairKey<TKey, TValue>>(pairs, collection);
+
+        private static void CheckCollisions<T, TKey, TKeyOf>(ReadOnlySpan<T> items, Type collection)
+            where TKeyOf : struct, IKeyOf<T, TKey>
         {
             var hashes = ArrayPool<int>.Shared.Rent(items.Length);
             try
@@ -86,8 +94,8 @@ namespace Nino.Immutable
                 ref var first = ref MemoryMarshal.GetReference(items);
                 for (int i = 0; i < items.Length; i++)
                 {
-                    var item = Unsafe.Add(ref first, i);
-                    hashes[i] = item == null ? 0 : EqualityComparer<T>.Default.GetHashCode(item);
+                    var key = default(TKeyOf).Key(ref Unsafe.Add(ref first, i));
+                    hashes[i] = key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(key);
                 }
                 Array.Sort(hashes, 0, items.Length);
                 CheckSortedCollisions(hashes.AsSpan(0, items.Length), collection);
@@ -98,25 +106,21 @@ namespace Nino.Immutable
             }
         }
 
-        /// <summary>As <see cref="CheckCollisions{T}(ReadOnlySpan{T}, Type)"/>, for the keys of pairs.</summary>
-        public static void CheckCollisions<TKey, TValue>(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs, Type collection)
+        private interface IKeyOf<T, TKey>
         {
-            var hashes = ArrayPool<int>.Shared.Rent(pairs.Length);
-            try
-            {
-                ref var first = ref MemoryMarshal.GetReference(pairs);
-                for (int i = 0; i < pairs.Length; i++)
-                {
-                    var key = Unsafe.Add(ref first, i).Key;
-                    hashes[i] = key == null ? 0 : EqualityComparer<TKey>.Default.GetHashCode(key);
-                }
-                Array.Sort(hashes, 0, pairs.Length);
-                CheckSortedCollisions(hashes.AsSpan(0, pairs.Length), collection);
-            }
-            finally
-            {
-                ArrayPool<int>.Shared.Return(hashes);
-            }
+            TKey Key(ref T item);
+        }
+
+        private readonly struct ItemKey<T> : IKeyOf<T, T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public T Key(ref T item) => item;
+        }
+
+        private readonly struct PairKey<TKey, TValue> : IKeyOf<KeyValuePair<TKey, TValue>, TKey>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TKey Key(ref KeyValuePair<TKey, TValue> item) => item.Key;
         }
 
         private static bool Check()

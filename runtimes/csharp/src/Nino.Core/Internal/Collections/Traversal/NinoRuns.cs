@@ -79,11 +79,8 @@ namespace Nino.Core.Internal
             if (block > 0)
             {
                 ref byte target = ref writer.ReserveCounted(count, block);
-                if (firstCount != 0)
-                    NinoElements.WriteBlock<T, TFormatter>(ref target, ref first, firstCount);
-                if (secondCount != 0)
-                    NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref target, firstCount * block), ref second,
-                        secondCount);
+                NinoElements.WriteBlockRanges<T, TFormatter>(ref target, ref first, firstCount, ref second,
+                    secondCount, block);
                 return;
             }
 
@@ -167,13 +164,7 @@ namespace Nino.Core.Internal
             // formatter on every target; a pair of them, its value's loop (KeyValuePairFormatter). The intrinsic
             // itself, not NinoUnsafe's: one inlinee more in this method, inlined into every collection's write, left
             // the writer of block arrays' top-level writes in memory (asm.py: ByteIntPairs32 10 to 38 stack accesses).
-            // For reference-free pairs, the offset-based loop spills the entry pointer and count on x64.
-            // Arm64 keeps the nullable pair write win from runner A/B 50283880385.
-            bool valueRuns = false;
-#if NET8_0_OR_GREATER
-            valueRuns = NinoSimd.HasArm64 && block <= 0;
-#endif
-            if ((RuntimeHelpers.IsReferenceOrContainsReferences<T>() || valueRuns) && NinoKind<TFormatter>.Runs)
+            if ((RuntimeHelpers.IsReferenceOrContainsReferences<T>() || block <= 0) && NinoKind<TFormatter>.Runs)
             {
                 if (counted)
                     writer.WriteLength(length);
@@ -240,10 +231,8 @@ namespace Nino.Core.Internal
             if (counted)
                 writer.WriteLength(length);
             if (row)
-            {
-                for (ref T item = ref Unsafe.As<byte, T>(ref run.First); count > 0; count--, item = ref Unsafe.Add(ref item, 1))
-                    default(TFormatter).Serialize(item, ref writer);
-            }
+                WriteLoop<T, TFormatter>(ref run.First, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse,
+                    ref writer);
             else
                 WriteLoop<T, TFormatter>(ref run.First, count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }
@@ -259,8 +248,7 @@ namespace Nino.Core.Internal
         {
             if (length != NoLength)
                 writer.WriteLength(length);
-            for (ref T item = ref Unsafe.As<byte, T>(ref first); count > 0; count--, item = ref Unsafe.Add(ref item, 1))
-                default(TFormatter).Serialize(item, ref writer);
+            WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);
         }
 
         /// <summary>
@@ -285,6 +273,16 @@ namespace Nino.Core.Internal
             writer.CopyTo(ref local);
             WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref local);
             local.CopyTo(ref writer);
+        }
+
+        /// <summary>Writes counted groups whose outer storage is only available by enumeration.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteNested<T, TFormatter>(IEnumerable<T> groups, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            writer.WriteLength(count);
+            foreach (T group in groups)
+                default(TFormatter).Serialize(group, ref writer);
         }
 
         /// <summary>
@@ -476,7 +474,7 @@ namespace Nino.Core.Internal
             // which stays in the caller's registers. Raw values and blocks that reach here are read one by one with
             // their checks, as before.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
-                !NinoKind<TFormatter>.ScalarSequenceRead && !ShortFlatValues<T, TFormatter>(count))
+                !ShortFlatValues<T, TFormatter>(count))
             {
                 ReadCursorRun<T, TFormatter>(run, ref reader);
                 return;
@@ -576,7 +574,7 @@ namespace Nino.Core.Internal
         private static int ReadCursorRun<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
             where TFormatter : struct, INinoFormatter<T> =>
             NinoCursor.FormatterItem<TFormatter>()
-                ? NinoStringRuns.Read(run, default(TFormatter), ref data, end, default(NinoStringRuns.InPlace))
+                ? NinoStringRuns.ReadDense<T, TFormatter>(run, default, ref data, end)
                 : default(TFormatter).ReadCursorRun(run, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

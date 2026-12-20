@@ -13,6 +13,25 @@ techniques are `optimize-runtimes`.
 
 ## Before committing a read or write path
 
+- **Fix a slower unified path; never route the shape back to the old one** (the owner's rule, 2026-12-19: "不要因为变慢了就回退原路径……不要留两条路径").
+  When an A/B shows the new path slower, find the cause in normalized amd64 and Arm64 Tier1 and fix that cause in the
+  new path. Then delete the old path and its routing. An ISA difference that is real (a vector width, an instruction
+  one target lacks) lives inside the kernel, never as a second traversal chosen per CPU. Why: #355's batches 2-3 and
+  its non-contiguous step reverted every slower shape and left 689 source loops in Nino.Core and Nino.Immutable
+  against main's 548. Fixing the cause instead was faster everywhere it was tried: the reverted ones measured base/head
+  as follows.
+
+  | Case | base/head | Cause that was fixed |
+  |---|---|---|
+  | `ConcurrentBag` reads | 4.0-11 | one local-queue lookup, then a block copy |
+  | `ConcurrentQueue` reads | 1.3-4.8 | |
+  | nullable raw pair writes | 1.8-5.2 | |
+  | `ConcurrentStack` writes | 1.5-2.0 | |
+  | `SortedList` pair writes | 1.3-1.9 | |
+  | enumerable writes on Zen 5 9V45 | 0.66, then on par | writing straight into the reserved writer |
+  | plain `SortedList` writes | 0.91-0.95, then on par | the cold fallback moved out of line, giving a smaller frame than base's |
+
+  Runs: A/B 50561482240, 50569696160, 50576421142.
 - **Compare fresh immutable tree builds with changing payloads.** A deserialize overload can share an immutable
   value even when its destination starts null. Compare two results by reference and check allocation per operation.
   In #355, LuminPack 2.0.0-rc.3 returned the same instances for consecutive reads of the fixed 1,000-element

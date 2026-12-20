@@ -401,24 +401,6 @@ namespace Nino.Core.Internal
 
 #endif
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool PrefersPackedPairWrite(int keySize, int valueSize)
-        {
-            if (keySize == valueSize)
-                return true;
-
-#if NET8_0_OR_GREATER
-            // One Arm64 table lookup can draw from the whole 48-byte group. The general mask walk costs more
-            // than staging the typed pairs and packing them with the block writer (runner A/B 48868841939).
-            if (HasArm64 && keySize <= 16 && valueSize <= 16)
-            {
-                int smaller = System.Math.Min(keySize, valueSize);
-                return (smaller & (smaller - 1)) == 0 && keySize + valueSize == 3 * smaller;
-            }
-#endif
-            return false;
-        }
-
         /// <summary>Combines or separates two tightly packed arrays. The caller proves the element layouts.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void MovePairs<TKey, TValue>(ref TKey keys, ref TValue values, ref byte pairs, int count,
@@ -451,7 +433,12 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            if (keySize <= 16 && valueSize <= 16 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
+            int smaller = System.Math.Min(keySize, valueSize);
+            // An asymmetric pack wins with one multi-register lookup. Use the same scalar stores below
+            // when the packed group would require multiple table walks (notably pshufb on x64).
+            bool table = split || keySize == valueSize || ((smaller & (smaller - 1)) == 0 &&
+                keySize + valueSize == 3 * smaller && AdvSimd.Arm64.IsSupported);
+            if (table && keySize <= 16 && valueSize <= 16 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
             {
                 var plan = PairLayout<TKey, TValue>.Plan;
                 if (count >= plan.Count)

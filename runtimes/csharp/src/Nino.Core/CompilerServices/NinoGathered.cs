@@ -86,17 +86,19 @@ namespace Nino.Core.CompilerServices
                 // By reference: the chunk's length is not known to the JIT to bound what the enumerator gives. The
                 // enumerator in a local for the loop, written back once: a field of the source, reached through it,
                 // is read and written in memory each step.
-                ref T at = ref MemoryMarshal.GetReference(chunk);
+                ref T first = ref MemoryMarshal.GetReference(chunk);
+                nuint length = (uint)chunk.Length;
                 var items = _items;
-                int filled = 0;
-                while (filled < chunk.Length && items.MoveNext())
+                // The nonnegative native index lets the store use a scaled address without widening each time.
+                nuint filled = 0;
+                while (filled < length && items.MoveNext())
                 {
-                    Unsafe.Add(ref at, filled) = items.Current;
+                    Unsafe.Add(ref first, (nint)filled) = items.Current;
                     filled++;
                 }
 
                 _items = items;
-                return filled;
+                return (int)filled;
             }
 
             /// <inheritdoc/>
@@ -280,93 +282,6 @@ namespace Nino.Core.CompilerServices
             }
         }
 
-
-        /// <summary>Writes a fresh tree walk directly to the writer when each node supplies one fixed-width element.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public readonly bool TryWriteFixed<T, TFormatter, TNodes>(TNodes nodes, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoTreeNodes<T>
-        {
-            int size = NinoGather.FixedSize<T, TFormatter>();
-            if (size == 0)
-                return false;
-            ref byte destination = ref writer.ReserveCounted(count, size);
-            int written = _end == null
-                ? WriteFixed<T, TFormatter, TNodes, NullLeaf>(_node, MaxDepth, nodes, ref destination, count, 0)
-                : WriteFixed<T, TFormatter, TNodes, SentinelLeaf>(_node, MaxDepth, nodes, ref destination, count, 0);
-            if (written != count)
-                NinoThrow.ModifiedDuringWrite();
-            return true;
-        }
-
-        private readonly struct NullLeaf { }
-        private readonly struct SentinelLeaf { }
-
-        private readonly int WriteFixed<T, TFormatter, TNodes, TLeaf>(object node, int depth, TNodes nodes,
-            ref byte destination, int count, int written)
-            where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoTreeNodes<T>
-            where TLeaf : struct
-        {
-            int size = NinoKind.Stride<T, TFormatter>();
-            bool hasSentinel = typeof(TLeaf) == typeof(SentinelLeaf);
-            object end = hasSentinel ? _end : null;
-            nint leftOffset = _left, rightOffset = _right;
-            // Only the left edges create frames. The output count also bounds the right-hand loop.
-            if (depth == 0)
-                NinoThrow.ModifiedDuringWrite();
-            while (node != end)
-            {
-                if (hasSentinel && node == null)
-                    NinoThrow.ModifiedDuringWrite();
-
-                object left = ObjectFields.At<object>(node, leftOffset);
-                if (left != end)
-                {
-                    if ((!hasSentinel || left != null) && depth > 1 && ObjectFields.At<object>(left, leftOffset) == end &&
-                        ObjectFields.At<object>(left, rightOffset) == end)
-                    {
-                        // The leaf and its parent are consecutive on the wire. Check the two slots together.
-                        if (count - written < 2)
-                            NinoThrow.ModifiedDuringWrite();
-                        PutNode<T, TFormatter, TNodes>(left, nodes, ref destination, size, written++);
-                        goto WriteParent;
-                    }
-
-                    written = WriteFixed<T, TFormatter, TNodes, TLeaf>(left, depth - 1, nodes, ref destination, count, written);
-                }
-
-                if (written == count)
-                    NinoThrow.ModifiedDuringWrite();
-
-            WriteParent:
-                PutNode<T, TFormatter, TNodes>(node, nodes, ref destination, size, written++);
-                node = ObjectFields.At<object>(node, rightOffset);
-            }
-
-            return written;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void PutNode<T, TFormatter, TNodes>(object node, TNodes nodes,
-            ref byte destination, int size, int written)
-            where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoTreeNodes<T>
-        {
-            if (NinoGather.InPlace<T, TFormatter>())
-            {
-                ref T slot = ref Unsafe.Add(ref Unsafe.As<byte, T>(ref destination), written);
-                if (!nodes.Take(node, ref slot))
-                    NinoThrow.ModifiedDuringWrite();
-            }
-            else
-            {
-                T item = default;
-                if (!nodes.Take(node, ref item))
-                    NinoThrow.ModifiedDuringWrite();
-                NinoBlocks.WriteItem<T, TFormatter>(in item, ref Unsafe.Add(ref destination, (nint)written * size));
-            }
-        }
 
         /// <summary>
         /// Fills <paramref name="chunk"/> with the elements of the next nodes in order (<paramref name="nodes"/>' take of
@@ -565,13 +480,10 @@ namespace Nino.Core.CompilerServices
             _item = item;
         }
 
-        /// <summary>Writes a tree directly when the formatter's elements have a fixed width.</summary>
+        /// <summary>Writes the tree's gathered elements after the fixed-width writer has declined.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T>
-        {
-            if (!_nodes.TryWriteFixed<T, TFormatter, At>(new At(_item), count, ref writer))
-                NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
-        }
+        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T> =>
+            NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
 
         /// <inheritdoc/>
         /// <remarks>

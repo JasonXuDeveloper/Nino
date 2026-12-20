@@ -3,8 +3,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics.X86;
 using System.Threading;
 using Nino.Core.CompilerServices;
 
@@ -26,41 +26,59 @@ namespace Nino.Core.Internal
         }
 #pragma warning restore CS0649
 
-        private static IntPtr _buildType;
+        private delegate object BuildNative(ref byte source, int count);
+        private static BuildNative _build;
         public static readonly bool Usable = ObjectTypes.Passes(Check);
 
-        /// <summary>Fills a private chain straight from a native-layout wire run.</summary>
+        /// <summary>Fills and publishes a private chain from a checked native-layout wire run.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static ConcurrentStack<T> TryReadNative(int count, ref Reader reader)
         {
-            if (!Usable || _buildType == IntPtr.Zero)
+            if (!Usable || _build == null)
                 return null;
 
-            var chain = new Chain(_buildType);
-            NinoGather.ReadNative<T, Chain>(ref chain, count, ref reader);
+            ref byte source = ref reader.ReadElements(count, Unsafe.SizeOf<T>());
             var stack = new ConcurrentStack<T>();
-            Volatile.Write(ref Unsafe.As<StackView>(stack).Head, chain.Head);
+            Volatile.Write(ref Unsafe.As<StackView>(stack).Head, Unsafe.As<Node>(_build(ref source, count)));
             return stack;
         }
 
-        private struct Chain : NinoGather.INativeTarget<T>
+        [UnconditionalSuppressMessage("Aot", "IL3050", Justification = "The verified builder requires dynamic code.")]
+        private static BuildNative CompileBuilder(Type node, ConstructorInfo constructor, FieldInfo next)
         {
-            private readonly IntPtr _type;
-            public Node Head;
-
-            public Chain(IntPtr type)
-            {
-                _type = type;
-                Head = null;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(T item)
-            {
-                var node = new Node { Value = item, Next = Head };
-                ObjectTypes.Retype(node, _type);
-                Head = node;
-            }
+            var method = new DynamicMethod("NinoBuildStack", typeof(object),
+                new[] { typeof(byte).MakeByRefType(), typeof(int) }, typeof(ConcurrentStackNodes<T>), true);
+            ILGenerator il = method.GetILGenerator();
+            var head = il.DeclareLocal(node);
+            var item = il.DeclareLocal(node);
+            var test = il.DefineLabel();
+            var loop = il.DefineLabel();
+            il.Emit(OpCodes.Br_S, test);
+            il.MarkLabel(loop);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Unaligned, (byte)1);
+            il.Emit(OpCodes.Ldobj, typeof(T));
+            il.Emit(OpCodes.Newobj, constructor);
+            il.Emit(OpCodes.Stloc, item);
+            il.Emit(OpCodes.Ldloc, item);
+            il.Emit(OpCodes.Ldloc, head);
+            il.Emit(OpCodes.Stfld, next);
+            il.Emit(OpCodes.Ldloc, item);
+            il.Emit(OpCodes.Stloc, head);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I4, Unsafe.SizeOf<T>());
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Starg_S, (byte)0);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(OpCodes.Sub);
+            il.Emit(OpCodes.Starg_S, (byte)1);
+            il.MarkLabel(test);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Brtrue_S, loop);
+            il.Emit(OpCodes.Ldloc, head);
+            il.Emit(OpCodes.Ret);
+            return (BuildNative)method.CreateDelegate(typeof(BuildNative));
         }
 
         /// <summary>Writes elements from bottom to top, or returns false when this layout is unavailable.</summary>
@@ -68,59 +86,71 @@ namespace Nino.Core.Internal
         public static bool TryWrite<TFormatter>(ConcurrentStack<T> stack, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            // A contiguous snapshot avoids staging and clearing GC references in reverse-gather chunks.
-            // This includes compound values such as (string, int), whose formatter has no cursor item.
-            if (X86Base.IsSupported && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
-                (typeof(T).IsValueType || NinoKind<TFormatter>.CursorItem))
-                return false;
             if (!Usable)
                 return false;
 
             // Push publishes new nodes, and pop and clear only replace the head.
             var head = Volatile.Read(ref Unsafe.As<StackView>(stack).Head);
-            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw)
+            if (!NinoGather.InPlace<T, TFormatter>())
             {
-                NinoGather.WriteReversed<T, TFormatter, Items>(new Items(head), ref writer);
+                NinoGather.WriteReversed<T, TFormatter, Items<Partial>>(new Items<Partial>(head), ref writer,
+                    fillsBackwards: true);
                 return true;
             }
 
-            // Only raw writes count before writing the chain backwards into the reservation.
+            // A wire-layout run can go backwards straight into the reservation.
             long length = 0;
             for (var node = head; node != null; node = node.Next)
                 length++;
             if (length > int.MaxValue)
                 NinoThrow.TooLarge();
-            int count = (int)length, stride = Unsafe.SizeOf<T>();
-            ref byte first = ref writer.ReserveCounted(count, stride);
-            ref byte end = ref Unsafe.Add(ref first, count * stride);
-            for (var node = head; node != null; node = node.Next)
-            {
-                end = ref Unsafe.Subtract(ref end, stride);
-                NinoUnsafe.WriteValueIn(ref end, 0, in node.Value);
-            }
-
+            int count = (int)length;
+            ref byte payload = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
+            // The reservation and the fill cover the same immutable chain, so there is no chunk to finish.
+            new Items<Counted>(head).Fill(ref Unsafe.As<byte, T>(ref payload), count);
             return true;
         }
 
-        private struct Items : INinoGatherSource<T>
+        private struct Counted { }
+        private struct Partial { }
+
+        private struct Items<TLength> : INinoGatherSource<T> where TLength : struct
         {
             private Node _node;
 
             internal Items(Node head) => _node = head;
 
-            public int Fill(Span<T> chunk)
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Fill(Span<T> chunk) =>
+                Fill(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk), chunk.Length);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal int Fill(ref T first, int count)
             {
-                int count = 0;
-                while (count < chunk.Length && _node != null)
+                var node = _node;
+                int remaining = count;
+                ref T at = ref Unsafe.Add(ref first, remaining);
+                // The counted source walks the same immutable chain it just sized.
+                while (node != null && (typeof(TLength) == typeof(Counted) || remaining != 0))
                 {
-                    chunk[count++] = _node.Value;
-                    _node = _node.Next;
+                    // In a partial chunk the index stays live across the GC barrier, while the slot dies at the store.
+                    if (typeof(TLength) == typeof(Counted))
+                        at = ref Unsafe.Subtract(ref at, 1);
+                    else
+                        at = ref Unsafe.Add(ref first, --remaining);
+                    at = node.Value;
+                    node = node.Next;
                 }
 
-                return count;
+                _node = node;
+                return typeof(TLength) == typeof(Counted) ? count : count - remaining;
             }
 
-            public void Finish() { }
+            public void Finish()
+            {
+                if (_node != null)
+                    NinoThrow.ModifiedDuringWrite();
+            }
         }
 
         [UnconditionalSuppressMessage("Trimming", "IL2075",
@@ -182,15 +212,14 @@ namespace Nino.Core.Internal
                 if (!ObjectFields.Holds(chain[i], next, i + 1 < chain.Length ? chain[i + 1] : null))
                     return false;
 
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ObjectTypes.Usable)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                nodeType.GetConstructor(fields, binder: null, new[] { typeof(T) }, modifiers: null) is { } constructor)
             {
-                var nodeTypeWord = ObjectTypes.TypeOf(chain[0]);
-                var built = new Chain(nodeTypeWord);
-                built.Add(values[0]);
-                built.Add(values[1]);
-                Unsafe.As<StackView>(probe).Head = built.Head;
+                var build = CompileBuilder(nodeType, constructor, nodeFields[1]);
+                Unsafe.As<StackView>(probe).Head =
+                    Unsafe.As<Node>(build(ref Unsafe.As<T, byte>(ref values[0]), 2));
                 if (probe.Count == 2 && probe.TryPop(out _) && probe.TryPop(out _) && probe.IsEmpty)
-                    _buildType = nodeTypeWord;
+                    _build = build;
             }
 
             return true;

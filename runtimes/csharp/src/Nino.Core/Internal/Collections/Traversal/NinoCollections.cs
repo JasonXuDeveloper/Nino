@@ -288,8 +288,8 @@ namespace Nino.Core.Internal
             if (block > 0)
             {
                 ref byte elements = ref writer.ReserveCounted(values.Length, block);
-                if (!values.IsEmpty)
-                    NinoElements.WriteBlock<T, TFormatter>(ref elements, values);
+                NinoElements.WriteBlockRange<T, TFormatter>(ref elements, ref MemoryMarshal.GetReference(values),
+                    values.Length, block);
                 return;
             }
 
@@ -317,9 +317,9 @@ namespace Nino.Core.Internal
                 (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
                  NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0))
             {
-                for (ref T item = ref MemoryMarshal.GetReference(values); count > 0;
-                     count--, item = ref Unsafe.Add(ref item, 1))
-                    default(TFormatter).Serialize(item, ref writer);
+                NinoRuns.WriteLoop<T, TFormatter>(
+                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse, ref writer);
                 return;
             }
 #endif

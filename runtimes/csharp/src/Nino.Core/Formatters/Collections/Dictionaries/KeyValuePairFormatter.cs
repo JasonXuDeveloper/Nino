@@ -96,6 +96,12 @@ namespace Nino.Core
         private static bool Mixed =>
             NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
 
+        private readonly struct Offsets : INinoPairOffsets
+        {
+            public int First => KeyAt;
+            public int Second => ValueAt;
+        }
+
         bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
         bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
 
@@ -114,7 +120,7 @@ namespace Nino.Core
             if (KeyedWrite)
                 NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
             else
-                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref writer);
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in run, ref writer);
         }
 
         bool INinoFormatter.RecyclesItems => true;

@@ -113,15 +113,9 @@ namespace Nino.Core
         internal static void ReadPublic(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
         {
             NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
-                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>, Enqueue>(
+                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
+                PriorityQueueHeap.Enqueue<TElement, TPriority>>(
                 queue, length, ref reader);
-        }
-
-        private struct Enqueue : INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
-                target.Enqueue(item.Item1, item.Item2);
         }
     }
 

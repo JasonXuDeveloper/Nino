@@ -78,26 +78,42 @@ namespace Nino.Core.Internal
             // Not a heap under this comparer: enqueued one by one from a copy.
             var pairs = heap.ToArray();
             heap.Clear();
-            foreach (var (element, priority) in pairs)
-                queue.Enqueue(element, priority);
+            new NinoGather.Adds<PriorityQueue<TElement, TPriority>, (TElement, TPriority), Enqueue<TElement, TPriority>>(
+                queue).Add(pairs);
+        }
+
+        internal readonly struct Enqueue<TElement, TPriority> :
+            INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
+                target.Enqueue(item.Item1, item.Item2);
         }
 
         /// <summary>Whether every priority is at least its parent's (a 4-ary heap: the parent of i is (i - 1) / 4).</summary>
         private static bool InHeapOrder<TElement, TPriority>(System.ReadOnlySpan<(TElement, TPriority)> heap,
             IComparer<TPriority> comparer)
         {
-            if (typeof(TPriority).IsValueType && ReferenceEquals(comparer, Comparer<TPriority>.Default))
-            {
-                // Comparer<TPriority>.Default devirtualized and inlined for value types.
-                for (int i = 1; i < heap.Length; i++)
-                    if (Comparer<TPriority>.Default.Compare(heap[i].Item2, heap[(i - 1) >> 2].Item2) < 0)
-                        return false;
-                return true;
-            }
+            return typeof(TPriority).IsValueType && ReferenceEquals(comparer, Comparer<TPriority>.Default)
+                ? InHeapOrder<TElement, TPriority, DefaultOrder>(heap, comparer)
+                : InHeapOrder<TElement, TPriority, CustomOrder>(heap, comparer);
+        }
 
+        private struct DefaultOrder { }
+        private struct CustomOrder { }
+
+        private static bool InHeapOrder<TElement, TPriority, TOrder>(System.ReadOnlySpan<(TElement, TPriority)> heap,
+            IComparer<TPriority> comparer) where TOrder : struct
+        {
             for (int i = 1; i < heap.Length; i++)
-                if (comparer.Compare(heap[i].Item2, heap[(i - 1) >> 2].Item2) < 0)
+            {
+                TPriority item = heap[i].Item2, parent = heap[(i - 1) >> 2].Item2;
+                int order = typeof(TOrder) == typeof(DefaultOrder)
+                    ? Comparer<TPriority>.Default.Compare(item, parent)
+                    : comparer.Compare(item, parent);
+                if (order < 0)
                     return false;
+            }
             return true;
         }
 

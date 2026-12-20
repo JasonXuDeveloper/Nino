@@ -16,9 +16,6 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
-        // Choose the fused loop before calling the shared writer so its codegen stays independent of this path.
-        private static readonly bool WriteFixedConcurrentPairs = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
-
         /// <summary>Writes <paramref name="value"/> (not null) if it is one of these dictionaries.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryWrite(IDictionary<TKey, TValue> value, ref Writer writer)
@@ -31,10 +28,6 @@ namespace Nino.Core
                 case SortedList<TKey, TValue> list when CollectionViews.SortedList:
                     return TryWriteSortedList(list, ref writer);
                 case ConcurrentDictionary<TKey, TValue> concurrent:
-                    if (WriteFixedConcurrentPairs && ConcurrentTables.Plan<TKey, TValue>.Chained &&
-                        ConcurrentTables.TryWriteFixedPairs<TKey, TValue,
-                            KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(concurrent, ref writer))
-                        return true;
                     WriteConcurrent(concurrent, ref writer);
                     return true;
                 default:
@@ -199,7 +192,6 @@ namespace Nino.Core
             int keySize = Unsafe.SizeOf<TKey>(), valueSize = Unsafe.SizeOf<TValue>();
             int stride = keySize + valueSize;
             if (CanonicalRawItems && !NinoLayout<TKey>.HasPadding && !NinoLayout<TValue>.HasPadding &&
-                NinoSimd.PrefersPackedPairWrite(keySize, valueSize) &&
                 (long)count * stride <= int.MaxValue - NinoWire.LengthSize)
             {
                 ref byte target = ref writer.ReserveCounted(count, stride);
@@ -208,28 +200,19 @@ namespace Nino.Core
                 return true;
             }
 
-            var zip = new Zip(keys, values, count);
-            if (NinoGather.InPlace<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
-            {
-                // The gather's in-place write (NinoGather.Write's first step) on the caller's writer: through the
-                // gather's call, the writer's copies in and out made 1,000 SortedList<int, int> pairs 1.1 to 1.15
-                // times as long to write (local quick runs). Not a helper both call: inlined into NinoGather.Write
-                // with its source by reference or by value, the enumerated gathers kept 5 to 8 more stack accesses.
-                ref byte target = ref writer.ReserveCounted(count, Unsafe.SizeOf<KeyValuePair<TKey, TValue>>());
-                if (count != 0)
-                    zip.Fill(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
-                        ref Unsafe.As<byte, KeyValuePair<TKey, TValue>>(ref target), count));
-            }
-            else
-                NinoGather.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(zip, count, ref writer);
+            WriteSortedListGathered(keys, values, count, ref writer);
             return true;
         }
 
+        // Keep the Zip state and its outgoing arguments off the packed writer's frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteSortedListGathered(TKey[] keys, TValue[] values, int count, ref Writer writer) =>
+            NinoGather.Write<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(
+                    new Zip(keys, values, count), count, ref writer);
+
         /// <summary>
-        /// A <see cref="SortedList{TKey,TValue}"/>'s keys and values, zipped into its pairs: where the pairs' memory is
-        /// their wire form (<see cref="NinoGather.InPlace{T,TFormatter}"/>), the one fill of them all, straight into the
-        /// writer's buffer, takes the interleave kernels of their sizes (a layer over the scalar zip below).
+        /// A <see cref="SortedList{TKey,TValue}"/>'s keys and values where the formatter needs typed pairs.
         /// </summary>
         private struct Zip : INinoGatherSource<KeyValuePair<TKey, TValue>>
         {
@@ -254,15 +237,6 @@ namespace Nino.Core
                 ref TValue value = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_values), _at);
                 ref var pair = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(chunk);
                 _at += count;
-                if (NinoSimd.PrefersPackedPairWrite(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>()) &&
-                    NinoGather.InPlace<KeyValuePair<TKey, TValue>,
-                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
-                {
-                    NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
-                        count, split: false);
-                    return count;
-                }
-
                 for (int i = 0; i < count; i++)
                     Unsafe.Add(ref pair, i) = new KeyValuePair<TKey, TValue>(Unsafe.Add(ref key, i), Unsafe.Add(ref value, i));
                 return count;
@@ -460,8 +434,7 @@ namespace Nino.Core
 
             // Out of order under this comparer (or a null key): moved out of the arrays and added one by one.
             var pairs = new KeyValuePair<TKey, TValue>[length];
-            for (int i = 0; i < length; i++)
-                pairs[i] = new KeyValuePair<TKey, TValue>(keys[i], values[i]);
+            new Zip(keys, values, length).Fill(pairs);
             Array.Clear(keys, 0, length);
             Array.Clear(values, 0, length);
             AddEach(list, pairs, length);
