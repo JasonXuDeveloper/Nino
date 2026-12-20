@@ -34,14 +34,6 @@ namespace Nino.Immutable
             return count > 0 ? reader.ReadRaw(count * stride) : default;
         }
 
-        public static bool Increasing(ref int hashes, int count)
-        {
-            for (int i = 1; i < count; i++)
-                if (Unsafe.Add(ref hashes, i - 1) >= Unsafe.Add(ref hashes, i))
-                    return false;
-            return true;
-        }
-
         /// <summary>
         /// Returns <paramref name="collection"/>, or throws if it has fewer elements than were read: the data held an
         /// element or key twice, which a <c>HashSet&lt;T&gt;</c> or <c>Dictionary</c> member would not accept either.

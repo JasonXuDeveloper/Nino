@@ -316,12 +316,19 @@ namespace Nino.Core.Internal
         /// rejected half way leaves its chunk to the collector, never back in the buffer.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+        public static void Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader,
+            scoped Span<T> span = default)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
-            var chunk = NinoGather<T>.Take();
-            var span = chunk.Span;
+            bool rented = span.IsEmpty;
+            NinoGather<T>.Chunk chunk = default;
+            if (rented)
+            {
+                chunk = NinoGather<T>.Take();
+                span = chunk.Span;
+            }
+
             int used = Math.Min(length, span.Length);
             for (int left = length; left > 0;)
             {
@@ -336,7 +343,8 @@ namespace Nino.Core.Internal
                 left -= count;
             }
 
-            NinoGather<T>.Return(chunk, used);
+            if (rented)
+                NinoGather<T>.Return(chunk, used);
         }
 
         /// <summary>

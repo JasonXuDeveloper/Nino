@@ -59,24 +59,17 @@ namespace Nino.Immutable
             if (!built.SequenceEqual(list) || !built.Add("last").RemoveAt(0).SequenceEqual(list.Skip(1).Append("last")))
                 return false;
 
-            var walked = new List<string>();
-            Walk(ListTree<string>.ViewOf(list)._root, walked);
-            if (walked.Count != list.Count || ListTree<string>.ViewOf(list)._root._count != list.Count)
+            var walked = new string[list.Count];
+            var source = ListTree<string>.Items(list);
+            int filled = source.Fill(walked);
+            source.Finish();
+            if (filled != list.Count || ListTree<string>.ViewOf(list)._root._count != list.Count)
                 return false;
             int at = 0;
             foreach (var item in list)
                 if (!ReferenceEquals(item, walked[at++]))
                     return false;
             return true;
-        }
-
-        private static void Walk(ListNode<string> node, List<string> items)
-        {
-            for (; node._left != null; node = node._right)
-            {
-                Walk(node._left, items);
-                items.Add(node._key);
-            }
         }
 
         private static bool CheckDictionary()
@@ -265,6 +258,38 @@ namespace Nino.Immutable
         public static readonly int LeftAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._left);
         public static readonly int RightAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._right);
 
+        internal interface IConstructor
+        {
+            int LeftCount(int count);
+            ListNode<T> Make(T key, ListNode<T> left, ListNode<T> right, int count, IntPtr type);
+        }
+
+        internal static ListNode<T> Build<TConstructor>(in NinoTreeInput<T> items, int start, int count,
+            ListNode<T> empty, IntPtr type) where TConstructor : struct, IConstructor
+        {
+            int leftCount = default(TConstructor).LeftCount(count);
+            int rightCount = count - leftCount - 1;
+            var left = leftCount == 0 ? empty : Build<TConstructor>(in items, start, leftCount, empty, type);
+            var right = rightCount == 0 ? empty : Build<TConstructor>(in items, start + leftCount + 1, rightCount, empty, type);
+            return default(TConstructor).Make(items[start + leftCount], left, right, count, type);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ListNode<T> MakeMirror(T key, ListNode<T> left, ListNode<T> right, int count, IntPtr type)
+        {
+            var node = new ListNode<T>
+            {
+                _key = key,
+                _frozen = true,
+                _left = left,
+                _right = right,
+                _height = (byte)(1 + Math.Max(left._height, right._height)),
+                _count = count
+            };
+            ObjectTypes.Retype(node, type);
+            return node;
+        }
+
         /// <summary>
         /// The items under <paramref name="root"/> in order, a chunk at a time (<see cref="NinoTreeItems{T}"/>), its
         /// subtrees ending at <paramref name="end"/>, the collection's empty node.
@@ -297,7 +322,7 @@ namespace Nino.Immutable
                 ListNode<T>.Items(root, End).Write<TFormatter>(list.Count, ref writer);
         }
 
-        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
+        internal readonly struct FixedNodes : INinoFixedTreeNodes<T>
         {
             public object EmptyNode => End;
             public nint LeftOffset => ListNode<T>.LeftAt;
@@ -309,28 +334,18 @@ namespace Nino.Immutable
         {
             if (items.Count == 0)
                 return ImmutableList<T>.Empty;
-            var view = new View { _root = BuildNodes(in items, 0, items.Count, ObjectTypes.TypeOf(End)) };
+            var view = new View { _root = ListNode<T>.Build<ListConstructor>(in items, 0, items.Count, End, ObjectTypes.TypeOf(End)) };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableList<T>.Empty));
             return Unsafe.As<ImmutableList<T>>(view);
         }
 
-        public static ListNode<T> BuildNodes(in NinoTreeInput<T> items, int start, int count, IntPtr type)
+        private readonly struct ListConstructor : ListNode<T>.IConstructor
         {
-            int leftCount = count >> 1;
-            int rightCount = count - leftCount - 1;
-            var left = leftCount == 0 ? End : BuildNodes(in items, start, leftCount, type);
-            var right = rightCount == 0 ? End : BuildNodes(in items, start + leftCount + 1, rightCount, type);
-            var node = new ListNode<T>
-            {
-                _key = items[start + leftCount],
-                _frozen = true,
-                _left = left,
-                _right = right,
-                _height = (byte)(1 + Math.Max(left._height, right._height)),
-                _count = count
-            };
-            ObjectTypes.Retype(node, type);
-            return node;
+            public int LeftCount(int count) => count >> 1;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ListNode<T> Make(T key, ListNode<T> left, ListNode<T> right, int count, IntPtr type) =>
+                ListNode<T>.MakeMirror(key, left, right, count, type);
         }
 
         /// <summary>The items of <paramref name="list"/> in order.</summary>
@@ -366,7 +381,7 @@ namespace Nino.Immutable
         {
             var view = new View
             {
-                _root = items.Count == 0 ? End : Make(in items, 0, items.Count, End, ObjectTypes.TypeOf(End)),
+                _root = items.Count == 0 ? End : ListNode<T>.Build<SetConstructor>(in items, 0, items.Count, End, ObjectTypes.TypeOf(End)),
                 _comparer = ViewOf(ImmutableSortedSet<T>.Empty)._comparer
             };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedSet<T>.Empty));
@@ -420,27 +435,19 @@ namespace Nino.Immutable
         /// <summary>The items of <paramref name="set"/> in order.</summary>
         public static NinoTreeItems<T> Items(ImmutableSortedSet<T> set) => ListNode<T>.Items(ViewOf(set)._root, End);
 
-        private static ListNode<T> Make(in NinoTreeInput<T> items, int start, int count, ListNode<T> empty, IntPtr type)
+        private readonly struct SetConstructor : ListNode<T>.IConstructor
         {
-            int leftCount = (count - 1) >> 1;
-            int rightCount = count - leftCount - 1;
-            var left = leftCount == 0 ? empty : Make(in items, start, leftCount, empty, type);
-            var right = rightCount == 0 ? empty : Make(in items, start + leftCount + 1, rightCount, empty, type);
-#if NET10_0_OR_GREATER
-            if (RuntimeNode.Usable)
-                return Unsafe.As<ListNode<T>>(RuntimeNode.Create(items[start + leftCount], left, right, true));
-#endif
-            var node = new ListNode<T>
+            public int LeftCount(int count) => (count - 1) >> 1;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ListNode<T> Make(T key, ListNode<T> left, ListNode<T> right, int count, IntPtr type)
             {
-                _key = items[start + leftCount],
-                _frozen = true,
-                _left = left,
-                _right = right,
-                _height = (byte)(1 + Math.Max(left._height, right._height)),
-                _count = count
-            };
-            ObjectTypes.Retype(node, type);
-            return node;
+#if NET10_0_OR_GREATER
+                if (RuntimeNode.Usable)
+                    return Unsafe.As<ListNode<T>>(RuntimeNode.Create(key, left, right, true));
+#endif
+                return ListNode<T>.MakeMirror(key, left, right, count, type);
+            }
         }
     }
 }

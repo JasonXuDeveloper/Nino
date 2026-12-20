@@ -65,6 +65,14 @@ namespace Nino.Core.CompilerServices
         /// <summary>The number of items in the run.</summary>
         public int Count => _wire.IsEmpty ? _items.Length : _wire.Length / Unsafe.SizeOf<T>();
 
+        /// <summary>Returns the validated wire bytes or the decoded span supplied to this view.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ReadOnlySpan<byte> GetStorage(out ReadOnlySpan<T> decoded)
+        {
+            decoded = _items;
+            return _wire;
+        }
+
         /// <summary>Reads one item, including when the wire buffer starts at an odd offset.</summary>
         public T this[int index]
         {
@@ -124,11 +132,7 @@ namespace Nino.Core.CompilerServices
             if (ReferenceEquals(comparer, Comparer<T>.Default))
                 return Increasing();
 
-            int count = Count;
-            for (int i = 1; i < count; i++)
-                if (comparer.Compare(this[i - 1], this[i]) >= 0)
-                    return false;
-            return true;
+            return IncreasingTail(comparer, 1, Count, useDefault: false);
         }
 
         /// <summary>Whether the run is strictly increasing under the default comparer.</summary>
@@ -160,9 +164,20 @@ namespace Nino.Core.CompilerServices
                     return false;
             }
 #endif
+            return IncreasingTail(null, at, count, useDefault: true);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool IncreasingTail(IComparer<T> comparer, int at, int count, bool useDefault)
+        {
             for (; at < count; at++)
-                if (Comparer<T>.Default.Compare(this[at - 1], this[at]) >= 0)
+            {
+                var left = this[at - 1];
+                var right = this[at];
+                int order = useDefault ? Comparer<T>.Default.Compare(left, right) : comparer.Compare(left, right);
+                if (order >= 0)
                     return false;
+            }
             return true;
         }
 
