@@ -200,11 +200,16 @@ namespace Nino.Core
                 return true;
             }
 
+            WriteSortedListGathered(keys, values, count, ref writer);
+            return true;
+        }
+
+        // Keep the Zip state and its outgoing arguments off the packed writer's frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteSortedListGathered(TKey[] keys, TValue[] values, int count, ref Writer writer) =>
             NinoGather.Write<KeyValuePair<TKey, TValue>,
                 KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(
                     new Zip(keys, values, count), count, ref writer);
-            return true;
-        }
 
         /// <summary>
         /// A <see cref="SortedList{TKey,TValue}"/>'s keys and values where the formatter needs typed pairs.
