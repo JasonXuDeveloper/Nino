@@ -9,6 +9,26 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
+#if NET8_0_OR_GREATER
+    internal interface IRetainedKeys
+    {
+        bool Contains<T>(IEqualityComparer<T> comparer, ref T keys, T key);
+    }
+
+    internal readonly struct KeepOne : IRetainedKeys
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Contains<T>(IEqualityComparer<T> comparer, ref T keys, T key) => comparer.Equals(keys, key);
+    }
+
+    internal readonly struct KeepPair : IRetainedKeys
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Contains<T>(IEqualityComparer<T> comparer, ref T keys, T key) =>
+            comparer.Equals(keys, key) || comparer.Equals(Unsafe.Add(ref keys, 1), key);
+    }
+#endif
+
     /// <summary>Acquires a map, fills it and publishes it at the point its adapter promises.</summary>
     internal static class NinoMapDestination
     {
@@ -649,9 +669,9 @@ namespace Nino.Core
                 !PairsMayRecycle)
             {
                 if (count == 1)
-                    RemoveExcept(dictionary, first);
+                    RemoveSmallExcept<KeepOne>(dictionary, ref first);
                 else
-                    RemoveExcept(dictionary, first, Unsafe.Add(ref first, 1));
+                    RemoveSmallExcept<KeepPair>(dictionary, ref first);
                 return;
             }
             if (count is 3 or 4 && dictionary.Count <= 4 &&
@@ -680,21 +700,16 @@ namespace Nino.Core
 
 #if NET8_0_OR_GREATER
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, TKey keep)
+        private static void RemoveSmallExcept<TFilter>(Dictionary<TKey, TValue> dictionary, ref TKey keys)
+            where TFilter : struct, IRetainedKeys
         {
             var comparer = dictionary.Comparer;
-            foreach (var pair in dictionary)
-                if (!comparer.Equals(keep, pair.Key))
-                    dictionary.Remove(pair.Key);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RemoveExcept(Dictionary<TKey, TValue> dictionary, TKey first, TKey second)
-        {
-            var comparer = dictionary.Comparer;
-            foreach (var pair in dictionary)
-                if (!comparer.Equals(first, pair.Key) && !comparer.Equals(second, pair.Key))
-                    dictionary.Remove(pair.Key);
+            foreach (var entry in dictionary)
+            {
+                TKey key = entry.Key;
+                if (!default(TFilter).Contains(comparer, ref keys, key))
+                    dictionary.Remove(key);
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
