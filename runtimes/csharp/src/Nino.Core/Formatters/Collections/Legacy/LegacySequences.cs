@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -33,16 +34,14 @@ namespace Nino.Core
                 {
                     var stack = (value as Stack) ?? new Stack();
                     stack.Clear();
-                    for (int i = 0; i < count; i++)
-                        stack.Push(items[i]);
+                    new NinoGather.Adds<Stack, object, LegacyItems.StackAdder>(stack).Add(items.AsSpan(0, count));
                     NinoRecycler.Replace(ref value, (T)(object)stack);
                 }
                 else if (typeof(T) == typeof(Queue))
                 {
                     var queue = (value as Queue) ?? new Queue();
                     queue.Clear();
-                    for (int i = 0; i < count; i++)
-                        queue.Enqueue(items[i]);
+                    new NinoGather.Adds<Queue, object, LegacyItems.QueueAdder>(queue).Add(items.AsSpan(0, count));
                     NinoRecycler.Replace(ref value, (T)(object)queue);
                 }
                 else
@@ -114,8 +113,7 @@ namespace Nino.Core
             {
                 var list = value ?? new StringCollection();
                 list.Clear();
-                for (int i = 0; i < count; i++)
-                    list.Add(items[i]);
+                new NinoGather.Adds<StringCollection, string, LegacyItems.StringCollectionAdder>(list).Add(items.AsSpan(0, count));
                 NinoRecycler.Replace(ref value, list);
             }
             finally
@@ -143,9 +141,32 @@ namespace Nino.Core
             else
             {
                 list.Clear();
-                for (int i = 0; i < count; i++)
-                    list.Add(items[i]);
+                new NinoGather.Adds<IList, object, IListAdder>(list).Add(items.AsSpan(0, count));
             }
+        }
+
+        public readonly struct StackAdder : INinoAdder<Stack, object>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(Stack collection, object item) => collection.Push(item);
+        }
+
+        public readonly struct QueueAdder : INinoAdder<Queue, object>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(Queue collection, object item) => collection.Enqueue(item);
+        }
+
+        public readonly struct StringCollectionAdder : INinoAdder<StringCollection, string>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(StringCollection collection, string item) => collection.Add(item);
+        }
+
+        public readonly struct IListAdder : INinoAdder<IList, object>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(IList collection, object item) => collection.Add(item);
         }
 
         public interface IProjection<T>

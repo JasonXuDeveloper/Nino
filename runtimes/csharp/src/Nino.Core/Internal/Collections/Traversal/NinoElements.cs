@@ -174,15 +174,37 @@ namespace Nino.Core.Internal
                 ? length
                 : Math.Min(length, Math.Max(Clamped(Unsafe.SizeOf<T>(), reader.Remaining),
                     current == null ? 0 : current.Length));
+            ReadGrowing<T[], ArrayGrowth<T, TFormatter>>(ref array, count, length, ref reader);
+        }
+
+        internal interface IGrowth<TCollection>
+        {
+            void Read(ref TCollection collection, int start, int end, ref Reader reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadGrowing<TCollection, TGrowth>(scoped ref TCollection collection, int count,
+            int length, ref Reader reader) where TGrowth : struct, IGrowth<TCollection>
+        {
             int done = 0;
             while (true)
             {
-                var items = EnsureLength<T, TFormatter>(ref array, count);
-                NinoRuns.Read<T, TFormatter>(new Span<T>(items, done, count - done), ref reader);
+                default(TGrowth).Read(ref collection, done, count, ref reader);
                 if (count == length)
                     return;
                 done = count;
                 count = (int)Math.Min(length, 2L * count);
+            }
+        }
+
+        private readonly struct ArrayGrowth<T, TFormatter> : IGrowth<T[]>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref T[] array, int start, int end, ref Reader reader)
+            {
+                var items = EnsureLength<T, TFormatter>(ref array, end);
+                NinoRuns.Read<T, TFormatter>(new Span<T>(items, start, end - start), ref reader);
             }
         }
 

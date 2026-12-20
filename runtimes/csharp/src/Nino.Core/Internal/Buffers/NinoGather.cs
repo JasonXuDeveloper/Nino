@@ -160,59 +160,109 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
+            bool inPlace = InPlace<T, TFormatter>();
             long limit = count >= 0 ? count : int.MaxValue;
             long total = 0;
-            if (InPlace<T, TFormatter>())
+            int size = Unsafe.SizeOf<T>();
+            NinoGather<T>.Chunk chunk = default;
+            Span<T> staging = default;
+            int used = 0;
+            if (!inPlace)
             {
-                int size = Unsafe.SizeOf<T>();
-                while (true)
+                chunk = NinoGather<T>.Take();
+                staging = chunk.Span;
+            }
+
+            while (true)
+            {
+                // Construct the writer-backed span at the call. Merging span locals spilled its address on amd64.
+                int filled, room;
+                if (inPlace)
                 {
                     ref byte free = ref writer.FreeSpace(out int available);
-                    int room = Math.Min(available / size, NinoGather<T>.Length);
+                    room = Math.Min(available / size, NinoGather<T>.Length);
                     if (room < InPlaceFewest)
                     {
                         room = NinoGather<T>.Length;
                         free = ref writer.Ensure(room * size);
                     }
-
-                    int filled = source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref free), room));
-                    total += filled;
-                    if (total > limit)
-                        NinoThrow.ModifiedDuringWrite();
-                    writer.Commit(filled * size);
-                    if (filled < room)
-                        break;
+                    filled = source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref free), room));
                 }
-            }
-            else
-            {
-                var chunk = NinoGather<T>.Take();
-                var span = chunk.Span;
-                int used = 0;
-                while (true)
+                else
                 {
-                    int filled = source.Fill(span);
+                    room = staging.Length;
+                    filled = source.Fill(staging);
+                }
+
+                if (!inPlace)
+                {
                     if (filled == 0)
                         break;
-                    total += filled;
                     if (filled > used)
                         used = filled;
-                    if (total > limit)
-                        NinoThrow.ModifiedDuringWrite();
-                    var items = (ReadOnlySpan<T>)span.Slice(0, filled);
+                }
+                total += filled;
+                if (total > limit)
+                    NinoThrow.ModifiedDuringWrite();
+                if (inPlace)
+                    writer.Commit(filled * size);
+                else
+                {
+                    var items = (ReadOnlySpan<T>)staging.Slice(0, filled);
                     if (!prefetch || !NinoPrefetch.TryWriteGathered<T, TFormatter>(items, ref writer))
                         NinoRuns.Write<T, TFormatter>(items, ref writer);
-                    if (filled < span.Length)
-                        break;
                 }
 
-                NinoGather<T>.Return(chunk, used);
+                if (filled < room)
+                    break;
             }
 
+            if (!inPlace)
+                NinoGather<T>.Return(chunk, used);
             source.Finish();
             if (count >= 0 && total != count)
                 NinoThrow.ModifiedDuringWrite();
             return (int)total;
+        }
+
+        /// <summary>Writes a checked enumeration to an already reserved fixed-width payload.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteReserved<T, TItem, TEnumerator>(TEnumerator items, int count,
+            ref byte destination, int size)
+            where TItem : struct, IReservedItem<T>
+            where TEnumerator : struct, IEnumerator<T>
+        {
+            int written = 0;
+            try
+            {
+                while (items.MoveNext())
+                {
+                    if (++written > count)
+                        NinoThrow.ModifiedDuringWrite();
+                    default(TItem).Write(items.Current, ref destination);
+                    destination = ref Unsafe.Add(ref destination, size);
+                }
+            }
+            finally
+            {
+                items.Dispose();
+            }
+
+            if (written != count)
+                NinoThrow.ModifiedDuringWrite();
+        }
+
+        internal interface IReservedItem<T>
+        {
+            void Write(T item, ref byte destination);
+        }
+
+        internal readonly struct RawItem<T, TFormatter> : IReservedItem<T>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Write(T item, ref byte destination) =>
+                NinoBlocks.WriteItem<T, TFormatter>(item, ref destination);
         }
 
         /// <summary>Writes a counted fixed-width run in reverse with one reusable chunk.</summary>

@@ -127,26 +127,9 @@ namespace Nino.Core.Internal
             var writer = new Writer(buffer);
             writer.WriteLength(values.Length);
             if (NinoKind<TFormatter>.Runs)
-            {
                 WriteRuns<T, TFormatter>(values, ref writer);
-                writer.Flush();
-                writer.ReleaseReferences();
-                return true;
-            }
-
-            ref T item = ref MemoryMarshal.GetReference(values);
-            int ahead = values.Length;
-            for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
-            {
-                if (left == ahead)
-                {
-                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
-                    ahead = left - Run;
-                }
-
-                default(TFormatter).Serialize(item, ref writer);
-            }
-
+            else
+                WriteRuns<T, TFormatter>(values, ref writer, runs: false);
             writer.Flush();
             writer.ReleaseReferences();
             return true;
@@ -164,15 +147,35 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteRuns<T, TFormatter>(ReadOnlySpan<T> remaining, ref Writer writer)
+        private static void WriteRuns<T, TFormatter>(ReadOnlySpan<T> items, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            WriteRuns<T, TFormatter>(items, ref writer, runs: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteRuns<T, TFormatter>(ReadOnlySpan<T> items, ref Writer writer, bool runs)
             where TFormatter : struct, INinoFormatter<T>
         {
-            while (!remaining.IsEmpty)
+            ref T first = ref MemoryMarshal.GetReference(items);
+            int ahead = items.Length;
+            for (int left = items.Length; left > 0;)
             {
-                int count = Math.Min(remaining.Length, Run);
-                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref MemoryMarshal.GetReference(remaining)), remaining.Length);
-                NinoRuns.Write<T, TFormatter>(remaining.Slice(0, count), ref writer);
-                remaining = remaining.Slice(count);
+                if (runs || left == ahead)
+                {
+                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref first), left);
+                    ahead = left - Run;
+                }
+
+                int count = 1;
+                if (runs)
+                {
+                    count = Math.Min(left, Run);
+                    NinoRuns.Write<T, TFormatter>(MemoryMarshal.CreateReadOnlySpan(ref first, count), ref writer);
+                }
+                else
+                    default(TFormatter).Serialize(first, ref writer);
+
+                left -= count;
+                first = ref Unsafe.Add(ref first, count);
             }
         }
 
@@ -227,41 +230,45 @@ namespace Nino.Core.Internal
         /// and returned, as there.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Read<T, TFormatter>(Span<T> values, ref Reader reader)
+        private static void Read<T, TFormatter>(Span<T> items, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (NinoKind<TFormatter>.ReadRuns)
-            {
-                ReadRuns<T, TFormatter>(values, ref reader);
-                return;
-            }
-
-            ref T item = ref MemoryMarshal.GetReference(values);
-            int ahead = values.Length;
-            for (int left = values.Length; left > 0; left--, item = ref Unsafe.Add(ref item, 1))
-            {
-                if (left == ahead)
-                {
-                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref item), left);
-                    ahead = left - Run;
-                }
-
-                default(TFormatter).Deserialize(ref reader, ref item);
-            }
-
+                ReadRuns<T, TFormatter>(items, ref reader);
+            else
+                Read<T, TFormatter>(items, ref reader, runs: false);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadRuns<T, TFormatter>(Span<T> remaining, ref Reader reader)
+        private static void ReadRuns<T, TFormatter>(Span<T> items, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Read<T, TFormatter>(items, ref reader, runs: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Read<T, TFormatter>(Span<T> items, ref Reader reader, bool runs)
             where TFormatter : struct, INinoFormatter<T>
         {
-            while (!remaining.IsEmpty)
+            ref T first = ref MemoryMarshal.GetReference(items);
+            int ahead = items.Length;
+            for (int left = items.Length; left > 0;)
             {
-                int count = Math.Min(remaining.Length, Run);
-                ref T first = ref MemoryMarshal.GetReference(remaining);
-                Ahead<TFormatter>(ref Unsafe.As<T, object>(ref first), remaining.Length);
-                NinoRuns.ReadClassElements<T, TFormatter>(ref first, count, ref reader);
-                remaining = remaining.Slice(count);
+                if (runs || left == ahead)
+                {
+                    Ahead<TFormatter>(ref Unsafe.As<T, object>(ref first), left);
+                    ahead = left - Run;
+                }
+
+                int count = 1;
+                if (runs)
+                {
+                    count = Math.Min(left, Run);
+                    NinoRuns.ReadClassElements<T, TFormatter>(ref first, count, ref reader);
+                }
+                else
+                    default(TFormatter).Deserialize(ref reader, ref first);
+
+                left -= count;
+                first = ref Unsafe.Add(ref first, count);
             }
         }
 
