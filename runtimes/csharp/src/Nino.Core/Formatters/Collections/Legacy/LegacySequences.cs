@@ -188,9 +188,12 @@ namespace Nino.Core
             int left = chunk.Length;
             for (; left > 0 && (items.MoveNext() || typeof(TMode) == typeof(ArrayExact)); left--)
             {
-                destination = typeof(TMode) == typeof(ProjectUntilEnd)
-                    ? default(TProjection).Get(items)
-                    : ArrayItem<T>.Read(items);
+                // Two statements, not a conditional expression: IL2CPP merges the two arms of `?:` into one C++ temporary,
+                // and with T a shared KeyValuePair the arms' types differ there (Unity 2022.3 and 6000: no viable '=').
+                if (typeof(TMode) == typeof(ProjectUntilEnd))
+                    destination = default(TProjection).Get(items);
+                else
+                    destination = ArrayItem<T>.Read(items);
                 destination = ref Unsafe.Add(ref destination, 1);
             }
             return chunk.Length - left;
