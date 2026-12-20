@@ -629,4 +629,5 @@
 # done: cpu='EPYC|Xeon|Neoverse' 09db8648 8b7ea64f 3 *Concurrent* *SortedList* *Lookup* *Jagged* *DictionaryOfLists* *NestedList* *ReadOnlySequence* *NonContiguous* *Stack* *Queue* *PriorityQueue* *Immutable*
 # done: cpu='EPYC|Xeon|Neoverse' 94a41947 a16e5f49 5 *NonContiguousEnumerable *MixedPairsPolymorphicKey *DirectSequenceStackSmall *SortedList* *ConcurrentBag *ConcurrentQueue *NullableRaw*
 # done: cpu='EPYC|Xeon|Neoverse' 94a41947 0f321bef 5 *DirectSequenceStack* *MixedPairsPolymorphicKey *SortedList *SortedListMixed *ConcurrentStack*
-cpu='EPYC|Xeon|Neoverse' 94a41947 3fcd1c4e 5 *SortedList*
+# done: cpu='EPYC|Xeon|Neoverse' 94a41947 3fcd1c4e 5 *SortedList*
+cpu='EPYC|Xeon|Neoverse' 64cae5df 1663ab0c 3 *StringDictionary* *MixedPairsStringSealed* *SortedSet* *Immutable* *NonContiguous* *Refill* *IntDictionary* *HashSet* *NullableHashSet* *ManagedSlots*
