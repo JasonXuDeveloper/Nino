@@ -35,22 +35,24 @@ namespace Nino.Core.Internal
             where TList : List<T>
             where TFormatter : struct, INinoFormatter<T>
         {
-            var list = value ??= plain ? ListAccess.Create<TList, T>(0, plain: true) : ListAccess.Create<TList, T>(0);
+            List<T> list = value ??= plain ? ListAccess.Create<TList, T>(0, plain: true) : ListAccess.Create<TList, T>(0);
             if (list.Count > length)
                 NinoRecycler.DiscardAll<T, TFormatter>(ListAccess.AsSpan<T>(list).Slice(length));
             int count = NinoElements.Fits(length, Unsafe.SizeOf<T>(), reader.Remaining)
                 ? length
                 : Math.Min(length, Math.Max(NinoElements.Clamped(Unsafe.SizeOf<T>(), reader.Remaining), list.Count));
-            int done = 0;
-            while (true)
+            NinoElements.ReadGrowing<List<T>, ListGrowth<T, TFormatter>>(ref list, count, length, ref reader);
+        }
+
+        private readonly struct ListGrowth<T, TFormatter> : NinoElements.IGrowth<List<T>>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(ref List<T> list, int start, int end, ref Reader reader)
             {
-                var span = ListAccess.Open(list, count, overwritten: false, out var buffer);
-                NinoRuns.Read<T, TFormatter>(span.Slice(done), ref reader);
-                ListAccess.Close(list, count, buffer);
-                if (count == length)
-                    return;
-                done = count;
-                count = (int)Math.Min(length, 2L * count);
+                var span = ListAccess.Open(list, end, overwritten: false, out var buffer);
+                NinoRuns.Read<T, TFormatter>(span.Slice(start), ref reader);
+                ListAccess.Close(list, end, buffer);
             }
         }
 

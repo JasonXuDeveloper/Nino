@@ -625,16 +625,29 @@ namespace Nino.Core
                     NumericOrder(ref first, count) is { } ordered)
                     return ordered;
 #endif
-                // Comparer<TKey>.Default devirtualized and inlined for value types.
-                for (int i = 1; i < count; i++)
-                    if (Comparer<TKey>.Default.Compare(Unsafe.Add(ref first, i - 1), Unsafe.Add(ref first, i)) >= 0)
-                        return false;
-                return true;
+                return InOrder<DefaultOrder>(ref first, count, comparer);
             }
 
+            return InOrder<CustomOrder>(ref first, count, comparer);
+        }
+
+        private readonly struct DefaultOrder { }
+        private readonly struct CustomOrder { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool InOrder<TOrder>(ref TKey first, int count, IComparer<TKey> comparer)
+            where TOrder : struct
+        {
             for (int i = 1; i < count; i++)
-                if (comparer.Compare(Unsafe.Add(ref first, i - 1), Unsafe.Add(ref first, i)) >= 0)
+            {
+                TKey previous = Unsafe.Add(ref first, i - 1);
+                TKey current = Unsafe.Add(ref first, i);
+                int order = typeof(TOrder) == typeof(DefaultOrder)
+                    ? Comparer<TKey>.Default.Compare(previous, current)
+                    : comparer.Compare(previous, current);
+                if (order >= 0)
                     return false;
+            }
             return true;
         }
 

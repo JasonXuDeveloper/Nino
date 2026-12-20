@@ -105,6 +105,16 @@ namespace Nino.Core
             get => NinoKind.Of<TValue, TValueFormatter>();
         }
 
+        private readonly struct RawPairItem : NinoGather.IReservedItem<KeyValuePair<TKey, TValue>>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Write(KeyValuePair<TKey, TValue> pair, ref byte destination)
+            {
+                NinoBlocks.WriteItem<TKey, TKeyFormatter>(pair.Key, ref destination);
+                NinoBlocks.WriteItem<TValue, TValueFormatter>(pair.Value, ref Unsafe.Add(ref destination, Unsafe.SizeOf<TKey>()));
+            }
+        }
+
         /// <summary>
         /// Writes the count and the pairs of a dictionary (not null): its entries as a run of them
         /// (<see cref="NinoRuns.Write{T,TFormatter}(NinoRun, int, ref Writer)"/>), or through its enumerator where this runtime's
@@ -184,20 +194,9 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteRawEnumerated(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride)
-        {
-            int written = 0;
-            foreach (var pair in value)
-            {
-                if (++written > count)
-                    NinoThrow.ModifiedDuringWrite();
-                NinoBlocks.WriteItem<TKey, TKeyFormatter>(pair.Key, ref pairs);
-                NinoBlocks.WriteItem<TValue, TValueFormatter>(pair.Value, ref Unsafe.Add(ref pairs, Unsafe.SizeOf<TKey>()));
-                pairs = ref Unsafe.Add(ref pairs, stride);
-            }
-            if (written != count)
-                NinoThrow.ModifiedDuringWrite();
-        }
+        private static void WriteRawEnumerated(Dictionary<TKey, TValue> value, int count, ref byte pairs, int stride) =>
+            NinoGather.WriteReserved<KeyValuePair<TKey, TValue>,
+                RawPairItem, Dictionary<TKey, TValue>.Enumerator>(value.GetEnumerator(), count, ref pairs, stride);
 
         /// <summary>
         /// Writes the count and the pairs of a dictionary's entries, out of line:

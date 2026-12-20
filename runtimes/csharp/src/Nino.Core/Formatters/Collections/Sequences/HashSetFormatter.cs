@@ -99,19 +99,9 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteRawEnumerated(TSet value, int count, ref byte destination, int size)
-        {
-            int written = 0;
-            foreach (var item in value)
-            {
-                if (++written > count)
-                    NinoThrow.ModifiedDuringWrite();
-                NinoBlocks.WriteItem<T, TFormatter>(item, ref destination);
-                destination = ref Unsafe.Add(ref destination, size);
-            }
-            if (written != count)
-                NinoThrow.ModifiedDuringWrite();
-        }
+        internal static void WriteRawEnumerated(TSet value, int count, ref byte destination, int size) =>
+            NinoGather.WriteReserved<T, NinoGather.RawItem<T, TFormatter>, HashSet<T>.Enumerator>(value.GetEnumerator(), count,
+                ref destination, size);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSet(TSet value, int count, ref Writer writer)

@@ -1001,40 +1001,47 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int NarrowAscii64Groups(ref ushort source, ref byte destination, int length)
         {
-            int remaining = length;
             if (Avx512BW.IsSupported && Prefer512)
+                return NarrowAscii64Groups<WideAsciiGroup>(ref source, ref destination, length);
+            return Avx2.IsSupported
+                ? NarrowAscii64Groups<NarrowAsciiGroup>(ref source, ref destination, length)
+                : 0;
+        }
+
+        private readonly struct WideAsciiGroup { }
+        private readonly struct NarrowAsciiGroup { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int NarrowAscii64Groups<TWidth>(ref ushort source, ref byte destination, int length)
+            where TWidth : struct
+        {
+            int remaining = length;
+            while (remaining >= 64)
             {
-                var mask = Vector512.Create((ushort)0xFF80);
-                while (remaining >= 64)
+                if (typeof(TWidth) == typeof(WideAsciiGroup))
                 {
                     var a = Vector512.LoadUnsafe(ref source);
                     var b = Vector512.LoadUnsafe(ref source, 32);
-                    if (((a | b) & mask) != Vector512<ushort>.Zero)
+                    if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
                         break;
                     Avx512BW.ConvertToVector256Byte(a).StoreUnsafe(ref destination);
                     Avx512BW.ConvertToVector256Byte(b).StoreUnsafe(ref destination, 32);
-                    source = ref Unsafe.Add(ref source, 64);
-                    destination = ref Unsafe.Add(ref destination, 64);
-                    remaining -= 64;
                 }
-            }
-            else if (Avx2.IsSupported)
-            {
-                var mask = Vector256.Create((ushort)0xFF80);
-                while (remaining >= 64)
+                else
                 {
                     var a = Vector256.LoadUnsafe(ref source);
                     var b = Vector256.LoadUnsafe(ref source, 16);
                     var c = Vector256.LoadUnsafe(ref source, 32);
                     var d = Vector256.LoadUnsafe(ref source, 48);
-                    if ((((a | b) | (c | d)) & mask) != Vector256<ushort>.Zero)
+                    if ((((a | b) | (c | d)) & Vector256.Create((ushort)0xFF80)) != Vector256<ushort>.Zero)
                         break;
                     PackNarrow32(a, b).StoreUnsafe(ref destination);
                     PackNarrow32(c, d).StoreUnsafe(ref destination, 32);
-                    source = ref Unsafe.Add(ref source, 64);
-                    destination = ref Unsafe.Add(ref destination, 64);
-                    remaining -= 64;
                 }
+
+                source = ref Unsafe.Add(ref source, 64);
+                destination = ref Unsafe.Add(ref destination, 64);
+                remaining -= 64;
             }
             return length - remaining;
         }
