@@ -381,6 +381,81 @@ namespace Nino.Core.Internal
             }
         }
 
+        private const int SealedMapChunkCount = 16;
+
+#if NET8_0_OR_GREATER
+        [InlineArray(SealedMapChunkCount)]
+        private struct SealedMapChunk<TValue>
+        {
+            private NinoStringRuns.StringKey<TValue> _first;
+        }
+#endif
+
+        // Bind the concrete string formatter before entering a run shared over the value's class.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ReadSealedMap<TValue, TKeyFormatter, TValueFormatter>(
+            Dictionary<string, TValue> dictionary, int length, ref Reader reader)
+            where TKeyFormatter : struct, INinoFormatter<string>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+#if NET8_0_OR_GREATER
+            SealedMapChunk<TValue> buffer = default;
+            Span<NinoStringRuns.StringKey<TValue>> entries = buffer;
+#else
+            var buffer = NinoGather<NinoStringRuns.StringKey<TValue>>.Take();
+            var entries = buffer.Span.Slice(0, SealedMapChunkCount);
+#endif
+            var target = new GuardedMapTarget<TValue>(dictionary);
+            NinoGather.Read<NinoStringRuns.StringKey<TValue>, SealedMapPair<TValue, TKeyFormatter, TValueFormatter>,
+                GuardedMapTarget<TValue>>(ref target, length, ref reader, entries);
+#if !NET8_0_OR_GREATER
+            NinoGather<NinoStringRuns.StringKey<TValue>>.Return(buffer, Math.Min(length, entries.Length));
+#endif
+        }
+
+        private readonly struct GuardedMapTarget<TValue> : INinoGatherTarget<NinoStringRuns.StringKey<TValue>>
+        {
+            private readonly NinoStringRuns.GuardedKeyAdds<TValue> _store;
+
+            public GuardedMapTarget(Dictionary<string, TValue> dictionary) => _store = new(dictionary);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public void Add(Span<NinoStringRuns.StringKey<TValue>> chunk)
+            {
+                foreach (ref readonly var pair in chunk)
+                    _store.Stored(ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref Unsafe.AsRef(in pair)));
+            }
+        }
+
+        private readonly struct SealedMapPair<TValue, TKeyFormatter, TValueFormatter> :
+            INinoFormatter<NinoStringRuns.StringKey<TValue>>
+            where TKeyFormatter : struct, INinoFormatter<string>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            bool INinoFormatter.HasReadRun => true;
+
+            public void Serialize(NinoStringRuns.StringKey<TValue> value, ref Writer writer) =>
+                throw new NotSupportedException();
+
+            public void Deserialize(ref Reader reader, ref NinoStringRuns.StringKey<TValue> value)
+            {
+                default(TKeyFormatter).Deserialize(ref reader, ref value.Key);
+                default(TValueFormatter).Deserialize(ref reader, ref value.Value);
+            }
+
+            public void ReadRun(in NinoRun run, ref Reader reader)
+            {
+                ref var first = ref Unsafe.As<byte, NinoStringRuns.StringKey<TValue>>(ref run.First);
+                ref byte key = ref Unsafe.As<string, byte>(ref first.Key);
+                int keyOffset = (int)Unsafe.ByteOffset(ref run.First, ref key);
+                int valueOffset = (int)Unsafe.ByteOffset(ref key, ref Unsafe.As<TValue, byte>(ref first.Value));
+                var keys = run.Items(keyOffset);
+                reader.UnsafeAdvance(NinoStringRuns.ReadDense<NinoStringRuns.StringKey<TValue>,
+                    NinoItemFirst<TKeyFormatter, NinoItemAt<NinoOffset, TValueFormatter>>>(
+                    in keys, From<TKeyFormatter, TValueFormatter>(valueOffset), ref reader.Peek(), reader.Remaining));
+            }
+        }
+
         /// <summary>The first item can be decoded together with the second item's type id.</summary>
         internal static class KeyedRead<TA, TFormatterA, TFormatterB>
             where TFormatterA : struct, INinoFormatter<TA>

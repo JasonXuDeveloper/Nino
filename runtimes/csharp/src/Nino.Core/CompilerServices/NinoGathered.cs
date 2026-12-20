@@ -144,6 +144,21 @@ namespace Nino.Core.CompilerServices
         void CopyItem(object node, ref T item);
     }
 
+    /// <summary>Emits a node of a verified tree into a bounded, fixed-width reservation.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoFixedTreeWriter
+    {
+        object EmptyNode { get; }
+        nint LeftOffset { get; }
+        nint RightOffset { get; }
+
+        /// <summary>Emits a node after the last written byte and returns the new position.</summary>
+        ref byte Write(object node, ref byte cursor, ref byte limit);
+
+        /// <summary>Emits a left leaf and its parent in order.</summary>
+        ref byte WritePair(object leaf, object parent, ref byte cursor, ref byte limit);
+    }
+
     /// <summary>
     /// For Nino's own collections and packages (Nino.Immutable): a binary tree walked in order (a <c>SortedSet</c>'s
     /// red-black tree, the immutable collections' AVL trees) into a chunk of a gather at a time
@@ -213,19 +228,23 @@ namespace Nino.Core.CompilerServices
             // of the count header and the limit is the last byte reserved.
             ref byte cursor = ref Unsafe.Subtract(ref destination, 1);
             ref byte end = ref Unsafe.Add(ref cursor, count * size);
-            if (!Unsafe.AreSame(ref WriteFixedNodes<T, TFormatter, TNodes>(root, ref cursor, ref end, MaxDepth), ref end))
+            if (!Unsafe.AreSame(ref WriteFixedSubtree<T, TFormatter, TNodes>(root, ref cursor, ref end), ref end))
                 NinoThrow.ModifiedDuringWrite();
             return true;
         }
 
-        private static ref byte WriteFixedNodes<T, TFormatter, TNodes>(object node,
-            ref byte cursor, ref byte limit, int depth)
-            where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoFixedTreeNodes<T>
+        /// <summary>Walks a verified subtree with an already reserved output and its last writable byte.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte WriteFixedTree<TWriter>(object root, ref byte cursor, ref byte limit)
+            where TWriter : struct, INinoFixedTreeWriter =>
+            ref WriteFixedNodes<TWriter>(root, ref cursor, ref limit, MaxDepth);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref byte WriteFixedNodes<TWriter>(object node, ref byte cursor, ref byte limit, int depth)
+            where TWriter : struct, INinoFixedTreeWriter
         {
-            int size = NinoKind.Stride<T, TFormatter>();
-            var layout = default(TNodes);
-            object end = layout.EmptyNode;
+            var writer = default(TWriter);
+            object end = writer.EmptyNode;
             // Left edges use the depth budget. Right edges consume at least one checked slot.
             if (depth == 0)
                 NinoThrow.ModifiedDuringWrite();
@@ -235,50 +254,82 @@ namespace Nino.Core.CompilerServices
                 if (end != null && node == null)
                     NinoThrow.ModifiedDuringWrite();
 
-                object left = ObjectFields.At<object>(node, layout.LeftOffset);
+                object left = ObjectFields.At<object>(node, writer.LeftOffset);
                 if (left != end)
                 {
                     if (depth == 1 || (end != null && left == null))
                         NinoThrow.ModifiedDuringWrite();
 
                     // Both child loads are safe after the null check, and their comparisons can share a branch.
-                    if ((ObjectFields.At<object>(left, layout.LeftOffset) == end) &
-                        (ObjectFields.At<object>(left, layout.RightOffset) == end))
+                    if ((ObjectFields.At<object>(left, writer.LeftOffset) == end) &
+                        (ObjectFields.At<object>(left, writer.RightOffset) == end))
                     {
-                        if ((long)Unsafe.ByteOffset(ref cursor, ref limit) < (long)size * 2)
-                            NinoThrow.ModifiedDuringWrite();
-                        PutFixedNode<T, TFormatter, TNodes>(left, ref Unsafe.Add(ref cursor, 1));
-                        PutFixedNode<T, TFormatter, TNodes>(node, ref Unsafe.Add(ref cursor, size + 1));
-                        cursor = ref Unsafe.Add(ref cursor, (nint)size * 2);
-                        node = ObjectFields.At<object>(node, layout.RightOffset);
+                        cursor = ref writer.WritePair(left, node, ref cursor, ref limit);
+                        node = ObjectFields.At<object>(node, writer.RightOffset);
                         continue;
                     }
 
-                    cursor = ref WriteFixedNodes<T, TFormatter, TNodes>(left, ref cursor, ref limit, depth - 1);
+                    cursor = ref WriteFixedNodes<TWriter>(left, ref cursor, ref limit, depth - 1);
                 }
 
-                if (Unsafe.AreSame(ref cursor, ref limit))
-                    NinoThrow.ModifiedDuringWrite();
-                PutFixedNode<T, TFormatter, TNodes>(node, ref Unsafe.Add(ref cursor, 1));
-                cursor = ref Unsafe.Add(ref cursor, size);
-                node = ObjectFields.At<object>(node, layout.RightOffset);
+                cursor = ref writer.Write(node, ref cursor, ref limit);
+                node = ObjectFields.At<object>(node, writer.RightOffset);
             }
 
             return ref cursor;
         }
 
+        /// <summary>Writes a verified fixed-width subtree into an existing reservation.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void PutFixedNode<T, TFormatter, TNodes>(object node, ref byte destination)
+        public static ref byte WriteFixedSubtree<T, TFormatter, TNodes>(object root, ref byte cursor, ref byte end)
             where TFormatter : struct, INinoFormatter<T>
             where TNodes : struct, INinoFixedTreeNodes<T>
         {
-            if (NinoGather.InPlace<T, TFormatter>())
-                default(TNodes).CopyItem(node, ref Unsafe.As<byte, T>(ref destination));
-            else
+            if (NinoGather.FixedSize<T, TFormatter>() <= 0)
+                NinoThrow.ModifiedDuringWrite();
+            return ref WriteFixedTree<FixedItems<T, TFormatter, TNodes>>(root, ref cursor, ref end);
+        }
+
+        private readonly struct FixedItems<T, TFormatter, TNodes> : INinoFixedTreeWriter
+            where TFormatter : struct, INinoFormatter<T>
+            where TNodes : struct, INinoFixedTreeNodes<T>
+        {
+            public object EmptyNode => default(TNodes).EmptyNode;
+            public nint LeftOffset => default(TNodes).LeftOffset;
+            public nint RightOffset => default(TNodes).RightOffset;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Write(object node, ref byte cursor, ref byte limit)
             {
-                T item = default;
-                default(TNodes).CopyItem(node, ref item);
-                NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
+                if (Unsafe.AreSame(ref cursor, ref limit))
+                    NinoThrow.ModifiedDuringWrite();
+                Put(node, ref Unsafe.Add(ref cursor, 1));
+                return ref Unsafe.Add(ref cursor, NinoKind.Stride<T, TFormatter>());
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte WritePair(object leaf, object parent, ref byte cursor, ref byte limit)
+            {
+                int size = NinoKind.Stride<T, TFormatter>();
+                if ((long)Unsafe.ByteOffset(ref cursor, ref limit) < (long)size * 2)
+                    NinoThrow.ModifiedDuringWrite();
+                Put(leaf, ref Unsafe.Add(ref cursor, 1));
+                Put(parent, ref Unsafe.Add(ref cursor, size + 1));
+                return ref Unsafe.Add(ref cursor, (nint)size * 2);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static void Put(object node, ref byte destination)
+            {
+                if (NinoGather.InPlace<T, TFormatter>())
+                    default(TNodes).CopyItem(node, ref Unsafe.As<byte, T>(ref destination));
+                else
+                {
+                    T item = default;
+                    default(TNodes).CopyItem(node, ref item);
+                    NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
+                }
             }
         }
 

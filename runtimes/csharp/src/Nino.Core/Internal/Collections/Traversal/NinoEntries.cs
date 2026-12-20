@@ -62,6 +62,16 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool ShouldFill(bool insert, int length) => insert && length >= HashTables.FillFrom;
 
+        /// <summary>Fills one column of validated fixed-width entries.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadRawColumn<T>(ref byte source, int sourceStride, ref byte destination,
+            int destinationStride, int count)
+        {
+            for (int i = 0; i < count; i++)
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, i * destinationStride),
+                    Unsafe.ReadUnaligned<T>(ref Unsafe.Add(ref source, i * sourceStride)));
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int FillAndLinkCursor<TEntry, TTable, TCursor>(TTable table, int length, ref byte data,
             int end, TCursor cursor)
@@ -262,8 +272,7 @@ namespace Nino.Core.Internal
                 value = ref Unsafe.Add(ref value, 48);
                 count -= 4;
             }
-            for (int i = 0; i < count; i++)
-                NinoUnsafe.Write(ref value, i * 12, NinoUnsafe.Read<uint>(ref source, i * sizeof(uint)));
+            NinoEntries.ReadRawColumn<uint>(ref source, sizeof(uint), ref value, 12, count);
         }
 #endif
 
@@ -320,9 +329,9 @@ namespace Nino.Core.Internal
         {
             var run = table.Run(length);
             if (NinoKind<TFormatter>.ReadRuns)
-                default(TFormatter).ReadRun(in run, ref reader);
+                NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
             else if (NinoKind<TFormatter>.StridedFlat)
-                default(TFormatter).ReadFlat(in run, ref reader);
+                NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: true);
             else
                 NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
             table.LinkEach(length);

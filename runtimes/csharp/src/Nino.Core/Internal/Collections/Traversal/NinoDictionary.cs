@@ -376,12 +376,12 @@ namespace Nino.Core
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
             {
-                Reset(dictionary, length, reader.Remaining);
-                Read(dictionary, length, ref reader);
+                TryResetAndRead(dictionary, length, ref reader, checkComparer: false);
                 return;
             }
 
-            if (KeyKind == NinoElementKind.Raw && NullableValueRun && TryRefillNullable(dictionary, length, ref reader))
+            if (KeyKind == NinoElementKind.Raw && NullableValueRun &&
+                TryResetAndRead(dictionary, length, ref reader, checkComparer: true))
                 return;
 
 #if NET8_0_OR_GREATER
@@ -407,11 +407,11 @@ namespace Nino.Core
         private static readonly bool NullableValueRun = ValueKind == NinoElementKind.Slot ||
             NinoKind<TValueFormatter>.CursorItem && Nullable.GetUnderlyingType(typeof(TValue)) != null;
 
-        // Keep the bulk reset and both fill branches out of the generated refill caller.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryRefillNullable(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        private static bool TryResetAndRead(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
+            bool checkComparer)
         {
-            if (!ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) || PairsMayRecycle)
+            if (checkComparer && (!ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) || PairsMayRecycle))
                 return false;
 
             Reset(dictionary, length, reader.Remaining);
@@ -486,9 +486,9 @@ namespace Nino.Core
                     return false;
             }
 
-            cursor = ref Unsafe.Add(ref source, keySize);
-            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
-                Unsafe.Add(ref entries, i).Value = Unsafe.ReadUnaligned<TValue>(ref cursor);
+            NinoEntries.ReadRawColumn<TValue>(ref Unsafe.Add(ref source, keySize), size,
+                ref Unsafe.As<TValue, byte>(ref entries.Value), Unsafe.SizeOf<CollectionFields.MapEntry<TKey, TValue>>(),
+                count);
             reader.UnsafeAdvance((int)bytes);
             return true;
         }
@@ -789,6 +789,22 @@ namespace Nino.Core
         public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
             bool unpublished = false)
         {
+            if (HashTables.GuardsStringMaps && unpublished && length != 0 && NinoKind<TKeyFormatter>.Strings &&
+                NinoKind<TValueFormatter>.SealedRunItem && reader.Depth < NinoDepth.Inline)
+            {
+                var strings = Unsafe.As<Dictionary<string, TValue>>(dictionary);
+                if (typeof(TKeyFormatter) == typeof(StringFormatter))
+                {
+                    NinoItems.ReadSealedMap<TValue, StringFormatter, TValueFormatter>(strings, length, ref reader);
+                    return;
+                }
+                if (typeof(TKeyFormatter) == typeof(Utf8StringFormatter))
+                {
+                    NinoItems.ReadSealedMap<TValue, Utf8StringFormatter, TValueFormatter>(strings, length, ref reader);
+                    return;
+                }
+            }
+
             // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
             if (CursorPairs)
