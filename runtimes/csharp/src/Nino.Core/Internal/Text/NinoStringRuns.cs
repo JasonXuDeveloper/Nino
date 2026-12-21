@@ -38,9 +38,11 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int end)
+        internal static int ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int end, bool fresh = false)
             where TItem : struct, INinoItem =>
-            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, false, out _, Unsafe.SizeOf<T>());
+            fresh
+                ? ReadCore(run, ref item, ref data, end, default(FreshEntries), default(byte), 0, false, out _, Unsafe.SizeOf<T>())
+                : ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, false, out _, Unsafe.SizeOf<T>());
 
         /// <summary>
         /// The write: <paramref name="run"/>'s elements in use (not none), each <paramref name="item"/>, written into

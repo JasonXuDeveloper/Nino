@@ -25,7 +25,10 @@ namespace Nino.Core
         /// </summary>
         bool HasCursorItem => false;
 
-        /// <summary>Whether the formatter supplies a positional sealed item that opens one inline body.</summary>
+        /// <summary>
+        /// Whether the formatter supplies a positional sealed item that opens one inline body.
+        /// A fresh read replaces the destination without reading or reusing its previous value.
+        /// </summary>
         bool HasSealedRunItem => false;
 
         bool INinoItem.Leaves => false;

@@ -319,6 +319,24 @@ public class SortedCollectionFastPathTests
     }
 
     [TestMethod]
+    public void ImmutableRawListAdmitsLargeSnapshotsAfterARepeat()
+    {
+        var items = new int[2048];
+        items[1] = 42;
+        var bytes = NinoSerializer.Serialize(items);
+        var first = NinoDeserializer.Deserialize<ImmutableList<int>>(bytes);
+        var admitted = NinoDeserializer.Deserialize<ImmutableList<int>>(bytes);
+        Assert.AreNotSame(first, admitted);
+        Assert.AreSame(admitted, NinoDeserializer.Deserialize<ImmutableList<int>>(bytes));
+
+        // The sample still matches, but a change outside it must miss.
+        bytes.AsSpan(sizeof(int) * 501, sizeof(int)).Fill(1);
+        var different = NinoDeserializer.Deserialize<ImmutableList<int>>(bytes);
+        Assert.AreEqual(0x01010101, different[500]);
+        Assert.AreEqual(0, admitted[500]);
+    }
+
+    [TestMethod]
     public void ImmutableRawDictionaryCachesAreThreadLocal()
     {
         using var barrier = new Barrier(2);

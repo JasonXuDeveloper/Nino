@@ -126,9 +126,13 @@ namespace Nino.Core
                 first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
             }
             else
-                first = ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
-            NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true);
+                first = ref OpenReferenceFallback(ref value, length, plain);
+            NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true, ownsReader: true);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ref T OpenReferenceFallback(scoped ref TList value, int length, bool plain) =>
+            ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
 #endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

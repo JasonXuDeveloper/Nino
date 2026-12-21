@@ -427,9 +427,10 @@ namespace Nino.Core.Internal
         /// </summary>
         /// <param name="prechecked">The collection length already proved its entire fixed-stride payload fits.</param>
         /// <param name="fresh">See <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>.</param>
+        /// <param name="ownsReader">The caller holds the loop's reader and needs no separate local copy.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
-            bool fresh = false)
+            bool fresh = false, bool ownsReader = false)
             where TFormatter : struct, INinoFormatter<T>
         {
             // Test each fixed kind's readonly field directly. Through a local kind, the JIT can import
@@ -504,6 +505,8 @@ namespace Nino.Core.Internal
 
             if (typeof(T).IsValueType)
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
+            else if (ownsReader)
+                ReadClassCore<T, TFormatter>(ref first, count, ref reader);
             else
                 ReadClassElements<T, TFormatter>(ref first, count, ref reader);
         }

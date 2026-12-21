@@ -77,8 +77,14 @@ namespace Nino.Core.Internal
         {
             if (plain && CollectionViews.List)
             {
+#if NET8_0_OR_GREATER
+                var created = uninitialized ? new List<T>() : new List<T>(count);
+                if (uninitialized)
+                    CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, true);
+#else
                 var created = new List<T>();
                 CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, uninitialized);
+#endif
                 CollectionFields.Size(created) = count;
                 return Unsafe.As<TList>(created);
             }

@@ -426,7 +426,7 @@ namespace Nino.Core.Internal
             }
         }
 
-        private const int SealedMapChunkCount = 16;
+        private const int SealedMapChunkCount = 16; // 256 bytes on a 64-bit runtime.
 
 #if NET8_0_OR_GREATER
         [InlineArray(SealedMapChunkCount)]
@@ -452,7 +452,7 @@ namespace Nino.Core.Internal
 #endif
             var target = new GuardedMapTarget<TValue>(dictionary);
             NinoGather.Read<NinoStringRuns.StringKey<TValue>, SealedMapPair<TValue, TKeyFormatter, TValueFormatter>,
-                GuardedMapTarget<TValue>>(ref target, length, ref reader, entries);
+                GuardedMapTarget<TValue>>(ref target, length, ref reader, entries, overwrites: true);
 #if !NET8_0_OR_GREATER
             NinoGather<NinoStringRuns.StringKey<TValue>>.Return(buffer, Math.Min(length, entries.Length));
 #endif
@@ -486,6 +486,7 @@ namespace Nino.Core.Internal
 
             public void Deserialize(ref Reader reader, ref NinoStringRuns.StringKey<TValue> value)
             {
+                value = default;
                 default(TKeyFormatter).Deserialize(ref reader, ref value.Key);
                 default(TValueFormatter).Deserialize(ref reader, ref value.Value);
             }
@@ -499,7 +500,7 @@ namespace Nino.Core.Internal
                 var keys = run.Items(keyOffset);
                 reader.UnsafeAdvance(NinoStringRuns.ReadDense<NinoStringRuns.StringKey<TValue>,
                     NinoItemFirst<TKeyFormatter, NinoItemAt<NinoOffset, TValueFormatter>>>(
-                    in keys, From<TKeyFormatter, TValueFormatter>(valueOffset), ref reader.Peek(), reader.Remaining));
+                    in keys, From<TKeyFormatter, TValueFormatter>(valueOffset), ref reader.Peek(), reader.Remaining, fresh: true));
             }
         }
 

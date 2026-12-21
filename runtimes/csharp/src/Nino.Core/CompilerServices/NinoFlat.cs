@@ -230,7 +230,12 @@ namespace Nino.Core.CompilerServices
             /// to the recycler (<see cref="NinoRecycler"/>).
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                ReadFreshAt(ref source, available, ref item, fresh: false);
+
+            /// <summary>Reads a sealed run item, optionally replacing scratch storage from a previous group.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadFreshAt(ref byte source, int available, ref byte item, bool fresh)
             {
                 if (available < 1)
                     NinoThrow.EndOfData();
@@ -239,12 +244,14 @@ namespace Nino.Core.CompilerServices
                 {
                     if (flag != NinoWire.Null)
                         NinoThrow.InvalidPresence(flag);
-                    if (Unsafe.As<byte, object>(ref item) != null)
+                    if (!fresh && Unsafe.As<byte, object>(ref item) != null)
                         return NinoFlatRuns.Left;
+                    if (fresh)
+                        Unsafe.As<byte, object>(ref item) = null;
                     return 1;
                 }
 
-                object value = Unsafe.As<byte, object>(ref item);
+                object value = fresh ? null : Unsafe.As<byte, object>(ref item);
                 if (value == null)
                     return ReadNew(ref source, available, ref item);
                 return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,

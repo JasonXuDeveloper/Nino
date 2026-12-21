@@ -394,11 +394,12 @@ namespace Nino.Core.Internal
         /// time, each chunk filled by the run's read loop
         /// (<see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>), whose checks bound what each takes
         /// from the data. Inlined into <see cref="ReadAll{T,TFormatter,TTarget}"/>, the reader a local there. A read
-        /// rejected half way leaves its chunk to the collector, never back in the buffer.
+        /// rejected half way leaves its chunk to the collector, never back in the buffer. Use
+        /// <paramref name="overwrites"/> only when the decoder replaces each slot without reading its previous value.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader,
-            scoped Span<T> span = default)
+            scoped Span<T> span = default, bool overwrites = false)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
@@ -416,7 +417,7 @@ namespace Nino.Core.Internal
                 int count = Math.Min(left, span.Length);
                 var part = span.Slice(0, count);
                 // The previous chunk's values belong to the collection.
-                if (!NinoElements.ReadOverwrites<T, TFormatter>())
+                if (!overwrites && !NinoElements.ReadOverwrites<T, TFormatter>())
                     part.Clear();
                 NinoRuns.ReadFresh<T, TFormatter>(part, ref reader);
                 target.Add(part);

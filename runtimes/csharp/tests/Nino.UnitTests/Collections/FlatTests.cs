@@ -90,6 +90,19 @@ namespace Nino.UnitTests
 
         private static readonly int[] Counts = { 1, 2, 7, 100, 1000 };
 
+        [TestMethod]
+        public void StringMapReadsFreshSealedValuesAcrossChunks()
+        {
+            var source = new Dictionary<string, FlatMany>();
+            for (int i = 0; i < 37; i++)
+                source.Add($"key-{i:00}", i % 3 == 0 ? null : new FlatMany { Id = i, Name = $"item-{i}" });
+
+            var result = NinoDeserializer.Deserialize<Dictionary<string, FlatMany>>(NinoSerializer.Serialize(source));
+            Assert.AreEqual(source.Count, result.Count);
+            foreach (var pair in source)
+                Assert.IsTrue(Same(pair.Value, result[pair.Key]), pair.Key);
+        }
+
         /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or its twin.</summary>
         private static Type Formatter<T>(string twin = null)
         {

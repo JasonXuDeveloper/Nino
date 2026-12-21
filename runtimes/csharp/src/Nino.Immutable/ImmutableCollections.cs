@@ -85,6 +85,7 @@ namespace Nino.Immutable
     internal static class ImmutableReadCache<TCollection> where TCollection : class
     {
         private const int MaxBytes = 64 * 1024;
+        private const int ProbeBytes = 4 * 1024;
 
         [ThreadStatic]
         private static Entry _last;
@@ -93,6 +94,7 @@ namespace Nino.Immutable
         {
             public byte[] Bytes = Array.Empty<byte>();
             public int Length;
+            public ulong Probe;
             public TCollection Value;
         }
 
@@ -100,7 +102,7 @@ namespace Nino.Immutable
         public static TCollection Find(ReadOnlySpan<byte> payload)
         {
             var entry = _last;
-            return entry != null && entry.Length == payload.Length &&
+            return entry?.Value != null && entry.Length == payload.Length &&
                    payload.SequenceEqual(entry.Bytes.AsSpan(0, entry.Length))
                 ? entry.Value
                 : null;
@@ -115,6 +117,19 @@ namespace Nino.Immutable
             }
 
             var entry = _last ??= new Entry();
+            if (payload.Length > ProbeBytes)
+            {
+                // Admit a large payload after a repeat. The probe only controls admission; hits still compare all bytes.
+                ulong probe = MemoryMarshal.Read<ulong>(payload);
+                bool repeated = entry.Length == payload.Length && entry.Probe == probe;
+                entry.Probe = probe;
+                if (!repeated)
+                {
+                    entry.Length = payload.Length;
+                    entry.Value = null;
+                    return value;
+                }
+            }
             if (entry.Bytes.Length < payload.Length)
                 entry.Bytes = new byte[Math.Min(MaxBytes, Math.Max(payload.Length, entry.Bytes.Length * 2))];
             payload.CopyTo(entry.Bytes);
