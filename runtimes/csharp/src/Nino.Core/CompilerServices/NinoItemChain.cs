@@ -1509,10 +1509,9 @@ namespace Nino.Core.CompilerServices
                 return freshRead.Size;
             }
 
-            if (!inlineReuse)
-                return Reader.ReadStringInto(ref source, available, current, ref At(ref item));
-
-            SizedString read = NinoStrings.Read(ref source, available, current);
+            SizedString read = inlineReuse
+                ? NinoStrings.Read(ref source, available, current)
+                : Reader.ReadStringOver(ref source, available, current);
             if (!ReferenceEquals(read.Value, current))
                 At(ref item) = read.Value;
             return read.Size;
