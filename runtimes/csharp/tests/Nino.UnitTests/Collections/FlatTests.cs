@@ -640,6 +640,27 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void FlatRunRetainsMatchingShortStrings()
+        {
+            int[] lengths = { 7, 8, 9, 15, 16, 17, 9, 15, 8 };
+            var source = lengths.Select(length => new FlatMany { Name = new string('é', length) }).ToArray();
+            var target = lengths.Select(length => new FlatMany { Name = new string('é', length) }).ToArray();
+            target[6].Name = "x" + target[6].Name.Substring(1);
+            target[7].Name = target[7].Name.Substring(1) + "x";
+            target[8].Name = null;
+            var previous = target.Select(value => value.Name).ToArray();
+
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref target);
+
+            for (int i = 0; i < source.Length; i++)
+            {
+                Assert.AreEqual(source[i].Name, target[i].Name);
+                if (i < 6)
+                    Assert.AreSame(previous[i], target[i].Name);
+            }
+        }
+
+        [TestMethod]
         public void TruncatedDataIsRejected()
         {
             byte[] ones = NinoSerializer.Serialize(Ones(50, true));

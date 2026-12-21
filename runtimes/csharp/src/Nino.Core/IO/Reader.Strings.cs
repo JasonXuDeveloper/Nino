@@ -207,7 +207,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static SizedString ReadStringOver(ref byte source, int available, string current) =>
-            NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same)
+            current != null && NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same)
                 ? new SizedString(current, same)
                 : NinoStrings.Read(ref source, available, current);
 

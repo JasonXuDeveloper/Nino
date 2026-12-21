@@ -276,17 +276,14 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
         {
             TItem item = default;
-            int read = run.Stride == Unsafe.SizeOf<nint>()
-                ? ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true,
-                    out int left, denseStride: Unsafe.SizeOf<nint>(), byEnd: true)
-                : ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true, out left);
+            int read = ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true, out int left);
             next = run.Count - left;
             return read;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end,
-            TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0, bool byEnd = false)
+            TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
@@ -301,13 +298,9 @@ namespace Nino.Core.Internal
                 : ref Unsafe.Add(ref run.First, (nint)next * stride));
             bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
             int remaining = run.Count - next;
-            // A dense run can keep its end references across member reads and derive the count and available bytes.
-            ref byte last = ref (byEnd ? ref Unsafe.Add(ref element, (nint)remaining * stride) : ref element);
-            ref byte limit = ref (byEnd ? ref Unsafe.Add(ref data, (nint)(uint)end) : ref data);
-            while (byEnd ? Unsafe.IsAddressLessThan(ref element, ref last) : remaining > 0)
+            for (; remaining > 0; remaining--)
             {
-                int room = byEnd ? (int)Unsafe.ByteOffset(ref source, ref limit) : available;
-                int read = item.ReadAt(ref source, room, ref element, fresh);
+                int read = item.ReadAt(ref source, available, ref element, fresh);
                 if (item.Leaves && read < 0)
                 {
                     if (allowLeave)
@@ -315,19 +308,14 @@ namespace Nino.Core.Internal
                     NinoThrow.InvalidData("a cursor item left a run that requires a complete read.");
                 }
                 source = ref Unsafe.Add(ref source, (nint)(uint)read);
+                available -= read;
                 store.Stored(ref element);
                 if (!oneSlot)
                     element = ref NinoRun.Next(ref element, stride);
-                if (!byEnd)
-                {
-                    available -= read;
-                    remaining--;
-                }
             }
 
-            left = byEnd ? (Unsafe.AreSame(ref element, ref last) ? 0 : (int)((nint)Unsafe.ByteOffset(ref element, ref last) / stride))
-                : remaining;
-            return end - (byEnd ? (int)Unsafe.ByteOffset(ref source, ref limit) : available);
+            left = remaining;
+            return end - available;
         }
 
         /// <summary>

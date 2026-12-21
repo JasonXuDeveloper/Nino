@@ -1501,14 +1501,18 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
         {
-            string current = fresh ? null : At(ref item);
-            if (current == null)
+            if (fresh)
             {
                 SizedString freshRead = NinoStrings.Read(ref source, available, null);
                 At(ref item) = freshRead.Value;
                 return freshRead.Size;
             }
 
+            string current = At(ref item);
+#if NET8_0_OR_GREATER
+            if (!inlineReuse && current != null && NinoSimd.TryReuseLatin1Block(ref source, available, current, out int size))
+                return size;
+#endif
             SizedString read = inlineReuse
                 ? NinoStrings.Read(ref source, available, current)
                 : Reader.ReadStringOver(ref source, available, current);

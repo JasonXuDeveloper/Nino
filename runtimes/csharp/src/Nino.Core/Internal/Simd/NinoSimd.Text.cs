@@ -781,6 +781,8 @@ namespace Nino.Core.Internal
                 ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
                 if (n >= 8)
                 {
+                    if (n < 16)
+                        return SameLatin1Ends(ref source, ref chars, n);
                     if (n >= 16 && (Avx512BW.IsSupported || Avx2.IsSupported))
                         return SameWideShortLatin1(ref source, ref chars, n);
 
@@ -808,6 +810,26 @@ namespace Nino.Core.Internal
                 return true;
             }
             return NinoStrings.SameLatin1(ref source, value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryReuseLatin1Block(ref byte source, int available, string value, out int size)
+        {
+            uint length = (uint)value.Length;
+            size = (int)length + 1;
+            return Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian &&
+                   length - 8 < 8 && length < (uint)available && source == (byte)(2 * length + 1) &&
+                   SameLatin1Ends(ref Unsafe.Add(ref source, 1),
+                       ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan())), length);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool SameLatin1Ends(ref byte source, ref ushort chars, nuint length)
+        {
+            nuint last = length - 8;
+            var first = WidenEight(ref source) ^ Vector128.LoadUnsafe(ref chars);
+            var tail = WidenEight(ref Unsafe.Add(ref source, (nint)last)) ^ Vector128.LoadUnsafe(ref chars, last);
+            return (first | tail) == Vector128<ushort>.Zero;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
