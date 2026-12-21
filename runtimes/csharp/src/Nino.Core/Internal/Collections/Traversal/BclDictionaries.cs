@@ -9,6 +9,33 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
+#if NET8_0_OR_GREATER
+    internal struct NinoSplitNodes : INinoNodeWalk
+    {
+        private readonly Array _keys;
+        private readonly object[] _values;
+        private readonly int _count, _keyStride;
+        private int _next;
+
+        public NinoSplitNodes(Array keys, object[] values, int count, int keyStride) =>
+            (_keys, _values, _count, _keyStride) = (keys, values, count, keyStride);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            if (_next == _count)
+                return ref Unsafe.NullRef<byte>();
+            return ref Unsafe.As<object, byte>(ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_values), _next++));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) =>
+            ref Unsafe.AddByteOffset(ref MemoryMarshal.GetArrayDataReference(_keys), (nint)(_next - 1) * _keyStride);
+
+        public void Dispose() { }
+    }
+#endif
+
     /// <summary>
     /// <see cref="DictionaryLikeFormatter{TDictionary,TKey,TValue,TKeyFormatter,TValueFormatter}"/> for the runtime's
     /// own dictionaries (and types derived from them), as <see cref="BclCollections{T,TFormatter}"/> for collections.
@@ -217,16 +244,39 @@ namespace Nino.Core
                 return true;
             }
 
-            WriteSortedListGathered(keys, values, count, ref writer);
+            WriteSortedListItems(list, keys, values, count, ref writer);
             return true;
         }
 
-        // Keep the Zip state and its outgoing arguments off the packed writer's frame.
+        // Keep the split state and its outgoing arguments off the packed writer's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSortedListGathered(TKey[] keys, TValue[] values, int count, ref Writer writer) =>
+        private static void WriteSortedListItems(SortedList<TKey, TValue> list, TKey[] keys, TValue[] values, int count,
+            ref Writer writer)
+        {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>())
+            {
+                int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
+                if (!typeof(TValue).IsValueType && NinoGathered.WritesNodes<TValueFormatter>() && key != NinoRun.NoKey)
+                {
+                    ref int version = ref CollectionFields.Version(list);
+                    int before = Volatile.Read(ref version);
+                    NinoGathered.WriteNodes<TValueFormatter, NinoSplitNodes>(
+                        new(keys, Unsafe.As<object[]>(values), count, Unsafe.SizeOf<TKey>()), count, key, ref writer);
+                    if (before != Volatile.Read(ref version))
+                        NinoThrow.ModifiedDuringWrite();
+                }
+                else
+                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>
+                        .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                            list.GetEnumerator(), count, ref writer, direct: true);
+                return;
+            }
+#endif
             NinoGather.Write<KeyValuePair<TKey, TValue>,
                 KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(
                     new Zip(keys, values, count), count, ref writer);
+        }
 
         /// <summary>
         /// A <see cref="SortedList{TKey,TValue}"/>'s keys and values where the formatter needs typed pairs.

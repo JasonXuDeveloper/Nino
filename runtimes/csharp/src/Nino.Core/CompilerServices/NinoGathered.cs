@@ -35,6 +35,9 @@ namespace Nino.Core.CompilerServices
     {
         /// <summary>Returns a reference into the next node, or a null reference at the end.</summary>
         ref byte TakeValue();
+
+        /// <summary>Returns the key paired with the current value, either in its node or in separate storage.</summary>
+        ref byte Key(ref byte value, nint offset);
     }
 #endif
 
@@ -682,6 +685,9 @@ namespace Nino.Core.CompilerServices
             return ref (node == null ? ref Unsafe.NullRef<byte>() : ref ObjectFields.At<byte>(node, _value));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+
         public void Dispose() => NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), NinoTreeWalk.MaxDepth);
     }
 #endif
@@ -734,6 +740,9 @@ namespace Nino.Core.CompilerServices
             }
             return ref ObjectFields.At<byte>(bucket, _value);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
 
         public void Dispose() =>
             NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), 2 * NinoTreeWalk.MaxDepth);

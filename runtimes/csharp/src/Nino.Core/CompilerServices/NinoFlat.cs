@@ -166,6 +166,22 @@ namespace Nino.Core.CompilerServices
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly struct Sealed : INinoItem
         {
+            public bool SupportsCursorWrite
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TBody).SupportsCursorWrite;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+            {
+                object value = Unsafe.As<byte, object>(ref item);
+                cursor.Room(1, ref writer) = value == null ? NinoWire.Null : NinoWire.NotNull;
+                cursor.Advance(1);
+                if (value != null)
+                    default(TBody).WriteCursor(ref Unsafe.As<object, byte>(ref value), ref cursor, ref writer);
+            }
+
             /// <inheritdoc/>
             public bool Leaves
             {
@@ -228,17 +244,20 @@ namespace Nino.Core.CompilerServices
                     return 1;
                 }
 
-                // One copy of the body's reads for new and existing objects: a second inlined into the loop (fresh as a
-                // constant) spilled it to 87 stack accesses (ScatteredTest's read into a million items, 1.6 times the base).
                 object value = Unsafe.As<byte, object>(ref item);
-                bool made = value == null;
-                if (made)
-                    value = default(TLayout).Create();
+                if (value == null)
+                    return ReadNew(ref source, available, ref item);
+                return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                    ref Unsafe.As<object, byte>(ref value), fresh: false);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static int ReadNew(ref byte source, int available, ref byte item)
+            {
+                object value = default(TLayout).Create();
                 int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
-                    ref Unsafe.As<object, byte>(ref value), made);
-                // After the read: a rejected or left one leaves no new object (the size tested only for a body that may
-                // leave: a test after every body read a flat class's runs in 1.05 times their time).
-                if (made && (!default(TBody).Leaves || size >= 0))
+                    ref Unsafe.As<object, byte>(ref value), fresh: true);
+                if (!default(TBody).Leaves || size >= 0)
                     Unsafe.As<byte, object>(ref item) = value;
                 return size + 1;
             }

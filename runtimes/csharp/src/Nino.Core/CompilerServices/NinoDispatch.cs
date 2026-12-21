@@ -200,13 +200,16 @@ namespace Nino.Core.CompilerServices
                     break;
 
                 if (typeof(TKey) == typeof(EncodedKey))
-                    NinoWriteCursor.Key(ref slot, key, ref cursor, ref writer);
+                {
+                    if (key != NinoRun.NoKey)
+                        NinoWriteCursor.Key(ref walk.Key(ref slot, keyOffset), NinoRun.KeySize(key), ref cursor, ref writer);
+                }
                 else if (typeof(TKey) != typeof(NoWalkKey))
                 {
                     int size = Unsafe.SizeOf<TKey>();
                     ref byte destination = ref cursor.Room(size, ref writer);
                     Unsafe.WriteUnaligned(ref destination,
-                        Unsafe.ReadUnaligned<TKey>(ref Unsafe.Add(ref slot, keyOffset)));
+                        Unsafe.ReadUnaligned<TKey>(ref walk.Key(ref slot, keyOffset)));
                     cursor.Advance(size);
                 }
 

@@ -50,6 +50,9 @@ namespace Nino.Core
             return ref Unsafe.As<object, byte>(ref node.item);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+
         public void Dispose() { }
     }
 #endif

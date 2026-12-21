@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -10,6 +11,24 @@ namespace Nino.UnitTests;
 [TestClass]
 public class PolymorphismTests
 {
+    [TestMethod]
+    public void SplitPairsAndQueueAndLookupPreservePolymorphicWireOrder()
+    {
+        TestClass[] items = { new TestClass2 { A = 3, C = 7 }, null, new() { A = 5 } };
+        var queue = ImmutableQueue.Create(items[0]).Enqueue(items[1]).Enqueue(items[2]);
+        var wire = NinoSerializer.Serialize(items);
+        CollectionAssert.AreEqual(wire, NinoSerializer.Serialize(queue));
+        _ = queue.Last();
+        CollectionAssert.AreEqual(wire, NinoSerializer.Serialize(queue));
+
+        var map = new SortedList<string, TestClass> { ["c"] = items[2], ["a"] = items[0], ["b"] = items[1] };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(map.ToArray()), NinoSerializer.Serialize(map));
+
+        IGrouping<int, TestClass> group = items.ToLookup(_ => 7).First();
+        var groupWire = wire.Take(sizeof(int)).Concat(NinoSerializer.Serialize(7)).Concat(wire.Skip(sizeof(int)));
+        CollectionAssert.AreEqual(groupWire.ToArray(), NinoSerializer.Serialize(group));
+    }
+
     [TestMethod]
     public void OrderedAndImmutableWalksUseTheSameWireOrderAsRuns()
     {

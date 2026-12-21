@@ -40,9 +40,80 @@ namespace Nino.Core
             // element. Gather other groupings as NinoCollections.WriteEnumerable does.
             if (value is NinoGrouping<TKey, TElement> stored)
                 WriteElements(stored.Key, stored.Elements, ref writer);
+#if NET8_0_OR_GREATER
+            else if (NinoGathered.WritesNodes<TElementFormatter>())
+                WritePolymorphic(value, ref writer);
+#endif
             else
                 WriteGathered(value, ref writer);
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WritePolymorphic(IGrouping<TKey, TElement> value, ref Writer writer)
+        {
+            int count = value is ICollection<TElement> known ? known.Count : -1;
+            if (count >= 0 && GroupStorage.TryOpen(value, out var elements))
+            {
+                if ((uint)count > (uint)elements.Length)
+                    NinoThrow.ModifiedDuringWrite();
+                WriteElements(value.Key, elements.AsSpan(0, count), ref writer);
+                return;
+            }
+
+            int patch = -1;
+            if (count < 0)
+                patch = writer.ReserveInt32();
+            else
+                writer.WriteLength(count);
+            default(TKeyFormatter).Serialize(value.Key, ref writer);
+            var items = value.GetEnumerator();
+            try
+            {
+                int written = NinoRuns.WriteCheckedEnumeratedItems<TElement, TElementFormatter, IEnumerator<TElement>>(
+                    ref items, count, ref writer);
+                if (patch >= 0)
+                    writer.PatchInt32(patch, written);
+            }
+            finally
+            {
+                items.Dispose();
+            }
+        }
+
+        private static class GroupStorage
+        {
+            private static int _elements;
+            private static Type _type;
+            private static readonly bool Usable = ObjectTypes.Passes(Check);
+
+            [UnconditionalSuppressMessage("Trimming", "IL2075",
+                Justification = "The optional layout probe declines the fast path if the runtime field is unavailable.")]
+            private static bool Check()
+            {
+                var group = Enumerable.Repeat(default(TElement), 3).ToLookup(_ => default(TKey)).First();
+                var type = group.GetType();
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var field = type.GetField("_elements", flags);
+                if (field?.FieldType != typeof(TElement[]) || field.GetValue(group) is not TElement[] array ||
+                    group is not ICollection<TElement> items || items.Count != 3 || array.Length < items.Count)
+                    return false;
+
+                int offset = ObjectFields.OffsetOfField<TElement[]>(group, field);
+                if (!ObjectFields.Holds(group, offset, array))
+                    return false;
+                _elements = offset;
+                _type = type;
+                return true;
+            }
+
+            internal static bool TryOpen(IGrouping<TKey, TElement> group, out TElement[] elements)
+            {
+                elements = Usable && group.GetType() == _type ? ObjectFields.At<TElement[]>(group, _elements) : null;
+                return elements != null;
+            }
+        }
+#endif
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteElements(TKey key, ReadOnlySpan<TElement> elements, ref Writer writer)

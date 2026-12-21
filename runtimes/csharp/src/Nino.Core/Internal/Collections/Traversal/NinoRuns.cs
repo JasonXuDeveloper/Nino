@@ -270,11 +270,7 @@ namespace Nino.Core.Internal
                 else
                     writer.WriteLength(count);
 
-                int limit = count < 0 ? int.MaxValue : count;
-                int written = WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref items, limit, ref writer,
-                    validateCount: true);
-                if ((count >= 0 && written != count) || (written == limit && items.MoveNext()))
-                    NinoThrow.ModifiedDuringWrite();
+                int written = WriteCheckedEnumeratedItems<T, TFormatter, TEnumerator>(ref items, count, ref writer);
                 if (patch >= 0)
                     writer.PatchInt32(patch, written);
             }
@@ -282,6 +278,20 @@ namespace Nino.Core.Internal
             {
                 items.Dispose();
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteCheckedEnumeratedItems<T, TFormatter, TEnumerator>(ref TEnumerator items, int count,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            int limit = count < 0 ? int.MaxValue : count;
+            int written = WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref items, limit, ref writer,
+                validateCount: true);
+            if ((count >= 0 && written != count) || (written == limit && items.MoveNext()))
+                NinoThrow.ModifiedDuringWrite();
+            return written;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

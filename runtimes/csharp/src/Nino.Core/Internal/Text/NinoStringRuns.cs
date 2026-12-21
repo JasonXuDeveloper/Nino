@@ -78,6 +78,13 @@ namespace Nino.Core.Internal
         internal static int WriteUntilLeave<TItem>(scoped in NinoRun run, int next, ref Writer writer)
             where TItem : struct, INinoItem
         {
+            if (default(TItem).SupportsCursorWrite)
+            {
+                WriteUntilFull(ref run.First, run.Count, run.Stride, run.InUse, default(TItem), next,
+                    ref Unsafe.NullRef<byte>(), 0, out _, ref writer, streaming: true);
+                return run.Count;
+            }
+
             ulong left = WriteFree(ref run.First, run.Count, run.Stride, run.InUse, default(TItem), next,
                 ref writer.FreeSpace(out int available), available);
             writer.Commit(available - (int)left);
@@ -111,10 +118,12 @@ namespace Nino.Core.Internal
             // Twice from one body: runs without free entries (arrays, lists, most sets and dictionaries) with the
             // in-use test folded away, which leaves the loop's values the registers that hold them through the string
             // kernels' calls; with the test's rule too, the bytes left went to the stack (asm.py).
+            Writer unused = default;
             int left = inUse == NinoRun.AllInUse
                 ? WriteUntilFull(ref first, count, stride, NinoRun.AllInUse, item, next, ref destination, available,
-                    out nint remaining)
-                : WriteUntilFull(ref first, count, stride, inUse, item, next, ref destination, available, out remaining);
+                    out nint remaining, ref unused, streaming: false)
+                : WriteUntilFull(ref first, count, stride, inUse, item, next, ref destination, available, out remaining,
+                    ref unused, streaming: false);
             return remaining == 0 ? (uint)left : Stopped(remaining, stride, left);
         }
 
@@ -164,7 +173,8 @@ namespace Nino.Core.Internal
         /// The write loop: from the element at <paramref name="next"/> on, each element of the run of
         /// <paramref name="count"/> at <paramref name="first"/> (<paramref name="stride"/> bytes apart) in use (the
         /// test <paramref name="inUse"/>, <see cref="NinoRun.InUse"/>), its <paramref name="item"/> written into the
-        /// <paramref name="available"/> bytes at <paramref name="destination"/> once its longest form fits. Returns the
+        /// <paramref name="available"/> bytes at <paramref name="destination"/> once its longest form fits, or
+        /// member by member through a growable cursor for items that can finish without a fallback. Returns the
         /// bytes left (low half) and the elements left (high half): 0 when every one was written, else from the first
         /// that did not fit. One check per element against the bytes left, in registers: a first pass summing the run's
         /// longest forms to reserve them once took longer (1,000 strings written 1.3 to 1.4 times as long, local quick
@@ -172,7 +182,8 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteUntilFull<TItem>(ref byte first, int count, nint stride, int inUse, TItem item,
-            int next, ref byte destination, int available, out nint remaining) where TItem : struct, INinoItem
+            int next, ref byte destination, int available, out nint remaining, ref Writer writer, bool streaming)
+            where TItem : struct, INinoItem
         {
             // Few values across the string kernels' calls, where x64 has five callee-saved registers for them: the
             // element and the destination move, the rest (the run's end, its stride, the destination's end) only read,
@@ -184,10 +195,16 @@ namespace Nino.Core.Internal
             ref byte last = ref Unsafe.Add(ref first, count * stride);
             ref byte cursor = ref destination;
             ref byte end = ref Unsafe.Add(ref destination, (nint)(uint)available);
+            var growable = streaming ? new NinoWriteCursor(ref writer) : default;
             for (; Unsafe.IsAddressLessThan(ref value, ref last); value = ref Unsafe.Add(ref value, stride))
             {
                 if (NinoRun.Skips(ref value, inUse))
                     continue;
+                if (streaming)
+                {
+                    item.WriteCursor(ref value, ref growable, ref writer);
+                    continue;
+                }
                 if (typeof(TItem) == typeof(StringFormatter) || typeof(TItem) == typeof(NinoUtf16Item))
                 {
                     // Reuse the same string and length for the capacity check and the encoding.
@@ -215,6 +232,8 @@ namespace Nino.Core.Internal
                 cursor = ref Unsafe.Add(ref cursor, (nint)(uint)item.WriteAt(ref cursor, (int)reserved, ref value));
             }
 
+            if (streaming)
+                growable.Back(ref writer);
             remaining = Unsafe.ByteOffset(ref value, ref last);
             return (int)Unsafe.ByteOffset(ref cursor, ref end);
         }
@@ -288,15 +307,17 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
         {
             TItem item = default;
-            int read = ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true,
-                out int left);
+            int read = run.Stride == Unsafe.SizeOf<nint>()
+                ? ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true,
+                    out int left, denseStride: Unsafe.SizeOf<nint>(), byEnd: true)
+                : ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true, out left);
             next = run.Count - left;
             return read;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end,
-            TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0)
+            TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0, bool byEnd = false)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
@@ -310,9 +331,13 @@ namespace Nino.Core.Internal
                 : ref Unsafe.Add(ref run.First, (nint)next * stride));
             bool fresh = store.OneSlot || typeof(TStore) == typeof(FreshEntries);
             int remaining = run.Count - next;
-            for (; remaining > 0; remaining--)
+            // A dense run can keep its end references across member reads and derive the count and available bytes.
+            ref byte last = ref (byEnd ? ref Unsafe.Add(ref element, (nint)remaining * stride) : ref element);
+            ref byte limit = ref (byEnd ? ref Unsafe.Add(ref data, (nint)(uint)end) : ref data);
+            while (byEnd ? Unsafe.IsAddressLessThan(ref element, ref last) : remaining > 0)
             {
-                int read = item.ReadAt(ref source, available, ref element, fresh);
+                int room = byEnd ? (int)Unsafe.ByteOffset(ref source, ref limit) : available;
+                int read = item.ReadAt(ref source, room, ref element, fresh);
                 if (item.Leaves && read < 0)
                 {
                     if (allowLeave)
@@ -320,14 +345,19 @@ namespace Nino.Core.Internal
                     NinoThrow.InvalidData("a cursor item left a run that requires a complete read.");
                 }
                 source = ref Unsafe.Add(ref source, (nint)(uint)read);
-                available -= read;
                 store.Stored(ref element);
                 if (!store.OneSlot)
                     element = ref NinoRun.Next(ref element, stride);
+                if (!byEnd)
+                {
+                    available -= read;
+                    remaining--;
+                }
             }
 
-            left = remaining;
-            return end - available;
+            left = byEnd ? (Unsafe.AreSame(ref element, ref last) ? 0 : (int)((nint)Unsafe.ByteOffset(ref element, ref last) / stride))
+                : remaining;
+            return end - (byEnd ? (int)Unsafe.ByteOffset(ref source, ref limit) : available);
         }
 
         /// <summary>

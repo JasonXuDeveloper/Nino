@@ -34,6 +34,17 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoItem
     {
+        /// <summary>Whether the whole item can write incrementally, with no fallback after its first byte.</summary>
+        bool SupportsCursorWrite => false;
+
+        /// <summary>The complete size of a fixed cursor item, or zero for a variable item.</summary>
+        int FixedCursorSize => 0;
+
+        /// <summary>Writes a supported item, growing the cursor where a member needs space.</summary>
+        void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer) =>
+            throw new NotSupportedException();
+
+
         /// <summary>
         /// The reservation for the value observed in <paramref name="item"/>, as a long: the items of a chain add
         /// theirs without a check each (the constants fold into one), and the caller checks the total once (more than
@@ -154,6 +165,31 @@ namespace Nino.Core.CompilerServices
         where TMember : struct, INinoMember
         where TItem : struct, INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).SupportsCursorWrite;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TItem).FixedCursorSize;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = FixedCursorSize;
+            if (size != 0)
+            {
+                ref byte destination = ref cursor.Room(size, ref writer);
+                cursor.Advance(default(TItem).WriteAt(ref destination, size, ref _member.Ref(ref item)));
+            }
+            else
+                default(TItem).WriteCursor(ref _member.Ref(ref item), ref cursor, ref writer);
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -361,6 +397,38 @@ namespace Nino.Core.CompilerServices
         where T1 : struct, INinoItem
         where T2 : struct, INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                int s1 = default(T1).FixedCursorSize;
+                int s2 = default(T2).FixedCursorSize;
+                return s1 == 0 || s2 == 0 ? 0 : s1 + s2;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = FixedCursorSize;
+            if (size != 0)
+            {
+                ref byte destination = ref cursor.Room(size, ref writer);
+                cursor.Advance(WriteAt(ref destination, size, ref item));
+                return;
+            }
+
+            default(T1).WriteCursor(ref item, ref cursor, ref writer);
+            default(T2).WriteCursor(ref item, ref cursor, ref writer);
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -408,6 +476,40 @@ namespace Nino.Core.CompilerServices
         where T2 : struct, INinoItem
         where T3 : struct, INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                int s1 = default(T1).FixedCursorSize;
+                int s2 = default(T2).FixedCursorSize;
+                int s3 = default(T3).FixedCursorSize;
+                return s1 == 0 || s2 == 0 || s3 == 0 ? 0 : s1 + s2 + s3;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = FixedCursorSize;
+            if (size != 0)
+            {
+                ref byte destination = ref cursor.Room(size, ref writer);
+                cursor.Advance(WriteAt(ref destination, size, ref item));
+                return;
+            }
+
+            default(T1).WriteCursor(ref item, ref cursor, ref writer);
+            default(T2).WriteCursor(ref item, ref cursor, ref writer);
+            default(T3).WriteCursor(ref item, ref cursor, ref writer);
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -463,6 +565,42 @@ namespace Nino.Core.CompilerServices
         where T3 : struct, INinoItem
         where T4 : struct, INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite && default(T4).SupportsCursorWrite;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                int s1 = default(T1).FixedCursorSize;
+                int s2 = default(T2).FixedCursorSize;
+                int s3 = default(T3).FixedCursorSize;
+                int s4 = default(T4).FixedCursorSize;
+                return s1 == 0 || s2 == 0 || s3 == 0 || s4 == 0 ? 0 : s1 + s2 + s3 + s4;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = FixedCursorSize;
+            if (size != 0)
+            {
+                ref byte destination = ref cursor.Room(size, ref writer);
+                cursor.Advance(WriteAt(ref destination, size, ref item));
+                return;
+            }
+
+            default(T1).WriteCursor(ref item, ref cursor, ref writer);
+            default(T2).WriteCursor(ref item, ref cursor, ref writer);
+            default(T3).WriteCursor(ref item, ref cursor, ref writer);
+            default(T4).WriteCursor(ref item, ref cursor, ref writer);
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -600,6 +738,26 @@ namespace Nino.Core.CompilerServices
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RequiredWriteSpace;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = RequiredWriteSpace;
+            ref byte destination = ref cursor.Room(size, ref writer);
+            cursor.Advance(WriteAt(ref destination, size, ref item));
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -1042,6 +1200,26 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoRawItem<T> : INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RequiredWriteSpace;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = RequiredWriteSpace;
+            ref byte destination = ref cursor.Room(size, ref writer);
+            cursor.Advance(WriteAt(ref destination, size, ref item));
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -1170,6 +1348,26 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoBoolItem : INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        public int FixedCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RequiredWriteSpace;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = RequiredWriteSpace;
+            ref byte destination = ref cursor.Room(size, ref writer);
+            cursor.Advance(WriteAt(ref destination, size, ref item));
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -1218,6 +1416,20 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
+        public bool SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            string text = At(ref item);
+            ref byte destination = ref cursor.Room(NinoStrings.MaxSize(text), ref writer);
+            cursor.Advance(NinoStrings.Write(ref destination, text));
+        }
+
         /// <summary>Captures the same immutable string and character count for sizing and writing a bounded run.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly struct Snapshot

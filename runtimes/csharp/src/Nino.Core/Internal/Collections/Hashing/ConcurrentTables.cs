@@ -443,6 +443,9 @@ namespace Nino.Core.Internal
                 return ref ObjectFields.At<byte>(node, _valueOffset);
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+
             public void Dispose() { }
         }
 
