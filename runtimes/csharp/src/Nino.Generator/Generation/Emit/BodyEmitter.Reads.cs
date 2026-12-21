@@ -75,11 +75,12 @@ internal sealed partial class BodyEmitter
                 if (CanReadRawDispatch(_m))
                 {
                     _w.Line(_names.Inline);
-                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value)");
+                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value, {T} existing)");
                     _w.Line($"if (available < {size}) return -1;");
-                    ReadIntoLocal(Create(_m, _names.CompactSyntax));
+                    _w.Line("if (existing == null)");
+                    _w.IndentedLine($"value = existing = {Create(_m, _names.CompactSyntax)};");
                     _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref source, " +
-                            $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref __v));");
+                            $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref existing));");
                     _w.Line($"return {size};");
                     _w.Close();
                 }

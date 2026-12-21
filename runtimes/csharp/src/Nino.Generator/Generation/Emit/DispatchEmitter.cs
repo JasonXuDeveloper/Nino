@@ -527,14 +527,16 @@ internal static class DispatchEmitter
             w.Line();
             w.Line(GeneratedCode.Inline);
             w.Open($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value)");
+            w.Line("var existing = value;");
             w.Open("switch (id)");
             foreach (var subtype in subtypes)
             {
                 w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}:");
                 using var indent = w.Indent();
-                w.Line($"if (value != null && !(value is {subtype.TypeName})) return -1;");
+                w.Line($"if (existing != null && !(existing is {subtype.TypeName})) return -1;");
                 w.Line($"return {subtype.FormatterName}.__ReadRawDispatch(ref source, available, " +
-                       $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value));");
+                       $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value), " +
+                       $"global::System.Runtime.CompilerServices.Unsafe.As<{subtype.TypeName}>(existing));");
             }
             w.Close();
             w.Line("return -1;");
