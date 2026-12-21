@@ -406,6 +406,62 @@ namespace Nino.Core.Internal
             }
         }
 
+#if NET8_0_OR_GREATER
+        internal struct BucketNodeWalk : INinoNodeWalk
+        {
+            private readonly object _buckets;
+            private readonly int _length, _nextOffset, _valueOffset;
+            private object _node;
+            private int _bucket;
+
+            public BucketNodeWalk(object buckets, int nextOffset, int valueOffset)
+            {
+                _buckets = buckets;
+                _length = Unsafe.As<Array>(buckets).Length;
+                _nextOffset = nextOffset;
+                _valueOffset = valueOffset;
+                _node = null;
+                _bucket = 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte TakeValue()
+            {
+                object node = _node;
+                if (node == null)
+                {
+                    ref object heads = ref ObjectFields.At<object>(_buckets, ElementsAt);
+                    int next = _bucket;
+                    while (node == null && next < _length)
+                        node = Volatile.Read(ref Unsafe.Add(ref heads, next++));
+                    _bucket = next;
+                    if (node == null)
+                        return ref Unsafe.NullRef<byte>();
+                }
+
+                _node = ObjectFields.At<object>(node, _nextOffset);
+                return ref ObjectFields.At<byte>(node, _valueOffset);
+            }
+
+            public void Dispose() { }
+        }
+
+        internal static BucketNodeWalk NodeWalk<TKey, TValue>(ConcurrentDictionary<TKey, TValue> dictionary, out int offset)
+        {
+            offset = WordOffsets<TKey, TValue>.Key - WordOffsets<TKey, TValue>.Value;
+            var buckets = ObjectFields.At<object>(TablesOf(dictionary), BucketsAt);
+            return new BucketNodeWalk(buckets, WordOffsets<TKey, TValue>.Next, WordOffsets<TKey, TValue>.Value);
+        }
+
+        private static class WordOffsets<TKey, TValue>
+        {
+            private static readonly Node<TKey, TValue> Sample = new();
+            internal static readonly int Key = ObjectFields.OffsetOf(Sample, ref Sample._key);
+            internal static readonly int Value = ObjectFields.OffsetOf(Sample, ref Sample._value);
+            internal static readonly int Next = ObjectFields.OffsetOf(Sample, ref Sample._next);
+        }
+#endif
+
         /// <summary>
         /// The type word of the nodes of <paramref name="dictionary"/>, which holds only <paramref name="key"/>,
         /// added through its public API.

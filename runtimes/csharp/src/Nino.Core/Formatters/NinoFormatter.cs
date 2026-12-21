@@ -69,6 +69,16 @@ namespace Nino.Core
         /// </summary>
         void WriteRun(NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteRun));
 
+#if NET8_0_OR_GREATER
+        /// <summary>Whether this generated dispatch can consume a walk of value slots.</summary>
+        bool HasNodeWrite => false;
+
+        /// <summary>Writes a walk with its count header already written or reserved.</summary>
+        int WriteNodes<TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TWalk : struct, INinoNodeWalk =>
+            throw new NotSupportedException();
+#endif
+
         /// <summary>Whether dense rows have a generated write entry without a run descriptor.</summary>
         bool HasDenseWriteRun => false;
 

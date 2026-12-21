@@ -28,6 +28,16 @@ namespace Nino.Core.CompilerServices
         void Finish();
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>A checked node walk exposing each value slot for the duration of a single write.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoNodeWalk : IDisposable
+    {
+        /// <summary>Returns a reference into the next node, or a null reference at the end.</summary>
+        ref byte TakeValue();
+    }
+#endif
+
     /// <summary>
     /// For Nino's own packages (Nino.Immutable): the one write of a collection that is not one contiguous run, as
     /// Nino.Core's own (a <c>SortedSet</c>, a <c>LinkedList</c>) are written: its elements walked by a
@@ -57,6 +67,56 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T> =>
             NinoGather.Write<T, TFormatter, TSource>(source, count, ref writer);
+
+#if NET8_0_OR_GREATER
+        /// <summary>Whether the formatter can dispatch directly from a node's value slot.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool WritesNodes<TFormatter>() where TFormatter : struct, INinoFormatter =>
+            NinoKind<TFormatter>.NodeWrite;
+
+        /// <summary>The descriptor of a supported dictionary key, excluding its displacement from the value.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int NodeKey<TKey, TFormatter>() where TFormatter : struct, INinoFormatter<TKey> =>
+            NinoRuns.KeyOf<TKey, TFormatter>();
+
+        /// <summary>Encodes a supported key stored beside a value in a checked pair layout.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset)
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+        {
+            key = NodeKey<TKey, TKeyFormatter>();
+            valueOffset = CollectionFields.PairLayout<TKey, TValue>.Value;
+            int keyOffset = CollectionFields.PairLayout<TKey, TValue>.Key;
+            if (key == NinoRun.NoKey || keyOffset < 0 || valueOffset < 0)
+                return false;
+
+            key += (keyOffset - valueOffset) << 8;
+            return true;
+        }
+
+        /// <summary>Writes a checked walk without gathering its items.</summary>
+        public static void WriteNodes<TFormatter, TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TFormatter : struct, INinoFormatter
+            where TWalk : struct, INinoNodeWalk
+        {
+            try
+            {
+                int patch = -1;
+                if (count < 0)
+                    patch = writer.ReserveInt32();
+                else
+                    writer.WriteLength(count);
+
+                int written = default(TFormatter).WriteNodes(walk, count, key, ref writer);
+                if (patch >= 0)
+                    writer.PatchInt32(patch, written);
+            }
+            finally
+            {
+                walk.Dispose();
+            }
+        }
+#endif
 
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
@@ -176,7 +236,7 @@ namespace Nino.Core.CompilerServices
         /// Deeper than any balanced tree of up to <see cref="int.MaxValue"/> nodes (a red-black tree's height is at
         /// most 62, an AVL tree's 45), and far less than a stack of nodes holds.
         /// </summary>
-        private const int MaxDepth = 128;
+        internal const int MaxDepth = 128;
 
         // The subtree walked next, then the nodes on the stack under _depth, each with its right subtree.
         private object _node;
@@ -184,6 +244,9 @@ namespace Nino.Core.CompilerServices
         private readonly object _end;
         private object[] _stack;
         private readonly int _left, _right;
+#if NET8_0_OR_GREATER
+        private readonly int _stackStart;
+#endif
 
         /// <summary>
         /// The walk of the tree under <paramref name="root"/>, whose subtrees end at <paramref name="end"/> (null, or
@@ -198,7 +261,19 @@ namespace Nino.Core.CompilerServices
             _right = right;
             _stack = null;
             _depth = _deepest = 0;
+#if NET8_0_OR_GREATER
+            _stackStart = 0;
+#endif
         }
+
+#if NET8_0_OR_GREATER
+        internal NinoTreeWalk(object root, object end, int left, int right, object[] ancestors, int stackStart)
+            : this(root, end, left, right)
+        {
+            _stack = ancestors;
+            _stackStart = stackStart;
+        }
+#endif
 
         /// <summary>The byte offset of <paramref name="field"/>, a field of <paramref name="node"/>.</summary>
         public static int OffsetOf<TField>(object node, ref TField field) => ObjectFields.OffsetOf(node, ref field);
@@ -376,15 +451,65 @@ namespace Nino.Core.CompilerServices
             return filled;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Advances the in-order walk by one node without taking its item.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal object NextNode()
+        {
+            object node = _node;
+            object end = _end;
+            while (node != end)
+            {
+                if (node == null)
+                    NinoThrow.ModifiedDuringWrite();
+                object left = ObjectFields.At<object>(node, _left);
+                if (left == end)
+                {
+                    _node = ObjectFields.At<object>(node, _right);
+                    return node;
+                }
+                if ((uint)_depth >= MaxDepth)
+                    NinoThrow.ModifiedDuringWrite();
+                StoreAncestor(node);
+                node = left;
+            }
+
+            int depth = _depth;
+            if (depth == 0)
+                return null;
+            node = _stack[_stackStart + --depth];
+            _depth = depth;
+            _node = ObjectFields.At<object>(node, _right);
+            return node;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void StoreAncestor(object node)
+        {
+            int depth = _depth++;
+            _stack[_stackStart + depth] = node;
+        }
+
+#endif
+
+        /// <summary>Releases the ancestor stack on completion or failure.</summary>
+        public void Release()
+        {
+            var stack = _stack;
+            if (stack == null)
+                return;
+            _stack = null;
+            NinoGather<object>.Return(new NinoGather<object>.Chunk(stack, 0), _deepest);
+            _deepest = 0;
+        }
+
         /// <summary>
-        /// Gives the stack back; throws <see cref="InvalidOperationException"/> where the tree holds nodes the walk did
-        /// not reach (more than the collection's count, or changed during the walk).
+        /// Gives the stack back and verifies that the tree held exactly the nodes consumed.
         /// </summary>
         public void Finish()
         {
             bool more = _node != _end || _depth != 0;
-            if (_stack != null)
-                NinoGather<object>.Return(new NinoGather<object>.Chunk(_stack, 0), _deepest);
+            Release();
             if (more)
                 NinoThrow.ModifiedDuringWrite();
         }
@@ -509,6 +634,87 @@ namespace Nino.Core.CompilerServices
             }
         }
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>The value slots of a validated binary tree.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public struct NinoNodeTree : INinoNodeWalk
+    {
+        private NinoTreeWalk _walk;
+        private readonly nint _value;
+        private readonly object[] _ancestors;
+
+        public NinoNodeTree(object root, object end, int left, int right, nint value)
+        {
+            _ancestors = NinoGather<object>.Take().Array;
+            _walk = new NinoTreeWalk(root, end, left, right, _ancestors, 0);
+            _value = value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            var node = _walk.NextNode();
+            return ref (node == null ? ref Unsafe.NullRef<byte>() : ref ObjectFields.At<byte>(node, _value));
+        }
+
+        public void Dispose() => NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), NinoTreeWalk.MaxDepth);
+    }
+#endif
+
+#if NET8_0_OR_GREATER
+    /// <summary>A validated hash tree, including the nodes in collision buckets.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public struct NinoHashNodeTree : INinoNodeWalk
+    {
+        private NinoTreeWalk _buckets, _more;
+        private bool _inBucket;
+        private readonly object _end;
+        private readonly object[] _ancestors;
+        private readonly int _value, _rest, _moreValue, _left, _right;
+
+        public NinoHashNodeTree(object root, object empty, int bucketLeft, int bucketRight,
+            object end, int value, int rest, int moreValue, int left, int right)
+        {
+            _ancestors = NinoGather<object>.Take().Array;
+            _buckets = new NinoTreeWalk(root, empty, bucketLeft, bucketRight, _ancestors, 0);
+            _more = default;
+            _inBucket = false;
+            _end = end;
+            _value = value;
+            _rest = rest;
+            _moreValue = moreValue;
+            _left = left;
+            _right = right;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            if (_inBucket)
+            {
+                var item = _more.NextNode();
+                if (item != null)
+                    return ref ObjectFields.At<byte>(item, _moreValue);
+                _inBucket = false;
+            }
+
+            var bucket = _buckets.NextNode();
+            if (bucket == null)
+                return ref Unsafe.NullRef<byte>();
+            object more = ObjectFields.At<object>(bucket, _rest);
+            if (more != _end)
+            {
+                _more = new NinoTreeWalk(more, _end, _left, _right, _ancestors, NinoTreeWalk.MaxDepth);
+                _inBucket = true;
+            }
+            return ref ObjectFields.At<byte>(bucket, _value);
+        }
+
+        public void Dispose() =>
+            NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), 2 * NinoTreeWalk.MaxDepth);
+    }
+#endif
 
     /// <summary>
     /// For Nino's own collections and packages (Nino.Immutable): the elements of a tree whose nodes hold their element

@@ -33,6 +33,15 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue> value, ref Writer writer)
         {
+#if NET8_0_OR_GREATER
+            if (HashTrees.Usable && NinoGathered.WritesNodes<TValueFormatter>() &&
+                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
+            {
+                var walk = DictionaryTree<TKey, TValue>.NodeWalk(value, valueOffset);
+                NinoGathered.WriteNodes<TValueFormatter, NinoHashNodeTree>(walk, value.Count, key, ref writer);
+                return;
+            }
+#endif
             if (HashTrees.Usable)
                 DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
                     value, ref writer);

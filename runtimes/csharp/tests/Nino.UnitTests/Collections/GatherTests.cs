@@ -467,6 +467,18 @@ namespace Nino.UnitTests
             Same(NinoSerializer.Serialize(strings.ToArray()), strings, "string keys", reads: false);
         }
 
+        [TestMethod]
+        public void ImmutablePolymorphicValuesWriteCollisionBucketsInEnumerationOrder()
+        {
+            var colliding = Enumerable.Range(0, 135).Select(i => (long)i | ((long)i << 32));
+            var other = Enumerable.Range(1, 35).Select(i => 7919L * i);
+            var entries = colliding.Concat(other)
+                .Select((key, i) => new KeyValuePair<long, DispatchRoot>(key, Root(i)));
+            var map = ImmutableDictionary.CreateRange(entries);
+
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(map.ToArray()), NinoSerializer.Serialize(map));
+        }
+
         /// <summary>A grouping that only enumerates: its count patched after its elements, which follow its key.</summary>
         private sealed class Enumerated<TKey, T> : IGrouping<TKey, T>
         {

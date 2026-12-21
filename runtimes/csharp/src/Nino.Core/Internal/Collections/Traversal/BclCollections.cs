@@ -19,6 +19,41 @@ namespace Nino.Core
         public static readonly nint Item = Offsets.Item;
     }
 
+#if NET8_0_OR_GREATER
+    internal struct LinkedNodeWalk : INinoNodeWalk
+    {
+        private readonly object _head;
+        private object _node;
+        private int _left;
+
+        public LinkedNodeWalk(object head, int count)
+        {
+            _head = _node = head;
+            _left = count;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            if (_left == 0)
+            {
+                if (_node != _head)
+                    NinoThrow.ModifiedDuringWrite();
+                return ref Unsafe.NullRef<byte>();
+            }
+            if (_node == null)
+                NinoThrow.ModifiedDuringWrite();
+            // The checked ring layout places class element references at the same offset.
+            var node = Unsafe.As<CollectionFields.LinkedNode<object>>(_node);
+            _node = node.next;
+            _left--;
+            return ref Unsafe.As<object, byte>(ref node.item);
+        }
+
+        public void Dispose() { }
+    }
+#endif
+
     /// <summary>
     /// <see cref="CollectionFormatter{TCollection,T,TFormatter}"/> for the runtime's own collections (and types derived
     /// from them): each one through its own methods, or its fields where <see cref="CollectionViews"/> checked their
@@ -104,6 +139,16 @@ namespace Nino.Core
                 int before = Volatile.Read(ref version);
                 int count = linked.Count;
                 var head = CollectionFields.Head(linked);
+#if NET8_0_OR_GREATER
+                if (NinoGathered.WritesNodes<TFormatter>())
+                {
+                    NinoGathered.WriteNodes<TFormatter, LinkedNodeWalk>(new(head, count), count, NinoRun.NoKey,
+                        ref writer);
+                    if (Volatile.Read(ref version) != before)
+                        NinoThrow.ModifiedDuringWrite();
+                    return;
+                }
+#endif
                 var ring = new Ring(linked, head, count, before);
                 if (NinoGather.InPlace<T, TFormatter>())
                     NinoGather.WriteInPlace<T, Ring>(ref ring, count, ref writer);

@@ -477,6 +477,25 @@ internal static class DispatchEmitter
             w.Line($"{write} => false;");
         }
 
+        if (writeCases && subtypes.All(static subtype => subtype.RawBody))
+        {
+            w.Line();
+            w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
+            w.Line("public bool HasRawPair => true;");
+            w.Line(GeneratedCode.Inline);
+            w.Open($"public bool TryWriteRawPair<__TKey>({t} value, ref byte key, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) where __TKey : struct");
+            foreach (var subtype in subtypes)
+            {
+                w.Open($"if (value.GetType() == typeof({subtype.TypeName}))");
+                w.Line($"{services}NinoWriteCursor.RawPair<__TKey, {subtype.TypeName}, {subtype.FormatterName}>(value, ref key, ref cursor, ref writer);");
+                w.Line("return true;");
+                w.Close();
+            }
+            w.Line("return false;");
+            w.Close();
+            w.Line("#endif");
+        }
+
         if (writeBodies)
         {
             w.Line();
@@ -715,6 +734,13 @@ internal static class DispatchEmitter
         w.Line();
         bool rawBodies = (!root.IsTarget || root.RawBody) && subtypes.All(static subtype => subtype.RawBody);
         EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), rawBodies, services);
+        w.Line("#endif");
+        w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
+        w.Line($"bool {loops}.HasNodeWrite => true;");
+        w.Line(GeneratedCode.NoInline);
+        w.Open($"int {loops}.WriteNodes<__Walk>(__Walk walk, int count, int key, ref {Core}Writer writer)");
+        w.Line($"return {services}NinoDispatch.WriteNodes<{t}, __Cases, __Walk>(walk, count, key, ref writer);");
+        w.Close();
         w.Line("#endif");
         if (WritesDenseBodies(root, subtypes))
             EmitDenseWriteRun(w, root, services);

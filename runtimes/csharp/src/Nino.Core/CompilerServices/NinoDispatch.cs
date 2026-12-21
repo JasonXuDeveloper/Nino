@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
@@ -9,6 +10,14 @@ namespace Nino.Core.CompilerServices
     {
         /// <summary>Writes a known exact type at the cursor, or returns false without writing.</summary>
         bool TryWrite(TBase value, ref NinoWriteCursor cursor, ref Writer writer);
+
+#if NET8_0_OR_GREATER
+        bool HasRawPair => false;
+
+        /// <summary>Writes a raw subtype together with its already bound raw key.</summary>
+        bool TryWriteRawPair<TKey>(TBase value, ref byte key, ref NinoWriteCursor cursor, ref Writer writer)
+            where TKey : struct => false;
+#endif
 
         /// <summary>Writes a known exact type through the writer alone, for dense runs of non-raw bodies.</summary>
         bool TryWriteBody(TBase value, ref Writer writer) => false;
@@ -92,6 +101,7 @@ namespace Nino.Core.CompilerServices
                 cursor = new NinoWriteCursor(ref writer);
             for (int left = run.Count; left > 0; left--, entry = ref Unsafe.Add(ref entry, stride))
             {
+                TBase value;
                 if (typeof(TKey) == typeof(EncodedKey))
                 {
                     if (entries)
@@ -100,17 +110,23 @@ namespace Nino.Core.CompilerServices
                             continue;
                         NinoWriteCursor.Key(ref entry, run.Key, ref cursor, ref writer);
                     }
+                    value = NinoRun.Value<TBase>(ref entry);
                 }
                 else
                 {
+                    value = NinoRun.Value<TBase>(ref entry);
+                    ref byte key = ref Unsafe.Add(ref entry, keyOffset);
+#if NET8_0_OR_GREATER
+                    if (value != null && default(TCases).TryWriteRawPair<TKey>(value, ref key, ref cursor, ref writer))
+                        continue;
+#endif
+
                     int size = Unsafe.SizeOf<TKey>();
                     ref byte destination = ref cursor.Room(size, ref writer);
-                    Unsafe.WriteUnaligned(ref destination,
-                        Unsafe.ReadUnaligned<TKey>(ref Unsafe.Add(ref entry, keyOffset)));
+                    Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<TKey>(ref key));
                     cursor.Advance(size);
                 }
 
-                var value = NinoRun.Value<TBase>(ref entry);
                 if (throughWriter)
                 {
                     if (value == null)
@@ -120,13 +136,100 @@ namespace Nino.Core.CompilerServices
                 }
                 else if (value == null)
                     NinoWriteCursor.Null(ref cursor, ref writer);
-                else if (!default(TCases).TryWrite(value, ref cursor, ref writer))
+                else if (
+#if NET8_0_OR_GREATER
+                    (typeof(TKey) != typeof(EncodedKey) && default(TCases).HasRawPair) ||
+#endif
+                    !default(TCases).TryWrite(value, ref cursor, ref writer))
                     NinoWriteCursor.Other(value, ref cursor, ref writer, outlineUnknown);
             }
 
             if (!throughWriter)
                 cursor.Back(ref writer);
         }
+
+#if NET8_0_OR_GREATER
+        private readonly struct NoWalkKey { }
+        private readonly struct ShallowNodes { }
+        private readonly struct DeepNodes { }
+
+        /// <summary>Feeds a node's value directly into the generated subtype cases.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteNodes<TBase, TCases, TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+            where TWalk : struct, INinoNodeWalk
+        {
+            if (NinoObject.IsDeep(ref writer))
+                return WriteDeepNodes<TBase, TCases, TWalk>(walk, count, key, ref writer);
+
+            return NinoRun.KeySize(key) switch
+            {
+                0 => WriteNodes<TBase, TCases, TWalk, NoWalkKey, ShallowNodes>(walk, count, key, ref writer),
+                4 => WriteWordNodes<TBase, TCases, TWalk, int>(walk, count, key, ref writer),
+                8 => WriteWordNodes<TBase, TCases, TWalk, long>(walk, count, key, ref writer),
+                _ => WriteWordNodes<TBase, TCases, TWalk, EncodedKey>(walk, count, key, ref writer)
+            };
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteWordNodes<TBase, TCases, TWalk, TKey>(TWalk walk, int count, int key, ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+            where TWalk : struct, INinoNodeWalk
+            where TKey : struct =>
+            WriteNodes<TBase, TCases, TWalk, TKey, ShallowNodes>(walk, count, key, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteNodes<TBase, TCases, TWalk, TKey, TDepth>(TWalk walk, int count, int key,
+            ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+            where TWalk : struct, INinoNodeWalk
+            where TKey : struct
+            where TDepth : struct
+        {
+            int limit = count < 0 ? int.MaxValue : count;
+            int left = limit;
+            nint keyOffset = key >> 8;
+            var cursor = new NinoWriteCursor(ref writer);
+            for (; left != 0; left--)
+            {
+                ref byte slot = ref walk.TakeValue();
+                if (Unsafe.IsNullRef(ref slot))
+                    break;
+
+                if (typeof(TKey) == typeof(EncodedKey))
+                    NinoWriteCursor.Key(ref slot, key, ref cursor, ref writer);
+                else if (typeof(TKey) != typeof(NoWalkKey))
+                {
+                    int size = Unsafe.SizeOf<TKey>();
+                    ref byte destination = ref cursor.Room(size, ref writer);
+                    Unsafe.WriteUnaligned(ref destination,
+                        Unsafe.ReadUnaligned<TKey>(ref Unsafe.Add(ref slot, keyOffset)));
+                    cursor.Advance(size);
+                }
+
+                TBase value = NinoRun.Value<TBase>(ref slot);
+                if (value == null)
+                    NinoWriteCursor.Null(ref cursor, ref writer);
+                else if (typeof(TDepth) == typeof(DeepNodes) || !default(TCases).TryWrite(value, ref cursor, ref writer))
+                    NinoWriteCursor.Other(value, ref cursor, ref writer, outline: true);
+            }
+            cursor.Back(ref writer);
+            if (count >= 0 ? left != 0 || !Unsafe.IsNullRef(ref walk.TakeValue())
+                : left == 0 && !Unsafe.IsNullRef(ref walk.TakeValue()))
+                NinoThrow.ModifiedDuringWrite();
+            return limit - left;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteDeepNodes<TBase, TCases, TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+            where TWalk : struct, INinoNodeWalk =>
+            WriteNodes<TBase, TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
+#endif
 
         private readonly struct DenseRead { }
         private readonly struct Int32KeyRead { }

@@ -265,6 +265,14 @@ namespace Nino.Immutable
             private static ListNode<T> Build(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
             {
                 bool sorted = typeof(TShape) == typeof(SortedSetNodeShape);
+                if (!sorted && count == 1)
+                {
+                    T keyAtLeaf = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                        ? first
+                        : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref first));
+                    return CreateNode(keyAtLeaf, empty, empty, 1, 1, type);
+                }
+
                 int leftCount = (sorted ? count - 1 : count) >> 1;
                 int rightCount = count - leftCount - 1;
                 var left = leftCount == 0 ? empty : Build(ref first, leftCount, empty, type);
@@ -277,13 +285,20 @@ namespace Nino.Immutable
                 if (sorted && SortedSetTree<T>.RuntimeNode.Usable)
                     return Unsafe.As<ListNode<T>>(SortedSetTree<T>.RuntimeNode.Create(key, left, right, true));
 #endif
+                return CreateNode(key, left, right, count, (byte)(1 + Math.Max(left._height, right._height)), type);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static ListNode<T> CreateNode(T key, ListNode<T> left, ListNode<T> right, int count,
+                byte height, IntPtr type)
+            {
                 var node = new ListNode<T>
                 {
                     _key = key,
                     _frozen = true,
                     _left = left,
                     _right = right,
-                    _height = (byte)(1 + Math.Max(left._height, right._height)),
+                    _height = height,
                     _count = count
                 };
                 ObjectTypes.Retype(node, type);

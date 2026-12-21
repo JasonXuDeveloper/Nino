@@ -1,3 +1,4 @@
+using System.Threading;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -42,6 +43,24 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TValueFormatter>() &&
+                SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary &&
+                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
+            {
+                var set = CollectionFields.Set(sorted);
+                ref int version = ref CollectionFields.Version(set);
+                int before = Volatile.Read(ref version);
+                nint item = SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Item;
+                var walk = new NinoNodeTree(CollectionFields.Root(set), null,
+                    (int)SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Left,
+                    (int)SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Right, item + valueOffset);
+                NinoGathered.WriteNodes<TValueFormatter, NinoNodeTree>(walk, set.Count, key, ref writer);
+                if (before != Volatile.Read(ref version))
+                    NinoThrow.ModifiedDuringWrite();
+                return;
+            }
+#endif
             if (SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary)
             {
                 BclCollections<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>
@@ -268,6 +287,16 @@ namespace Nino.Core
         {
             if (ConcurrentTables.Plan<TKey, TValue>.Chained)
             {
+#if NET8_0_OR_GREATER
+                int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
+                if (key != NinoRun.NoKey && NinoGathered.WritesNodes<TValueFormatter>())
+                {
+                    var walk = ConcurrentTables.NodeWalk(concurrent, out int offset);
+                    NinoGathered.WriteNodes<TValueFormatter, ConcurrentTables.BucketNodeWalk>(walk, -1,
+                        key + (offset << 8), ref writer);
+                    return;
+                }
+#endif
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, ref writer);
             }

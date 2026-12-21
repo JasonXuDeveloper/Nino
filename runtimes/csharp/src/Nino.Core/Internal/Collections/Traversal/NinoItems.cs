@@ -383,6 +383,13 @@ namespace Nino.Core.Internal
                 !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
                 (NinoKind<TA, TFormatterA>.Kind is NinoElementKind.Raw or NinoElementKind.Slot) &&
                 (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
+            if (cursorOnly && NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
+            {
+                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(
+                    in run, a, b, ref reader.Peek(), reader.Remaining, default));
+                return;
+            }
+
             // The table fill already owns a reader that it discards on failure.
             if (ownsReader && !cursorOnly)
             {

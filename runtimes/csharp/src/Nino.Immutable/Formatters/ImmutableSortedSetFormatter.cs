@@ -89,10 +89,16 @@ namespace Nino.Immutable
                     return Build(new ArraySegment<T>(items, 0, input.Count));
 
                 // Sort the rented workspace in place. The public builder would copy it before sorting.
-                Array.Sort(items, 0, input.Count);
-                var sorted = new NinoTreeInput<T>(items.AsSpan(0, input.Count));
-                if (!sorted.Increasing())
-                    ImmutableCollections.DuplicateKey(typeof(ImmutableSortedSet<T>));
+                var values = items.AsSpan(0, input.Count);
+                var sorted = new NinoTreeInput<T>(values);
+                if (sorted.Decreasing())
+                    values.Reverse();
+                else
+                {
+                    Array.Sort(items, 0, input.Count);
+                    if (!sorted.Increasing())
+                        ImmutableCollections.DuplicateKey(typeof(ImmutableSortedSet<T>));
+                }
                 return SortedSetTree<T>.CreateOrdered(sorted);
             }
             finally

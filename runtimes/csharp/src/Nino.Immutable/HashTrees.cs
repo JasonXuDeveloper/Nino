@@ -378,6 +378,18 @@ namespace Nino.Immutable
         private static void BadCount() => throw new InvalidOperationException("Nino: invalid immutable hash tree.");
 #endif
 
+#if NET8_0_OR_GREATER
+        private static class BucketOffsets
+        {
+            internal static readonly int Item = NinoTreeWalk.OffsetOf(Sample, ref Sample._value._firstValue);
+            internal static readonly int Rest = NinoTreeWalk.OffsetOf(Sample, ref Sample._value._additionalElements);
+        }
+
+        public static NinoHashNodeTree NodeWalk(Node root, Node end, int value) =>
+            new(root, end, LeftAt, RightAt, NoMore, BucketOffsets.Item + value,
+                BucketOffsets.Rest, ListNode<TItem>.KeyAt + value, ListNode<TItem>.LeftAt, ListNode<TItem>.RightAt);
+#endif
+
         internal struct Items : INinoGatherSource<TItem>
         {
             private NinoTreeWalk _buckets;
@@ -577,6 +589,11 @@ namespace Nino.Immutable
         public static HashTree<KeyValuePair<TKey, TValue>>.Items PairsOf(ImmutableDictionary<TKey, TValue> dictionary) =>
             HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(ViewOf(dictionary)._root, End);
 
+#if NET8_0_OR_GREATER
+        internal static NinoHashNodeTree NodeWalk(ImmutableDictionary<TKey, TValue> dictionary, int value) =>
+            HashTree<KeyValuePair<TKey, TValue>>.NodeWalk(ViewOf(dictionary)._root, End, value);
+#endif
+
         internal static void Write<TFormatter>(ImmutableDictionary<TKey, TValue> dictionary, ref Writer writer)
             where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>> =>
             HashTree<KeyValuePair<TKey, TValue>>.Write<TFormatter, BucketEnd>(ViewOf(dictionary)._root, dictionary.Count, ref writer);
@@ -688,6 +705,17 @@ namespace Nino.Immutable
             var aligned = ImmutableCollections.RentAligned(items);
             try
             {
+                var keys = hashes.AsSpan(0, count);
+                if (new NinoTreeInput<int>(keys).Decreasing())
+                {
+                    // Distinct hashes in reverse order need neither a comparison sort nor a collision scan.
+                    keys.Reverse();
+                    var values = aligned.AsSpan(0, count);
+                    values.Reverse();
+                    var ordered = new NinoTreeInput<T>(values);
+                    return CreateOrdered(in ordered, keys);
+                }
+
                 Array.Sort(hashes, aligned, 0, count);
                 return CreateBuckets(new NinoTreeInput<T>(aligned.AsSpan(0, count)), hashes.AsSpan(0, count));
             }

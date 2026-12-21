@@ -24,9 +24,8 @@ namespace Nino.Core
                 return;
             }
 
-            int length = value.Length;
-            ref byte destination = ref Ensure(NinoStrings.MaxSize(length));
-            Skip(NinoStrings.WriteNonNull(ref destination, value, length));
+            ref byte destination = ref Ensure(NinoStrings.MaxSize(value.Length));
+            Skip(NinoStrings.WriteNonNull(ref destination, value, value.Length));
         }
 
         /// <summary>Longest string encoded before the byte count's header width is known.</summary>
