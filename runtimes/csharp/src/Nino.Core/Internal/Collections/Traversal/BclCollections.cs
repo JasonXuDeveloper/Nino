@@ -337,9 +337,7 @@ namespace Nino.Core
         {
             if (!CollectionViews.LinkedList || linked.Count != 0)
             {
-                var adds = new NinoGather.Adds<LinkedList<T>, T, AddLast>(linked);
-                NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<LinkedList<T>, T, AddLast>>(ref adds, length,
-                    ref reader);
+                ReadLinkedPublic(linked, length, ref reader);
                 return;
             }
 
@@ -351,6 +349,14 @@ namespace Nino.Core
             else
                 NinoGather.ReadAll<T, TFormatter, LinkedListReadTarget<T>>(ref links, length, ref reader);
             links.Close(length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadLinkedPublic(LinkedList<T> linked, int length, ref Reader reader)
+        {
+            var adds = new NinoGather.Adds<LinkedList<T>, T, AddLast>(linked);
+            NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<LinkedList<T>, T, AddLast>>(ref adds, length,
+                ref reader);
         }
 
         /// <summary>
@@ -430,13 +436,14 @@ namespace Nino.Core
     /// </summary>
     internal struct LinkedListReadTarget<T> : INinoGatherTarget<T>
     {
-        private readonly LinkedList<T> _list;
-        private LinkedListNode<T> _first, _last;
+        internal readonly LinkedList<T> List;
+        internal LinkedListNode<T> First;
+        private LinkedListNode<T> _last;
 
         public LinkedListReadTarget(LinkedList<T> list)
         {
-            _list = list;
-            _first = _last = null;
+            List = list;
+            First = _last = null;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -449,10 +456,10 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal LinkedListNode<T> Append(T item, LinkedListNode<T> last)
+        private LinkedListNode<T> Append(T item, LinkedListNode<T> last)
         {
             var node = new LinkedListNode<T>(item);
-            CollectionFields.Append(_list, node, last, ref _first);
+            CollectionFields.Append(List, node, last, ref First);
             return node;
         }
 
@@ -492,10 +499,10 @@ namespace Nino.Core
         {
             if (_last == null)
                 return;
-            CollectionFields.Close(_first, _last);
-            CollectionFields.Head(_list) = _first;
-            CollectionFields.Count(_list) = count;
-            CollectionFields.Version(_list)++;
+            CollectionFields.Close(First, _last);
+            CollectionFields.Head(List) = First;
+            CollectionFields.Count(List) = count;
+            CollectionFields.Version(List)++;
         }
     }
 }

@@ -12,6 +12,32 @@ namespace Nino.UnitTests;
 public class PolymorphismTests
 {
     [TestMethod]
+    public void FixedPolymorphicRunResumesAfterNullAndReplacement()
+    {
+        FixedRunBase[] source = Enumerable.Range(0, 32)
+            .Select(i => i % 2 == 0 ? (FixedRunBase)new FixedRunOne { Id = i, X = i * 2 }
+                : new FixedRunTwo { Id = i, X = i * 3, Y = -i }).ToArray();
+        var target = NinoDeserializer.Deserialize<FixedRunBase[]>(NinoSerializer.Serialize(source));
+        var first = target[0];
+        var last = target[^1];
+        source[3] = null;
+        source[4] = new FixedRunTwo { Id = 4, X = 17, Y = -89 };
+
+        var bytes = NinoSerializer.Serialize(source);
+        NinoDeserializer.Deserialize(bytes, ref target);
+
+        Assert.AreSame(first, target[0]);
+        Assert.AreSame(last, target[^1]);
+        Assert.IsNull(target[3]);
+        var replaced = (FixedRunTwo)target[4];
+        Assert.AreEqual(17, replaced.X);
+        Assert.AreEqual(-89, replaced.Y);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize<FixedRunBase[]>(bytes.AsSpan(0, bytes.Length - 1)));
+    }
+
+    [TestMethod]
     public void SplitPairsAndQueueAndLookupPreservePolymorphicWireOrder()
     {
         TestClass[] items = { new TestClass2 { A = 3, C = 7 }, null, new() { A = 5 } };
@@ -189,4 +215,23 @@ public class PolymorphismTests
             }
         }
     }
+}
+
+[NinoType]
+public abstract class FixedRunBase
+{
+    public int Id;
+}
+
+[NinoType]
+public sealed class FixedRunOne : FixedRunBase
+{
+    public int X;
+}
+
+[NinoType]
+public sealed class FixedRunTwo : FixedRunBase
+{
+    public int X;
+    public int Y;
 }

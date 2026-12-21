@@ -349,7 +349,8 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         m.RawBody, !m.Depth.Nests, middle, FlatRuns: m.Flat is { NestOnly: false },
                         FlatWrite: !m.Depth.Nests && m.Flat is { NestOnly: false, WriteSingle: true },
                         Sealed: m.Kind == FormatterKind.SealedClass,
-                        DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m))
+                        DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m),
+                        RawCursorRead: BodyEmitter.CanReadRawDispatch(m))
                     : null;
             })
             .Select(static (x, _) => new EquatableArray<DispatchEntry>(

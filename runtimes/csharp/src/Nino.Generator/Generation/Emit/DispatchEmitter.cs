@@ -422,7 +422,7 @@ internal static class DispatchEmitter
         w.Line($"internal const int __MaxDispatchPrefix = {prefix.ToString(CultureInfo.InvariantCulture)};");
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
-            EmitReadRun(w, t, services, cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0));
+            EmitReadRun(w, t, services, cases);
         if (runLoop)
         {
             string loops = $"{Core}INinoFormatter";
@@ -446,13 +446,15 @@ internal static class DispatchEmitter
 
     // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the
     // concrete base and case types are known.
-    private static void EmitReadRun(CodeWriter w, string t, string services, bool rawBodies)
+    private static void EmitReadRun(CodeWriter w, string t, string services, DispatchEntry[] cases)
     {
         w.Line();
         w.Line(GeneratedCode.NoInline);
         // Let each fixed body check its own width. A shared prefix check would also have to keep its result across the switch.
-        string prefixSize = rawBodies ? "0" : "__MaxDispatchPrefix";
-        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, {prefixSize});");
+        string read = cases.All(static c => c.RawCursorRead)
+            ? $"ReadRawRun<{t}, __Cases>(in run, ref reader, {string.Join(" && ", cases.Select(static c => c.FormatterName + ".__Check.Read"))})"
+            : $"ReadRun<{t}, __Cases>(in run, ref reader, {(cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0) ? "0" : "__MaxDispatchPrefix")})";
+        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.{read};");
     }
 
     private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype, bool writeCases,
@@ -520,6 +522,24 @@ internal static class DispatchEmitter
         w.Line("#endif");
         w.Line("return false;");
         w.Close();
+        if (subtypes.All(static subtype => subtype.RawCursorRead))
+        {
+            w.Line();
+            w.Line(GeneratedCode.Inline);
+            w.Open($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value)");
+            w.Open("switch (id)");
+            foreach (var subtype in subtypes)
+            {
+                w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}:");
+                using var indent = w.Indent();
+                w.Line($"if (value != null && !(value is {subtype.TypeName})) return -1;");
+                w.Line($"return {subtype.FormatterName}.__ReadRawDispatch(ref source, available, " +
+                       $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value));");
+            }
+            w.Close();
+            w.Line("return -1;");
+            w.Close();
+        }
         w.Close();
     }
 

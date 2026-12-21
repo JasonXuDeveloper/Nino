@@ -589,14 +589,20 @@ namespace Nino.Core.Internal
             bool links = typeof(TDelivery) == typeof(LinkedDelivery);
             for (int i = 0; i < length; i++)
             {
-                T item = default;
                 if (links)
                 {
-                    default(TFormatter).Deserialize(ref reader, ref item);
-                    state = LinkedDelivery.Add(ref target, ref item, state);
+                    T value = default;
+                    default(TFormatter).Deserialize(ref reader, ref value);
+                    // ReadLinked binds this mode to the typed target and its node tail.
+                    ref var linked = ref Unsafe.As<TTarget, LinkedListReadTarget<T>>(ref target);
+                    var node = new LinkedListNode<T>(value);
+                    CollectionFields.Append(linked.List, node, Unsafe.As<TState, LinkedListNode<T>>(ref state),
+                        ref linked.First);
+                    state = Unsafe.As<LinkedListNode<T>, TState>(ref node);
                 }
                 else
                 {
+                    T item = default;
                     default(TReader).Read(ref reader, ref item);
                     target.Add(MemoryMarshal.CreateSpan(ref item, 1));
                 }
@@ -606,18 +612,7 @@ namespace Nino.Core.Internal
 
         private readonly struct SpanDelivery { }
 
-        private readonly struct LinkedDelivery
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static TState Add<T, TTarget, TState>(scoped ref TTarget target, scoped ref T item, TState state)
-                where TTarget : struct, INinoGatherTarget<T>
-            {
-                // ReadLinked binds this inserter to the typed target and its node tail.
-                ref var links = ref Unsafe.As<TTarget, LinkedListReadTarget<T>>(ref target);
-                var node = links.Append(item, Unsafe.As<TState, LinkedListNode<T>>(ref state));
-                return Unsafe.As<LinkedListNode<T>, TState>(ref node);
-            }
-        }
+        private readonly struct LinkedDelivery { }
 
         internal interface IElementReader<T>
         {

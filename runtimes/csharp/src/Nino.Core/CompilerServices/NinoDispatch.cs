@@ -24,6 +24,9 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
         bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
+
+        /// <summary>Reads a fixed body whose layout was checked before the run, or returns -1 to leave the item.</summary>
+        int TryReadRaw(int id, ref byte source, int available, ref TBase value) => -1;
     }
 
     /// <summary>Run dispatch over a generated base's exact subtype cases.</summary>
@@ -246,6 +249,18 @@ namespace Nino.Core.CompilerServices
                 ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
         }
 
+        /// <summary>Reads a raw run with the cursor local for the duration of its fixed bodies.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadRawRun<TBase, TCases>(in NinoRun run, ref Reader reader, bool checkedLayouts)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            if (checkedLayouts && run.Key == NinoRun.NoKey && !NinoObject.IsDeep(ref reader))
+                ReadRun<TBase, TCases>(in run, ref reader, 0, keyed: false, raw: true);
+            else
+                ReadRun<TBase, TCases>(in run, ref reader, 0);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadKeyedRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
             where TBase : class
@@ -253,7 +268,7 @@ namespace Nino.Core.CompilerServices
             ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed)
+        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed, bool raw = false)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -261,24 +276,59 @@ namespace Nino.Core.CompilerServices
             nint stride = run.Stride;
             int key = run.Key;
             // A successful subtype body returns at the depth at which it was entered.
-            bool shallow = !NinoObject.IsDeep(ref reader);
+            bool shallow = raw || !NinoObject.IsDeep(ref reader);
+            ref byte cursor = ref (raw ? ref reader.Peek() : ref Unsafe.NullRef<byte>());
+            int available = raw ? reader.Remaining : 0;
             for (int left = run.Count; left > 0; left--)
             {
                 ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
                 ref byte current = ref entry;
                 // Import the advance before the cases can exhaust the JIT's locals budget.
                 entry = ref Unsafe.Add(ref entry, stride);
+                if (raw)
+                {
+                    if (available >= sizeof(int))
+                    {
+                        int type = NinoUnsafe.Read<int>(ref cursor);
+                        int read = default(TCases).TryReadRaw(type, ref Unsafe.Add(ref cursor, sizeof(int)),
+                            available - sizeof(int), ref value);
+                        if (read >= 0)
+                        {
+                            int consumed = sizeof(int) + read;
+                            cursor = ref Unsafe.Add(ref cursor, consumed);
+                            available -= consumed;
+                            continue;
+                        }
+                    }
+
+                    reader.UnsafeAdvance(reader.Remaining - available);
+                    ReadRawFallback<TBase, TCases>(ref reader, ref value);
+                    cursor = ref reader.Peek();
+                    available = reader.Remaining;
+                    continue;
+                }
+
                 int id;
                 bool prefixChecked;
                 if (keyed)
                     id = ReadKeyAndTypeId(ref current, key, ref reader, prefixSize, out prefixChecked);
                 else
                     id = ReadTypeId(ref reader, prefixSize, out prefixChecked);
-                if (shallow && default(TCases).TryRead(id, ref reader, ref value, prefixChecked))
-                    continue;
-
-                NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
+                if (!shallow || !default(TCases).TryRead(id, ref reader, ref value, prefixChecked))
+                    NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
             }
+            if (raw)
+                reader.UnsafeAdvance(reader.Remaining - available);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadRawFallback<TBase, TCases>(ref Reader reader, ref TBase value)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            int id = reader.UnsafeRead<int>();
+            if (!default(TCases).TryRead(id, ref reader, ref value, prefixChecked: false))
+                NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

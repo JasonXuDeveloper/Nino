@@ -673,7 +673,7 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
-    int DispatchPrefixSize, bool ClosedGeneric = false)
+    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);
