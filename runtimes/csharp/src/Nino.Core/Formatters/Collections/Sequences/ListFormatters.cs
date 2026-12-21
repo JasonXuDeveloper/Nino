@@ -120,10 +120,15 @@ namespace Nino.Core
         private static void FillReferences(ref TList value, int length, bool plain, ref Reader reader)
         {
             ref T first = ref Unsafe.NullRef<T>();
-            if (value == null && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
+            if (value == null && CollectionViews.List)
             {
-                value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
-                first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
+                if (plain || typeof(TList) == typeof(List<T>))
+                {
+                    value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
+                }
+                else
+                    first = ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
             }
             else
                 first = ref OpenReferenceFallback(ref value, length, plain);

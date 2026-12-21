@@ -177,8 +177,7 @@ namespace Nino.Core.Internal
             for (int i = 0; i < 40; i++)
             {
                 var node = new LinkedListNode<string>("n" + i);
-                CollectionFields.Append(built, node, last);
-                first ??= node;
+                CollectionFields.Append(built, node, last, ref first);
                 last = node;
             }
             ObjectFields.At<LinkedListNode<string>>(built, at.Head) = first;

@@ -67,7 +67,7 @@ namespace Nino.Core
     }
 
     /// <summary>Commits public map entries in wire order, using the destination's comparer.</summary>
-    internal struct NinoMapAdds<TKey, TValue, TDictionary> : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+    internal struct NinoMapAdds<TKey, TValue, TDictionary> : NinoGather.IPairTarget<TKey, TValue>
         where TDictionary : class, IDictionary<TKey, TValue>
     {
         private readonly TDictionary _map;
@@ -80,13 +80,17 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
+        public void Add(ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
         {
             foreach (var pair in chunk)
-            {
-                NinoCollections.AddUnique(_map, pair.Key, pair.Value, _count);
-                _count++;
-            }
+                Add(pair.Key, pair.Value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(TKey key, TValue value)
+        {
+            NinoCollections.AddUnique(_map, key, value, _count);
+            _count++;
         }
     }
 
@@ -898,7 +902,13 @@ namespace Nino.Core
                     return;
                 }
 
-                // The caller's reader stays promotable. A failed refill does not commit this cursor.
+                ReadRefill(map, length, ref reader);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static void ReadRefill(TDictionary map, int length, ref Reader reader)
+            {
+                // A failed refill does not commit this cursor.
                 Reader copy = reader;
                 Refill(map, length, ref copy);
                 reader = copy;
@@ -937,8 +947,8 @@ namespace Nino.Core
                     return;
 
                 var adds = new NinoMapAdds<TKey, TValue, TDictionary>(map);
-                NinoGather.ReadEach<KeyValuePair<TKey, TValue>, NinoGather.PairItems<TKey, TValue, TKeyFormatter,
-                    TValueFormatter>, NinoMapAdds<TKey, TValue, TDictionary>>(ref adds, length, ref reader);
+                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter,
+                    NinoMapAdds<TKey, TValue, TDictionary>>(ref adds, length, ref reader);
             }
         }
 

@@ -178,6 +178,23 @@ namespace Nino.Core.Internal
 #endif
         }
 
+#if NET8_0_OR_GREATER
+        // A derived list can be factory-created with storage already in use. The layout is checked by the caller.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ref T OpenCreatedReferences<TList, T>(scoped ref TList value, int count) where TList : List<T>
+        {
+            TList list = value = NinoActivator<TList>.Create();
+            if (CollectionFields.Items<T>(list).Length != 0)
+                return ref SetCountOverwritten(list, count);
+
+            var items = new T[count];
+            CollectionFields.Items<T>(list) = items;
+            CollectionFields.Size<T>(list) = count;
+            CollectionFields.Version<T>(list)++;
+            return ref NinoUnsafe.GetArrayDataReference(items);
+        }
+#endif
+
         /// <summary>
         /// The first element of <paramref name="list"/> (a new one when null) holding <paramref name="count"/>
         /// unmanaged elements that the caller then overwrites entirely; only when <see cref="Direct"/>. A new list's

@@ -276,8 +276,15 @@ namespace Nino.Core.Internal
 
             int bytes = count * stride;
             if (mayOverlap && RawFormatter.Is<T, TFormatter>() && !NinoLayout<T>.HasPadding)
-                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<T, byte>(ref first), bytes)
-                    .CopyTo(MemoryMarshal.CreateSpan(ref destination, bytes));
+            {
+                ref byte source = ref Unsafe.As<T, byte>(ref first);
+                nint distance = Unsafe.ByteOffset(ref source, ref destination);
+                if ((nuint)distance < (uint)bytes || (nuint)(-distance) < (uint)bytes)
+                    MemoryMarshal.CreateReadOnlySpan(ref source, bytes)
+                        .CopyTo(MemoryMarshal.CreateSpan(ref destination, bytes));
+                else
+                    NinoUnsafe.Copy(ref destination, ref source, (uint)bytes);
+            }
             else if (mappedOnly && !RawFormatter.Is<T, TFormatter>())
             {
                 if (NinoGather.InPlace<T, TFormatter>())

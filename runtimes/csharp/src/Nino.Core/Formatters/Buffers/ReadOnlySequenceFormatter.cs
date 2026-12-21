@@ -40,29 +40,28 @@ namespace Nino.Core
                 return;
             }
 
-            WriteSegments(value, ref writer);
-        }
-
-        /// <summary>The length, then each segment's elements: out of line.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSegments(ReadOnlySequence<T> value, ref Writer writer)
-        {
-            int length = checked((int)value.Length);
             int stride = NinoKind.Stride<T, TFormatter>();
-            if (stride > 0 && (long)length * stride <= int.MaxValue - NinoWire.LengthSize)
-                WriteSegments<FixedWidth>(value, length, stride, ref writer);
+            if (stride > 0)
+                WriteSegments<FixedWidth>(value, stride, ref writer);
             else
-                WriteSegments<VariableWidth>(value, length, 0, ref writer);
+                WriteSegments<VariableWidth>(value, 0, ref writer);
         }
 
         private struct FixedWidth { }
         private struct VariableWidth { }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSegments<TWidth>(ReadOnlySequence<T> value, int length, int stride, ref Writer writer)
+        private static void WriteSegments<TWidth>(ReadOnlySequence<T> value, int stride, ref Writer writer)
             where TWidth : struct
         {
+            int length = checked((int)value.Length);
             bool fixedWidth = typeof(TWidth) == typeof(FixedWidth);
+            if (fixedWidth && (long)length * stride > int.MaxValue - NinoWire.LengthSize)
+            {
+                WriteSegments<VariableWidth>(value, 0, ref writer);
+                return;
+            }
+
             ref byte destination = ref Unsafe.NullRef<byte>();
             if (fixedWidth)
                 destination = ref writer.ReserveCounted(length, stride);

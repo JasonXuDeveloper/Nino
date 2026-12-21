@@ -183,6 +183,7 @@ namespace Nino.Core
         /// bucket counted (hash flooding, <see cref="NinoSettings.MaxHashCollisions"/>). The first pair of the first
         /// dictionary of these types is added through its public API, to learn the type of its nodes.
         /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static ConcurrentDictionary<TKey, TValue> CreateConcurrentBuilt(int length, ref Reader reader)
         {
             var builds = new Builds(ConcurrentTables.Create<TKey, TValue>(length));
@@ -196,8 +197,16 @@ namespace Nino.Core
                 return builds.Concurrent;
             }
 #endif
-            NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
-                length, ref reader, readRuns: true);
+            if (NinoKind<TKeyFormatter>.ReadRuns || NinoKind<TValueFormatter>.ReadRuns)
+            {
+                Reader local = default;
+                reader.CopyTo(ref local);
+                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter, Builds>(ref builds, length, ref local);
+                local.CopyTo(ref reader);
+            }
+            else
+                NinoGather.ReadAll<KeyValuePair<TKey, TValue>,
+                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds, length, ref reader);
             return builds.Concurrent;
         }
 
@@ -356,7 +365,8 @@ namespace Nino.Core
         /// (<see cref="ConcurrentTables.Builder{TKey,TValue}"/>), each key's bucket counted. The first pair of the first
         /// dictionary of these types is added through its public API, to learn the type of its nodes.
         /// </summary>
-        private struct Builds : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+        private struct Builds : INinoGatherTarget<KeyValuePair<TKey, TValue>>,
+            NinoGather.INativeTarget<KeyValuePair<TKey, TValue>>, NinoGather.IPairTarget<TKey, TValue>
         {
             public readonly ConcurrentDictionary<TKey, TValue> Concurrent;
             private IntPtr _nodes;
@@ -369,28 +379,34 @@ namespace Nino.Core
                 _builder = _nodes != IntPtr.Zero ? new ConcurrentTables.Builder<TKey, TValue>(concurrent, _nodes) : default;
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(Span<KeyValuePair<TKey, TValue>> chunk) => Add((ReadOnlySpan<KeyValuePair<TKey, TValue>>)chunk);
 
-            public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
+            public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk) =>
+                NinoGather.Deliver<KeyValuePair<TKey, TValue>, Builds>(ref this, chunk);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(KeyValuePair<TKey, TValue> pair) => Add(pair.Key, pair.Value);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(TKey key, TValue value)
             {
-                ref KeyValuePair<TKey, TValue> first = ref MemoryMarshal.GetReference(chunk);
-                ref KeyValuePair<TKey, TValue> end = ref Unsafe.Add(ref first, chunk.Length);
-                for (; !Unsafe.AreSame(ref first, ref end); first = ref Unsafe.Add(ref first, 1))
-                {
-                    var pair = first;
-                    if (NinoUnsafe.IsNull(pair.Key))
-                        NinoThrow.NullKey(Concurrent);
-                    if (_nodes == IntPtr.Zero)
-                    {
-                        // Empty, so it cannot hold the key yet.
-                        Concurrent.TryAdd(pair.Key, pair.Value);
-                        _nodes = ConcurrentTables.TypeOfNodes(Concurrent, pair.Key);
-                        ConcurrentTables.Plan<TKey, TValue>.NodeType = _nodes;
-                        _builder = new ConcurrentTables.Builder<TKey, TValue>(Concurrent, _nodes);
-                    }
-                    else if (!_builder.Add(pair.Key, pair.Value))
-                        NinoThrow.DuplicateKey(Concurrent.GetType());
-                }
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(Concurrent);
+                if (_nodes == IntPtr.Zero)
+                    AddFirst(key, value);
+                else if (!_builder.Add(key, value))
+                    NinoThrow.DuplicateKey(Concurrent.GetType());
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private void AddFirst(TKey key, TValue value)
+            {
+                // Empty, so it cannot hold the key yet.
+                Concurrent.TryAdd(key, value);
+                _nodes = ConcurrentTables.TypeOfNodes(Concurrent, key);
+                ConcurrentTables.Plan<TKey, TValue>.NodeType = _nodes;
+                _builder = new ConcurrentTables.Builder<TKey, TValue>(Concurrent, _nodes);
             }
         }
 

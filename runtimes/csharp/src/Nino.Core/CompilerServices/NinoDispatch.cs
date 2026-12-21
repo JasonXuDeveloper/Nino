@@ -261,7 +261,7 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             ref byte entry = ref run.First;
-            int stride = run.Stride;
+            nint stride = run.Stride;
             int key = run.Key;
             // A successful subtype body returns at the depth at which it was entered.
             bool shallow = !NinoObject.IsDeep(ref reader);
@@ -270,7 +270,7 @@ namespace Nino.Core.CompilerServices
                 ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
                 ref byte current = ref entry;
                 // Import the advance before the cases can exhaust the JIT's locals budget.
-                entry = ref NinoRun.Next(ref entry, stride);
+                entry = ref Unsafe.Add(ref entry, stride);
                 int id;
                 bool prefixChecked;
                 if (typeof(TLayout) == typeof(Int32KeyRead))

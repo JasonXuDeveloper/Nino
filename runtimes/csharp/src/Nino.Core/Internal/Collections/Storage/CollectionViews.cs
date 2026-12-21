@@ -169,6 +169,7 @@ namespace Nino.Core.Internal
         public static readonly bool List = ListLayout.HasValue;
         public static readonly int ListItems = ListLayout?.Items ?? 0;
         public static readonly int ListSize = ListLayout?.Size ?? 0;
+        public static readonly int ListVersion = ListLayout?.Version ?? 0;
 
         // Collection<T>: the IList<T> it wraps (CollectionFields.List: the List<T> it is, most of the time).
         private static readonly CollectionOffsets? CollectionLayout = Find(CheckCollection, new Func<CollectionOffsets>[]

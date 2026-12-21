@@ -393,6 +393,25 @@ public class StorageMatrixTests
         return (T)value;
     }
 
+    [TestMethod]
+    public void ReadOnlySequenceWriteHandlesOverlappingSegment()
+    {
+        using var buffer = new NinoArrayBufferWriter(256);
+        var payload = Enumerable.Range(1, 96).Select(static i => (byte)i).ToArray();
+        var source = buffer.GetMemory(256).Slice(12, payload.Length);
+        payload.AsSpan().CopyTo(source.Span);
+
+        var first = new Segment<byte>(new byte[] { 0 });
+        var last = first.Append(source);
+        var sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var writer = new Writer(buffer);
+        default(ReadOnlySequenceFormatter<byte, UnmanagedFormatter<byte>>).Serialize(sequence, ref writer);
+        writer.Flush();
+
+        CollectionAssert.AreEqual(new byte[] { 0 }.Concat(payload).ToArray(),
+            NinoDeserializer.Deserialize<byte[]>(buffer.WrittenSpan));
+    }
+
     private static ReadOnlySequence<T> Segments<T>(T[] items)
     {
         if (items.Length < 2)

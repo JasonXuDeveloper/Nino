@@ -332,26 +332,32 @@ namespace Nino.Core
         {
             private readonly LinkedList<T> _list;
             private LinkedListNode<T> _first, _last;
-            private int _count;
 
             public Links(LinkedList<T> list)
             {
                 _list = list;
                 _first = _last = null;
-                _count = 0;
             }
 
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Add(Span<T> chunk) =>
-                AddItems(ref MemoryMarshal.GetReference(chunk), chunk.Length, unaligned: false);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(Span<T> chunk)
+            {
+                if (chunk.Length == 1)
+                    Add(MemoryMarshal.GetReference(chunk));
+                else
+                    AddItems(ref MemoryMarshal.GetReference(chunk), chunk.Length, unaligned: false);
+            }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private LinkedListNode<T> Append(T item, LinkedListNode<T> last)
             {
                 var node = new LinkedListNode<T>(item);
-                CollectionFields.Append(_list, node, last);
+                CollectionFields.Append(_list, node, last, ref _first);
                 return node;
             }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private void Add(T item) => _last = Append(item, _last);
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void ReadNative(int length, ref Reader reader)
@@ -370,22 +376,20 @@ namespace Nino.Core
                     return;
 
                 var last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, _last);
-                _first ??= last;
                 ref T end = ref Unsafe.Add(ref item, length);
                 for (item = ref Unsafe.Add(ref item, 1); !Unsafe.AreSame(ref item, ref end);
                     item = ref Unsafe.Add(ref item, 1))
                     last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, last);
                 _last = last;
-                _count += length;
             }
 
-            public void Close()
+            public void Close(int count)
             {
                 if (_last == null)
                     return;
                 CollectionFields.Close(_first, _last);
                 CollectionFields.Head(_list) = _first;
-                CollectionFields.Count(_list) = _count;
+                CollectionFields.Count(_list) = count;
                 CollectionFields.Version(_list)++;
             }
         }
@@ -397,9 +401,8 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Read a chunk at a time and linked (<see cref="Links"/>), or added through AddLast where the list's layout
-        /// is not known or it is not empty. Out of line: the target's fields and both calls
-        /// inlined into every read of a list took stack there (asm.py).
+        /// Links into a checked empty list, or uses AddLast for the public path. Generated dispatch
+        /// delivers each decoded value straight to the node builder.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadLinked(LinkedList<T> linked, int length, ref Reader reader)
@@ -415,11 +418,11 @@ namespace Nino.Core
             var links = new Links(linked);
             if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
                 links.ReadNative(length, ref reader);
-            else if (NinoKind<TFormatter>.ReadRuns && (length >= 16 || NinoGather.SmallReferenceRun<T>(length)))
-                NinoGather.ReadGeneratedRun<T, TFormatter, Links>(ref links, length, ref reader);
+            else if (NinoKind<TFormatter>.ReadRuns)
+                NinoGather.ReadEachFormatted<T, TFormatter, Links>(ref links, length, ref reader);
             else
                 NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
-            links.Close();
+            links.Close(length);
         }
 
         /// <summary>

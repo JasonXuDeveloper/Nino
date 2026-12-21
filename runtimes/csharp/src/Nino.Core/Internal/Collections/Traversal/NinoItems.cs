@@ -173,7 +173,11 @@ namespace Nino.Core.Internal
 
                 return NinoStringRuns.Read(run, Of<TItemA, TItemB>(a, b), ref data, end, store);
             }
-            return NinoStringRuns.Read(run.Items(a), From<TItemA, TItemB>(b - a), ref data, end, store);
+            var items = run.Items(a);
+            var pairItems = From<TItemA, TItemB>(b - a);
+            return typeof(TStore) == typeof(NinoStringRuns.InPlace)
+                ? NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end)
+                : NinoStringRuns.Read(items, pairItems, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

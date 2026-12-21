@@ -434,40 +434,16 @@ namespace Nino.Core.Internal
         /// setup took registers and stack from every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader,
-            bool readRuns = false)
+        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
         {
             if (length != 0)
-                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader,
-                    ReadsChunks<T, TFormatter>() || readRuns && NinoKind<TFormatter>.ReadRuns);
-        }
-
-        // Keep the generated-run and scalar delivery frames separate when the caller can select either.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void ReadGeneratedRun<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
-        {
-#if NET8_0_OR_GREATER
-            if (SmallReferenceRun<T>(length))
-            {
-                SmallRun<T> buffer = default;
-                var items = ((Span<T>)buffer).Slice(0, length);
-                if (NinoCursor.FormatterItem<TFormatter>())
-                    NinoRuns.ReadFresh<T, TFormatter>(items, ref reader);
-                else
-                    NinoRuns.ReadClassElements<T, TFormatter>(ref MemoryMarshal.GetReference(items), length, ref reader);
-                target.Add(items);
-                return;
-            }
-#endif
-            Read<T, TFormatter, TTarget>(ref target, length, ref reader);
+                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader, ReadsChunks<T, TFormatter>());
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool SmallReferenceRun<T>(int count) =>
+        private static bool SmallReferenceRun<T>(int count) =>
 #if NET8_0_OR_GREATER
             !typeof(T).IsValueType && (uint)(count - 1) < SmallRunCount;
 #else
@@ -585,15 +561,40 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TReader : struct, IElementReader<T>
+            where TTarget : struct, INinoGatherTarget<T> =>
+            ReadEach<T, CachedFormatter<T>, TReader, TTarget, ProjectedMode>(ref target, length, ref reader);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadEachFormatted<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
             where TTarget : struct, INinoGatherTarget<T>
+        {
+            Reader local = default;
+            reader.CopyTo(ref local);
+            ReadEach<T, TFormatter, Formatted<T, TFormatter>, TTarget, FormattedMode>(ref target, length, ref local);
+            local.CopyTo(ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadEach<T, TFormatter, TReader, TTarget, TMode>(scoped ref TTarget target, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TReader : struct, IElementReader<T>
+            where TTarget : struct, INinoGatherTarget<T>
+            where TMode : struct
         {
             for (int i = 0; i < length; i++)
             {
                 T item = default;
-                default(TReader).Read(ref reader, ref item);
+                if (typeof(TMode) == typeof(FormattedMode))
+                    default(TFormatter).Deserialize(ref reader, ref item);
+                else
+                    default(TReader).Read(ref reader, ref item);
                 target.Add(MemoryMarshal.CreateSpan(ref item, 1));
             }
         }
+
+        private readonly struct FormattedMode { }
+        private readonly struct ProjectedMode { }
 
         internal interface IElementReader<T>
         {
@@ -606,21 +607,27 @@ namespace Nino.Core.Internal
             public void Read(ref Reader reader, ref T item) => default(TFormatter).Deserialize(ref reader, ref item);
         }
 
-        internal readonly struct PairItems<TKey, TValue, TKeyFormatter, TValueFormatter>
-            : IElementReader<KeyValuePair<TKey, TValue>>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter, TTarget>(
+            scoped ref TTarget target, int length, ref Reader reader)
             where TKeyFormatter : struct, INinoFormatter<TKey>
             where TValueFormatter : struct, INinoFormatter<TValue>
+            where TTarget : struct, IPairTarget<TKey, TValue>
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ref Reader reader, ref KeyValuePair<TKey, TValue> pair)
+            for (int i = 0; i < length; i++)
             {
                 // A standalone block pair would check both widths before reading the key.
                 TKey key = default;
                 TValue value = default;
                 default(TKeyFormatter).Deserialize(ref reader, ref key);
                 default(TValueFormatter).Deserialize(ref reader, ref value);
-                pair = new KeyValuePair<TKey, TValue>(key, value);
+                target.Add(key, value);
             }
+        }
+
+        internal interface IPairTarget<TKey, TValue>
+        {
+            void Add(TKey key, TValue value);
         }
 
         /// <summary>A collection that takes each element through <typeparamref name="TAdder"/>'s <c>Add</c>.</summary>

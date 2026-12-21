@@ -422,7 +422,7 @@ internal static class DispatchEmitter
         w.Line($"internal const int __MaxDispatchPrefix = {prefix.ToString(CultureInfo.InvariantCulture)};");
         EmitReadSubtype(w, t, subtypes, services);
         if (closedForm || runLoop)
-            EmitReadRun(w, t, services);
+            EmitReadRun(w, t, services, cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0));
         if (runLoop)
         {
             string loops = $"{Core}INinoFormatter";
@@ -446,11 +446,13 @@ internal static class DispatchEmitter
 
     // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the
     // concrete base and case types are known.
-    private static void EmitReadRun(CodeWriter w, string t, string services)
+    private static void EmitReadRun(CodeWriter w, string t, string services, bool rawBodies)
     {
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, __MaxDispatchPrefix);");
+        // Let each fixed body check its own width. A shared prefix check would also have to keep its result across the switch.
+        string prefixSize = rawBodies ? "0" : "__MaxDispatchPrefix";
+        w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, {prefixSize});");
     }
 
     private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype, bool writeCases,
