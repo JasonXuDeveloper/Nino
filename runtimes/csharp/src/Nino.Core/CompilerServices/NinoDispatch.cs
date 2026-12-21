@@ -151,7 +151,6 @@ namespace Nino.Core.CompilerServices
                 cursor.Back(ref writer);
         }
 
-#if NET8_0_OR_GREATER
         private readonly struct NoWalkKey { }
         private readonly struct ShallowNodes { }
         private readonly struct DeepNodes { }
@@ -235,7 +234,6 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
             where TWalk : struct, INinoNodeWalk =>
             WriteNodes<TBase, TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
-#endif
 
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

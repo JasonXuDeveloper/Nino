@@ -28,7 +28,6 @@ namespace Nino.Core.CompilerServices
         void Finish();
     }
 
-#if NET8_0_OR_GREATER
     /// <summary>A checked node walk exposing each value slot for the duration of a single write.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoNodeWalk : IDisposable
@@ -39,7 +38,6 @@ namespace Nino.Core.CompilerServices
         /// <summary>Returns the key paired with the current value, either in its node or in separate storage.</summary>
         ref byte Key(ref byte value, nint offset);
     }
-#endif
 
     /// <summary>
     /// Adapts non-contiguous storage in Nino's packages to the shared gather and node writers.
@@ -66,7 +64,6 @@ namespace Nino.Core.CompilerServices
             where TSource : struct, INinoGatherSource<T> =>
             NinoGather.Write<T, TFormatter, TSource>(source, count, ref writer);
 
-#if NET8_0_OR_GREATER
         /// <summary>Whether the formatter can dispatch directly from a node's value slot.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool WritesNodes<TFormatter>() where TFormatter : struct, INinoFormatter =>
@@ -120,7 +117,6 @@ namespace Nino.Core.CompilerServices
                 walk.Dispose();
             }
         }
-#endif
 
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
@@ -257,9 +253,7 @@ namespace Nino.Core.CompilerServices
         private readonly object _end;
         private object[] _stack;
         private readonly int _left, _right;
-#if NET8_0_OR_GREATER
         private readonly int _stackStart;
-#endif
 
         /// <summary>Opens the given child offsets and sentinel. Return a rented stack with <see cref="Finish"/>.</summary>
         public NinoTreeWalk(object root, object end, int left, int right)
@@ -270,19 +264,15 @@ namespace Nino.Core.CompilerServices
             _right = right;
             _stack = null;
             _depth = _deepest = 0;
-#if NET8_0_OR_GREATER
             _stackStart = 0;
-#endif
         }
 
-#if NET8_0_OR_GREATER
         internal NinoTreeWalk(object root, object end, int left, int right, object[] ancestors, int stackStart)
             : this(root, end, left, right)
         {
             _stack = ancestors;
             _stackStart = stackStart;
         }
-#endif
 
         /// <summary>The byte offset of <paramref name="field"/>, a field of <paramref name="node"/>.</summary>
         public static int OffsetOf<TField>(object node, ref TField field) => ObjectFields.OffsetOf(node, ref field);
@@ -460,7 +450,6 @@ namespace Nino.Core.CompilerServices
             return filled;
         }
 
-#if NET8_0_OR_GREATER
         /// <summary>Advances the in-order walk by one node without taking its item.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal object NextNode()
@@ -499,8 +488,6 @@ namespace Nino.Core.CompilerServices
             _stack[_stackStart + depth] = node;
         }
 
-#endif
-
         /// <summary>Gives the stack back and verifies that the tree held exactly the nodes consumed.</summary>
         public void Finish()
         {
@@ -516,10 +503,7 @@ namespace Nino.Core.CompilerServices
                 NinoThrow.ModifiedDuringWrite();
         }
 
-#if NET8_0_OR_GREATER
         internal void AttachAncestors(object[] ancestors) => _stack = ancestors;
-
-#endif
 
         /// <summary>
         /// Walks the subtree under <paramref name="node"/> in order. Returns the filled count, or -1 when the walk
@@ -645,7 +629,6 @@ namespace Nino.Core.CompilerServices
         }
     }
 
-#if NET8_0_OR_GREATER
     /// <summary>The value slots of a validated binary tree.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public struct NinoNodeTree : INinoNodeWalk
@@ -679,9 +662,7 @@ namespace Nino.Core.CompilerServices
 
         public void Dispose() => NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), NinoTreeWalk.MaxDepth);
     }
-#endif
 
-#if NET8_0_OR_GREATER
     /// <summary>A validated hash tree, including the nodes in collision buckets.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public struct NinoHashNodeTree : INinoNodeWalk
@@ -736,7 +717,6 @@ namespace Nino.Core.CompilerServices
         public void Dispose() =>
             NinoGather<object>.Return(new NinoGather<object>.Chunk(_ancestors, 0), 2 * NinoTreeWalk.MaxDepth);
     }
-#endif
 
     /// <summary>A tree whose item occupies one field at a fixed byte offset in every node.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
