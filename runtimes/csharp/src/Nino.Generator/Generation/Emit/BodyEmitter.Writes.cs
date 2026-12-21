@@ -272,17 +272,18 @@ internal sealed partial class BodyEmitter
         _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}), {available} - {written});");
         _w.Close();
         _w.Open("else");
-        _w.Line($"var {id}SlowWriter = {id}Slow(value, writer);");
-        _w.Line($"{id}SlowWriter.CopyCursorTo(ref writer);");
+        _w.Line($"writer.UnsafeSetPosition({id}Slow(value, writer.UnsafeBuffer, writer.Position));");
         _w.Close();
-        // The rare incremental write owns its copy so its call cannot expose the hot writer's address.
+        // Pass the owner and position so the cold call needs neither a Writer argument home nor a return buffer.
         _w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        _w.Open($"static {Core}Writer {id}Slow({T} value, {Core}Writer writer)");
+        _w.Open($"static int {id}Slow({T} value, {Core}NinoArrayBufferWriter buffer, int position)");
+        _w.Line($"var writer = new {Core}Writer(buffer);");
+        _w.Line("writer.UnsafeSetPosition(position);");
         if (keyed)
             EmitKeyedWrites(new MemberGroups(run), batch: false, lengthPrefix: id + "Length");
         else
             EmitPositionalWrites(new MemberGroups(run), batch: false);
-        _w.Line("return writer;");
+        _w.Line("return writer.Position;");
         _w.Close();
     }
 

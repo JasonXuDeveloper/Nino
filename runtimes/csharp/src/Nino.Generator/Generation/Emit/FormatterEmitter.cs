@@ -366,7 +366,11 @@ internal static class FormatterEmitter
     {
         w.Open($"internal struct {name} : {interfaces}");
         EmitTypeId(w, m);
-        EmitDeferral(w, m, names, forwardCreate: true);
+        bool cursorRow = name == TopTwinName &&
+            !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&
+            m.Format == NinoFormat.Positional && m.Members.Any(IsCursorArray) &&
+            m.Members.All(static member => member.Raw != null || IsCursorArray(member));
+        EmitDeferral(w, m, names, forwardCreate: true, cursorRow: cursorRow);
     }
 
     /// <summary>A twin's <c>Serialize</c>: the presence byte, then the body with no depth check.</summary>
@@ -476,13 +480,13 @@ internal static class FormatterEmitter
     internal static string TypeIdValue(TypeModel m) =>
         m.IsGeneric ? "s_typeId" : m.TypeId.ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// <c>BodyTraits</c>: NinoBodyTraits.Nests, Deferrable and Dispatches (a formatter that dispatches its subtypes,
-    /// which Nino.Core reads once per formatter, NinoKind).
-    /// </summary>
-    private static void EmitBodyTraits(CodeWriter w, TypeModel m)
+    private static bool IsCursorArray(MemberModel member) => member.Formatter.Name == Core + "UnmanagedArrayFormatter";
+
+    /// <summary>The body traits NinoKind reads once per formatter.</summary>
+    private static void EmitBodyTraits(CodeWriter w, TypeModel m, bool cursorRow = false)
     {
-        int traits = (m.Depth.Nests ? 1 : 0) | (m.Depth.Deferrable ? 2 : 0) | (m.DispatchesSubtypes ? 4 : 0);
+        int traits = (m.Depth.Nests ? 1 : 0) | (m.Depth.Deferrable ? 2 : 0) | (m.DispatchesSubtypes ? 4 : 0) |
+            (cursorRow ? 8 : 0);
         // A generic struct is a composite of its type arguments: it dispatches where a member's formatter does
         // (NinoBlocks.Dispatches, read once per formatter type), the members whose formatter may (not raw, a string or
         // a flat one), as a tuple or a pair does.
@@ -498,10 +502,11 @@ internal static class FormatterEmitter
                           FormatterTraits.Flat | FormatterTraits.Object)) == 0;
 
     /// <summary>Whether a body nested too deep can be read later, and the empty instance it is read into.</summary>
-    private static void EmitDeferral(CodeWriter w, TypeModel m, FormatterNames names, bool forwardCreate = false)
+    private static void EmitDeferral(CodeWriter w, TypeModel m, FormatterNames names, bool forwardCreate = false,
+        bool cursorRow = false)
     {
         string t = m.TypeName;
-        EmitBodyTraits(w, m);
+        EmitBodyTraits(w, m, cursorRow);
         if (!m.Depth.Deferrable)
         {
             w.Line($"public {t} Create() => default;");

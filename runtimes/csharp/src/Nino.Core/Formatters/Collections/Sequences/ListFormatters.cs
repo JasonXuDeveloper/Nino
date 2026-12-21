@@ -93,6 +93,14 @@ namespace Nino.Core
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
             var list = Prepare(ref value, length, overwritten, plain);
+#if NET8_0_OR_GREATER
+            if (length == 0)
+            {
+                // Match SetCount's version bump and reference clearing without opening a run at a tree leaf.
+                list.Clear();
+                return;
+            }
+#endif
             var span = ListAccess.Open(list, length, overwritten, out var buffer);
             NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
             ListAccess.Close(list, length, buffer);

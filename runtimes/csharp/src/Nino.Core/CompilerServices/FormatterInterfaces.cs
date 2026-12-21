@@ -49,6 +49,9 @@ namespace Nino.Core.CompilerServices
         /// them takes the dispatch per value inline in its loop.
         /// </summary>
         public const int Dispatches = 4;
+
+        /// <summary>The sealed body has raw fields and raw arrays and writes without a context.</summary>
+        public const int CursorRow = 8;
     }
 
     /// <summary>

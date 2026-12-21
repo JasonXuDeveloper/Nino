@@ -284,6 +284,15 @@ namespace Nino.Core
         [EditorBrowsable(EditorBrowsableState.Never)]
         public ref byte UnsafeCursor(out int available) => ref FreeSpace(out available);
 
+        /// <summary>The buffer owner for generated code that hands a cold write its absolute position.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly NinoArrayBufferWriter UnsafeBuffer => _owner;
+
+        /// <summary>Reopens the current buffer after a generated write that may have grown it.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public void UnsafeSetPosition(int position) => SetBuffer(_owner.Buffer, position);
+
         /// <summary>
         /// Generated run loops: moves this writer to <paramref name="cursor"/>, a reference <see cref="UnsafeCursor"/>
         /// gave moved past what the loop wrote, with <paramref name="available"/> bytes free from it.

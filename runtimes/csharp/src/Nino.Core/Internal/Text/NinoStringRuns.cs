@@ -51,7 +51,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int end)
             where TItem : struct, INinoItem =>
-            ReadCore(run, item, ref data, end, default(InPlace), default(byte), 0, false, out _, Unsafe.SizeOf<T>());
+            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, false, out _, Unsafe.SizeOf<T>());
 
         /// <summary>
         /// The write: <paramref name="run"/>'s elements in use (not none), each <paramref name="item"/>, written into
@@ -267,18 +267,18 @@ namespace Nino.Core.Internal
             TStore store, TSlot slot)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore =>
-            ReadCore(run, item, ref data, end, store, slot, 0, false, out _);
+            ReadCore(run, ref item, ref data, end, store, slot, 0, false, out _);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadInPlace<TItem>(scoped in NinoRun run, TItem item, ref byte data, int end)
+        internal static int ReadInPlace<TItem>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end)
             where TItem : struct, INinoItem =>
-            ReadCore(run, item, ref data, end, default(InPlace), default(byte), 0, false, out _);
+            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, false, out _);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool TryReadInPlace<TItem>(scoped in NinoRun run, TItem item, ref byte data, int end, out int read)
             where TItem : struct, INinoItem
         {
-            read = ReadCore(run, item, ref data, end, default(InPlace), default(byte), 0, true, out int left);
+            read = ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, true, out int left);
             return left == 0;
         }
 
@@ -287,14 +287,15 @@ namespace Nino.Core.Internal
         internal static int ReadUntilLeave<TItem>(scoped in NinoRun run, scoped ref int next, ref byte data, int end)
             where TItem : struct, INinoItem
         {
-            int read = ReadCore(run, default(TItem), ref data, end, default(InPlace), default(byte), next, true,
+            TItem item = default;
+            int read = ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), next, true,
                 out int left);
             next = run.Count - left;
             return read;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, TItem item, ref byte data, int end,
+        private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end,
             TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore

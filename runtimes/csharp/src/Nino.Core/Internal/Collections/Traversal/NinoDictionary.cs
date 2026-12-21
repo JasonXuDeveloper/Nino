@@ -380,16 +380,19 @@ namespace Nino.Core
         public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
-            if (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw && length == before &&
+            // Exclude impossible shapes before reading the generic statics in reference-type shared code.
+            bool rawValue = !RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() && ValueKind == NinoElementKind.Raw;
+            bool rawPair = rawValue && !RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() && KeyKind == NinoElementKind.Raw;
+            if (rawPair && length == before &&
                 length > 0 && length <= RawOverwriteBytes / RawPairSize && TryOverwriteRawValues(dictionary, length, ref reader))
                 return;
 
-            if (NinoKind<TKeyFormatter>.IsString && ValueKind == NinoElementKind.Raw &&
+            if (rawValue && NinoKind<TKeyFormatter>.IsString &&
                 length == before && length > 0 && TryRefillOrderedStringKeys(dictionary, length, ref reader))
                 return;
 
             // The capacity check keeps a heavy key run from renting too much memory.
-            if (before == 0 || (KeyKind == NinoElementKind.Raw && ValueKind == NinoElementKind.Raw) ||
+            if (before == 0 || rawPair ||
                 Unsafe.SizeOf<TKey>() > 2 * NinoElements.Amplification && HeavyKeys &&
                 !NinoElements.Fits(length, Unsafe.SizeOf<TKey>(), reader.Remaining))
             {
@@ -397,7 +400,8 @@ namespace Nino.Core
                 return;
             }
 
-            if (KeyKind == NinoElementKind.Raw && NullableValueRun &&
+            if (typeof(TValue).IsValueType && !RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() &&
+                KeyKind == NinoElementKind.Raw && NullableValueRun &&
                 TryResetAndRead(dictionary, length, ref reader, checkComparer: true))
                 return;
 
@@ -526,8 +530,7 @@ namespace Nino.Core
         {
             if (CursorPairs)
             {
-                RefillCursor(dictionary, length, seen, ref reader);
-                if (SameKeys(dictionary, seen, length))
+                if (RefillCursor(dictionary, length, seen, ref reader) || SameKeys(dictionary, seen, length))
                     return;
             }
             else
@@ -541,21 +544,44 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RefillCursor(Dictionary<TKey, TValue> dictionary, int length, scoped Span<TKey> seen,
+        private static bool RefillCursor(Dictionary<TKey, TValue> dictionary, int length, scoped Span<TKey> seen,
             ref Reader reader)
         {
             var run = new NinoRun(ref Unsafe.As<TKey, byte>(ref MemoryMarshal.GetReference(seen)), length,
                 Unsafe.SizeOf<TKey>(), NinoRun.NoKey, NinoRun.AllInUse);
-            reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, new MergeCursor(dictionary), ref reader.Peek(),
+            var cursor = new MergeCursor(dictionary);
+#if NET8_0_OR_GREATER
+            if (typeof(TKey).IsValueType && NinoKind<TValueFormatter>.Strings &&
+                length == dictionary.Count && (typeof(TKey).IsPrimitive || typeof(TKey).IsEnum) &&
+                ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default))
+                cursor.Ordered = CollectionFields.DenseEntries(dictionary, length);
+#endif
+            reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(),
                 reader.Remaining));
+#if NET8_0_OR_GREATER
+            return cursor.Ordered != null;
+#else
+            return false;
+#endif
         }
 
         // The destination of a merged value is only known after the key is read.
-        private readonly struct MergeCursor : INinoItem
+        private struct MergeCursor : INinoItem
         {
             private readonly Dictionary<TKey, TValue> _dictionary;
+#if NET8_0_OR_GREATER
+            internal CollectionFields.MapEntry<TKey, TValue>[] Ordered;
+            private int _next;
+#endif
 
-            public MergeCursor(Dictionary<TKey, TValue> dictionary) => _dictionary = dictionary;
+            public MergeCursor(Dictionary<TKey, TValue> dictionary)
+            {
+                _dictionary = dictionary;
+#if NET8_0_OR_GREATER
+                Ordered = null;
+                _next = 0;
+#endif
+            }
 
             public bool Leaves => false;
             public int RequiredWriteSpace => throw new NotSupportedException();
@@ -571,9 +597,27 @@ namespace Nino.Core
                     NinoThrow.NullKey(_dictionary);
                 Unsafe.As<byte, TKey>(ref item) = key;
 #if NET8_0_OR_GREATER
-                ref TValue value = ref CollectionsMarshal.GetValueRefOrAddDefault(_dictionary, key, out bool exists);
-                if (!exists)
-                    Walked(_dictionary, key);
+                ref TValue value = ref Unsafe.NullRef<TValue>();
+                if (Ordered != null)
+                {
+                    ref var entry = ref Ordered[_next];
+                    if (EqualityComparer<TKey>.Default.Equals(key, entry.Key))
+                    {
+                        _next++;
+                        value = ref entry.Value;
+                    }
+                    else
+                    {
+                        // Insertions can replace the entry array. Keep the regular merge from here on.
+                        Ordered = null;
+                    }
+                }
+                if (Unsafe.IsNullRef(ref value))
+                {
+                    value = ref CollectionsMarshal.GetValueRefOrAddDefault(_dictionary, key, out bool exists);
+                    if (!exists)
+                        Walked(_dictionary, key);
+                }
 #else
                 bool exists = _dictionary.TryGetValue(key, out TValue value);
 #endif

@@ -187,7 +187,7 @@ namespace Nino.Core.Internal
             // An empty collection skips the outlined call.
             if (length == 0)
                 return;
-            reader = ReadEach(table, length, reader, unpublished);
+            ReadEach(table, length, ref reader, unpublished);
         }
 
         /// <summary>
@@ -296,28 +296,30 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) value by value: in place into the entries of a collection
         /// that takes them and linked (from <see cref="HashTables.FillFrom"/> on: below it the read loop and the link
-        /// cost more than the inserts they save), else each read into one entry and added. Passing the caller's
-        /// reader by reference here would expose its fields even on the inlined block path.
+        /// cost more than the inserts they save), else each read into one entry and added. The outlined fill
+        /// owns its working copy so the caller commits the cursor only if the fill succeeds.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadEach(TTable table, int length, Reader reader, bool unpublished)
+        private static void ReadEach(TTable table, int length, ref Reader reader, bool unpublished)
         {
+            Reader local = default;
+            reader.CopyTo(ref local);
             bool insert = table.CanInsert(length);
             if (NinoEntries.ShouldFill(insert, length))
             {
                 if (unpublished)
-                    FillAndLinkEach(table, length, ref reader);
+                    FillAndLinkEach(table, length, ref local);
                 else
-                    FillEach(table, length, ref reader);
+                    FillEach(table, length, ref local);
             }
             else
             {
                 var adds = new NinoTableAdds<TEntry, TTable>(table, insert, table.Walks);
                 NinoGather.ReadEach<TEntry, NinoGather.Formatted<TEntry, TFormatter>, NinoTableAdds<TEntry, TTable>>(
-                    ref adds, length, ref reader);
+                    ref adds, length, ref local);
             }
 
-            return reader;
+            local.CopyTo(ref reader);
         }
 
         /// <summary>
