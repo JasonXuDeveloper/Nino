@@ -234,9 +234,6 @@ namespace Nino.Core.CompilerServices
             WriteNodes<TBase, TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
 #endif
 
-        private readonly struct DenseRead { }
-        private readonly struct Int32KeyRead { }
-
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
@@ -246,17 +243,17 @@ namespace Nino.Core.CompilerServices
             if (run.Key != NinoRun.NoKey)
                 ReadKeyedRun<TBase, TCases>(in run, ref reader, prefixSize);
             else
-                ReadRun<TBase, TCases, DenseRead>(in run, ref reader, prefixSize);
+                ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadKeyedRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase> =>
-            ReadRun<TBase, TCases, Int32KeyRead>(in run, ref reader, prefixSize);
+            ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadRun<TBase, TCases, TLayout>(in NinoRun run, ref Reader reader, int prefixSize)
+        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -273,7 +270,7 @@ namespace Nino.Core.CompilerServices
                 entry = ref Unsafe.Add(ref entry, stride);
                 int id;
                 bool prefixChecked;
-                if (typeof(TLayout) == typeof(Int32KeyRead))
+                if (keyed)
                     id = ReadKeyAndTypeId(ref current, key, ref reader, prefixSize, out prefixChecked);
                 else
                     id = ReadTypeId(ref reader, prefixSize, out prefixChecked);

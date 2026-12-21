@@ -359,6 +359,18 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private void Add(T item) => _last = Append(item, _last);
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void ReadDispatched(int count, ref Reader reader) =>
+                _last = NinoGather.ReadEachFormatted<T, TFormatter, Links, LinkedListNode<T>, LinkDelivery>(
+                    ref this, count, _last, ref reader);
+
+            private readonly struct LinkDelivery : NinoGather.IReadDelivery<T, Links, LinkedListNode<T>>
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                public LinkedListNode<T> Add(scoped ref Links links, scoped ref T item, LinkedListNode<T> last) =>
+                    links.Append(item, last);
+            }
+
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void ReadNative(int length, ref Reader reader)
             {
@@ -419,7 +431,7 @@ namespace Nino.Core
             if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
                 links.ReadNative(length, ref reader);
             else if (NinoKind<TFormatter>.ReadRuns)
-                NinoGather.ReadEachFormatted<T, TFormatter, Links>(ref links, length, ref reader);
+                links.ReadDispatched(length, ref reader);
             else
                 NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
             links.Close(length);

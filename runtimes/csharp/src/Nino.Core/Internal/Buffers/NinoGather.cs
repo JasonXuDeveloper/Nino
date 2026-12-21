@@ -562,25 +562,32 @@ namespace Nino.Core.Internal
         internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TReader : struct, IElementReader<T>
             where TTarget : struct, INinoGatherTarget<T> =>
-            ReadEach<T, CachedFormatter<T>, TReader, TTarget, ProjectedMode>(ref target, length, ref reader);
+            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, ProjectedMode, SpanDelivery<T, TTarget>>(
+                ref target, length, 0, ref reader);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadEachFormatted<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+        internal static TState ReadEachFormatted<T, TFormatter, TTarget, TState, TDelivery>(
+            scoped ref TTarget target, int length, TState state, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
+            where TTarget : struct
+            where TDelivery : struct, IReadDelivery<T, TTarget, TState>
         {
             Reader local = default;
             reader.CopyTo(ref local);
-            ReadEach<T, TFormatter, Formatted<T, TFormatter>, TTarget, FormattedMode>(ref target, length, ref local);
+            state = ReadEach<T, TFormatter, Formatted<T, TFormatter>, TTarget, TState, FormattedMode, TDelivery>(
+                ref target, length, state, ref local);
             local.CopyTo(ref reader);
+            return state;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadEach<T, TFormatter, TReader, TTarget, TMode>(scoped ref TTarget target, int length, ref Reader reader)
+        private static TState ReadEach<T, TFormatter, TReader, TTarget, TState, TMode, TDelivery>(
+            scoped ref TTarget target, int length, TState state, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TReader : struct, IElementReader<T>
-            where TTarget : struct, INinoGatherTarget<T>
+            where TTarget : struct
             where TMode : struct
+            where TDelivery : struct, IReadDelivery<T, TTarget, TState>
         {
             for (int i = 0; i < length; i++)
             {
@@ -589,7 +596,25 @@ namespace Nino.Core.Internal
                     default(TFormatter).Deserialize(ref reader, ref item);
                 else
                     default(TReader).Read(ref reader, ref item);
+                state = default(TDelivery).Add(ref target, ref item, state);
+            }
+            return state;
+        }
+
+        // Returning the builder state keeps a node reference local across delivery calls.
+        internal interface IReadDelivery<T, TTarget, TState>
+        {
+            TState Add(scoped ref TTarget target, scoped ref T item, TState state);
+        }
+
+        private readonly struct SpanDelivery<T, TTarget> : IReadDelivery<T, TTarget, byte>
+            where TTarget : struct, INinoGatherTarget<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public byte Add(scoped ref TTarget target, scoped ref T item, byte state)
+            {
                 target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+                return state;
             }
         }
 
