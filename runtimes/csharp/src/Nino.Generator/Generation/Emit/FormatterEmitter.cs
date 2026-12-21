@@ -215,7 +215,7 @@ internal static class FormatterEmitter
                 body.EmitTopReadBody();
                 w.Line();
             }
-            EmitTop(w, m, names);
+            EmitTop(w, m, names, body);
         }
 
         if (m.Depth.Shallow)
@@ -280,7 +280,7 @@ internal static class FormatterEmitter
     /// The formatter the intercepted top-level calls use (see <see cref="TypeModel.HasTop"/>): the same bytes, with
     /// no depth check, and the body inlined into the caller (<see cref="TypeModel.TopInline"/>) or called directly.
     /// </summary>
-    private static void EmitTop(CodeWriter w, TypeModel m, FormatterNames names)
+    private static void EmitTop(CodeWriter w, TypeModel m, FormatterNames names, BodyEmitter body)
     {
         string t = m.TypeName;
         string top = TopTwinName;
@@ -316,9 +316,13 @@ internal static class FormatterEmitter
 
         OpenTwin(w, m, names, top, $"{CoreCompilerServices}INinoBodyFormatter<{t}>, {CoreCompilerServices}INinoTopFormatter<{t}>");
         w.Line(names.Inline);
-        w.Line(serializeTop
-            ? $"{Signature.Serialize(t)} => __SerializeTop(value, ref writer);"
-            : $"{Signature.Serialize(t)} => {SerializeTop(m, top)};");
+        if (!serializeTop && IsCursorRow(m) && m.Callbacks == null &&
+            m.Members[0] is { Raw: not null, IsProperty: false, Access: MemberAccess.Direct })
+            body.EmitCursorRowSerialize();
+        else
+            w.Line(serializeTop
+                ? $"{Signature.Serialize(t)} => __SerializeTop(value, ref writer);"
+                : $"{Signature.Serialize(t)} => {SerializeTop(m, top)};");
         w.Line(names.Inline);
         // A null value is its presence byte alone, written inline: the writer is created out of line (__WriteTop).
         w.Line(serializeTop
@@ -366,12 +370,13 @@ internal static class FormatterEmitter
     {
         w.Open($"internal struct {name} : {interfaces}");
         EmitTypeId(w, m);
-        bool cursorRow = name == TopTwinName &&
-            !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&
-            m.Format == NinoFormat.Positional && m.Members.Any(IsCursorArray) &&
-            m.Members.All(static member => member.Raw != null || IsCursorArray(member));
-        EmitDeferral(w, m, names, forwardCreate: true, cursorRow: cursorRow);
+        EmitDeferral(w, m, names, forwardCreate: true, cursorRow: name == TopTwinName && IsCursorRow(m));
     }
+
+    private static bool IsCursorRow(TypeModel m) =>
+        !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&
+        m.Format == NinoFormat.Positional && m.Members.Any(IsCursorArray) &&
+        m.Members.All(static member => member.Raw != null || IsCursorArray(member));
 
     /// <summary>A twin's <c>Serialize</c>: the presence byte, then the body with no depth check.</summary>
     private static string SerializeTop(TypeModel m, string twin) => m.RawBody

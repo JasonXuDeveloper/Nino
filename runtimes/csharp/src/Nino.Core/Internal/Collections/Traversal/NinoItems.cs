@@ -353,12 +353,18 @@ namespace Nino.Core.Internal
             }
         }
 
+        internal readonly struct OwnedReader { }
+        internal readonly struct BorrowedReader { }
+
         /// <summary>Reads pairs directly into fresh or guarded entries in wire order.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadMixed<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Reader reader)
+        public static void ReadMixed<TA, TB, TFormatterA, TFormatterB, TOwnership>(in NinoRun run, int a, int b,
+            ref Reader reader)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
+            where TOwnership : struct
         {
+            bool ownsReader = typeof(TOwnership) == typeof(OwnedReader);
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
             {
                 // Fresh pairs hold no object that a null value could leave for the recycler.
@@ -377,23 +383,39 @@ namespace Nino.Core.Internal
                 !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
                 (NinoKind<TA, TFormatterA>.Kind is NinoElementKind.Raw or NinoElementKind.Slot) &&
                 (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
+            // The table fill already owns a reader that it discards on failure.
+            if (ownsReader && !cursorOnly)
+            {
+                ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref reader);
+                return;
+            }
+
             Reader local = default;
             if (cursorOnly)
                 reader.CopyCursorTo(ref local);
             else
                 reader.CopyTo(ref local);
+            ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref local);
+            if (cursorOnly)
+                local.CopyCursorTo(ref reader);
+            else
+                local.CopyTo(ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+            ref Reader reader)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+        {
             int stride = run.Stride;
             int valueOffset = b - a;
             ref byte key = ref Unsafe.Add(ref run.First, a);
             for (int left = run.Count; left > 0; left--, key = ref Unsafe.Add(ref key, stride))
             {
-                default(TFormatterA).Deserialize(ref local, ref Unsafe.As<byte, TA>(ref key));
-                default(TFormatterB).Deserialize(ref local, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)));
+                default(TFormatterA).Deserialize(ref reader, ref Unsafe.As<byte, TA>(ref key));
+                default(TFormatterB).Deserialize(ref reader, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)));
             }
-            if (cursorOnly)
-                local.CopyCursorTo(ref reader);
-            else
-                local.CopyTo(ref reader);
         }
 
         private const int SealedMapChunkCount = 16;

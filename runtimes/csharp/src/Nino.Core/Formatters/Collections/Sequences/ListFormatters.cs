@@ -89,6 +89,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Fill(ref TList value, int length, ref Reader reader, bool plain)
         {
+#if NET8_0_OR_GREATER
+            if (!typeof(T).IsValueType && length != 0)
+            {
+                ref T first = ref OpenReferences(ref value, length, plain);
+                NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true);
+                return;
+            }
+#endif
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
@@ -96,7 +104,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             if (length == 0)
             {
-                // Match SetCount's version bump and reference clearing without opening a run at a tree leaf.
+                // Match SetCount's version bump and reference clearing without opening an empty run.
                 list.Clear();
                 return;
             }
@@ -105,6 +113,23 @@ namespace Nino.Core
             NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
             ListAccess.Close(list, length, buffer);
         }
+
+#if NET8_0_OR_GREATER
+        // Open a fresh plain list's backing array while building it. Existing lists still keep their live slots
+        // for reuse and clear the dropped tail through SetCount.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ref T OpenReferences(ref TList value, int length, bool plain)
+        {
+            if (value == null && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
+            {
+                value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                return ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
+            }
+
+            var list = Prepare(ref value, length, overwritten: false, plain);
+            return ref ListAccess.SetCountOverwritten(list, length);
+        }
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static TList Prepare(ref TList value, int length, bool overwritten, bool plain)

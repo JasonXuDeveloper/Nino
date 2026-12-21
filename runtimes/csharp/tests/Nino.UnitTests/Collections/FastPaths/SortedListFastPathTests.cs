@@ -343,12 +343,14 @@ public class SortedListFastPathTests
                     valueBytes.Slice(i * b, b).CopyTo(expected.AsSpan(at + a, b));
                 }
 
-                Nino.Core.Internal.NinoSimd.MovePairs(ref keys[0], ref values[0], ref packed[1], count, split: false);
+                Nino.Core.Internal.NinoSimd.MovePairs<TKey, TValue, Nino.Core.Internal.NinoSimd.PackPairs>(
+                    ref keys[0], ref values[0], ref packed[1], count);
                 string shape = $"{a}+{b} count={count}";
                 CollectionAssert.AreEqual(expected, packed, shape);
                 var readKeys = new TKey[count];
                 var readValues = new TValue[count];
-                Nino.Core.Internal.NinoSimd.MovePairs(ref readKeys[0], ref readValues[0], ref packed[1], count, split: true);
+                Nino.Core.Internal.NinoSimd.MovePairs<TKey, TValue, Nino.Core.Internal.NinoSimd.UnpackPairs>(
+                    ref readKeys[0], ref readValues[0], ref packed[1], count);
                 CollectionAssert.AreEqual(keyBytes.ToArray(),
                     System.Runtime.InteropServices.MemoryMarshal.AsBytes(readKeys.AsSpan()).ToArray(), shape);
                 CollectionAssert.AreEqual(valueBytes.ToArray(),

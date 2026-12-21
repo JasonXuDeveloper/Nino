@@ -1218,6 +1218,37 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
+        /// <summary>Captures the same immutable string and character count for sizing and writing a bounded run.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly struct Snapshot
+        {
+            private readonly string _value;
+            private readonly int _lengthPlusOne;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Snapshot(string value)
+            {
+                _value = value;
+                _lengthPlusOne = value == null ? 0 : value.Length + 1;
+            }
+
+            public int MaxSize
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => _lengthPlusOne == 0 ? 1 : NinoStrings.MaxSize(_lengthPlusOne - 1);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int WriteAt(ref byte destination)
+            {
+                int length = _lengthPlusOne - 1;
+                if (length >= 0)
+                    return NinoStrings.WriteNonNull(ref destination, _value, length);
+                destination = NinoStrings.NullHeader;
+                return 1;
+            }
+        }
+
         /// <summary>Returns the space required for a string in a generated bounded run.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int MaxSize(string value) => NinoStrings.MaxSize(value);

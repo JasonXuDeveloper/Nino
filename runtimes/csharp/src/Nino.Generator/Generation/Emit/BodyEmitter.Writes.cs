@@ -100,10 +100,12 @@ internal sealed partial class BodyEmitter
     /// The raw members of <paramref name="block"/> (keyed: each after its key and length) in the reservation that
     /// <paramref name="reserve"/> returns.
     /// </summary>
-    private string EmitRawBlock(MemberRange group, RawBlock block, string reserve)
+    private string EmitRawBlock(MemberRange group, RawBlock block, string reserve, bool presence = false)
     {
         string p = "__p" + _blocks++;
         _w.Line($"ref byte {p} = ref {reserve};");
+        if (presence)
+            _w.Line($"{p} = {NinoWire.NotNull};");
         bool headers = block.HeaderOffsets.Length != 0;
         for (int i = 0; i < group.Count; i++)
         {
@@ -125,6 +127,25 @@ internal sealed partial class BodyEmitter
         }
 
         return p;
+    }
+
+    public void EmitCursorRowSerialize()
+    {
+        _blocks = 0;
+        _w.Open(Signature.Serialize(T));
+        _w.Open("if (value == null)");
+        _w.Line($"writer.UnsafeWrite((byte){NinoWire.Null});");
+        _w.Line("return;");
+        _w.Close();
+
+        // A leaf has no reference header or callback between the flag and the leading fixed fields.
+        var groups = RawBlock.Groups(OwnMembers);
+        groups.MoveNext();
+        var first = groups.Current;
+        var block = new RawBlock(first, start: 1);
+        EmitRawBlock(first, block, $"writer.Reserve({block.Total})", presence: true);
+        EmitPositionalWrites(groups);
+        _w.Close();
     }
 
     private void EmitPositionalWrites(MemberGroups groups, bool batch = true)
@@ -218,7 +239,8 @@ internal sealed partial class BodyEmitter
             {
                 string snapshot = id + "String" + i;
                 _w.Line($"string {snapshot} = {Get(_m, member, "value")};");
-                symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize({snapshot})");
+                _w.Line($"var {snapshot}Snapshot = new {item}.Snapshot({snapshot});");
+                symbolic = RawBlock.AppendSymbolic(symbolic, $"{snapshot}Snapshot.MaxSize");
             }
             else
             {
@@ -253,7 +275,7 @@ internal sealed partial class BodyEmitter
                 _w.Line($"int {size} = {raw.Expression};");
             }
             else if (IsBoundedString(member))
-                _w.Line($"int {size} = {item}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}), {id}String{i});");
+                _w.Line($"int {size} = {id}String{i}Snapshot.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}));");
             else
             {
                 string value = id + "Nullable" + i;

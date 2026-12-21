@@ -464,11 +464,15 @@ namespace Nino.Core.Internal
 
 #endif
 
+        internal readonly struct PackPairs { }
+        internal readonly struct UnpackPairs { }
+
         /// <summary>Combines or separates two tightly packed arrays. The caller proves the element layouts.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void MovePairs<TKey, TValue>(ref TKey keys, ref TValue values, ref byte pairs, int count,
-            bool split)
+        internal static void MovePairs<TKey, TValue, TDirection>(ref TKey keys, ref TValue values, ref byte pairs, int count)
+            where TDirection : struct
         {
+            bool split = typeof(TDirection) == typeof(UnpackPairs);
             if (count == 0)
                 return;
 

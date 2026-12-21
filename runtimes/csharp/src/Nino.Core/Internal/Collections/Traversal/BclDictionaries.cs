@@ -195,8 +195,8 @@ namespace Nino.Core
                 (long)count * stride <= int.MaxValue - NinoWire.LengthSize)
             {
                 ref byte target = ref writer.ReserveCounted(count, stride);
-                NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
-                    ref target, count, split: false);
+                NinoSimd.MovePairs<TKey, TValue, NinoSimd.PackPairs>(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                    ref target, count);
                 return true;
             }
 
@@ -485,8 +485,8 @@ namespace Nino.Core
                 if (NinoGather.InPlace<KeyValuePair<TKey, TValue>,
                         KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
                 {
-                    NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
-                        chunk.Length, split: true);
+                    NinoSimd.MovePairs<TKey, TValue, NinoSimd.UnpackPairs>(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
+                        chunk.Length);
                     return;
                 }
 
@@ -540,8 +540,8 @@ namespace Nino.Core
             }
 #endif
             // Also refills both arrays when the fused kernel stopped partway because of an inversion.
-            NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
-                ref source, length, split: true);
+            NinoSimd.MovePairs<TKey, TValue, NinoSimd.UnpackPairs>(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                ref source, length);
             return ordered != 0 && InOrder(keys, length, comparer);
         }
 
