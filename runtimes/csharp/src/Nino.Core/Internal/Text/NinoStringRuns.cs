@@ -282,7 +282,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end,
+        internal static int ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end,
             TStore store, TSlot slot, int next, bool allowLeave, out int left, int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
@@ -301,7 +301,7 @@ namespace Nino.Core.Internal
             for (; remaining > 0; remaining--)
             {
                 int read = item.ReadAt(ref source, available, ref element, fresh);
-                if (item.Leaves && read < 0)
+                if (read < 0 && item.Leaves)
                 {
                     if (allowLeave)
                         break;

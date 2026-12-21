@@ -264,7 +264,7 @@ namespace Nino.Core.CompilerServices
                 object value = default(TLayout).Create();
                 int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
                     ref Unsafe.As<object, byte>(ref value), fresh: true);
-                if (!default(TBody).Leaves || size >= 0)
+                if (size >= 0 || !default(TBody).Leaves)
                     Unsafe.As<byte, object>(ref item) = value;
                 return size + 1;
             }

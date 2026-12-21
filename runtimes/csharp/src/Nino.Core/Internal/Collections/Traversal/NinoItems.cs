@@ -3,7 +3,6 @@ using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
@@ -430,82 +429,25 @@ namespace Nino.Core.Internal
             }
         }
 
-        private const int SealedMapChunkCount = 16; // 256 bytes on a 64-bit runtime.
-
-#if NET8_0_OR_GREATER
-        [InlineArray(SealedMapChunkCount)]
-        private struct SealedMapChunk<TValue>
-        {
-            private NinoStringRuns.StringKey<TValue> _first;
-        }
-#endif
-
-        // Bind the concrete string formatter before entering a run shared over the value's class.
+        // Bind the key and value before entering the one-slot cursor loop for a fresh guarded map.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadSealedMap<TValue, TKeyFormatter, TValueFormatter>(
             Dictionary<string, TValue> dictionary, int length, ref Reader reader)
             where TKeyFormatter : struct, INinoFormatter<string>
             where TValueFormatter : struct, INinoFormatter<TValue>
         {
-#if NET8_0_OR_GREATER
-            SealedMapChunk<TValue> buffer = default;
-            Span<NinoStringRuns.StringKey<TValue>> entries = buffer;
-#else
-            var buffer = NinoGather<NinoStringRuns.StringKey<TValue>>.Take();
-            var entries = buffer.Span.Slice(0, SealedMapChunkCount);
-#endif
-            var target = new GuardedMapTarget<TValue>(dictionary);
-            NinoGather.Read<NinoStringRuns.StringKey<TValue>, SealedMapPair<TValue, TKeyFormatter, TValueFormatter>,
-                GuardedMapTarget<TValue>>(ref target, length, ref reader, entries, overwrites: true);
-#if !NET8_0_OR_GREATER
-            NinoGather<NinoStringRuns.StringKey<TValue>>.Return(buffer, Math.Min(length, entries.Length));
-#endif
-        }
-
-        private readonly struct GuardedMapTarget<TValue> : INinoGatherTarget<NinoStringRuns.StringKey<TValue>>
-        {
-            private readonly NinoStringRuns.GuardedKeyAdds<TValue> _store;
-
-            public GuardedMapTarget(Dictionary<string, TValue> dictionary) => _store = new(dictionary);
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Add(Span<NinoStringRuns.StringKey<TValue>> chunk)
-            {
-                ref var pair = ref MemoryMarshal.GetReference(chunk);
-                ref var end = ref Unsafe.Add(ref pair, chunk.Length);
-                for (; !Unsafe.AreSame(ref pair, ref end); pair = ref Unsafe.Add(ref pair, 1))
-                    _store.Stored(ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref pair));
-            }
-        }
-
-        private readonly struct SealedMapPair<TValue, TKeyFormatter, TValueFormatter> :
-            INinoFormatter<NinoStringRuns.StringKey<TValue>>
-            where TKeyFormatter : struct, INinoFormatter<string>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-        {
-            bool INinoFormatter.HasReadRun => true;
-
-            public void Serialize(NinoStringRuns.StringKey<TValue> value, ref Writer writer) =>
-                throw new NotSupportedException();
-
-            public void Deserialize(ref Reader reader, ref NinoStringRuns.StringKey<TValue> value)
-            {
-                value = default;
-                default(TKeyFormatter).Deserialize(ref reader, ref value.Key);
-                default(TValueFormatter).Deserialize(ref reader, ref value.Value);
-            }
-
-            public void ReadRun(in NinoRun run, ref Reader reader)
-            {
-                ref var first = ref Unsafe.As<byte, NinoStringRuns.StringKey<TValue>>(ref run.First);
-                ref byte key = ref Unsafe.As<string, byte>(ref first.Key);
-                int keyOffset = (int)Unsafe.ByteOffset(ref run.First, ref key);
-                int valueOffset = (int)Unsafe.ByteOffset(ref key, ref Unsafe.As<TValue, byte>(ref first.Value));
-                var keys = run.Items(keyOffset);
-                reader.UnsafeAdvance(NinoStringRuns.ReadDense<NinoStringRuns.StringKey<TValue>,
-                    NinoItemFirst<TKeyFormatter, NinoItemAt<NinoOffset, TValueFormatter>>>(
-                    in keys, From<TKeyFormatter, TValueFormatter>(valueOffset), ref reader.Peek(), reader.Remaining, fresh: true));
-            }
+            ref byte data = ref reader.Peek();
+            var run = new NinoRun(ref data, length, 0, NinoRun.NoKey, NinoRun.AllInUse);
+            NinoStringRuns.StringKey<TValue> slot = default;
+            ref byte first = ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref slot);
+            int key = (int)Unsafe.ByteOffset(ref first, ref Unsafe.As<string, byte>(ref slot.Key));
+            int value = (int)Unsafe.ByteOffset(ref first, ref Unsafe.As<TValue, byte>(ref slot.Value));
+            // The item chain depends only on the concrete formatter types. The generic slot layout is resolved once.
+            var pair = Of<TKeyFormatter, TValueFormatter>(key, value);
+            int read = NinoStringRuns.ReadCore(run, ref pair, ref data, reader.Remaining,
+                new NinoStringRuns.GuardedKeyAdds<TValue>(dictionary), slot,
+                next: 0, allowLeave: false, out _);
+            reader.UnsafeAdvance(read);
         }
 
         /// <summary>The first item can be decoded together with the second item's type id.</summary>

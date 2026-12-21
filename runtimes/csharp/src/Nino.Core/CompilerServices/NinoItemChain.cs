@@ -282,7 +282,7 @@ namespace Nino.Core.CompilerServices
             int size = default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
             // An item that left the element (NinoFlatRuns.Left: a subtype, another key) ends the read here: the next
             // items would read at its negative size. Only after an item that may (Leaves, a constant).
-            if (default(TItem).Leaves && size < 0)
+            if (size < 0 && default(TItem).Leaves)
                 return size;
             return size + _next.ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
                 fresh);
@@ -377,7 +377,7 @@ namespace Nino.Core.CompilerServices
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
             int size = default(TItem).ReadAt(ref source, available, ref item, fresh);
-            if (default(TItem).Leaves && size < 0)
+            if (size < 0 && default(TItem).Leaves)
                 return size;
             return size + _next.ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
                 fresh);
@@ -462,7 +462,7 @@ namespace Nino.Core.CompilerServices
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
             int size = default(T1).ReadAt(ref source, available, ref item, fresh);
-            if (default(T1).Leaves && size < 0)
+            if (size < 0 && default(T1).Leaves)
                 return size;
             return size + default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
                 fresh);
@@ -547,10 +547,10 @@ namespace Nino.Core.CompilerServices
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
             int size = default(T1).ReadAt(ref source, available, ref item, fresh);
-            if (default(T1).Leaves && size < 0)
+            if (size < 0 && default(T1).Leaves)
                 return size;
             size += default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
-            if (default(T2).Leaves && size < 0)
+            if (size < 0 && default(T2).Leaves)
                 return size;
             return size + default(T3).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
                 fresh);
@@ -641,13 +641,13 @@ namespace Nino.Core.CompilerServices
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
             int size = default(T1).ReadAt(ref source, available, ref item, fresh);
-            if (default(T1).Leaves && size < 0)
+            if (size < 0 && default(T1).Leaves)
                 return size;
             size += default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
-            if (default(T2).Leaves && size < 0)
+            if (size < 0 && default(T2).Leaves)
                 return size;
             size += default(T3).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
-            if (default(T3).Leaves && size < 0)
+            if (size < 0 && default(T3).Leaves)
                 return size;
             return size + default(T4).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
                 fresh);
