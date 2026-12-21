@@ -763,9 +763,7 @@ namespace Nino.Core
             // must be recycled, after every stale entry has been removed.
             if (!PairsMayRecycle)
             {
-                foreach (var pair in dictionary)
-                    if (read == null || !read.Contains(pair.Key))
-                        dictionary.Remove(pair.Key);
+                NinoEntries.SweepStale(dictionary, read, staged: null, stage: false);
                 return;
             }
 #endif
@@ -782,11 +780,7 @@ namespace Nino.Core
         private static void RemoveAndRecycleStale(Dictionary<TKey, TValue> dictionary, HashSet<TKey> read)
         {
             var stale = new List<KeyValuePair<TKey, TValue>>(dictionary.Count - (read?.Count ?? 0));
-            foreach (var pair in dictionary)
-            {
-                if (read == null || !read.Contains(pair.Key))
-                    stale.Add(pair);
-            }
+            NinoEntries.SweepStale(dictionary, read, stale, stage: true);
 
             foreach (var pair in stale)
                 dictionary.Remove(pair.Key);

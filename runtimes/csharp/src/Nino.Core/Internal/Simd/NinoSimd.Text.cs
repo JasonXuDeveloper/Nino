@@ -542,16 +542,51 @@ namespace Nino.Core.Internal
         private static Vector128<byte> Utf8Triples012 => Vector128.Create(
             (byte)2, 1, 0, 128, 5, 4, 3, 128, 8, 7, 6, 128, 11, 10, 9, 128);
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool DecodeUtf8TriplesAvx2(ref byte source, ref ushort destination, int length)
+        private interface IUtf8TripleDecoder<TInvalid> where TInvalid : struct
         {
-            // Two overlapping windows cover 24 bytes. The high lane's first triple starts at index four.
-            var shuffle = Vector256.Create(Utf8Triples012, Vector128.Create(
-                (byte)6, 5, 4, 128, 9, 8, 7, 128, 12, 11, 10, 128, 15, 14, 13, 128));
-            var invalid = Vector256<uint>.Zero;
+            static abstract int Width { get; }
+            static abstract int Required { get; }
+            void Decode(ref byte source, ref ushort destination, int at, ref TInvalid invalid);
+            static abstract bool IsValid(TInvalid invalid);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool DecodeUtf8TripleGroups<TDecoder, TInvalid>(
+            ref byte source, ref ushort destination, int length, TDecoder decoder = default)
+            where TDecoder : struct, IUtf8TripleDecoder<TInvalid>
+            where TInvalid : struct
+        {
+            TInvalid invalid = default;
             int at = 0;
-            for (; at <= length - 8; at += 8)
+            for (; at <= length - TDecoder.Required; at += TDecoder.Width)
+                decoder.Decode(ref source, ref destination, at, ref invalid);
+
+            return TDecoder.IsValid(invalid) &&
+                   (at == length || DecodeUtf8TriplesTail(ref source, ref destination, at, length));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool DecodeUtf8TriplesAvx2(ref byte source, ref ushort destination, int length) =>
+            DecodeUtf8TripleGroups<Utf8Triples256, Vector256<uint>>(ref source, ref destination, length);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool DecodeUtf8TriplesSsse3(ref byte source, ref ushort destination, int length) =>
+            DecodeUtf8TripleGroups<Utf8TriplesSsse3, Vector128<uint>>(ref source, ref destination, length);
+
+        private readonly struct Utf8Triples256 : IUtf8TripleDecoder<Vector256<uint>>
+        {
+            public static int Width => 8;
+            public static int Required => Width;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsValid(Vector256<uint> invalid) => invalid == Vector256<uint>.Zero;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Decode(ref byte source, ref ushort destination, int at, ref Vector256<uint> invalid)
             {
+                // Two overlapping windows cover 24 bytes. The high lane's first triple starts at index four.
+                var shuffle = Vector256.Create(Utf8Triples012, Vector128.Create(
+                    (byte)6, 5, 4, 128, 9, 8, 7, 128, 12, 11, 10, 128, 15, 14, 13, 128));
                 nuint offset = (uint)(at * 3);
                 var lanes = Vector256.Create(Vector128.LoadUnsafe(ref source, offset),
                     Vector128.LoadUnsafe(ref source, offset + 8));
@@ -564,18 +599,19 @@ namespace Nino.Core.Internal
                            Vector256.Equals(units & Vector256.Create(0xF800u), Vector256.Create(0xD800u));
                 Vector128.Narrow(units.GetLower(), units.GetUpper()).StoreUnsafe(ref destination, (uint)at);
             }
-
-            return invalid == Vector256<uint>.Zero && (at == length ||
-                DecodeUtf8TriplesTail(ref source, ref destination, at, length));
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool DecodeUtf8TriplesSsse3(ref byte source, ref ushort destination, int length)
+        private readonly struct Utf8TriplesSsse3 : IUtf8TripleDecoder<Vector128<uint>>
         {
-            var invalid = Vector128<uint>.Zero;
-            int at = 0;
-            // Six triples make the sixteen-byte load safe; each iteration consumes four.
-            for (; at <= length - 6; at += 4)
+            public static int Width => 4;
+            // Six triples make the sixteen-byte load safe.
+            public static int Required => 6;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsValid(Vector128<uint> invalid) => invalid == Vector128<uint>.Zero;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Decode(ref byte source, ref ushort destination, int at, ref Vector128<uint> invalid)
             {
                 var bytes = Ssse3.Shuffle(Vector128.LoadUnsafe(ref source, (uint)(at * 3)), Utf8Triples012).AsUInt32();
                 var units = ((bytes & Vector128.Create(0x000F0000u)) >> 4) |
@@ -586,50 +622,83 @@ namespace Nino.Core.Internal
                            Vector128.Equals(units & Vector128.Create(0xF800u), Vector128.Create(0xD800u));
                 Vector128.Narrow(units, Vector128<uint>.Zero).GetLower().StoreUnsafe(ref destination, (uint)at);
             }
-
-            return invalid == Vector128<uint>.Zero && DecodeUtf8TriplesTail(ref source, ref destination, at, length);
         }
 
 #if NET10_0_OR_GREATER
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static unsafe bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length)
         {
-            var invalid = Vector128<byte>.Zero;
-            int at = 0;
+            // Load3xVector128AndUnzip takes a pointer. Pin once for the entire traversal.
             fixed (byte* bytes = &source)
+                return DecodeUtf8TripleGroups<Utf8TriplesArm64, Vector128<byte>>(
+                    ref *bytes, ref destination, length, new Utf8TriplesArm64(
+                        bytes, Vector128.Create((byte)0xA0), Vector128.Create((byte)0x80), Vector128.Create((byte)0xC0),
+                        Vector128.Create((byte)0xF0), Vector128.Create((byte)0xE0), Vector128.Create((byte)0xED)));
+        }
+
+        private readonly unsafe struct Utf8TriplesArm64 : IUtf8TripleDecoder<Vector128<byte>>
+        {
+            private readonly byte* _source;
+            private readonly Vector128<byte> _highMiddle, _continuation, _continuationMask;
+            private readonly Vector128<byte> _leadMask, _firstLead, _surrogateLead;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Utf8TriplesArm64(byte* source, Vector128<byte> highMiddle, Vector128<byte> continuation,
+                Vector128<byte> continuationMask, Vector128<byte> leadMask, Vector128<byte> firstLead,
+                Vector128<byte> surrogateLead)
             {
-                for (; at <= length - 16; at += 16)
-                {
-                    var (lead, middle, last) = AdvSimd.Arm64.Load3xVector128AndUnzip(bytes + at * 3);
-                    // E0 needs a second byte at or above A0. ED needs one below A0.
-                    var upper = Vector128.GreaterThanOrEqual(middle, Vector128.Create((byte)0xA0));
-                    invalid |= ((lead & Vector128.Create((byte)0xF0)) ^ Vector128.Create((byte)0xE0)) |
-                               (((middle ^ Vector128.Create((byte)0x80)) | (last ^ Vector128.Create((byte)0x80))) &
-                                Vector128.Create((byte)0xC0)) |
-                               AdvSimd.BitwiseClear(Vector128.Equals(lead, Vector128.Create((byte)0xE0)), upper) |
-                               (Vector128.Equals(lead, Vector128.Create((byte)0xED)) & upper);
-                    // Keep six low bits from the last byte, then twelve from the two continuation bytes.
-                    var lower = AdvSimd.ShiftLeftAndInsert(Vector128.WidenLower(last), Vector128.WidenLower(middle), 6);
-                    var higher = AdvSimd.ShiftLeftAndInsert(Vector128.WidenUpper(last), Vector128.WidenUpper(middle), 6);
-                    AdvSimd.ShiftLeftAndInsert(lower, Vector128.WidenLower(lead), 12).StoreUnsafe(ref destination, (uint)at);
-                    AdvSimd.ShiftLeftAndInsert(higher, Vector128.WidenUpper(lead), 12).StoreUnsafe(ref destination, (uint)at + 8);
-                }
+                _source = source;
+                _highMiddle = highMiddle;
+                _continuation = continuation;
+                _continuationMask = continuationMask;
+                _leadMask = leadMask;
+                _firstLead = firstLead;
+                _surrogateLead = surrogateLead;
             }
 
-            return invalid == Vector128<byte>.Zero &&
-                   DecodeUtf8TriplesTail(ref source, ref destination, at, length);
+            public static int Width => 16;
+            public static int Required => Width;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsValid(Vector128<byte> invalid) => invalid == Vector128<byte>.Zero;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public unsafe void Decode(ref byte source, ref ushort destination, int at, ref Vector128<byte> invalid)
+            {
+                var (lead, middle, last) = AdvSimd.Arm64.Load3xVector128AndUnzip(_source + at * 3);
+                // E0 needs a second byte at or above A0. ED needs one below A0.
+                var upper = Vector128.GreaterThanOrEqual(middle, _highMiddle);
+                invalid |= ((lead & _leadMask) ^ _firstLead) |
+                           (((middle ^ _continuation) | (last ^ _continuation)) &
+                            _continuationMask) |
+                           AdvSimd.BitwiseClear(Vector128.Equals(lead, _firstLead), upper) |
+                           (Vector128.Equals(lead, _surrogateLead) & upper);
+                // Keep six low bits from the last byte, then twelve from the two continuation bytes.
+                var lower = AdvSimd.ShiftLeftAndInsert(Vector128.WidenLower(last), Vector128.WidenLower(middle), 6);
+                var higher = AdvSimd.ShiftLeftAndInsert(Vector128.WidenUpper(last), Vector128.WidenUpper(middle), 6);
+                AdvSimd.ShiftLeftAndInsert(lower, Vector128.WidenLower(lead), 12).StoreUnsafe(ref destination, (uint)at);
+                AdvSimd.ShiftLeftAndInsert(higher, Vector128.WidenUpper(lead), 12).StoreUnsafe(ref destination, (uint)at + 8);
+            }
         }
 #else
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length)
+        private static bool DecodeUtf8TriplesArm64(ref byte source, ref ushort destination, int length) =>
+            DecodeUtf8TripleGroups<Utf8TriplesArm64, Vector128<ushort>>(ref source, ref destination, length);
+
+        private readonly struct Utf8TriplesArm64 : IUtf8TripleDecoder<Vector128<ushort>>
         {
-            // Index the first sixteen bytes in the low table and bytes 16 to 23 in the overlapping high table.
-            var tails = Vector128.Create((byte)2, 1, 5, 4, 8, 7, 11, 10, 14, 13, 25, 24, 28, 27, 31, 30);
-            var leads = Vector128.Create((byte)128, 0, 128, 3, 128, 6, 128, 9, 128, 12, 128, 15, 128, 26, 128, 29);
-            var invalid = Vector128<ushort>.Zero;
-            int at = 0;
-            for (; at <= length - 8; at += 8)
+            public static int Width => 8;
+            public static int Required => Width;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsValid(Vector128<ushort> invalid) => invalid == Vector128<ushort>.Zero;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Decode(ref byte source, ref ushort destination, int at, ref Vector128<ushort> invalid)
             {
+                // Index the first sixteen bytes in the low table and bytes 16 to 23 in the overlapping high table.
+                var tails = Vector128.Create((byte)2, 1, 5, 4, 8, 7, 11, 10, 14, 13, 25, 24, 28, 27, 31, 30);
+                var leads = Vector128.Create((byte)128, 0, 128, 3, 128, 6, 128, 9, 128, 12, 128, 15, 128, 26, 128, 29);
                 nuint offset = (uint)(at * 3);
                 var table = (Vector128.LoadUnsafe(ref source, offset), Vector128.LoadUnsafe(ref source, offset + 8));
                 var tail = AdvSimd.Arm64.VectorTableLookup(table, tails).AsUInt16();
@@ -642,11 +711,7 @@ namespace Nino.Core.Internal
                            Vector128.Equals(units & Vector128.Create((ushort)0xF800), Vector128.Create((ushort)0xD800));
                 units.StoreUnsafe(ref destination, (uint)at);
             }
-
-            return invalid == Vector128<ushort>.Zero && (at == length ||
-                DecodeUtf8TriplesTail(ref source, ref destination, at, length));
         }
-
 #endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

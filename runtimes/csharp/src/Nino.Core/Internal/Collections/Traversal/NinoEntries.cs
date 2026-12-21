@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+
 using Nino.Core.CompilerServices;
 #if NET10_0_OR_GREATER
 using System.Runtime.Intrinsics.Arm;
@@ -61,6 +62,22 @@ namespace Nino.Core.Internal
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool ShouldFill(bool insert, int length) => insert && length >= HashTables.FillFrom;
+
+        /// <summary>Delivers stale entries in enumeration order. A target can remove them or stage them for recycling.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void SweepStale<TKey, TValue>(Dictionary<TKey, TValue> table, HashSet<TKey> read,
+            List<KeyValuePair<TKey, TValue>> staged, bool stage)
+        {
+            foreach (var entry in table)
+            {
+                if (read != null && read.Contains(entry.Key))
+                    continue;
+                if (stage)
+                    staged.Add(entry);
+                else
+                    table.Remove(entry.Key);
+            }
+        }
 
         /// <summary>Fills one column of validated fixed-width entries.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

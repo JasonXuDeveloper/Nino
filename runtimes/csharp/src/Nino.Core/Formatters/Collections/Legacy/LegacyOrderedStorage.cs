@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
+using ObjectEntry = System.Collections.Generic.KeyValuePair<object, object>;
 
 namespace Nino.Core
 {
@@ -53,61 +55,121 @@ namespace Nino.Core
                     NinoThrow.InvalidLegacyKey(destination.GetType());
                 }
                 CheckSorted(items, count, comparer, destination.GetType());
-                destination.Clear();
-                for (int i = 0; i < count; i++)
-                    destination.Add(items[i].Key, items[i].Value);
+                PublishSorted(destination, items.AsSpan(0, count));
                 return true;
             }
 
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void CheckUnique(KeyValuePair<object, object>[] items, int count, IComparer comparer, Type owner)
         {
             // Comparing keys in a scratch set preserves the linked list's insertion order.
             var keys = new SortedSet<object>(new KeyComparer(comparer));
-            for (int i = 0; i < count; i++)
-                if (!keys.Add(items[i].Key))
-                    NinoThrow.DuplicateKey(owner);
+            new NinoGather.Adds<(SortedSet<object>, Type), ObjectEntry, CheckUniqueEntry>((keys, owner))
+                .Add(items.AsSpan(0, count));
         }
 
-        private static void CheckUniqueByHash(KeyValuePair<object, object>[] items, int count, IDictionary owner)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CheckUniqueByHash(ObjectEntry[] items, int count, IDictionary owner)
         {
             // Salt the scratch set's hash and count equal hashes before asking its comparer about equality.
             var guard = LegacyHashGuard.ForList(owner);
             var keys = new HashSet<object>(new SaltedKeys());
-            for (int i = 0; i < count; i++)
+            new NinoGather.Adds<(HashSet<object>, LegacyHashGuard, Type), ObjectEntry, CheckHashedEntry>(
+                (keys, guard, owner.GetType())).Add(items.AsSpan(0, count));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PublishSorted(IDictionary destination, Span<ObjectEntry> entries)
+        {
+            destination.Clear();
+            new NinoGather.Adds<IDictionary, ObjectEntry, AddEntry>(destination).Add(entries);
+        }
+
+        private readonly struct AddEntry : INinoAdder<IDictionary, ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(IDictionary dictionary, ObjectEntry item) => dictionary.Add(item.Key, item.Value);
+        }
+
+        private readonly struct CheckUniqueEntry : INinoAdder<(SortedSet<object> Keys, Type Owner), ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((SortedSet<object> Keys, Type Owner) target, ObjectEntry item)
             {
-                var key = items[i].Key;
-                guard.Add(key);
-                if (!keys.Add(key))
-                    NinoThrow.DuplicateKey(owner.GetType());
+                if (!target.Keys.Add(item.Key))
+                    NinoThrow.DuplicateKey(target.Owner);
             }
         }
 
+        private readonly struct CheckHashedEntry : INinoAdder<(HashSet<object> Keys, LegacyHashGuard Guard, Type Owner), ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((HashSet<object> Keys, LegacyHashGuard Guard, Type Owner) target, ObjectEntry item)
+            {
+                target.Guard.Add(item.Key);
+                if (!target.Keys.Add(item.Key))
+                    NinoThrow.DuplicateKey(target.Owner);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void CheckSorted(KeyValuePair<object, object>[] items, int count, PairComparer comparer, Type owner)
         {
-            for (int i = 1; i < count; i++)
-                if (comparer.Compare(items[i - 1], items[i]) == 0)
-                    NinoThrow.DuplicateKey(owner);
+            if (count < 2)
+                return;
+            var target = new SortedKeys(items[0], comparer, owner);
+            NinoGather.Deliver<ObjectEntry, SortedKeys>(ref target, items.AsSpan(1, count - 1));
         }
 
+        private struct SortedKeys : NinoGather.INativeTarget<ObjectEntry>
+        {
+            private ObjectEntry _previous;
+            private readonly PairComparer _comparer;
+            private readonly Type _owner;
+
+            public SortedKeys(ObjectEntry previous, PairComparer comparer, Type owner)
+            {
+                _previous = previous;
+                _comparer = comparer;
+                _owner = owner;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(ObjectEntry item)
+            {
+                if (_comparer.Compare(_previous, item) == 0)
+                    NinoThrow.DuplicateKey(_owner);
+                _previous = item;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Publish(ListDictionary list, KeyValuePair<object, object>[] items, int count)
         {
-            object head = null;
-            for (int i = count - 1; i >= 0; i--)
-            {
-                var node = Node.Create.Invoke(null);
-                Node.Key.SetValue(node, items[i].Key);
-                Node.Value.SetValue(node, items[i].Value);
-                Node.Next.SetValue(node, head);
-                head = node;
-            }
+            Chain chain = default;
+            NinoGather.Deliver<ObjectEntry, Chain>(ref chain, items.AsSpan(0, count), reverse: true);
 
             // Public Clear invalidates both dictionary and key/value enumerators, including when the old list is empty.
             list.Clear();
-            Head.SetValue(list, head);
+            Head.SetValue(list, chain.First);
             Count.SetValue(list, count);
+        }
+
+        private struct Chain : NinoGather.INativeTarget<ObjectEntry>
+        {
+            public object First;
+
+            public void Add(ObjectEntry item)
+            {
+                var node = Node.Create.Invoke(null);
+                Node.Key.SetValue(node, item.Key);
+                Node.Value.SetValue(node, item.Value);
+                Node.Next.SetValue(node, First);
+                First = node;
+            }
         }
 
         private static bool CheckList()

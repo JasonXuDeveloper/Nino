@@ -64,15 +64,7 @@ namespace Nino.Core.Internal
                 return true;
             }
 
-            for (nuint i = 0; i < n; i++)
-            {
-                char c = Unsafe.Add(ref source, (nint)i);
-                if (c > 0xFF)
-                    return false;
-                Unsafe.Add(ref destination, (nint)i) = (byte)c;
-            }
-
-            return true;
+            return NarrowTail(ref source, ref destination, 0, n);
         }
 
         // n >= 8 without vectors: four chars at a time, then the rest. Inlined into its one caller, WriteLong.
@@ -101,6 +93,12 @@ namespace Nino.Core.Internal
                 NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)i), Pack4(four));
             }
 
+            return NarrowTail(ref source, ref destination, i, n);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool NarrowTail(ref char source, ref byte destination, nuint i, nuint n)
+        {
             for (; i < n; i++)
             {
                 char c = Unsafe.Add(ref source, (nint)i);
@@ -377,8 +375,7 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            for (nuint i = 0; i < n; i++)
-                Unsafe.Add(ref destination, (nint)i) = Unsafe.Add(ref source, (nint)i);
+            WidenTail(ref source, ref destination, 0, n);
         }
 
         // n >= 8 without vectors: four chars at a time, then the rest.
@@ -403,6 +400,12 @@ namespace Nino.Core.Internal
                     Spread4(NinoUnsafe.Read<uint>(ref Unsafe.Add(ref source, (nint)i))));
             }
 
+            WidenTail(ref source, ref destination, i, n);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WidenTail(ref byte source, ref ushort destination, nuint i, nuint n)
+        {
             for (; i < n; i++)
                 Unsafe.Add(ref destination, (nint)i) = Unsafe.Add(ref source, (nint)i);
         }

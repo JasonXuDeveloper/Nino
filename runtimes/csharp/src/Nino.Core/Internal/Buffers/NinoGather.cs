@@ -455,6 +455,19 @@ namespace Nino.Core.Internal
             void Add(T item);
         }
 
+        /// <summary>Delivers a decoded run without resetting the destination's state between items.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Deliver<T, TTarget>(scoped ref TTarget target, ReadOnlySpan<T> items,
+            bool reverse = false)
+            where TTarget : struct, INativeTarget<T>
+        {
+            ref T first = ref MemoryMarshal.GetReference(items);
+            int end = reverse ? -1 : items.Length;
+            int step = reverse ? -1 : 1;
+            for (int i = reverse ? items.Length - 1 : 0; i != end; i += step)
+                target.Add(Unsafe.Add(ref first, i));
+        }
+
         /// <summary>Delivers an already bounded native wire run directly to a collection.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, scoped ref byte source)
@@ -543,11 +556,7 @@ namespace Nino.Core.Internal
             public void Add(T item) => default(TAdder).Add(_collection, item);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(Span<T> chunk)
-            {
-                foreach (var item in chunk)
-                    default(TAdder).Add(_collection, item);
-            }
+            public void Add(Span<T> chunk) => Deliver<T, Adds<TCollection, T, TAdder>>(ref this, chunk);
         }
     }
 

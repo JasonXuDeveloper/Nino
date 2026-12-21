@@ -2,8 +2,11 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using StringEntry = System.Collections.Generic.KeyValuePair<string, string>;
+using NameEntry = System.Collections.Generic.KeyValuePair<string, string[]>;
 
 namespace Nino.Core
 {
@@ -33,31 +36,45 @@ namespace Nino.Core
 
             public Destination(StringDictionary current) => _current = current;
 
+            [MethodImpl(MethodImplOptions.NoInlining)]
             public StringDictionary Commit(KeyValuePair<string, string>[] items, int count)
             {
                 var map = _current ?? new StringDictionary();
                 var guard = LegacyHashGuard.ForStrings(map, count);
                 var keys = new HashSet<string>(StringComparer.Ordinal);
-                for (int i = 0; i < count; i++)
-                {
-                    var item = items[i];
-                    if (item.Key == null)
-                        NinoThrow.NullKey(typeof(StringDictionary));
-                    string key = item.Key.ToLowerInvariant();
-                    guard?.Add(key);
-                    if (!keys.Add(key))
-                        NinoThrow.DuplicateKey(typeof(StringDictionary));
-                }
+                var entries = items.AsSpan(0, count);
+                new NinoGather.Adds<(LegacyHashGuard, HashSet<string>), StringEntry, CheckStringEntry>((guard, keys))
+                    .Add(entries);
 
                 map.Clear();
-                for (int i = 0; i < count; i++)
-                {
-                    var item = items[i];
-                    guard?.AddBucket(item.Key.ToLowerInvariant());
-                    map.Add(item.Key, item.Value);
-                }
+                new NinoGather.Adds<(StringDictionary, LegacyHashGuard), StringEntry, InsertStringEntry>((map, guard))
+                    .Add(entries);
                 guard?.UpdateBuckets();
                 return map;
+            }
+        }
+
+        private readonly struct CheckStringEntry : INinoAdder<(LegacyHashGuard Guard, HashSet<string> Keys), StringEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((LegacyHashGuard Guard, HashSet<string> Keys) target, StringEntry item)
+            {
+                if (item.Key == null)
+                    NinoThrow.NullKey(typeof(StringDictionary));
+                string key = item.Key.ToLowerInvariant();
+                target.Guard?.Add(key);
+                if (!target.Keys.Add(key))
+                    NinoThrow.DuplicateKey(typeof(StringDictionary));
+            }
+        }
+
+        private readonly struct InsertStringEntry : INinoAdder<(StringDictionary Map, LegacyHashGuard Guard), StringEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((StringDictionary Map, LegacyHashGuard Guard) target, StringEntry item)
+            {
+                target.Guard?.AddBucket(item.Key.ToLowerInvariant());
+                target.Map.Add(item.Key, item.Value);
             }
         }
 
@@ -80,10 +97,14 @@ namespace Nino.Core
         public void Serialize(NameValueCollection value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))
-                NinoGather.Write<KeyValuePair<string, string[]>,
-                    KeyValuePairFormatter<string, string[], StringFormatter, ArrayFormatter<string, StringFormatter>>,
-                    Names>(new(value), value.Count, ref writer);
+                WriteNames(value, ref writer);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteNames(NameValueCollection value, ref Writer writer) =>
+            NinoGather.Write<NameEntry,
+                KeyValuePairFormatter<string, string[], StringFormatter, ArrayFormatter<string, StringFormatter>>,
+                Names>(new(value), value.Count, ref writer);
 
         public void Deserialize(ref Reader reader, ref NameValueCollection value)
         {
@@ -93,7 +114,7 @@ namespace Nino.Core
                     Destination, NameValueCollection>(new(value), count, ref reader);
         }
 
-        private struct Names : INinoGatherSource<KeyValuePair<string, string[]>>
+        private struct Names : INinoGatherSource<NameEntry>, LegacyItems.IProjection<NameEntry>
         {
             private readonly NameValueCollection _names;
             private readonly IEnumerator _keys;
@@ -106,28 +127,13 @@ namespace Nino.Core
                 _index = 0;
             }
 
-            public int Fill(Span<KeyValuePair<string, string[]>> chunk)
-            {
-                int i = 0;
-                while (i < chunk.Length && _keys.MoveNext())
-                    chunk[i++] = new KeyValuePair<string, string[]>((string)_keys.Current, _names.GetValues(_index++));
-                return i;
-            }
+            public int Fill(Span<NameEntry> chunk) =>
+                LegacyItems.Fill<NameEntry, Names, LegacyItems.ProjectUntilEnd>(_keys, chunk, ref this);
 
-            public void Finish()
-            {
-                bool more;
-                try
-                {
-                    more = _keys.MoveNext();
-                }
-                finally
-                {
-                    (_keys as IDisposable)?.Dispose();
-                }
-                if (more)
-                    NinoThrow.ModifiedDuringWrite();
-            }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public NameEntry Get(IEnumerator keys) => new((string)keys.Current, _names.GetValues(_index++));
+
+            public void Finish() => LegacyItems.FinishProjected(_keys);
         }
 
         private readonly struct Destination : INinoStagedTarget<KeyValuePair<string, string[]>, NameValueCollection>
@@ -136,44 +142,71 @@ namespace Nino.Core
 
             public Destination(NameValueCollection current) => _current = current;
 
+            [MethodImpl(MethodImplOptions.NoInlining)]
             public NameValueCollection Commit(KeyValuePair<string, string[]>[] items, int count)
             {
                 var names = _current ?? new NameValueCollection();
                 var guard = LegacyHashGuard.ForNames(names, count);
-                for (int i = 0; i < count; i++)
-                {
-                    var entry = items[i];
-                    guard?.Add(entry.Key);
-                    if (entry.Value == null)
-                        continue;
-                    if (entry.Value.Length == 0)
-                        NinoThrow.InvalidNameValues();
-                    for (int j = 1; j < entry.Value.Length; j++)
-                        if (entry.Value[j] == null)
-                            NinoThrow.InvalidNameValues();
-                }
+                var entries = items.AsSpan(0, count);
+                new NinoGather.Adds<LegacyHashGuard, NameEntry, CheckNameEntry>(guard).Add(entries);
 
                 names.Clear();
-                for (int i = 0; i < count; i++)
-                {
-                    var entry = items[i];
-                    var values = entry.Value;
-                    guard?.AddBucket(entry.Key);
-                    if (values == null)
-                        names.Add(entry.Key, null);
-                    else if (values[0] == null)
-                        names.Set(entry.Key, null);
-                    else
-                        names.Add(entry.Key, values[0]);
-                    if (names.Count != i + 1)
-                        NinoThrow.DuplicateKey(typeof(NameValueCollection));
-                    if (values != null)
-                        for (int j = 1; j < values.Length; j++)
-                            names.Add(entry.Key, values[j]);
-                }
+                var target = new InsertNames(names, guard);
+                NinoGather.Deliver<NameEntry, InsertNames>(ref target, entries);
                 guard?.UpdateBuckets();
                 return names;
             }
+        }
+
+        private readonly struct CheckNameEntry : INinoAdder<LegacyHashGuard, NameEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(LegacyHashGuard guard, NameEntry entry)
+            {
+                guard?.Add(entry.Key);
+                var values = entry.Value;
+                if (values != null && (values.Length == 0 || Array.IndexOf(values, null, 1) >= 0))
+                    NinoThrow.InvalidNameValues();
+            }
+        }
+
+        private struct InsertNames : NinoGather.INativeTarget<NameEntry>
+        {
+            private readonly NameValueCollection _names;
+            private readonly LegacyHashGuard _guard;
+            private int _count;
+
+            public InsertNames(NameValueCollection names, LegacyHashGuard guard)
+            {
+                _names = names;
+                _guard = guard;
+                _count = 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(NameEntry entry)
+            {
+                var values = entry.Value;
+                _guard?.AddBucket(entry.Key);
+                if (values == null)
+                    _names.Add(entry.Key, null);
+                else if (values[0] == null)
+                    _names.Set(entry.Key, null);
+                else
+                    _names.Add(entry.Key, values[0]);
+                if (_names.Count != ++_count)
+                    NinoThrow.DuplicateKey(typeof(NameValueCollection));
+                if (values != null)
+                    new NinoGather.Adds<(NameValueCollection, string), string, AppendValue>((_names, entry.Key))
+                        .Add(values.AsSpan(1));
+            }
+        }
+
+        private readonly struct AppendValue : INinoAdder<(NameValueCollection Names, string Key), string>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((NameValueCollection Names, string Key) target, string value) =>
+                target.Names.Add(target.Key, value);
         }
     }
 }

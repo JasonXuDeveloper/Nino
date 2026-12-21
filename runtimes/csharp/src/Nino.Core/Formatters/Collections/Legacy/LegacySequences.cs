@@ -136,14 +136,29 @@ namespace Nino.Core
         {
             if (list.IsFixedSize)
             {
-                for (int i = 0; i < count; i++)
-                    list[i] = items[i];
+                var target = new AssignListItems(list);
+                NinoGather.Deliver<object, AssignListItems>(ref target, items.AsSpan(0, count));
             }
             else
             {
                 list.Clear();
                 new NinoGather.Adds<IList, object, IListAdder>(list).Add(items.AsSpan(0, count));
             }
+        }
+
+        private struct AssignListItems : NinoGather.INativeTarget<object>
+        {
+            private readonly IList _list;
+            private int _index;
+
+            public AssignListItems(IList list)
+            {
+                _list = list;
+                _index = 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(object item) => _list[_index++] = item;
         }
 
         public readonly struct StackAdder : INinoAdder<Stack, object>
@@ -184,6 +199,15 @@ namespace Nino.Core
             where TProjection : struct, IProjection<T>
             where TMode : struct
         {
+            TProjection projection = default;
+            return Fill<T, TProjection, TMode>(items, chunk, ref projection);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Fill<T, TProjection, TMode>(IEnumerator items, Span<T> chunk, ref TProjection projection)
+            where TProjection : struct, IProjection<T>
+            where TMode : struct
+        {
             ref T destination = ref MemoryMarshal.GetReference(chunk);
             int left = chunk.Length;
             for (; left > 0 && (items.MoveNext() || typeof(TMode) == typeof(ArrayExact)); left--)
@@ -191,7 +215,7 @@ namespace Nino.Core
                 // Two statements, not a conditional expression: IL2CPP merges the two arms of `?:` into one C++ temporary,
                 // and with T a shared KeyValuePair the arms' types differ there (Unity 2022.3 and 6000: no viable '=').
                 if (typeof(TMode) == typeof(ProjectUntilEnd))
-                    destination = default(TProjection).Get(items);
+                    destination = projection.Get(items);
                 else
                     destination = ArrayItem<T>.Read(items);
                 destination = ref Unsafe.Add(ref destination, 1);
@@ -219,19 +243,24 @@ namespace Nino.Core
                     return;
                 }
 
-                bool more;
-                try
-                {
-                    more = _items.MoveNext();
-                }
-                finally
-                {
-                    (_items as IDisposable)?.Dispose();
-                }
-
-                if (more)
-                    NinoThrow.ModifiedDuringWrite();
+                FinishProjected(_items);
             }
+        }
+
+        internal static void FinishProjected(IEnumerator items)
+        {
+            bool more;
+            try
+            {
+                more = items.MoveNext();
+            }
+            finally
+            {
+                (items as IDisposable)?.Dispose();
+            }
+
+            if (more)
+                NinoThrow.ModifiedDuringWrite();
         }
 
         public readonly struct ArrayItem<T> : IProjection<T>

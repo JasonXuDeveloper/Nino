@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
+using ObjectEntry = System.Collections.Generic.KeyValuePair<object, object>;
 
 namespace Nino.Core
 {
@@ -122,29 +124,48 @@ namespace Nino.Core
 
             private IDictionary Fill(KeyValuePair<object, object>[] items, int count)
             {
-                for (int i = 0; i < count; i++)
-                    if (items[i].Key == null)
-                        NinoThrow.NullKey(_map);
+                var entries = items.AsSpan(0, count);
+                new NinoGather.Adds<IDictionary, ObjectEntry, CheckKey>(_map).Add(entries);
 
                 if (LegacyOrderedStorage.TryFill(_map, items, count))
                     return _map;
 
                 var guard = LegacyHashGuard.ForDictionary(_map, count);
                 if (guard != null)
-                    for (int i = 0; i < count; i++)
-                        guard.Add(items[i].Key);
+                    new NinoGather.Adds<LegacyHashGuard, ObjectEntry, CountHash>(guard).Add(entries);
 
                 _map.Clear();
-                for (int i = 0; i < count; i++)
-                {
-                    var item = items[i];
-                    guard?.AddBucket(item.Key);
-                    if (_map.Contains(item.Key))
-                        NinoThrow.DuplicateKey(_map.GetType());
-                    _map.Add(item.Key, item.Value);
-                }
+                new NinoGather.Adds<(IDictionary, LegacyHashGuard), ObjectEntry, InsertEntry>((_map, guard)).Add(entries);
                 guard?.UpdateBuckets();
                 return _map;
+            }
+        }
+
+        private readonly struct CheckKey : INinoAdder<IDictionary, ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(IDictionary map, ObjectEntry item)
+            {
+                if (item.Key == null)
+                    NinoThrow.NullKey(map);
+            }
+        }
+
+        private readonly struct CountHash : INinoAdder<LegacyHashGuard, ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(LegacyHashGuard guard, ObjectEntry item) => guard.Add(item.Key);
+        }
+
+        private readonly struct InsertEntry : INinoAdder<(IDictionary Map, LegacyHashGuard Guard), ObjectEntry>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add((IDictionary Map, LegacyHashGuard Guard) target, ObjectEntry item)
+            {
+                target.Guard?.AddBucket(item.Key);
+                if (target.Map.Contains(item.Key))
+                    NinoThrow.DuplicateKey(target.Map.GetType());
+                target.Map.Add(item.Key, item.Value);
             }
         }
 
