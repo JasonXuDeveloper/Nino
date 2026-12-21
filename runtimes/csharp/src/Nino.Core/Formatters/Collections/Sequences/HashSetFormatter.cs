@@ -151,7 +151,6 @@ namespace Nino.Core
                 return;
 
             TSet set;
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             // Only presize here for the staged path. The raw path prepares its set as before.
             if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
                 !NinoLimits.Untrusted)
@@ -161,15 +160,12 @@ namespace Nino.Core
                     return;
             }
             else
-#endif
             {
                 set = GetEmptySet(ref value);
                 if (length == 0)
                     return;
 
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
                 set.EnsureCapacity(Capacity(length, reader.Remaining));
-#endif
             }
 
             if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&

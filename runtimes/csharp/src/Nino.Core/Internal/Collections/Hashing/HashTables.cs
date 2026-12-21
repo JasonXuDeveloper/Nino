@@ -644,14 +644,6 @@ namespace Nino.Core.Internal
                 Walk(dictionary, key);
         }
 
-        /// <summary>As <see cref="Added{TKey,TValue}"/>, for an element of a set.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Added<T>(HashSet<T> set, T value)
-        {
-            if (Plan<T>.Walks)
-                Walk(set, value);
-        }
-
         /// <summary>Walks the bucket of <paramref name="key"/>, which the dictionary added (<see cref="Plan{TKey,TValue}.Walks"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Walk<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key) =>

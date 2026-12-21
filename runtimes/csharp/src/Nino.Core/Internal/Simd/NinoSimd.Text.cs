@@ -1125,14 +1125,11 @@ namespace Nino.Core.Internal
         internal static int NarrowAscii64Groups(ref ushort source, ref byte destination, int length)
         {
             if (Avx512BW.IsSupported && Prefer512)
-                return NarrowAscii64Groups<WideAsciiGroup>(ref source, ref destination, length);
+                return NarrowAscii64Groups<AsciiNarrow512>(ref source, ref destination, length);
             return Avx2.IsSupported
-                ? NarrowAscii64Groups<NarrowAsciiGroup>(ref source, ref destination, length)
+                ? NarrowAscii64Groups<AsciiNarrow256>(ref source, ref destination, length)
                 : 0;
         }
-
-        private readonly struct WideAsciiGroup { }
-        private readonly struct NarrowAsciiGroup { }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int NarrowAscii64Groups<TWidth>(ref ushort source, ref byte destination, int length)
@@ -1141,7 +1138,7 @@ namespace Nino.Core.Internal
             int remaining = length;
             while (remaining >= 64)
             {
-                if (typeof(TWidth) == typeof(WideAsciiGroup))
+                if (typeof(TWidth) == typeof(AsciiNarrow512))
                 {
                     var a = Vector512.LoadUnsafe(ref source);
                     var b = Vector512.LoadUnsafe(ref source, 32);
@@ -1331,14 +1328,6 @@ namespace Nino.Core.Internal
             return Avx512BW.IsSupported
                 ? Avx512BW.ConvertToVector512UInt16(bytes)
                 : Vector512.WidenLower(bytes.ToVector512Unsafe()); // Only the initialized lower half is read.
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Widen16(ref byte source, ref ushort destination, nuint offset)
-        {
-            var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, offset));
-            lower.StoreUnsafe(ref destination, offset);
-            upper.StoreUnsafe(ref destination, offset + 8);
         }
 
         /// <summary>Compares Latin-1 text with a long header, whose length is at least 64.</summary>

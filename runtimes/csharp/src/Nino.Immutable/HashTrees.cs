@@ -325,7 +325,7 @@ namespace Nino.Immutable
                 NinoGathered.WriteFixedItem<TItem, TFormatter>(in bucket._firstValue, ref Unsafe.Add(ref cursor, 1));
                 cursor = ref Unsafe.Add(ref cursor, FixedPlan<TFormatter>.Size);
                 if (bucket._additionalElements != NoMore)
-                    return ref NinoTreeWalk.WriteFixedSubtree<TItem, TFormatter, ListTree<TItem>.FixedNodes>(
+                    return ref NinoTreeWalk.WriteFixedSubtree<TItem, TFormatter, ListNode<TItem>.FixedNodes<ListNodeShape>>(
                         bucket._additionalElements, ref cursor, ref end);
                 return ref cursor;
             }

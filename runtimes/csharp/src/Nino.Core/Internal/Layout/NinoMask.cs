@@ -58,21 +58,12 @@ namespace Nino.Core.Internal
         /// <summary>(offset, length) of each run of cleared bytes in one element.</summary>
         public int[] Gaps => _gaps;
 
-        /// <summary>Whether values whose flag is 0 are cleared too (<see cref="NinoLayout.Info.Absent"/>).</summary>
-        public bool ClearsAbsent => _absent != null;
-
 #if NET8_0_OR_GREATER
         /// <summary>
         /// Whether <see cref="Copy"/> clears those values in the copy's one pass, a vector at a time
         /// (<see cref="CopyCleared"/>: AVX-512 VBMI, with GFNI on .NET 10); elsewhere it clears them element by element after.
         /// </summary>
         public bool ClearsByVector => _clears;
-
-        /// <summary>
-        /// Whether <see cref="Copy"/> clears absent values a vector at a time without CopyCleared (CopyLanes: every
-        /// value a Nullable of a primitive, its flag in the lane before it).
-        /// </summary>
-        public bool ClearsByLanes => _laneDistance != 0;
 #endif
 
         /// <summary>

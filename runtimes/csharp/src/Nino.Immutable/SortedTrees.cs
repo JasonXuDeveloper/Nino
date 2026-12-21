@@ -282,6 +282,18 @@ namespace Nino.Immutable
         /// </summary>
         public static NinoTreeItems<T> Items(ListNode<T> root, ListNode<T> end) =>
             new(root, end, LeftAt, RightAt, KeyAt);
+
+        internal readonly struct FixedNodes<TShape> : INinoFixedTreeNodes<T> where TShape : struct
+        {
+            public object EmptyNode
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => typeof(TShape) == typeof(ListNodeShape) ? ListTree<T>.End : SortedSetTree<T>.End;
+            }
+            public nint LeftOffset => LeftAt;
+            public nint RightOffset => RightAt;
+            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
+        }
     }
 
     internal struct ListNodeShape { }
@@ -307,16 +319,8 @@ namespace Nino.Immutable
             where TFormatter : struct, INinoFormatter<T>
         {
             var root = ViewOf(list)._root;
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, list.Count, ref writer))
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<ListNodeShape>>(root, list.Count, ref writer))
                 ListNode<T>.Items(root, End).Write<TFormatter>(list.Count, ref writer);
-        }
-
-        internal readonly struct FixedNodes : INinoFixedTreeNodes<T>
-        {
-            public object EmptyNode => End;
-            public nint LeftOffset => ListNode<T>.LeftAt;
-            public nint RightOffset => ListNode<T>.RightAt;
-            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
         }
 
         public static ImmutableList<T> Create(NinoTreeInput<T> items)
@@ -374,16 +378,8 @@ namespace Nino.Immutable
             where TFormatter : struct, INinoFormatter<T>
         {
             var root = ViewOf(set)._root;
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, FixedNodes>(root, set.Count, ref writer))
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<SortedSetNodeShape>>(root, set.Count, ref writer))
                 ListNode<T>.Items(root, End).Write<TFormatter>(set.Count, ref writer);
-        }
-
-        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
-        {
-            public object EmptyNode => End;
-            public nint LeftOffset => ListNode<T>.LeftAt;
-            public nint RightOffset => ListNode<T>.RightAt;
-            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
         }
 
 #if NET10_0_OR_GREATER
@@ -411,9 +407,5 @@ namespace Nino.Immutable
             }
         }
 #endif
-
-        /// <summary>The items of <paramref name="set"/> in order.</summary>
-        public static NinoTreeItems<T> Items(ImmutableSortedSet<T> set) => ListNode<T>.Items(ViewOf(set)._root, End);
-
     }
 }

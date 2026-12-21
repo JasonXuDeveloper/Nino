@@ -24,7 +24,6 @@ namespace Nino.Core.Internal
 
         private static bool CheckSet(int mask, int bias)
         {
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             var values = CheckValues();
             var set = new HashSet<long>();
             set.EnsureCapacity(values.Length);
@@ -47,10 +46,6 @@ namespace Nino.Core.Internal
                 set.Count != values.Length)
                 return false;
             return true;
-#else
-            // No EnsureCapacity to size a new set with: added element by element.
-            return false;
-#endif
         }
 
         private static bool CheckMap(int mask, int bias)
@@ -184,9 +179,7 @@ namespace Nino.Core.Internal
             // A null item too: a set holds one (a dictionary holds no null key).
             items[5] = default;
             var set = new HashSet<T>();
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             set.EnsureCapacity(items.Length);
-#endif
             if (!Empty(set, items.Length))
                 return false;
             foreach (var item in items)

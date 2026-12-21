@@ -369,9 +369,7 @@ namespace Nino.Core
             if (dictionary.Count != 0 && PairsMayRecycle)
                 NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(dictionary);
             dictionary.Clear();
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             dictionary.EnsureCapacity(Capacity(length, remaining));
-#endif
         }
 
         /// <summary>
@@ -683,12 +681,8 @@ namespace Nino.Core
 #endif
 
             // A key read twice is one key (the last value won).
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             // Every distinct key read is now in the dictionary, and there can be at most one per pair.
             var read = new HashSet<TKey>(Math.Min(count, dictionary.Count), dictionary.Comparer);
-#else
-            var read = new HashSet<TKey>(dictionary.Comparer);
-#endif
             for (int i = 0; i < count; i++)
                 read.Add(Unsafe.Add(ref first, i));
 

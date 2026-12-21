@@ -203,7 +203,6 @@ namespace Nino.Core
         /// </summary>
         private static Func<T> Compile<T>(ConstructorInfo constructor)
         {
-#if NETSTANDARD2_1 || NET8_0_OR_GREATER
             if (!RuntimeFeature.IsDynamicCodeCompiled)
                 return null;
             try
@@ -215,9 +214,6 @@ namespace Nino.Core
             {
                 return null;
             }
-#else
-            return null;
-#endif
         }
 
         /// <summary>A public static <see cref="NinoFactoryAttribute"/> factory declared on <paramref name="type"/>.</summary>

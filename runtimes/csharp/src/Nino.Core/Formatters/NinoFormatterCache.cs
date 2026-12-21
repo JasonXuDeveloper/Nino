@@ -164,9 +164,6 @@ namespace Nino.Core
                 NinoRegistry.Changed();
         }
 
-        /// <summary>Same as <see cref="NinoFormatterCache{T}.IsRegistered"/>.</summary>
-        public static bool IsRegistered(Type type) => Registered.ContainsKey(type);
-
         /// <summary>The formatter stored for <paramref name="type"/>, or null.</summary>
         public static NinoFormatterBase Get(Type type) => Registered.TryGetValue(type, out var formatter) ? formatter : null;
 
