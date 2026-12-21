@@ -132,11 +132,7 @@ namespace Nino.Core.Internal
             }
 #endif
 
-            int patch = -1;
-            if (count >= 0)
-                targetWriter.WriteLength(count);
-            else
-                patch = targetWriter.ReserveInt32();
+            int patch = NinoRuns.WriteLengthOrReserve(count, ref targetWriter);
             bool prefetch = !typeof(T).IsValueType && NinoPrefetch.Long<TFormatter>(count) && NinoKind<TFormatter>.Runs;
             int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, prefetch);
             if (patch >= 0)

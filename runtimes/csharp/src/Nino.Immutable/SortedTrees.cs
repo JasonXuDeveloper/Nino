@@ -13,16 +13,8 @@ using Nino.Core.Internal;
 
 namespace Nino.Immutable
 {
-    /// <summary>
-    /// The AVL trees of <c>ImmutableSortedDictionary&lt;TKey, TValue&gt;</c>, <c>ImmutableSortedSet&lt;T&gt;</c> and
-    /// <c>ImmutableList&lt;T&gt;</c>: walked in order for a write by Nino.Core's one walk of every tree
-    /// (<see cref="NinoTreeWalk"/>, directly for fixed elements and through the gather otherwise), where their enumerators rent a stack of nodes
-    /// and check it per element; and the sorted ones built directly as their tree from items in order, as <see cref="HashTrees"/> builds the hash collections: Nino writes them in order,
-    /// so the tree is built in one pass, without a sort (<c>ImmutableSortedSet.CreateRange</c>) or a tree in between
-    /// (a <c>SortedDictionary</c>). Built only with the default comparers, when every item is greater than the one
-    /// before (otherwise the data is out of order, or holds an item twice) and none is null; the builder handles
-    /// everything else, and every collection when <see cref="Usable"/> is not set.
-    /// </summary>
+    /// <summary>Validated immutable AVL layouts for <see cref="NinoTreeWalk"/> and direct builds from sorted input.
+    /// Out-of-order, duplicate or null keys and unknown layouts go through the public builder.</summary>
     internal static class SortedTrees
     {
         /// <summary>

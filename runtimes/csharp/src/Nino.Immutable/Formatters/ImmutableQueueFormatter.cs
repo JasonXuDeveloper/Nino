@@ -23,9 +23,7 @@ namespace Nino.Immutable
             Write(value, ref writer);
         }
 
-        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
-        // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
+        // Keep the walk's setup off the caller's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableQueue<T> value, ref Writer writer)
         {

@@ -61,11 +61,7 @@ namespace Nino.Core
                 return;
             }
 
-            int patch = -1;
-            if (count < 0)
-                patch = writer.ReserveInt32();
-            else
-                writer.WriteLength(count);
+            int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
             default(TKeyFormatter).Serialize(value.Key, ref writer);
             var items = value.GetEnumerator();
             try
@@ -123,12 +119,7 @@ namespace Nino.Core
             NinoRuns.Write<TElement, TElementFormatter>(elements, ref writer);
         }
 
-        /// <summary>
-        /// A grouping that holds a collection (.NET's Lookup, whose groupings are lists) copied out by its <c>CopyTo</c>
-        /// into a chunk of the gather where it fits one, under the rule of NinoCollections.WriteEnumerable (elements of
-        /// a fixed size, or CopiedFrom elements or more); else its elements gathered from its enumerator a chunk at a
-        /// time, the count (patched after them where the grouping does not know it) before the key.
-        /// </summary>
+        // Copy known groups when one chunk holds them. For a streaming group, patch the count after the elements.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteGathered(IGrouping<TKey, TElement> value, ref Writer writer)
         {
@@ -143,11 +134,7 @@ namespace Nino.Core
                 return;
             }
 
-            int patch = -1;
-            if (count >= 0)
-                writer.WriteLength(count);
-            else
-                patch = writer.ReserveInt32();
+            int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
             default(TKeyFormatter).Serialize(value.Key, ref writer);
             var source = new NinoGathered.Enumerated<TElement, IEnumerator<TElement>>(value.GetEnumerator());
             int total = NinoGather.WriteItems<TElement, TElementFormatter,

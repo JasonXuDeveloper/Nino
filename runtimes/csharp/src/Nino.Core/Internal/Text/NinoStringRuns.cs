@@ -18,18 +18,7 @@ namespace Nino.Core.Internal
         void Stored(ref byte element);
     }
 
-    /// <summary>
-    /// The run kernels of strings, the bottom layer of every collection of strings as the block kernels are of raw
-    /// values (#355): a run (<see cref="NinoRun"/>: its first element, count, stride and in-use test) of strings in
-    /// the default encoding or UTF-8, or of pairs holding one (a dictionary's entries, a list's pairs), each item at
-    /// its offset in the element. Writes transcode each string with the SIMD kernels into the free part of the
-    /// buffer, one check of its longest form against the bytes left; reads check each string's lengths against the
-    /// bytes left, then allocate and transcode it, storing each element in place or handing it to a store (a set's
-    /// or a dictionary's adds). The string items are not generic, and a pair's other item is a value without references,
-    /// so these loops are never compiled as code shared over a class: a collection of strings, which is shared code
-    /// over its element, calls them once and pays no indirect call and no generic lookup per string. The writer and
-    /// the reader stay in their drivers: the kernels take the data and the available byte count.
-    /// </summary>
+    /// <summary>Shared cursor kernels for strings and composed items in a <see cref="NinoRun"/>.</summary>
     internal static class NinoStringRuns
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -127,15 +116,7 @@ namespace Nino.Core.Internal
             return remaining == 0 ? (uint)left : Stopped(remaining, stride, left);
         }
 
-        /// <summary>
-        /// <see cref="Write{TItem}"/> from the element at <paramref name="next"/>, which did not fit: the buffer grown
-        /// for each element that does not fit and the loop gone on from it. Out of line: the rare path. The writer by
-        /// reference and the run as its fields: a struct passed by value is copied with loads wider than the stores
-        /// that just built it, which the CPU cannot forward (a store-forwarding stall per copy). As one out-of-line call
-        /// taking and returning the writer by value, over a run passed by value, a top-level Dictionary&lt;int,
-        /// string&gt; of one pair was written in 68 ns against main's 37 (perf: the copies of the writer and the run
-        /// held most of its samples).
-        /// </summary>
+        // Keep the cold growth path out of line. Passing the run and Writer by value caused store-forwarding stalls.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteGrown<TItem>(ref byte first, int count, int stride, int inUse, TItem item, int next,
             ref Writer writer)
@@ -169,28 +150,14 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>
-        /// The write loop: from the element at <paramref name="next"/> on, each element of the run of
-        /// <paramref name="count"/> at <paramref name="first"/> (<paramref name="stride"/> bytes apart) in use (the
-        /// test <paramref name="inUse"/>, <see cref="NinoRun.InUse"/>), its <paramref name="item"/> written into the
-        /// <paramref name="available"/> bytes at <paramref name="destination"/> once its longest form fits, or
-        /// member by member through a growable cursor for items that can finish without a fallback. Returns the
-        /// bytes left (low half) and the elements left (high half): 0 when every one was written, else from the first
-        /// that did not fit. One check per element against the bytes left, in registers: a first pass summing the run's
-        /// longest forms to reserve them once took longer (1,000 strings written 1.3 to 1.4 times as long, local quick
-        /// runs).
-        /// </summary>
+        /// <summary>Writes until space runs out, or grows per member for items that cannot leave. Returns the
+        /// bytes left in bounded mode and reports the unwritten distance in <paramref name="remaining"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteUntilFull<TItem>(ref byte first, int count, nint stride, int inUse, TItem item,
             int next, ref byte destination, int available, out nint remaining, ref Writer writer, bool streaming)
             where TItem : struct, INinoItem
         {
-            // Few values across the string kernels' calls, where x64 has five callee-saved registers for them: the
-            // element and the destination move, the rest (the run's end, its stride, the destination's end) only read,
-            // so whichever goes to the stack is a load, never a store and a reload carried from one element to the
-            // next. The bytes left are the distance to the destination's end, not a count of their own: as a count the
-            // bytes left and the destination were both carried through the stack (Dictionary<int, string>'s loop: a
-            // store and a reload of each per pair, SimpleClass written in 1.18 times main's time).
+            // Derive the remaining space from the end pointer to avoid spilling a mutable count across string writes.
             ref byte value = ref Unsafe.Add(ref first, next * stride);
             ref byte last = ref Unsafe.Add(ref first, count * stride);
             ref byte cursor = ref destination;

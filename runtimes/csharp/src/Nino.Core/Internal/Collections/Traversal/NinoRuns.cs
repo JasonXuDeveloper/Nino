@@ -264,12 +264,7 @@ namespace Nino.Core.Internal
         {
             try
             {
-                int patch = -1;
-                if (count < 0)
-                    patch = writer.ReserveInt32();
-                else
-                    writer.WriteLength(count);
-
+                int patch = WriteLengthOrReserve(count, ref writer);
                 int written = WriteCheckedEnumeratedItems<T, TFormatter, TEnumerator>(ref items, count, ref writer);
                 if (patch >= 0)
                     writer.PatchInt32(patch, written);
@@ -278,6 +273,15 @@ namespace Nino.Core.Internal
             {
                 items.Dispose();
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteLengthOrReserve(int count, ref Writer writer)
+        {
+            if (count < 0)
+                return writer.ReserveInt32();
+            writer.WriteLength(count);
+            return -1;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -310,14 +314,7 @@ namespace Nino.Core.Internal
             return written;
         }
 
-        /// <summary>
-        /// The one loop that writes a run's values one by one (the other kinds are kernels: blocks, slots, strings, a
-        /// polymorphic base's generated loop): <paramref name="count"/> entries <paramref name="stride"/> bytes apart
-        /// from <paramref name="value"/>, those <paramref name="inUse"/> says are free skipped, each value after its
-        /// key where <paramref name="key"/> is not <see cref="NinoRun.NoKey"/> (<see cref="NinoRun.WriteEach{T,
-        /// TFormatter}"/>, the deep path of a pair's generated loop), a slot as a run of slots writes it. Inlined into
-        /// each entry point, whose constants fold its tests: a run in a row steps by the value's size.
-        /// </summary>
+        /// <summary>Writes active entries at their stride, emitting a key when the run has one.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteLoop<T, TFormatter>(scoped ref byte value, int count, int stride, int key, int inUse,
             ref Writer writer)

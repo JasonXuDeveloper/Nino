@@ -42,12 +42,7 @@ namespace Nino.Core.CompilerServices
 #endif
 
     /// <summary>
-    /// For Nino's own packages (Nino.Immutable): the one write of a collection that is not one contiguous run, as
-    /// Nino.Core's own (a <c>SortedSet</c>, a <c>LinkedList</c>) are written: its elements walked by a
-    /// <see cref="INinoGatherSource{T}"/> into a chunk of Nino's per-thread buffer at a time, each chunk written by
-    /// the run loops every collection writes through (raw values and blocks as one block, slots, strings, a
-    /// polymorphic base's run loop), or, for values whose memory is their wire form, straight into the writer's buffer.
-    /// The package says how to walk its collection; Nino.Core decides how each element is written.
+    /// Adapts non-contiguous storage in Nino's packages to the shared gather and node writers.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoGathered
@@ -246,20 +241,14 @@ namespace Nino.Core.CompilerServices
     /// <summary>
     /// For Nino's own collections and packages (Nino.Immutable): a binary tree walked in order (a <c>SortedSet</c>'s
     /// red-black tree, the immutable collections' AVL trees) into a chunk of a gather at a time
-    /// (<see cref="NinoGathered"/>), or directly into a fixed-width reservation. A collection supplies where a node's
-    /// children are (byte offsets, <see cref="OffsetOf"/>) and what its element is (<see cref="INinoTreeNodes{T}"/>);
-    /// a subtree ends at null or at the tree's own empty node. Recursive, so the path to a node lives in the frames:
-    /// only when a fill stops inside the tree is it saved, on a stack of nodes (a chunk of the gather's buffer of
-    /// objects, taken then), and resumed from there; a tree written in one fill takes none. A path deeper than any
-    /// balanced tree, or a null child where subtrees end at an empty node, is a tree changed during the walk.
+    /// (<see cref="NinoGathered"/>), a fixed reservation, or a node dispatch. Child offsets and the empty-node
+    /// sentinel describe the layout. A recursive fill rents an ancestor stack only when interrupted. A direct
+    /// walk supplies one up front. An invalid child or excessive depth indicates mutation during traversal.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public struct NinoTreeWalk
     {
-        /// <summary>
-        /// Deeper than any balanced tree of up to <see cref="int.MaxValue"/> nodes (a red-black tree's height is at
-        /// most 62, an AVL tree's 45), and far less than a stack of nodes holds.
-        /// </summary>
+        // A red-black tree with at most int.MaxValue nodes is at most 62 levels deep.
         internal const int MaxDepth = 128;
 
         // The subtree walked next, then the nodes on the stack under _depth, each with its right subtree.
@@ -272,11 +261,7 @@ namespace Nino.Core.CompilerServices
         private readonly int _stackStart;
 #endif
 
-        /// <summary>
-        /// The walk of the tree under <paramref name="root"/>, whose subtrees end at <paramref name="end"/> (null, or
-        /// its empty node), with each node's children at the offsets <paramref name="left"/> and
-        /// <paramref name="right"/>. Give back the stack it may take with <see cref="Finish"/>.
-        /// </summary>
+        /// <summary>Opens the given child offsets and sentinel. Return a rented stack with <see cref="Finish"/>.</summary>
         public NinoTreeWalk(object root, object end, int left, int right)
         {
             _node = root;
@@ -533,6 +518,7 @@ namespace Nino.Core.CompilerServices
 
 #if NET8_0_OR_GREATER
         internal void AttachAncestors(object[] ancestors) => _stack = ancestors;
+
 #endif
 
         /// <summary>
@@ -604,17 +590,20 @@ namespace Nino.Core.CompilerServices
             public object Value;
         }
 
-        /// <summary>The reference at one offset of each node.</summary>
-        internal readonly struct ReferenceAt : INinoTreeNodes<Reference>
+        internal readonly struct ItemAt<T, TOffset> : INinoTreeNodes<T> where TOffset : unmanaged
         {
-            private readonly int _offset;
+            private readonly TOffset _offset;
 
-            public ReferenceAt(int offset) => _offset = offset;
+            public ItemAt(TOffset offset) => _offset = offset;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool Take(object node, ref Reference item)
+            public bool Take(object node, ref T item)
             {
-                item.Value = ObjectFields.At<object>(node, _offset);
+                if (typeof(TOffset) == typeof(int))
+                    Unsafe.As<T, Reference>(ref item).Value =
+                        ObjectFields.At<object>(node, Unsafe.As<TOffset, int>(ref Unsafe.AsRef(in _offset)));
+                else
+                    item = ObjectFields.At<T>(node, Unsafe.As<TOffset, nint>(ref Unsafe.AsRef(in _offset)));
                 return true;
             }
         }
@@ -749,11 +738,7 @@ namespace Nino.Core.CompilerServices
     }
 #endif
 
-    /// <summary>
-    /// For Nino's own collections and packages (Nino.Immutable): the elements of a tree whose nodes hold their element
-    /// whole (a <c>SortedSet</c>'s, an <c>ImmutableList</c>'s, an <c>ImmutableSortedSet</c>'s), the
-    /// <typeparamref name="T"/> at one offset of each node, in order (<see cref="NinoTreeWalk"/>).
-    /// </summary>
+    /// <summary>A tree whose item occupies one field at a fixed byte offset in every node.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public struct NinoTreeItems<T> : INinoGatherSource<T>
     {
@@ -794,20 +779,15 @@ namespace Nino.Core.CompilerServices
         {
             if (!typeof(T).IsValueType)
                 return FillReferences(chunk);
-            var items = new At(_item);
+            var items = new NinoTreeWalk.ItemAt<T, nint>(_item);
             return _nodes.Fill(chunk, ref items);
         }
 
-        /// <summary>
-        /// Class elements (a polymorphic base's) as references in a struct of one field: code shared over a class T
-        /// calls the take of each element through a lookup, an indirect call (the walk is generic over the take, a
-        /// struct generic over T), where over a struct the walk is its own instantiation, the take inlined into it. A
-        /// method of its own: inline in <see cref="Fill"/>, its IL (though folded away) kept a value element's walk
-        /// from inlining there (asm.py: a call per chunk in NinoTreeItems&lt;int&gt;.Fill).
-        /// </summary>
+        // The reference carrier keeps the accessor out of class-shared code and this branch out of the value
+        // path's inlining budget.
         private int FillReferences(Span<T> chunk)
         {
-            var references = new NinoTreeWalk.ReferenceAt(_item);
+            var references = new NinoTreeWalk.ItemAt<NinoTreeWalk.Reference, int>(_item);
             return _nodes.Fill(MemoryMarshal.CreateSpan(
                 ref Unsafe.As<T, NinoTreeWalk.Reference>(ref MemoryMarshal.GetReference(chunk)), chunk.Length),
                 ref references);
@@ -816,18 +796,5 @@ namespace Nino.Core.CompilerServices
         /// <inheritdoc/>
         public void Finish() => _nodes.Finish();
 
-        private readonly struct At : INinoTreeNodes<T>
-        {
-            private readonly nint _offset;
-
-            public At(int offset) => _offset = offset;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool Take(object node, ref T item)
-            {
-                item = ObjectFields.At<T>(node, _offset);
-                return true;
-            }
-        }
     }
 }

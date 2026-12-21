@@ -322,14 +322,7 @@ namespace Nino.Core
                    RawFormatter.Is<TValue, TValueFormatter>();
         }
 
-        /// <summary>
-        /// Its buckets walked where their chains can be read (<see cref="ConcurrentTables.Pairs{TKey,TValue}"/>), in the
-        /// enumerator's order without its two interface calls per pair, else through its enumerator; typed here rather
-        /// than left to the shared loop of <see cref="NinoCollections.WriteEnumerable{T,TFormatter}"/>, whose guess at
-        /// the dictionary type is made once for every dictionary with these keys and values (4x slower when a
-        /// Dictionary was seen first), and without its count (which takes every lock, and may not match the pairs
-        /// walked after it).
-        /// </summary>
+        // A bucket walk avoids taking every lock for Count before capturing the enumeration.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer writer)
         {
