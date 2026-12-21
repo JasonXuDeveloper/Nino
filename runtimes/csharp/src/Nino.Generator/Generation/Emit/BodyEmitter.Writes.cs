@@ -203,12 +203,11 @@ internal sealed partial class BodyEmitter
     {
         string id = "__run" + _blocks++;
         string cursor = id + "Start", available = id + "Available", written = id + "Written";
-        string item = id + "String";
+        string item = CoreCompilerServices + "NinoUtf16Item";
         string symbolic = "";
         string layoutChecks = "";
         HashSet<string>? checkedLayouts = null;
         int fixedSize = 0;
-        bool strings = false;
         for (int i = 0; i < run.Count; i++)
         {
             var member = run[i];
@@ -217,13 +216,9 @@ internal sealed partial class BodyEmitter
                 fixedSize += raw.Bytes;
             else if (IsBoundedString(member))
             {
-                if (!strings)
-                    _w.Line($"var {item} = default({CoreCompilerServices}NinoUtf16Item);");
-                strings = true;
                 string snapshot = id + "String" + i;
                 _w.Line($"string {snapshot} = {Get(_m, member, "value")};");
-                _w.Line($"ref byte {snapshot}Ref = ref {CompilerServices}Unsafe.As<string, byte>(ref {snapshot});");
-                symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize(ref {snapshot}Ref)");
+                symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize({snapshot})");
             }
             else
             {
@@ -258,7 +253,7 @@ internal sealed partial class BodyEmitter
                 _w.Line($"int {size} = {raw.Expression};");
             }
             else if (IsBoundedString(member))
-                _w.Line($"int {size} = {item}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}), {available} - {offset}, ref {id}String{i}Ref);");
+                _w.Line($"int {size} = {item}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}), {id}String{i});");
             else
             {
                 string value = id + "Nullable" + i;
@@ -277,15 +272,17 @@ internal sealed partial class BodyEmitter
         _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}), {available} - {written});");
         _w.Close();
         _w.Open("else");
-        _w.Line($"{id}Slow(value, ref writer);");
+        _w.Line($"var {id}SlowWriter = {id}Slow(value, writer);");
+        _w.Line($"{id}SlowWriter.CopyCursorTo(ref writer);");
         _w.Close();
-        // Retain the existing incremental growth policy when the worst-case bound does not fit.
+        // The rare incremental write owns its copy so its call cannot expose the hot writer's address.
         _w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        _w.Open($"static void {id}Slow({T} value, ref {Core}Writer writer)");
+        _w.Open($"static {Core}Writer {id}Slow({T} value, {Core}Writer writer)");
         if (keyed)
             EmitKeyedWrites(new MemberGroups(run), batch: false, lengthPrefix: id + "Length");
         else
             EmitPositionalWrites(new MemberGroups(run), batch: false);
+        _w.Line("return writer;");
         _w.Close();
     }
 

@@ -251,20 +251,34 @@ namespace Nino.Immutable
             private static readonly ListNode<T> Empty =
                 typeof(TShape) == typeof(SortedSetNodeShape) ? SortedSetTree<T>.End : ListTree<T>.End;
 
-            internal static ListNode<T> Build(in NinoTreeInput<T> items, int start, int count, IntPtr type)
+            internal static ListNode<T> Build(in NinoTreeInput<T> items, IntPtr type)
+            {
+                var wire = items.GetStorage(out var decoded);
+                if (wire.IsEmpty)
+                    return Build(ref MemoryMarshal.GetReference(decoded), decoded.Length, type);
+
+                return Build(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)), items.Count, type);
+            }
+
+            // The input owns the bounds check. Each recursive call receives a disjoint part of that run.
+            private static ListNode<T> Build(scoped ref T first, int count, IntPtr type)
             {
                 bool sorted = typeof(TShape) == typeof(SortedSetNodeShape);
                 int leftCount = (sorted ? count - 1 : count) >> 1;
                 int rightCount = count - leftCount - 1;
-                var left = leftCount == 0 ? Empty : Build(in items, start, leftCount, type);
-                var right = rightCount == 0 ? Empty : Build(in items, start + leftCount + 1, rightCount, type);
+                var left = leftCount == 0 ? Empty : Build(ref first, leftCount, type);
+                ref T middle = ref Unsafe.Add(ref first, leftCount);
+                var right = rightCount == 0 ? Empty : Build(ref Unsafe.Add(ref middle, 1), rightCount, type);
+                T key = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                    ? middle
+                    : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref middle));
 #if NET10_0_OR_GREATER
                 if (sorted && SortedSetTree<T>.RuntimeNode.Usable)
-                    return Unsafe.As<ListNode<T>>(SortedSetTree<T>.RuntimeNode.Create(items[start + leftCount], left, right, true));
+                    return Unsafe.As<ListNode<T>>(SortedSetTree<T>.RuntimeNode.Create(key, left, right, true));
 #endif
                 var node = new ListNode<T>
                 {
-                    _key = items[start + leftCount],
+                    _key = key,
                     _frozen = true,
                     _left = left,
                     _right = right,
@@ -327,7 +341,7 @@ namespace Nino.Immutable
         {
             if (items.Count == 0)
                 return ImmutableList<T>.Empty;
-            var view = new View { _root = ListNode<T>.Builder<ListNodeShape>.Build(in items, 0, items.Count, ObjectTypes.TypeOf(End)) };
+            var view = new View { _root = ListNode<T>.Builder<ListNodeShape>.Build(in items, ObjectTypes.TypeOf(End)) };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableList<T>.Empty));
             return Unsafe.As<ImmutableList<T>>(view);
         }
@@ -365,7 +379,7 @@ namespace Nino.Immutable
         {
             var view = new View
             {
-                _root = items.Count == 0 ? End : ListNode<T>.Builder<SortedSetNodeShape>.Build(in items, 0, items.Count, ObjectTypes.TypeOf(End)),
+                _root = items.Count == 0 ? End : ListNode<T>.Builder<SortedSetNodeShape>.Build(in items, ObjectTypes.TypeOf(End)),
                 _comparer = ViewOf(ImmutableSortedSet<T>.Empty)._comparer
             };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedSet<T>.Empty));

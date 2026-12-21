@@ -1218,6 +1218,14 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
+        /// <summary>Returns the space required for a string in a generated bounded run.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int MaxSize(string value) => NinoStrings.MaxSize(value);
+
+        /// <summary>Writes a captured string into a run with room for its maximum size.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteAt(ref byte destination, string value) => NinoStrings.Write(ref destination, value);
+
         /// <inheritdoc/>
         public bool Leaves
         {

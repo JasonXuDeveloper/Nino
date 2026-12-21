@@ -352,7 +352,7 @@ namespace Nino.UnitTests
         private static int[] Counts<T>()
         {
             int length = NinoGather<T>.Length;
-            return new[] { 0, 1, 5, length - 1, length, length + 1, 2 * length + 3 };
+            return new[] { 0, 1, 5, 8, 9, length - 1, length, length + 1, 2 * length + 3 };
         }
 
         private static IEnumerable<T> Yield<T>(IEnumerable<T> items)
@@ -371,6 +371,7 @@ namespace Nino.UnitTests
                 Same(expected, new LinkedList<T>(items), name);
                 Same(expected, new ConcurrentQueue<T>(items), name);
                 Same(expected, new ReadOnlyCollection<T>(items), name);
+                Same(expected, new List<T>(items).AsReadOnly(), name + " list-backed read-only");
                 Same(expected, (ICollection<T>)new ObservableCollection<T>(items), name);
                 CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(Yield(items)), name + " enumerated");
                 Same(expected, new ConcurrentStack<T>(items), name);

@@ -716,7 +716,8 @@ internal static class DispatchEmitter
         w.Line("return;");
         w.Close();
         w.Line();
-        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), services);
+        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes),
+            subtypes.Count + (root.IsTarget ? 1 : 0) >= MaxInlinedRunLoop, services);
         w.Line("#endif");
         if (WritesDenseBodies(root, subtypes))
             EmitDenseWriteRun(w, root, services);
@@ -757,7 +758,8 @@ internal static class DispatchEmitter
     /// which tests both. One loop testing a local for them held the key and the in-use test in two callee-saved
     /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
     /// </summary>
-    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies, string services)
+    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies,
+        bool outlineUnknown, string services)
     {
         string run = $"{services}NinoRun";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
@@ -782,7 +784,8 @@ internal static class DispatchEmitter
         w.Close();
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {writeRun}(run, ref target, entries: true);");
+        string outline = outlineUnknown ? ", outlineUnknown: true" : "";
+        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {writeRun}(run, ref target, entries: true{outline});");
     }
 
     /// <summary>

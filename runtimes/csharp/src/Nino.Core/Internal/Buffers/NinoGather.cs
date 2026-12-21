@@ -124,6 +124,14 @@ namespace Nino.Core.Internal
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            if (SmallReferenceRun<T>(count) && NinoKind<TFormatter>.Runs)
+            {
+                WriteSmallRun<T, TFormatter, TSource>(ref source, count, ref targetWriter);
+                return;
+            }
+#endif
+
             int patch = -1;
             if (count >= 0)
                 targetWriter.WriteLength(count);
@@ -134,6 +142,33 @@ namespace Nino.Core.Internal
             if (patch >= 0)
                 targetWriter.PatchInt32(patch, total);
         }
+
+#if NET8_0_OR_GREATER
+        private const int SmallRunCount = 8;
+
+        [InlineArray(SmallRunCount)]
+        private struct SmallRun<T>
+        {
+            private T _first;
+        }
+
+        // One fill and one generated run. Short reference runs need neither the thread's chunk nor its cleanup.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteSmallRun<T, TFormatter, TSource>(scoped ref TSource source, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TSource : struct, INinoGatherSource<T>
+        {
+            SmallRun<T> buffer = default;
+            var items = ((Span<T>)buffer).Slice(0, count);
+            if (source.Fill(items) != count)
+            {
+                source.Finish();
+                NinoThrow.ModifiedDuringWrite();
+            }
+            NinoRuns.Write<T, TFormatter>(NinoRun.Unscoped(NinoRun.Of<T>(items)), count, ref writer);
+            source.Finish();
+        }
+#endif
 
         /// <summary>Fills the writer's reservation where the elements' native layout is their wire layout.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -417,8 +452,28 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadGeneratedRun<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T> =>
+            where TTarget : struct, INinoGatherTarget<T>
+        {
+#if NET8_0_OR_GREATER
+            if (SmallReferenceRun<T>(length))
+            {
+                SmallRun<T> buffer = default;
+                var items = ((Span<T>)buffer).Slice(0, length);
+                NinoRuns.ReadFresh<T, TFormatter>(items, ref reader);
+                target.Add(items);
+                return;
+            }
+#endif
             Read<T, TFormatter, TTarget>(ref target, length, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool SmallReferenceRun<T>(int count) =>
+#if NET8_0_OR_GREATER
+            !typeof(T).IsValueType && (uint)(count - 1) < SmallRunCount;
+#else
+            false;
+#endif
 
         /// <summary>Decodes the entire run before the destination can compare, link or publish its items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

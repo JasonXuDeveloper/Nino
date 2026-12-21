@@ -322,17 +322,6 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader, prechecked, fresh);
 
-        /// <summary>
-        /// Reads <paramref name="count"/> elements into the slots starting at <paramref name="first"/> (a
-        /// multi-dimensional array's), as <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> reads a span.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
-            bool fresh = false)
-            where TFormatter : struct, INinoFormatter<T> =>
-            Read<T, TFormatter>(new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
-                NinoRun.NoKey, NinoRun.AllInUse), ref reader, prechecked, fresh);
-
         /// <summary>Reads into unpublished scratch storage, where the keyed run can fill each pair in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
@@ -382,11 +371,10 @@ namespace Nino.Core.Internal
         /// <param name="prechecked">The collection length already proved its entire fixed-stride payload fits.</param>
         /// <param name="fresh">See <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Read<T, TFormatter>(scoped NinoRun run, ref Reader reader, bool prechecked, bool fresh)
+        public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
+            bool fresh = false)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int count = run.Count;
-            ref T first = ref Unsafe.As<byte, T>(ref run.First);
             // Test each fixed kind's readonly field directly. Through a local kind, the JIT can import
             // the other branches before folding the kind and keep the caller's reader in memory.
             // Raw elements: one bounds check and one block copy (see Write). Values Nino checks (bools, Untrusted
@@ -451,6 +439,8 @@ namespace Nino.Core.Internal
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
                 !ShortFlatValues<T, TFormatter>(count))
             {
+                var run = new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse);
                 ReadCursorRun<T, TFormatter>(run, ref reader);
                 return;
             }
@@ -458,7 +448,7 @@ namespace Nino.Core.Internal
             if (typeof(T).IsValueType)
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
             else
-                ReadClassRun<T, TFormatter>(ref first, count, ref reader);
+                reader = ReadClassRun<T, TFormatter>(ref first, count, reader);
         }
 
         /// <summary>
@@ -669,9 +659,12 @@ namespace Nino.Core.Internal
             (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadClassRun<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T> =>
+        private static Reader ReadClassRun<T, TFormatter>(scoped ref T item, int count, Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
             ReadClassElements<T, TFormatter>(ref item, count, ref reader);
+            return reader;
+        }
 
         /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

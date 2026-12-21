@@ -27,17 +27,25 @@ namespace Nino.Core.CompilerServices
         public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase> =>
-            WriteRun<TBase, TCases>(run, ref writer, entries, throughWriter: false);
+            WriteRun<TBase, TCases>(run, ref writer, entries, outlineUnknown: false);
+
+        /// <summary>Writes a shallow run with an optional outlined registry lookup for unknown subtypes.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool outlineUnknown)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase> =>
+            WriteRun<TBase, TCases>(run, ref writer, entries, throughWriter: false, outlineUnknown);
 
         /// <summary>Writes a dense run whose cases each write a non-raw body through the writer.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteBodies<TBase, TCases>(NinoRun run, ref Writer target)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase> =>
-            WriteRun<TBase, TCases>(run, ref target, entries: false, throughWriter: true);
+            WriteRun<TBase, TCases>(run, ref target, entries: false, throughWriter: true, outlineUnknown: false);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool throughWriter)
+        private static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool throughWriter,
+            bool outlineUnknown)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -66,7 +74,7 @@ namespace Nino.Core.CompilerServices
                 else if (value == null)
                     NinoWriteCursor.Null(ref cursor, ref writer);
                 else if (!default(TCases).TryWrite(value, ref cursor, ref writer))
-                    NinoWriteCursor.Other(value, ref cursor, ref writer);
+                    NinoWriteCursor.Other(value, ref cursor, ref writer, outlineUnknown);
             }
 
             if (!throughWriter)

@@ -367,7 +367,7 @@ namespace Nino.Core
             var links = new Links(linked);
             if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
                 links.ReadNative(length, ref reader);
-            else if (NinoKind<TFormatter>.ReadRuns && length >= 16)
+            else if (NinoKind<TFormatter>.ReadRuns && (length >= 16 || NinoGather.SmallReferenceRun<T>(length)))
                 NinoGather.ReadGeneratedRun<T, TFormatter, Links>(ref links, length, ref reader);
             else
                 NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);

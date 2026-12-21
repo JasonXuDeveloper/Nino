@@ -162,10 +162,18 @@ namespace Nino.Core.CompilerServices
         /// (<see cref="NinoSubtypes{TBase}.Serialize"/>), given the cursor back around it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer) where TBase : class
+        public static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer) where TBase : class =>
+            Other(value, ref cursor, ref writer, outline: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer, bool outline)
+            where TBase : class
         {
             cursor.Back(ref writer);
-            Other(value, ref writer);
+            if (outline)
+                NinoSubtypes<TBase>.SerializeDeep(value, ref writer);
+            else
+                Other(value, ref writer);
             cursor.Take(ref writer);
         }
 

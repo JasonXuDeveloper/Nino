@@ -372,13 +372,28 @@ namespace Nino.Core.Internal
                 return;
             }
 
+            // The raw and nullable-slot formatters only advance the cursor. Do not keep the context live in their loop.
+            bool cursorOnly = !RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
+                !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
+                (NinoKind<TA, TFormatterA>.Kind is NinoElementKind.Raw or NinoElementKind.Slot) &&
+                (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
+            Reader local = default;
+            if (cursorOnly)
+                reader.CopyCursorTo(ref local);
+            else
+                reader.CopyTo(ref local);
             int stride = run.Stride;
-            ref byte pair = ref run.First;
-            for (int left = run.Count; left > 0; left--, pair = ref Unsafe.Add(ref pair, stride))
+            int valueOffset = b - a;
+            ref byte key = ref Unsafe.Add(ref run.First, a);
+            for (int left = run.Count; left > 0; left--, key = ref Unsafe.Add(ref key, stride))
             {
-                default(TFormatterA).Deserialize(ref reader, ref Unsafe.As<byte, TA>(ref Unsafe.Add(ref pair, a)));
-                default(TFormatterB).Deserialize(ref reader, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref pair, b)));
+                default(TFormatterA).Deserialize(ref local, ref Unsafe.As<byte, TA>(ref key));
+                default(TFormatterB).Deserialize(ref local, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)));
             }
+            if (cursorOnly)
+                local.CopyCursorTo(ref reader);
+            else
+                local.CopyTo(ref reader);
         }
 
         private const int SealedMapChunkCount = 16;

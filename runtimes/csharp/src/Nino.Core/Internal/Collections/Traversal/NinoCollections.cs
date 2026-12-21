@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
@@ -101,9 +102,50 @@ namespace Nino.Core.Internal
         private static void WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
+#if NET8_0_OR_GREATER
+            if (count > NinoGather<T>.Length && NinoGather.InPlace<T, TFormatter>() &&
+                values.GetType() == typeof(ReadOnlyCollection<T>) && ReadOnlyBacking<T>.Usable)
+            {
+                var backing = ReadOnlyBacking<T>.Items((ReadOnlyCollection<T>)values);
+                if (backing.GetType() == typeof(List<T>))
+                {
+                    var list = (List<T>)backing;
+                    var version = list.GetEnumerator();
+                    var items = ListAccess.AsSpan(list);
+                    if (items.Length != count)
+                        NinoThrow.ModifiedDuringWrite();
+                    WriteSpan<T, TFormatter>(items, ref writer);
+                    _ = version.MoveNext();
+                    return;
+                }
+
+                if (backing.GetType() == typeof(T[]))
+                {
+                    WriteSpan<T, TFormatter>((T[])backing, ref writer);
+                    return;
+                }
+            }
+#endif
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(values.GetEnumerator()),
                 count, ref writer);
         }
+
+#if NET8_0_OR_GREATER
+        private static class ReadOnlyBacking<T>
+        {
+            internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Items")]
+            internal static extern IList<T> Items(ReadOnlyCollection<T> collection);
+
+            private static bool Check()
+            {
+                var items = new List<T> { default };
+                var view = items.AsReadOnly();
+                return ReferenceEquals(Items(view), items) && view.Count == 1;
+            }
+        }
+#endif
 
         /// <summary>
         /// Writes a collection declared as an interface: count (-1 = null), then the elements. Lists and arrays
