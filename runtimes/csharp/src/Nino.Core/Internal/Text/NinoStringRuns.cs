@@ -291,12 +291,13 @@ namespace Nino.Core.Internal
             ref byte source = ref data;
             // A store that adds each element uses this method's typed local. When the item and store inline, the
             // JIT can promote its fields and knows their assignments do not need heap write barriers.
-            int stride = store.OneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
+            bool oneSlot = store.OneSlot;
+            int stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
             int available = end;
             ref byte element = ref (typeof(TSlot) != typeof(byte)
                 ? ref Unsafe.As<TSlot, byte>(ref slot)
                 : ref Unsafe.Add(ref run.First, (nint)next * stride));
-            bool fresh = store.OneSlot || typeof(TStore) == typeof(FreshEntries);
+            bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
             int remaining = run.Count - next;
             // A dense run can keep its end references across member reads and derive the count and available bytes.
             ref byte last = ref (byEnd ? ref Unsafe.Add(ref element, (nint)remaining * stride) : ref element);
@@ -313,7 +314,7 @@ namespace Nino.Core.Internal
                 }
                 source = ref Unsafe.Add(ref source, (nint)(uint)read);
                 store.Stored(ref element);
-                if (!store.OneSlot)
+                if (!oneSlot)
                     element = ref NinoRun.Next(ref element, stride);
                 if (!byEnd)
                 {

@@ -12,7 +12,6 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
-    // Strings: the default encoding (NinoStrings) and UTF-8, new or reusing the current value.
     public ref partial struct Reader
     {
         /// <summary>Reads a string written by <see cref="Writer.Write(string)"/>.</summary>
@@ -207,16 +206,24 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static SizedString ReadStringOver(ref byte source, int available, string current)
+        internal static SizedString ReadStringOver(ref byte source, int available, string current) =>
+            ReadStringOverCore(ref source, available, current);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int ReadStringInto(ref byte source, int available, string current, ref string slot)
         {
-            // The same short Latin-1 string again (a reused object's names, ids, keys) compared inline: through
-            // NinoStrings.Read it took a second call (SameLatin1), where rc.7 read the header inline and made one, and
-            // items read into existing objects took up to 1.14 times rc.7's time on Neoverse-N2 (dotnet-ab run
-            // 41413072278). Here, out of line, it costs the callers' inlining budgets nothing.
-            if (NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same))
-                return new SizedString(current, same);
-            return NinoStrings.Read(ref source, available, current);
+            SizedString read = ReadStringOverCore(ref source, available, current);
+            if (!ReferenceEquals(read.Value, current))
+                slot = read.Value;
+            return read.Size;
         }
+
+        // Inline the short Latin-1 comparison here to avoid a second call on reuse, without growing the caller.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static SizedString ReadStringOverCore(ref byte source, int available, string current) =>
+            NinoStrings.TryReuseShortLatin1(ref source, available, ref current, out int same)
+                ? new SizedString(current, same)
+                : NinoStrings.Read(ref source, available, current);
 
         /// <summary>
         /// Reads a UTF-8 string like <see cref="ReadUtf8()"/>, but returns <paramref name="current"/> when it holds

@@ -415,10 +415,9 @@ namespace Nino.Core.Internal
             {
                 int count = Math.Min(left, span.Length);
                 var part = span.Slice(0, count);
-                // The read loop reuses what the slots hold: the last chunk's values, which belong to the collection.
+                // The previous chunk's values belong to the collection.
                 if (!NinoElements.ReadOverwrites<T, TFormatter>())
                     part.Clear();
-                // Fresh: the chunk's values are copies the collection already took.
                 NinoRuns.ReadFresh<T, TFormatter>(part, ref reader);
                 target.Add(part);
                 left -= count;
@@ -455,7 +454,10 @@ namespace Nino.Core.Internal
             {
                 SmallRun<T> buffer = default;
                 var items = ((Span<T>)buffer).Slice(0, length);
-                NinoRuns.ReadFresh<T, TFormatter>(items, ref reader);
+                if (NinoCursor.FormatterItem<TFormatter>())
+                    NinoRuns.ReadFresh<T, TFormatter>(items, ref reader);
+                else
+                    NinoRuns.ReadClassElements<T, TFormatter>(ref MemoryMarshal.GetReference(items), length, ref reader);
                 target.Add(items);
                 return;
             }

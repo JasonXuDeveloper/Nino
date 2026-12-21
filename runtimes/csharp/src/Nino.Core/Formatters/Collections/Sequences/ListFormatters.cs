@@ -92,8 +92,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             if (!typeof(T).IsValueType && length != 0)
             {
-                ref T first = ref OpenReferences(ref value, length, plain);
-                NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true);
+                FillReferences(ref value, length, plain, ref reader);
                 return;
             }
 #endif
@@ -118,16 +117,17 @@ namespace Nino.Core
         // Open a fresh plain list's backing array while building it. Existing lists still keep their live slots
         // for reuse and clear the dropped tail through SetCount.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ref T OpenReferences(ref TList value, int length, bool plain)
+        private static void FillReferences(ref TList value, int length, bool plain, ref Reader reader)
         {
+            ref T first = ref Unsafe.NullRef<T>();
             if (value == null && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
             {
                 value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
-                return ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
+                first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
             }
-
-            var list = Prepare(ref value, length, overwritten: false, plain);
-            return ref ListAccess.SetCountOverwritten(list, length);
+            else
+                first = ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
+            NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true);
         }
 #endif
 

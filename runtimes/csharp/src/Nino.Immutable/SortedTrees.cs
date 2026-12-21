@@ -255,33 +255,36 @@ namespace Nino.Immutable
             internal static ListNode<T> Build(in NinoTreeInput<T> items, IntPtr type)
             {
                 var wire = items.GetStorage(out var decoded);
-                if (wire.IsEmpty)
-                    return Build(ref MemoryMarshal.GetReference(decoded), decoded.Length, Empty, type);
-
-                return Build(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)), items.Count, Empty, type);
+                ref T first = ref (wire.IsEmpty ? ref MemoryMarshal.GetReference(decoded)
+                    : ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)));
+                return Child(ref first, items.Count, Empty, type);
             }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static ListNode<T> Child(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
+            {
+                if (count == 0)
+                    return empty;
+                if (typeof(TShape) != typeof(SortedSetNodeShape) && count == 1)
+                    return CreateNode(Load(ref first), empty, empty, 1, 1, type);
+                return Build(ref first, count, empty, type);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static T Load(scoped ref T item) => RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                ? item
+                : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item));
 
             // The input owns the bounds check. Each recursive call receives a disjoint part of that run.
             [MethodImpl(MethodImplOptions.NoInlining)]
             private static ListNode<T> Build(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
             {
                 bool sorted = typeof(TShape) == typeof(SortedSetNodeShape);
-                if (!sorted && count == 1)
-                {
-                    T keyAtLeaf = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-                        ? first
-                        : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref first));
-                    return CreateNode(keyAtLeaf, empty, empty, 1, 1, type);
-                }
-
                 int leftCount = (sorted ? count - 1 : count) >> 1;
-                int rightCount = count - leftCount - 1;
-                var left = leftCount == 0 ? empty : Build(ref first, leftCount, empty, type);
+                var left = Child(ref first, leftCount, empty, type);
                 ref T middle = ref Unsafe.Add(ref first, leftCount);
-                var right = rightCount == 0 ? empty : Build(ref Unsafe.Add(ref middle, 1), rightCount, empty, type);
-                T key = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-                    ? middle
-                    : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref middle));
+                var right = Child(ref Unsafe.Add(ref middle, 1), count - leftCount - 1, empty, type);
+                T key = Load(ref middle);
 #if NET10_0_OR_GREATER
                 if (sorted && SortedSetTree<T>.RuntimeNode.Usable)
                     return Unsafe.As<ListNode<T>>(SortedSetTree<T>.RuntimeNode.Create(key, left, right, true));

@@ -374,9 +374,10 @@ namespace Nino.Core
             public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
             {
                 ref KeyValuePair<TKey, TValue> first = ref MemoryMarshal.GetReference(chunk);
-                for (int i = 0; i < chunk.Length; i++)
+                ref KeyValuePair<TKey, TValue> end = ref Unsafe.Add(ref first, chunk.Length);
+                for (; !Unsafe.AreSame(ref first, ref end); first = ref Unsafe.Add(ref first, 1))
                 {
-                    var pair = Unsafe.Add(ref first, i);
+                    var pair = first;
                     if (NinoUnsafe.IsNull(pair.Key))
                         NinoThrow.NullKey(Concurrent);
                     if (_nodes == IntPtr.Zero)

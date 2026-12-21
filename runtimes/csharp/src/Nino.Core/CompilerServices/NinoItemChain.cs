@@ -1408,11 +1408,7 @@ namespace Nino.Core.CompilerServices
         }
     }
 
-    /// <summary>
-    /// A string in the default encoding (<see cref="StringFormatter"/>, <see cref="NinoStrings"/>). The writer
-    /// checks the bound for the one string reference it loads, including any space the SIMD store needs. This keeps
-    /// the existing encoding kernel and makes a field replacement safe without copying the string.
-    /// </summary>
+    /// <summary>A default-encoded string, bounded using the one reference the writer observes.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
@@ -1505,11 +1501,6 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
         {
-            // An unchanged string (a read into an existing collection or object) is not stored again: no write barrier;
-            // the comparison out of line (Reader.ReadStringOver, ReadString(current)'s way): inline it kept the loop's
-            // values on the stack (a flat class's run read 64 to 69 stack accesses, a body in a polymorphic dispatch 14
-            // to 61). Nothing held, or a fresh read (null too: one slot still holds the string read before): the string
-            // stored as read, no comparison live across its allocation.
             string current = fresh ? null : At(ref item);
             if (current == null)
             {
@@ -1518,9 +1509,10 @@ namespace Nino.Core.CompilerServices
                 return freshRead.Size;
             }
 
-            SizedString read = inlineReuse
-                ? NinoStrings.Read(ref source, available, current)
-                : Reader.ReadStringOver(ref source, available, current);
+            if (!inlineReuse)
+                return Reader.ReadStringInto(ref source, available, current, ref At(ref item));
+
+            SizedString read = NinoStrings.Read(ref source, available, current);
             if (!ReferenceEquals(read.Value, current))
                 At(ref item) = read.Value;
             return read.Size;

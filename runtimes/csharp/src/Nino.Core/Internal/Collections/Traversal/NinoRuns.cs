@@ -505,7 +505,7 @@ namespace Nino.Core.Internal
             if (typeof(T).IsValueType)
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
             else
-                reader = ReadClassRun<T, TFormatter>(ref first, count, reader);
+                ReadClassElements<T, TFormatter>(ref first, count, ref reader);
         }
 
         /// <summary>
@@ -715,16 +715,8 @@ namespace Nino.Core.Internal
             NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards) &&
             (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Reader ReadClassRun<T, TFormatter>(scoped ref T item, int count, Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            ReadClassCore<T, TFormatter>(ref item, count, ref reader);
-            return reader;
-        }
-
         /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadClassElements<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
