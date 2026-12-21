@@ -532,8 +532,9 @@ internal static class DispatchEmitter
             {
                 w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}:");
                 using var indent = w.Indent();
+                w.Line($"if (value != null && !(value is {subtype.TypeName})) return -1;");
                 w.Line($"return {subtype.FormatterName}.__ReadRawDispatch(ref source, available, " +
-                       $"ref global::System.Runtime.CompilerServices.Unsafe.As<{t}, object>(ref value));");
+                       $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value));");
             }
             w.Close();
             w.Line("return -1;");
