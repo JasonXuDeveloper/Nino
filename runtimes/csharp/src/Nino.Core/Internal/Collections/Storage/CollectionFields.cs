@@ -305,9 +305,6 @@ namespace Nino.Core.Internal
         public static ref int Size<T>(List<T> list) => ref ObjectFields.At<int>(list, CollectionViews.ListSize);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref int Version<T>(List<T> list) => ref ObjectFields.At<int>(list, CollectionViews.ListVersion);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref T[] Array<T>(Stack<T> stack) =>
             ref ObjectFields.At<T[]>(stack, CollectionViews.StackArray);
 

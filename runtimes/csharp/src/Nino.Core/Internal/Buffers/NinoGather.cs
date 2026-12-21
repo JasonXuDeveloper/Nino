@@ -562,64 +562,62 @@ namespace Nino.Core.Internal
         internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TReader : struct, IElementReader<T>
             where TTarget : struct, INinoGatherTarget<T> =>
-            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, ProjectedMode, SpanDelivery<T, TTarget>>(
+            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, SpanDelivery>(
                 ref target, length, 0, ref reader);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static TState ReadEachFormatted<T, TFormatter, TTarget, TState, TDelivery>(
-            scoped ref TTarget target, int length, TState state, ref Reader reader)
+        internal static LinkedListNode<T> ReadLinked<T, TFormatter>(scoped ref LinkedListReadTarget<T> target, int length,
+            LinkedListNode<T> last, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct
-            where TDelivery : struct, IReadDelivery<T, TTarget, TState>
         {
             Reader local = default;
             reader.CopyTo(ref local);
-            state = ReadEach<T, TFormatter, Formatted<T, TFormatter>, TTarget, TState, FormattedMode, TDelivery>(
-                ref target, length, state, ref local);
+            last = ReadEach<T, TFormatter, Formatted<T, TFormatter>, LinkedListReadTarget<T>, LinkedListNode<T>,
+                LinkedDelivery>(ref target, length, last, ref local);
             local.CopyTo(ref reader);
-            return state;
+            return last;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static TState ReadEach<T, TFormatter, TReader, TTarget, TState, TMode, TDelivery>(
+        private static TState ReadEach<T, TFormatter, TReader, TTarget, TState, TDelivery>(
             scoped ref TTarget target, int length, TState state, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TReader : struct, IElementReader<T>
-            where TTarget : struct
-            where TMode : struct
-            where TDelivery : struct, IReadDelivery<T, TTarget, TState>
+            where TTarget : struct, INinoGatherTarget<T>
+            where TDelivery : struct
         {
+            bool links = typeof(TDelivery) == typeof(LinkedDelivery);
             for (int i = 0; i < length; i++)
             {
                 T item = default;
-                if (typeof(TMode) == typeof(FormattedMode))
+                if (links)
+                {
                     default(TFormatter).Deserialize(ref reader, ref item);
+                    state = LinkedDelivery.Add(ref target, ref item, state);
+                }
                 else
+                {
                     default(TReader).Read(ref reader, ref item);
-                state = default(TDelivery).Add(ref target, ref item, state);
+                    target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+                }
             }
             return state;
         }
 
-        // Returning the builder state keeps a node reference local across delivery calls.
-        internal interface IReadDelivery<T, TTarget, TState>
-        {
-            TState Add(scoped ref TTarget target, scoped ref T item, TState state);
-        }
+        private readonly struct SpanDelivery { }
 
-        private readonly struct SpanDelivery<T, TTarget> : IReadDelivery<T, TTarget, byte>
-            where TTarget : struct, INinoGatherTarget<T>
+        private readonly struct LinkedDelivery
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public byte Add(scoped ref TTarget target, scoped ref T item, byte state)
+            public static TState Add<T, TTarget, TState>(scoped ref TTarget target, scoped ref T item, TState state)
+                where TTarget : struct, INinoGatherTarget<T>
             {
-                target.Add(MemoryMarshal.CreateSpan(ref item, 1));
-                return state;
+                // ReadLinked binds this inserter to the typed target and its node tail.
+                ref var links = ref Unsafe.As<TTarget, LinkedListReadTarget<T>>(ref target);
+                var node = links.Append(item, Unsafe.As<TState, LinkedListNode<T>>(ref state));
+                return Unsafe.As<LinkedListNode<T>, TState>(ref node);
             }
         }
-
-        private readonly struct FormattedMode { }
-        private readonly struct ProjectedMode { }
 
         internal interface IElementReader<T>
         {
