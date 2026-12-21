@@ -255,20 +255,21 @@ namespace Nino.Immutable
             {
                 var wire = items.GetStorage(out var decoded);
                 if (wire.IsEmpty)
-                    return Build(ref MemoryMarshal.GetReference(decoded), decoded.Length, type);
+                    return Build(ref MemoryMarshal.GetReference(decoded), decoded.Length, Empty, type);
 
-                return Build(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)), items.Count, type);
+                return Build(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)), items.Count, Empty, type);
             }
 
             // The input owns the bounds check. Each recursive call receives a disjoint part of that run.
-            private static ListNode<T> Build(scoped ref T first, int count, IntPtr type)
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static ListNode<T> Build(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
             {
                 bool sorted = typeof(TShape) == typeof(SortedSetNodeShape);
                 int leftCount = (sorted ? count - 1 : count) >> 1;
                 int rightCount = count - leftCount - 1;
-                var left = leftCount == 0 ? Empty : Build(ref first, leftCount, type);
+                var left = leftCount == 0 ? empty : Build(ref first, leftCount, empty, type);
                 ref T middle = ref Unsafe.Add(ref first, leftCount);
-                var right = rightCount == 0 ? Empty : Build(ref Unsafe.Add(ref middle, 1), rightCount, type);
+                var right = rightCount == 0 ? empty : Build(ref Unsafe.Add(ref middle, 1), rightCount, empty, type);
                 T key = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
                     ? middle
                     : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref middle));

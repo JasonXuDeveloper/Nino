@@ -530,16 +530,19 @@ namespace Nino.Core.Internal
 #endif
             for (int i = 0; i < count; i++)
             {
-                ref byte pairedValue = ref Unsafe.Add(ref pairs, keySize);
                 if (split)
                 {
                     Unsafe.CopyBlockUnaligned(ref key, ref pairs, (uint)keySize);
-                    Unsafe.CopyBlockUnaligned(ref value, ref pairedValue, (uint)valueSize);
+                    Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pairs, keySize), (uint)valueSize);
                 }
                 else
                 {
                     Unsafe.CopyBlockUnaligned(ref pairs, ref key, (uint)keySize);
-                    Unsafe.CopyBlockUnaligned(ref pairedValue, ref value, (uint)valueSize);
+                    // Keep the key-width displacement in the scalar store.
+                    if (valueSize <= sizeof(long))
+                        NinoUnsafe.Write(ref pairs, keySize, NinoUnsafe.Read<TValue>(ref value));
+                    else
+                        Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref pairs, keySize), ref value, (uint)valueSize);
                 }
 
                 key = ref Unsafe.Add(ref key, keySize);

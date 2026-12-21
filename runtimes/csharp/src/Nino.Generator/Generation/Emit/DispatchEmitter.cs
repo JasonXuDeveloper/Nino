@@ -541,15 +541,12 @@ internal static class DispatchEmitter
         string id = s.TypeId.ToString(CultureInfo.InvariantCulture);
         if (s.Sealed)
         {
-            w.Line("#if ENABLE_IL2CPP");
             w.Line($"if (!(value is null) && !(value is {s.TypeName}))");
             w.IndentedLine($"{services}NinoSubtypes<{t}>.DeserializeOther({id}, ref reader, ref value);");
             w.Line("else");
-            w.Line("#else");
         }
-        w.Line($"if (!{obj}.ReadOtherIfDifferent<{t}, {s.TypeName}>({id}, ref reader, ref value))");
-        if (s.Sealed)
-            w.Line("#endif");
+        else
+            w.Line($"if (!{obj}.ReadOtherIfDifferent<{t}, {s.TypeName}>({id}, ref reader, ref value))");
         w.IndentedLine($"{s.FormatterName}.__ReadDispatchBody(ref reader, ref {obj}.SameTypeSlot<{t}, {s.TypeName}>(ref value), prefixChecked);");
     }
 
@@ -716,8 +713,8 @@ internal static class DispatchEmitter
         w.Line("return;");
         w.Close();
         w.Line();
-        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes),
-            subtypes.Count + (root.IsTarget ? 1 : 0) >= MaxInlinedRunLoop, services);
+        bool rawBodies = (!root.IsTarget || root.RawBody) && subtypes.All(static subtype => subtype.RawBody);
+        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), rawBodies, services);
         w.Line("#endif");
         if (WritesDenseBodies(root, subtypes))
             EmitDenseWriteRun(w, root, services);
@@ -758,8 +755,8 @@ internal static class DispatchEmitter
     /// which tests both. One loop testing a local for them held the key and the in-use test in two callee-saved
     /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
     /// </summary>
-    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies,
-        bool outlineUnknown, string services)
+    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies, bool rawBodies,
+        string services)
     {
         string run = $"{services}NinoRun";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
@@ -780,12 +777,14 @@ internal static class DispatchEmitter
         string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
         w.Line(writeBodies
             ? $"{services}NinoDispatch.WriteBodies<{t}, __Cases>(run, ref target);"
-            : $"{writeRun}(run, ref target, entries: false);");
+            : $"{writeRun}(run, ref target, entries: false, outlineUnknown: true);");
         w.Close();
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        string outline = outlineUnknown ? ", outlineUnknown: true" : "";
-        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {writeRun}(run, ref target, entries: true{outline});");
+        string entries = rawBodies
+            ? $"{services}NinoDispatch.WriteRawBodyEntries<{t}, __Cases>(run, ref target)"
+            : $"{writeRun}(run, ref target, entries: true, outlineUnknown: true)";
+        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {entries};");
     }
 
     /// <summary>

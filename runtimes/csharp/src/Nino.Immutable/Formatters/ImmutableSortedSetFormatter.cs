@@ -85,7 +85,15 @@ namespace Nino.Immutable
             var items = ImmutableCollections.RentAligned(input);
             try
             {
-                return Build(new ArraySegment<T>(items, 0, input.Count));
+                if (!SortedTrees.Usable)
+                    return Build(new ArraySegment<T>(items, 0, input.Count));
+
+                // Sort the rented workspace in place. The public builder would copy it before sorting.
+                Array.Sort(items, 0, input.Count);
+                var sorted = new NinoTreeInput<T>(items.AsSpan(0, input.Count));
+                if (!sorted.Increasing())
+                    ImmutableCollections.DuplicateKey(typeof(ImmutableSortedSet<T>));
+                return SortedSetTree<T>.CreateOrdered(sorted);
             }
             finally
             {
