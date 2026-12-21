@@ -59,24 +59,13 @@ namespace Nino.Immutable
             if (!built.SequenceEqual(list) || !built.Add("last").RemoveAt(0).SequenceEqual(list.Skip(1).Append("last")))
                 return false;
 
-            var walked = new string[list.Count];
-            var source = ListTree<string>.Items(list);
-            int filled = source.Fill(walked);
-            source.Finish();
-            if (filled != list.Count || ListTree<string>.ViewOf(list)._root._count != list.Count)
-                return false;
-            int at = 0;
-            foreach (var item in list)
-                if (!ReferenceEquals(item, walked[at++]))
-                    return false;
-            return true;
+            return ObjectTypes.MatchesWalk(ListTree<string>.Items(list), list, list.Count, byReference: true) &&
+                   ListTree<string>.ViewOf(list)._root._count == list.Count;
         }
 
         private static bool CheckDictionary()
         {
-            var pairs = new KeyValuePair<string, int>[40];
-            for (int i = 0; i < pairs.Length; i++)
-                pairs[i] = new KeyValuePair<string, int>("k" + (i + 10).ToString(CultureInfo.InvariantCulture), i);
+            var pairs = ObjectTypes.ProbeEntries("k", 10, 40, invariant: true);
             var built = SortedDictionaryTree<string, int>.Create(pairs);
             if (built == null || built.Count != 40 || built.ContainsKey("k50"))
                 return false;
@@ -91,9 +80,7 @@ namespace Nino.Immutable
 
         private static bool CheckSet()
         {
-            var items = new string[40];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = "s" + (i + 10).ToString(CultureInfo.InvariantCulture);
+            var items = ObjectTypes.ProbeNames("s", 10, 40, invariant: true);
             var built = SortedSetTree<string>.Create(items);
             if (built == null || built.Count != 40 || built.Contains("s50") || built.Min != "s10" || built.Max != "s49")
                 return false;

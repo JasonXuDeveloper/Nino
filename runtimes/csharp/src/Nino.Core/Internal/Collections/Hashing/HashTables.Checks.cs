@@ -37,10 +37,8 @@ namespace Nino.Core.Internal
             Link<long, long>(set, SetFields, true, values.Length, mask, bias);
             if (set.Count != values.Length)
                 return false;
-            int index = 0;
-            foreach (long value in set)
-                if (value != values[index++])
-                    return false;
+            if (!ObjectTypes.MatchesOrder<long>(set, values))
+                return false;
             foreach (long value in values)
                 if (!set.Contains(value))
                     return false;
@@ -121,10 +119,7 @@ namespace Nino.Core.Internal
 
         private static string[] StringKeys()
         {
-            var keys = new string[40];
-            for (int i = 0; i < keys.Length; i++)
-                keys[i] = "s" + i;
-            return keys;
+            return ObjectTypes.ProbeNames("s", 0, 40);
         }
 
         // Every key found with its value, in order, through the public API, which then removes and adds as usual.
@@ -203,10 +198,8 @@ namespace Nino.Core.Internal
         {
             if (set.Count != items.Length)
                 return false;
-            int index = 0;
-            foreach (var item in set)
-                if (!Equals(item, items[index++]))
-                    return false;
+            if (!ObjectTypes.MatchesOrder<T>(set, items))
+                return false;
             foreach (var item in items)
                 if (!set.Contains(item))
                     return false;

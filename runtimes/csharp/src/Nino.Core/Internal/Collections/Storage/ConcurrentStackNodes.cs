@@ -162,8 +162,7 @@ namespace Nino.Core.Internal
             // sources; ConcurrentStack.cs is the same file, byte for byte, in release/8.0 to release/11.0. Later
             // versions are trusted to keep that (the owner's call): CI runs the tests that prove it
             // (ConcurrentStackKeepsTheCapturedChainAcrossPopsAndCompaction) on each new runtime it adds.
-            if (!RuntimeFeature.IsDynamicCodeSupported || Environment.Version.Major < 8 ||
-                Type.GetType("Mono.RuntimeStructs") != null)
+            if (!ObjectTypes.CanProbeCoreClr(8))
                 return false;
 
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |

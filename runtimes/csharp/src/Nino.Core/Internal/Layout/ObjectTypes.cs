@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Nino.Core.CompilerServices;
 using System.Runtime.CompilerServices;
 
 namespace Nino.Core.Internal
@@ -72,6 +76,59 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Retype(object instance, IntPtr type) => TypeWord(instance, Header) = type;
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool CanProbeCoreClr(int firstVersion) =>
+            RuntimeFeature.IsDynamicCodeSupported && Environment.Version.Major >= firstVersion &&
+            Type.GetType("Mono.RuntimeStructs") == null;
+#endif
+
+        public static string[] ProbeNames(string prefix, int first, int count, bool invariant = false)
+        {
+            var names = new string[count];
+            IFormatProvider format = invariant ? CultureInfo.InvariantCulture : null;
+            for (int i = 0; i < names.Length; i++)
+                names[i] = prefix + (i + first).ToString(format);
+            return names;
+        }
+
+        public static KeyValuePair<string, int>[] ProbeEntries(string prefix, int first, int count,
+            bool invariant = false)
+        {
+            var entries = new KeyValuePair<string, int>[count];
+            IFormatProvider format = invariant ? CultureInfo.InvariantCulture : null;
+            for (int i = 0; i < entries.Length; i++)
+                entries[i] = new KeyValuePair<string, int>(prefix + (i + first).ToString(format), i);
+            return entries;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool MatchesOrder<T>(IEnumerable<T> publicItems, ReadOnlySpan<T> mirrorItems,
+            bool byReference = false)
+        {
+            ref T first = ref MemoryMarshal.GetReference(mirrorItems);
+            int i = 0;
+            foreach (T item in publicItems)
+            {
+                if (i == mirrorItems.Length)
+                    return false;
+                T expected = Unsafe.Add(ref first, i++);
+                if (!(byReference ? ReferenceEquals(expected, item) : EqualityComparer<T>.Default.Equals(expected, item)))
+                    return false;
+            }
+
+            return i == mirrorItems.Length;
+        }
+
+        public static bool MatchesWalk<T, TSource>(TSource source, IEnumerable<T> publicItems, int count,
+            bool byReference = false) where TSource : struct, INinoGatherSource<T>
+        {
+            var walked = new T[count + 1];
+            int filled = source.Fill(walked);
+            source.Finish();
+            return filled == count && MatchesOrder(publicItems, walked.AsSpan(0, count), byReference);
+        }
 
         /// <summary>
         /// Whether <paramref name="check"/>, a startup check of a runtime's internals (a mirror class's layout, a

@@ -242,26 +242,20 @@ namespace Nino.Core.Internal
         /// <summary>Built as Nino builds it, a set works through its public API: lookups, order, adds and removes.</summary>
         private static bool CheckBuilt(int layout)
         {
-            var items = new string[40];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = "s" + (i + 10).ToString(CultureInfo.InvariantCulture);
+            var items = ObjectTypes.ProbeNames("s", 10, 40, invariant: true);
             var set = new SortedSet<string>(StringComparer.Ordinal);
             CollectionFields.Root(set) = Build(new NinoTreeInput<string>(items), layout,
                 TypeOfNodes<string>());
             CollectionFields.Count(set) = items.Length;
             CollectionFields.Version(set)++;
-            int at = 0;
-            foreach (var item in set)
-                if (item != items[at++])
-                    return false;
-            if (at != 40 || set.Min != "s10" || set.Max != "s49" || !set.Contains("s33") || set.Contains("s50") ||
+            if (!ObjectTypes.MatchesOrder<string>(set, items) || set.Min != "s10" || set.Max != "s49" || !set.Contains("s33") || set.Contains("s50") ||
                 set.GetViewBetween("s20", "s29").Count != 10)
                 return false;
             for (int i = 0; i < 40; i += 2)
                 set.Remove(items[i]);
             for (int i = 50; i < 70; i++)
                 set.Add("s" + i.ToString(CultureInfo.InvariantCulture));
-            at = 0;
+            int at = 0;
             string previous = null;
             foreach (var item in set)
             {

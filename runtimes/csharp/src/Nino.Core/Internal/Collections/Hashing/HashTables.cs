@@ -309,20 +309,7 @@ namespace Nino.Core.Internal
             ref int bucket = ref buckets[(int)Bucket((uint)hash, (uint)buckets.Length, multiplier)];
             // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
             int other = bucket - bias;
-            if (other >= 0)
-            {
-                int left = NinoLimits.MaxHashCollisions;
-                do
-                {
-                    if (--left < 0)
-                        NinoThrow.HashFlood(owner ?? table.GetType());
-                    ref byte entry = ref Unsafe.Add(ref first, (nint)other * stride);
-                    if (HashCode<TKey, TValue>(ref entry, set) == hash &&
-                        EqualityComparer<TKey>.Default.Equals(Key<TKey, TValue>(ref entry, set), key))
-                        NinoThrow.DuplicateKey(owner ?? table.GetType());
-                    other = Next<TKey, TValue>(ref entry, set);
-                } while (other >= 0);
-            }
+            NewKey<TKey, TValue>(table, owner, ref first, 0, stride, other, key, hash, set, null, failOnDuplicate: true);
 
             ref byte added = ref Unsafe.Add(ref first, (nint)index * stride);
             HashCode<TKey, TValue>(ref added, set) = hash;
@@ -422,20 +409,9 @@ namespace Nino.Core.Internal
             ref CollectionFields.SetEntry<T> entry, ref int bucket, int index, T key, int hash, int bias)
         {
             int head = bucket - bias;
-            if (head >= 0)
-            {
-                int limit = NinoLimits.MaxHashCollisions;
-                int other = head;
-                do
-                {
-                    if (--limit < 0)
-                        NinoThrow.HashFlood(set.GetType());
-                    ref var linked = ref Unsafe.Add(ref first, other);
-                    if (EqualityComparer<T>.Default.Equals(linked.Value, key))
-                        NinoThrow.DuplicateKey(set.GetType());
-                    other = linked.Next;
-                } while (other >= 0);
-            }
+            NewKey<T, T>(set, null, ref Unsafe.As<CollectionFields.SetEntry<T>, byte>(ref first), 0,
+                Unsafe.SizeOf<CollectionFields.SetEntry<T>>(), head, key, hash, set: true, comparer: null,
+                matchHash: false, failOnDuplicate: true);
 
             entry.Value = key;
             entry.HashCode = hash;
@@ -491,20 +467,7 @@ namespace Nino.Core.Internal
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
                 int head = bucket - bias;
                 int other = head;
-                if (other >= 0)
-                {
-                    int left = NinoLimits.MaxHashCollisions;
-                    do
-                    {
-                        if (--left < 0)
-                            NinoThrow.HashFlood(table.GetType());
-                        ref byte linked = ref Unsafe.AddByteOffset(ref entry, (nint)(other - i) * stride);
-                        if (HashCode<TKey, TValue>(ref linked, set) == hash &&
-                            EqualityComparer<TKey>.Default.Equals(Key<TKey, TValue>(ref linked, set), key))
-                            NinoThrow.DuplicateKey(table.GetType());
-                        other = Next<TKey, TValue>(ref linked, set);
-                    } while (other >= 0);
-                }
+                NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, null, failOnDuplicate: true);
 
                 HashCode<TKey, TValue>(ref entry, set) = hash;
                 Next<TKey, TValue>(ref entry, set) = head;
@@ -606,24 +569,45 @@ namespace Nino.Core.Internal
         {
             ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
             int other = bucket - bias;
+            if (!NewKey<TKey, TValue>(table, null, ref entry, index, stride, other, key, hash, set, comparer,
+                    checkCollisions))
+                return false;
+
+            HashCode<TKey, TValue>(ref entry, set) = hash;
+            Next<TKey, TValue>(ref entry, set) = bucket - bias;
+            bucket = index + bias;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool NewKey<TKey, TValue>(object table, Type owner, scoped ref byte entry, int index, int stride,
+            int other, TKey key, int hash, bool set, IEqualityComparer<TKey> comparer,
+            bool checkCollisions = true, bool matchHash = true, bool failOnDuplicate = false)
+        {
             if (other >= 0)
             {
                 int left = checkCollisions ? NinoLimits.MaxHashCollisions : 0;
                 do
                 {
                     if (checkCollisions && --left < 0)
-                        NinoThrow.HashFlood(table.GetType());
+                        NinoThrow.HashFlood(owner ?? table.GetType());
                     ref byte linked = ref Unsafe.AddByteOffset(ref entry, (nint)(other - index) * stride);
-                    if (HashCode<TKey, TValue>(ref linked, set) == hash &&
-                        (comparer ?? EqualityComparer<TKey>.Default).Equals(Key<TKey, TValue>(ref linked, set), key))
-                        return false;
+                    if (!matchHash || HashCode<TKey, TValue>(ref linked, set) == hash)
+                    {
+                        TKey found = Key<TKey, TValue>(ref linked, set);
+                        bool equal = comparer == null
+                            ? EqualityComparer<TKey>.Default.Equals(found, key)
+                            : comparer.Equals(found, key);
+                        if (equal)
+                        {
+                            if (failOnDuplicate)
+                                NinoThrow.DuplicateKey(owner ?? table.GetType());
+                            return false;
+                        }
+                    }
                     other = Next<TKey, TValue>(ref linked, set);
                 } while (other >= 0);
             }
-
-            HashCode<TKey, TValue>(ref entry, set) = hash;
-            Next<TKey, TValue>(ref entry, set) = bucket - bias;
-            bucket = index + bias;
             return true;
         }
 

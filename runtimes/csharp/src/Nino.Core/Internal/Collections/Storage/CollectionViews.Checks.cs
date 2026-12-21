@@ -46,18 +46,24 @@ namespace Nino.Core.Internal
         // Each check reads int fields first (a reference may sit where another layout has an int, never read as
         // one), then compares references as addresses, and only then reads through the layout.
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool ProbeArrayStorage(object instance, ListOffsets at, Source source, int version)
+        {
+            if (!ObjectFields.MatchInts(instance, (at.Size, source.Count), (at.Version, version)) ||
+                source.Target == null || !ObjectFields.Holds(instance, at.Items, source.Target))
+                return false;
+            ObjectFields.At<int>(instance, at.Size) = 30;
+            return true;
+        }
+
         private static bool CheckList(ListOffsets at)
         {
             var source = new Source(37);
             var list = new List<int>(source);
             for (int i = 0; i < 5; i++)
                 list[i] = 100 + i; // version 5
-            if (ObjectFields.At<int>(list, at.Size) != 37 || ObjectFields.At<int>(list, at.Version) != 5 ||
-                !ObjectFields.Holds(list, at.Items, source.Target))
-                return false;
-            var items = ObjectFields.At<int[]>(list, at.Items);
-            ObjectFields.At<int>(list, at.Size) = 30;
-            return items[4] == 104 && items[36] == 36 && list.Count == 30 && list[29] == 29;
+            return ProbeArrayStorage(list, at, source, 5) && source.Target[4] == 104 &&
+                   source.Target[36] == 36 && list.Count == 30 && list[29] == 29;
         }
 
         private static bool CheckCollection(CollectionOffsets at)
@@ -84,12 +90,8 @@ namespace Nino.Core.Internal
             var builder = new ReadOnlyCollectionBuilder<int>(source);
             for (int i = 0; i < 5; i++)
                 builder[i] = 100 + i;
-            if (source.Target == null || ObjectFields.At<int>(builder, at.Size) != 37 ||
-                ObjectFields.At<int>(builder, at.Version) != 5 || !ObjectFields.Holds(builder, at.Items, source.Target))
-                return false;
-
-            ObjectFields.At<int>(builder, at.Size) = 30;
-            return builder.Count == 30 && builder[4] == 104 && builder[29] == 29;
+            return ProbeArrayStorage(builder, at, source, 5) &&
+                   builder.Count == 30 && builder[4] == 104 && builder[29] == 29;
         }
 
         private static bool CheckStack(ListOffsets at)
@@ -98,12 +100,8 @@ namespace Nino.Core.Internal
             var stack = new Stack<int>(source);
             stack.Pop();
             stack.Push(99); // version 2 on .NET, 2 on .NET Framework and Mono
-            if (ObjectFields.At<int>(stack, at.Size) != 37 || ObjectFields.At<int>(stack, at.Version) != 2 ||
-                !ObjectFields.Holds(stack, at.Items, source.Target))
-                return false;
-            var array = ObjectFields.At<int[]>(stack, at.Items);
-            ObjectFields.At<int>(stack, at.Size) = 30;
-            return array[36] == 99 && array[0] == 0 && stack.Count == 30 && stack.Peek() == 29;
+            return ProbeArrayStorage(stack, at, source, 2) && source.Target[36] == 99 &&
+                   source.Target[0] == 0 && stack.Count == 30 && stack.Peek() == 29;
         }
 
         private static bool CheckQueue(QueueOffsets at)
@@ -114,8 +112,8 @@ namespace Nino.Core.Internal
                 queue.Enqueue(10 + i);
             for (int i = 0; i < 3; i++)
                 queue.Dequeue();
-            if (ObjectFields.At<int>(queue, at.Head) != 3 || ObjectFields.At<int>(queue, at.Tail) != 6 ||
-                ObjectFields.At<int>(queue, at.Size) != 3 || ObjectFields.At<int>(queue, at.Version) != 9)
+            if (!ObjectFields.MatchInts(queue,
+                    (at.Head, 3), (at.Tail, 6), (at.Size, 3), (at.Version, 9)))
                 return false;
             var array = ObjectFields.At<int[]>(queue, at.Array);
             if (array is not { Length: 8 } || array[3] != 13 || array[5] != 15)
@@ -128,7 +126,7 @@ namespace Nino.Core.Internal
         {
             var comparer = Comparer<int>.Create((a, b) => a.CompareTo(b));
             var list = new SortedList<int, int>(4, comparer) { { 9, 90 }, { 7, 70 } }; // version 2
-            if (ObjectFields.At<int>(list, at.Size) != 2 || ObjectFields.At<int>(list, at.Version) != 2 ||
+            if (!ObjectFields.MatchInts(list, (at.Size, 2), (at.Version, 2)) ||
                 !ObjectFields.Holds(list, at.Comparer, comparer))
                 return false;
             var keys = ObjectFields.At<int[]>(list, at.Keys);

@@ -459,23 +459,48 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void Deliver<T, TTarget>(scoped ref TTarget target, ReadOnlySpan<T> items,
             bool reverse = false)
-            where TTarget : struct, INativeTarget<T>
-        {
-            ref T first = ref MemoryMarshal.GetReference(items);
-            int end = reverse ? -1 : items.Length;
-            int step = reverse ? -1 : 1;
-            for (int i = reverse ? items.Length - 1 : 0; i != end; i += step)
-                target.Add(Unsafe.Add(ref first, i));
-        }
+            where TTarget : struct, INativeTarget<T> =>
+            DeliverItems<T, TTarget, Decoded>(ref target, ref MemoryMarshal.GetReference(items), items.Length, reverse);
 
         /// <summary>Delivers an already bounded native wire run directly to a collection.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, scoped ref byte source)
+            where TTarget : struct, INativeTarget<T> =>
+            DeliverItems<T, TTarget, Wire>(ref target, ref Unsafe.As<byte, T>(ref source), count, reverse: false);
+
+        internal readonly struct Decoded { }
+        internal readonly struct Wire { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void DeliverItems<T, TTarget, TStorage>(scoped ref TTarget target, scoped ref T first,
+            int count, bool reverse)
             where TTarget : struct, INativeTarget<T>
+            where TStorage : struct
         {
-            int stride = Unsafe.SizeOf<T>();
-            for (int i = 0; i < count; i++, source = ref Unsafe.Add(ref source, stride))
-                target.Add(NinoUnsafe.Read<T>(ref source));
+            if (count == 0)
+                return;
+
+            ref T item = ref (reverse ? ref Unsafe.Add(ref first, count - 1) : ref first);
+            ref T end = ref (reverse ? ref first : ref Unsafe.Add(ref first, count));
+            int step = reverse ? -1 : 1;
+            // The end byref replaces a count that otherwise spills across node allocation.
+            for (; !Unsafe.AreSame(ref item, ref end); item = ref Unsafe.Add(ref item, step))
+            {
+                T value;
+                if (typeof(TStorage) == typeof(Wire))
+                    value = NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item));
+                else
+                    value = item;
+                target.Add(value);
+            }
+
+            if (reverse)
+            {
+                if (typeof(TStorage) == typeof(Wire))
+                    target.Add(NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref first)));
+                else
+                    target.Add(first);
+            }
         }
 
         // A split destination can adopt checked packed bytes directly or take the same values in decoded chunks.

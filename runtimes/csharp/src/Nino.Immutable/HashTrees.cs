@@ -173,28 +173,13 @@ namespace Nino.Immutable
             var dictionary = ImmutableDictionary<long, int>.Empty.AddRange(set.Select(item => new KeyValuePair<long, int>(item, (int)item + 1)));
             var built = SetTree<long>.Create(new NinoTreeInput<long>(set.ToArray()));
             return built.SequenceEqual(set) && built.Remove(0).SequenceEqual(set.Remove(0)) &&
-                   Walks(SetTree<long>.ItemsOf(set), set, set.Count) &&
-                   Walks(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
-        }
-
-        private static bool Walks<T, TSource>(TSource source, IEnumerable<T> collection, int count)
-            where TSource : struct, INinoGatherSource<T>
-        {
-            var walked = new T[count + 1];
-            int filled = source.Fill(walked);
-            source.Finish();
-            int at = 0;
-            foreach (var item in collection)
-                if (at >= filled || !EqualityComparer<T>.Default.Equals(walked[at++], item))
-                    return false;
-            return filled == count && at == count;
+                   ObjectTypes.MatchesWalk(SetTree<long>.ItemsOf(set), set, set.Count) &&
+                   ObjectTypes.MatchesWalk(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
         }
 
         private static bool CheckDictionary()
         {
-            var pairs = new KeyValuePair<string, int>[40];
-            for (int i = 0; i < pairs.Length; i++)
-                pairs[i] = new KeyValuePair<string, int>("k" + i, i);
+            var pairs = ObjectTypes.ProbeEntries("k", 0, 40);
             var built = DictionaryTree<string, int>.Create(pairs, pairs.Length, out _);
             if (built == null || built.Count != 40 || built.ContainsKey("k40"))
                 return false;
@@ -211,9 +196,7 @@ namespace Nino.Immutable
 
         private static bool CheckSet()
         {
-            var items = new string[40];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = "s" + i;
+            var items = ObjectTypes.ProbeNames("s", 0, 40);
             var built = SetTree<string>.Create(new NinoTreeInput<string>(items));
             if (built == null || built.Count != 40 || built.Contains("s40"))
                 return false;

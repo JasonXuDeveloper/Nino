@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -90,7 +88,6 @@ namespace Nino.Core.Internal
             return checks.Count != 0 ? new NinoValueChecks(checks.ToArray(), absent) : null;
         }
 
-        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = FieldsJustification)]
         private static bool AddChecks(Type type, int offset, List<int> checks)
         {
             int kind = CheckOf(type);
@@ -104,25 +101,22 @@ namespace Nino.Core.Internal
             if (type.IsEnum || type.IsPrimitive || type.IsPointer || !type.IsValueType || type == typeof(Guid) ||
                 type == typeof(TimeSpan) || VectorIndex(type) >= 0)
                 return true;
-            // The offsets of its own fields in memory, in the order RuntimeView.Struct lists them.
-            var offsets = new List<int>();
+            // Measure returns the runtime's declared field types with their resolved offsets.
+            var fields = new List<KeyValuePair<Type, int>>();
             if (!NinoLayoutCore.Measure<Type, RuntimeView>(default, type, Runtime, 0, new List<NinoLayoutCore.Leaf>(),
-                    out _, out _, offsets))
-                return false;
-            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (fields.Length != offsets.Count)
+                    out _, out _, placedFields: fields))
                 return false;
             // A NinoNullable<T>: its presence (a T, checked as a presence and never as a T), then its value.
             int first = 0;
             if (IsNinoNullable(type))
             {
                 checks.Add(offset);
-                checks.Add(NinoValueChecks.Presence | offsets[1] << NinoValueChecks.KindBits);
+                checks.Add(NinoValueChecks.Presence | fields[1].Value << NinoValueChecks.KindBits);
                 first = 1;
             }
 
-            for (int i = first; i < fields.Length; i++)
-                if (!AddChecks(NinoReflection.LayoutFieldType(fields[i]), offset + offsets[i], checks))
+            for (int i = first; i < fields.Count; i++)
+                if (!AddChecks(fields[i].Key, offset + fields[i].Value, checks))
                     return false;
             return true;
         }

@@ -59,6 +59,16 @@ namespace Nino.Core.Internal
         }
 #endif
 
+        /// <summary>Checks scalar witnesses before the probe interprets any fields as references.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool MatchInts(object instance, (int Offset, int Value) first, (int Offset, int Value) second) =>
+            At<int>(instance, first.Offset) == first.Value && At<int>(instance, second.Offset) == second.Value;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool MatchInts(object instance, (int Offset, int Value) first, (int Offset, int Value) second,
+            (int Offset, int Value) third, (int Offset, int Value) fourth) =>
+            MatchInts(instance, first, second) && MatchInts(instance, third, fourth);
+
         /// <summary>
         /// Whether the field at <paramref name="offset"/> holds <paramref name="target"/>. Compared as addresses, so
         /// a field that holds no reference is never read as one; retried in case a GC moved the target between the

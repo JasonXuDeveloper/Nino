@@ -190,12 +190,14 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Lays out <paramref name="type"/> at <paramref name="baseOffset"/> under <paramref name="model"/>, collecting its
-        /// leaves in field order, and the offsets of its own fields in <paramref name="fieldOffsets"/> when given. An
+        /// leaves in field order, and optionally the offsets of its own fields in <paramref name="fieldOffsets"/>.
+        /// An empty <paramref name="placedFields"/> receives the field types with their resolved offsets. An
         /// auto-layout struct with more than one field is laid out by the rule of 64-bit CoreCLR (<see cref="PlaceAuto"/>)
         /// when <see cref="NinoLayoutModel.AutoPointerSize"/> gives its pointer size, and not at all (false) when it is 0.
         /// </summary>
         public static bool Measure<TType, TView>(TView view, TType type, in NinoLayoutModel model, int baseOffset,
-            List<Leaf> leaves, out int size, out int align, List<int>? fieldOffsets = null)
+            List<Leaf> leaves, out int size, out int align, List<int>? fieldOffsets = null,
+            List<KeyValuePair<TType, int>>? placedFields = null)
             where TView : INinoLayoutView<TType>
         {
             var leafKind = view.Leaf(type);
@@ -231,19 +233,20 @@ namespace Nino.Core.Internal
             }
 
             size = align = 0;
-            var fields = new List<KeyValuePair<TType, int>>();
+            var fields = placedFields ?? new List<KeyValuePair<TType, int>>();
             if (!view.TryGetFields(type, fields, out var kind, out int pack, out int minSize))
                 return false;
             if (kind == LayoutKind.Auto && fields.Count > 1)
                 return model.AutoPointerSize > 0 &&
-                       PlaceAuto(view, fields, model, baseOffset, leaves, out size, out align, fieldOffsets);
+                       PlaceAuto(view, fields, model, baseOffset, leaves, out size, out align, fieldOffsets, placedFields != null);
             if (pack <= 0)
                 pack = int.MaxValue;
 
             int end = 0;
             align = 1;
-            foreach (var field in fields)
+            for (int index = 0; index < fields.Count; index++)
             {
+                var field = fields[index];
                 int start = leaves.Count;
                 if (!Measure(view, field.Key, model, 0, leaves, out int fieldSize, out int fieldAlign))
                     return false;
@@ -261,6 +264,8 @@ namespace Nino.Core.Internal
                 }
 
                 fieldOffsets?.Add(offset);
+                if (placedFields != null)
+                    fields[index] = new KeyValuePair<TType, int>(field.Key, offset);
 
                 for (int i = start; i < leaves.Count; i++)
                 {
@@ -294,7 +299,7 @@ namespace Nino.Core.Internal
         /// </summary>
         private static bool PlaceAuto<TType, TView>(TView view, List<KeyValuePair<TType, int>> fields,
             in NinoLayoutModel model, int baseOffset, List<Leaf> leaves, out int size, out int align,
-            List<int>? fieldOffsets)
+            List<int>? fieldOffsets, bool recordFields)
             where TView : INinoLayoutView<TType>
         {
             int autoPointerSize = model.AutoPointerSize;
@@ -337,6 +342,8 @@ namespace Nino.Core.Internal
             for (int i = 0; i < count; i++)
             {
                 fieldOffsets?.Add(offsets[i]);
+                if (recordFields)
+                    fields[i] = new KeyValuePair<TType, int>(fields[i].Key, offsets[i]);
                 foreach (var leaf in own[i])
                     leaves.Add(new Leaf
                         { Offset = baseOffset + offsets[i] + leaf.Offset, Size = leaf.Size, Signed = leaf.Signed });
