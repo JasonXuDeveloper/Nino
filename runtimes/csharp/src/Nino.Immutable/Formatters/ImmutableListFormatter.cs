@@ -32,8 +32,8 @@ namespace Nino.Immutable
             if (SortedTrees.Usable)
                 ListTree<T>.Write<TFormatter>(value, ref writer);
             else
-                NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableList<T>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<T, ImmutableList<T>.Enumerator>.Write<TFormatter>(
+                    value.GetEnumerator(), value.Count, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableList<T> value)

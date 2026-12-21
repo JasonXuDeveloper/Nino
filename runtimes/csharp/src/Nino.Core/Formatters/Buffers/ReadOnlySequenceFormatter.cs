@@ -74,7 +74,8 @@ namespace Nino.Core
             {
                 int count = segment.Length;
                 // A custom segment's RunningIndex can disagree with the lengths walked by the enumerator.
-                if (count > remaining)
+                remaining -= count;
+                if (remaining < 0)
                     NinoThrow.ModifiedDuringWrite();
                 if (count == 0)
                     continue;
@@ -84,7 +85,6 @@ namespace Nino.Core
                         ref MemoryMarshal.GetReference(items), count, stride, mayOverlap: true);
                 else
                     NinoRuns.Write<T, TFormatter>(items, ref writer);
-                remaining -= count;
             }
             if (remaining != 0)
                 NinoThrow.ModifiedDuringWrite();

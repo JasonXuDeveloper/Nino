@@ -148,6 +148,15 @@ namespace Nino.Immutable
         private static readonly int RightAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._right);
         private static readonly Node End = ViewOf(ImmutableSortedDictionary<TKey, TValue>.Empty)._root;
 
+#if NET8_0_OR_GREATER
+        internal static NinoNodeTree NodeWalk(ImmutableSortedDictionary<TKey, TValue> dictionary, ref int key)
+        {
+            int value = NinoTreeWalk.OffsetOf(Sample, ref Sample._value);
+            key += (NinoTreeWalk.OffsetOf(Sample, ref Sample._key) - value) << 8;
+            return new(ViewOf(dictionary)._root, End, LeftAt, RightAt, value);
+        }
+#endif
+
         /// <summary>The pairs of <paramref name="dictionary"/> in order, a chunk at a time (<see cref="NinoTreeWalk"/>).</summary>
         public static Pairs PairsOf(ImmutableSortedDictionary<TKey, TValue> dictionary) =>
             new(ViewOf(dictionary)._root);

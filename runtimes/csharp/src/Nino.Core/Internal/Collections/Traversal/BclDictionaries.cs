@@ -43,9 +43,11 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
+            bool checkedLayout = SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary;
+            bool direct = false;
 #if NET8_0_OR_GREATER
-            if (NinoGathered.WritesNodes<TValueFormatter>() &&
-                SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary &&
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            if (checkedLayout && NinoGathered.WritesNodes<TValueFormatter>() &&
                 NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
             {
                 var set = CollectionFields.Set(sorted);
@@ -61,17 +63,13 @@ namespace Nino.Core
                 return;
             }
 #endif
-            if (SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary)
-            {
+            if (checkedLayout && !direct)
                 BclCollections<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>
                     .WriteTree(CollectionFields.Set(sorted), ref writer);
-            }
             else
-            {
-                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>>(
-                    new(sorted.GetEnumerator()), sorted.Count, ref writer);
-            }
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        sorted.GetEnumerator(), sorted.Count, ref writer, direct);
         }
 
         /// <summary>
@@ -285,27 +283,29 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer writer)
         {
-            if (ConcurrentTables.Plan<TKey, TValue>.Chained)
-            {
+            bool checkedLayout = ConcurrentTables.Plan<TKey, TValue>.Chained;
+            bool direct = false;
 #if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            if (checkedLayout && NinoGathered.WritesNodes<TValueFormatter>())
+            {
                 int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
-                if (key != NinoRun.NoKey && NinoGathered.WritesNodes<TValueFormatter>())
+                if (key != NinoRun.NoKey)
                 {
                     var walk = ConcurrentTables.NodeWalk(concurrent, out int offset);
                     NinoGathered.WriteNodes<TValueFormatter, ConcurrentTables.BucketNodeWalk>(walk, -1,
                         key + (offset << 8), ref writer);
                     return;
                 }
+            }
 #endif
+            if (checkedLayout && !direct)
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, ref writer);
-            }
             else
-            {
-                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>>(
-                    new(concurrent.GetEnumerator()), -1, ref writer);
-            }
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        concurrent.GetEnumerator(), -1, ref writer, direct);
         }
 
         /// <summary>

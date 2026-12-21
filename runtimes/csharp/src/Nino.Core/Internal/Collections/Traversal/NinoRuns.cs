@@ -244,8 +244,60 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             writer.WriteLength(count);
-            foreach (T group in groups)
-                default(TFormatter).Serialize(group, ref writer);
+            var items = groups.GetEnumerator();
+            try
+            {
+                WriteEnumeratedItems<T, TFormatter, IEnumerator<T>>(ref items, count, ref writer, validateCount: false);
+            }
+            finally
+            {
+                items?.Dispose();
+            }
+        }
+
+        /// <summary>Writes forward from a public enumerator, checking or patching the count.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteEnumerated<T, TFormatter, TEnumerator>(TEnumerator items, int count,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            try
+            {
+                int patch = -1;
+                if (count < 0)
+                    patch = writer.ReserveInt32();
+                else
+                    writer.WriteLength(count);
+
+                int limit = count < 0 ? int.MaxValue : count;
+                int written = WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref items, limit, ref writer,
+                    validateCount: true);
+                if ((count >= 0 && written != count) || (written == limit && items.MoveNext()))
+                    NinoThrow.ModifiedDuringWrite();
+                if (patch >= 0)
+                    writer.PatchInt32(patch, written);
+            }
+            finally
+            {
+                items.Dispose();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref TEnumerator items, int limit,
+            ref Writer writer, bool validateCount)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            int written = 0;
+            while ((!validateCount || written < limit) && items.MoveNext())
+            {
+                default(TFormatter).Serialize(items.Current, ref writer);
+                if (validateCount)
+                    written++;
+            }
+            return written;
         }
 
         /// <summary>

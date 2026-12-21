@@ -33,7 +33,9 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue> value, ref Writer writer)
         {
+            bool direct = false;
 #if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
             if (HashTrees.Usable && NinoGathered.WritesNodes<TValueFormatter>() &&
                 NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
             {
@@ -42,14 +44,13 @@ namespace Nino.Immutable
                 return;
             }
 #endif
-            if (HashTrees.Usable)
+            if (HashTrees.Usable && !direct)
                 DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
                     value, ref writer);
             else
-                NinoGathered.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>.Enumerator>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        value.GetEnumerator(), value.Count, ref writer, direct);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableDictionary<TKey, TValue> value)

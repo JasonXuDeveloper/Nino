@@ -33,14 +33,24 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableSortedDictionary<TKey, TValue> value, ref Writer writer)
         {
-            if (SortedTrees.Usable)
+            bool direct = false;
+#if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
+            if (SortedTrees.Usable && NinoGathered.WritesNodes<TValueFormatter>() && key != NinoRun.NoKey)
+            {
+                var walk = SortedDictionaryTree<TKey, TValue>.NodeWalk(value, ref key);
+                NinoGathered.WriteNodes<TValueFormatter, NinoNodeTree>(walk, value.Count, key, ref writer);
+                return;
+            }
+#endif
+            if (SortedTrees.Usable && !direct)
                 SortedDictionaryTree<TKey, TValue>.PairsOf(value)
                     .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(value.Count, ref writer);
             else
-                NinoGathered.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableSortedDictionary<TKey, TValue>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableSortedDictionary<TKey, TValue>.Enumerator>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        value.GetEnumerator(), value.Count, ref writer, direct);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedDictionary<TKey, TValue> value)

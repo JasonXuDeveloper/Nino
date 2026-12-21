@@ -3,6 +3,7 @@ using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
@@ -466,8 +467,10 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Add(Span<NinoStringRuns.StringKey<TValue>> chunk)
             {
-                foreach (ref readonly var pair in chunk)
-                    _store.Stored(ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref Unsafe.AsRef(in pair)));
+                ref var pair = ref MemoryMarshal.GetReference(chunk);
+                ref var end = ref Unsafe.Add(ref pair, chunk.Length);
+                for (; !Unsafe.AreSame(ref pair, ref end); pair = ref Unsafe.Add(ref pair, 1))
+                    _store.Stored(ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref pair));
             }
         }
 

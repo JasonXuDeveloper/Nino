@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -9,6 +10,28 @@ namespace Nino.UnitTests;
 [TestClass]
 public class PolymorphismTests
 {
+    [TestMethod]
+    public void OrderedAndImmutableWalksUseTheSameWireOrderAsRuns()
+    {
+        TestClass[] items = { new TestClass2 { A = 3, B = "derived", C = 7 }, null, new() { A = 5 } };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(items),
+            NinoSerializer.Serialize(ImmutableList.CreateRange(items)));
+
+        var keyed = ImmutableSortedDictionary<int, TestClass>.Empty
+            .Add(3, items[2]).Add(1, items[0]).Add(2, items[1]);
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(new[]
+        {
+            new KeyValuePair<int, TestClass>(1, items[0]), new(2, items[1]), new(3, items[2])
+        }), NinoSerializer.Serialize(keyed));
+
+        // The tuple contains a reference, so the node writer cannot encode its key from a raw key descriptor.
+        var sorted = new SortedDictionary<(int, string), TestClass> { [(2, "b")] = items[1], [(1, "a")] = items[0] };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(new[]
+        {
+            new KeyValuePair<(int, string), TestClass>((1, "a"), items[0]), new((2, "b"), items[1])
+        }), NinoSerializer.Serialize(sorted));
+    }
+
     [TestMethod]
     public void TestPolymorphism()
     {

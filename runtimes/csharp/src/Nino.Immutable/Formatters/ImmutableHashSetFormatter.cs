@@ -35,8 +35,8 @@ namespace Nino.Immutable
             if (HashTrees.Usable)
                 SetTree<T>.Write<TFormatter>(value, ref writer);
             else
-                NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableHashSet<T>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<T, ImmutableHashSet<T>.Enumerator>.Write<TFormatter>(
+                    value.GetEnumerator(), value.Count, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableHashSet<T> value)

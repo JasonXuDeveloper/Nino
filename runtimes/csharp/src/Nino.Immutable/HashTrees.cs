@@ -321,6 +321,14 @@ namespace Nino.Immutable
             where TFormatter : struct, INinoFormatter<TItem>
             where TEnd : struct, IEnd
         {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TFormatter>())
+            {
+                NinoGathered.WriteNodes<TFormatter, NinoHashNodeTree>(
+                    NodeWalk(root, default(TEnd).EmptyNode, 0), count, NinoRun.NoKey, ref writer);
+                return;
+            }
+#endif
 #if NET10_0_OR_GREATER
             int size = FixedPlan<TFormatter>.Size;
             if (size > 0)

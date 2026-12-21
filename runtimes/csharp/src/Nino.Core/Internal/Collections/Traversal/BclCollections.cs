@@ -99,8 +99,8 @@ namespace Nino.Core
             }
             else
             {
-                NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>>(
-                    new(sorted.GetEnumerator()), sorted.Count, ref writer);
+                NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>.Write<TFormatter>(
+                    sorted.GetEnumerator(), sorted.Count, ref writer);
             }
         }
 
@@ -157,8 +157,8 @@ namespace Nino.Core
             }
             else
             {
-                NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, LinkedList<T>.Enumerator>>(
-                    new(linked.GetEnumerator()), linked.Count, ref writer);
+                NinoGathered.Enumerated<T, LinkedList<T>.Enumerator>.Write<TFormatter>(
+                    linked.GetEnumerator(), linked.Count, ref writer);
             }
         }
 

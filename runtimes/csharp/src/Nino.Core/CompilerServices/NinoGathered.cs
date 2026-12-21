@@ -74,6 +74,12 @@ namespace Nino.Core.CompilerServices
         public static bool WritesNodes<TFormatter>() where TFormatter : struct, INinoFormatter =>
             NinoKind<TFormatter>.NodeWrite;
 
+        /// <summary>Whether either item of a pair has generated node dispatch.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool WritesNodes<TFirst, TSecond>()
+            where TFirst : struct, INinoFormatter where TSecond : struct, INinoFormatter =>
+            WritesNodes<TFirst>() || WritesNodes<TSecond>();
+
         /// <summary>The descriptor of a supported dictionary key, excluding its displacement from the value.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int NodeKey<TKey, TFormatter>() where TFormatter : struct, INinoFormatter<TKey> =>
@@ -138,6 +144,21 @@ namespace Nino.Core.CompilerServices
 
             /// <summary>The elements <paramref name="items"/> has yet to give.</summary>
             public Enumerated(TEnumerator items) => _items = items;
+
+            /// <summary>Writes the collection through its public enumerator.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Write<TFormatter>(TEnumerator items, int count, ref Writer writer, bool direct = false)
+                where TFormatter : struct, INinoFormatter<T>
+            {
+#if NET8_0_OR_GREATER
+                if (direct || WritesNodes<TFormatter>())
+                {
+                    NinoRuns.WriteEnumerated<T, TFormatter, TEnumerator>(items, count, ref writer);
+                    return;
+                }
+#endif
+                NinoGather.Write<T, TFormatter, Enumerated<T, TEnumerator>>(new(items), count, ref writer);
+            }
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -492,27 +513,24 @@ namespace Nino.Core.CompilerServices
 
 #endif
 
-        /// <summary>Releases the ancestor stack on completion or failure.</summary>
-        public void Release()
-        {
-            var stack = _stack;
-            if (stack == null)
-                return;
-            _stack = null;
-            NinoGather<object>.Return(new NinoGather<object>.Chunk(stack, 0), _deepest);
-            _deepest = 0;
-        }
-
-        /// <summary>
-        /// Gives the stack back and verifies that the tree held exactly the nodes consumed.
-        /// </summary>
+        /// <summary>Gives the stack back and verifies that the tree held exactly the nodes consumed.</summary>
         public void Finish()
         {
             bool more = _node != _end || _depth != 0;
-            Release();
+            var stack = _stack;
+            if (stack != null)
+            {
+                _stack = null;
+                NinoGather<object>.Return(new NinoGather<object>.Chunk(stack, 0), _deepest);
+                _deepest = 0;
+            }
             if (more)
                 NinoThrow.ModifiedDuringWrite();
         }
+
+#if NET8_0_OR_GREATER
+        internal void AttachAncestors(object[] ancestors) => _stack = ancestors;
+#endif
 
         /// <summary>
         /// Walks the subtree under <paramref name="node"/> in order. Returns the filled count, or -1 when the walk
@@ -645,9 +663,15 @@ namespace Nino.Core.CompilerServices
         private readonly object[] _ancestors;
 
         public NinoNodeTree(object root, object end, int left, int right, nint value)
+            : this(new NinoTreeWalk(root, end, left, right), value)
+        {
+        }
+
+        internal NinoNodeTree(NinoTreeWalk walk, nint value)
         {
             _ancestors = NinoGather<object>.Take().Array;
-            _walk = new NinoTreeWalk(root, end, left, right, _ancestors, 0);
+            _walk = walk;
+            _walk.AttachAncestors(_ancestors);
             _value = value;
         }
 
@@ -739,8 +763,17 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Writes the tree's gathered elements after the fixed-width writer has declined.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T> =>
+        public void Write<TFormatter>(int count, ref Writer writer) where TFormatter : struct, INinoFormatter<T>
+        {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TFormatter>())
+            {
+                NinoGathered.WriteNodes<TFormatter, NinoNodeTree>(new(_nodes, _item), count, NinoRun.NoKey, ref writer);
+                return;
+            }
+#endif
             NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
+        }
 
         /// <inheritdoc/>
         /// <remarks>
