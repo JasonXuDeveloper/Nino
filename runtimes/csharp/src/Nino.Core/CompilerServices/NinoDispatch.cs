@@ -25,7 +25,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
         bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
 
-        /// <summary>Reads a fixed body whose layout was checked before the run, or returns -1 to leave the item.</summary>
+        /// <summary>Reads a fixed item from its type id onward, or returns -1 without consuming it.</summary>
         int TryReadRaw(int id, ref byte source, int available, ref TBase value) => -1;
     }
 
@@ -258,8 +258,14 @@ namespace Nino.Core.CompilerServices
             if (checkedLayouts && run.Key == NinoRun.NoKey && !NinoObject.IsDeep(ref reader))
                 ReadRun<TBase, TCases>(in run, ref reader, 0, keyed: false, raw: true);
             else
-                ReadRun<TBase, TCases>(in run, ref reader, 0);
+                ReadPortableRun<TBase, TCases>(in run, ref reader);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadPortableRun<TBase, TCases>(in NinoRun run, ref Reader reader)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase> =>
+            ReadRun<TBase, TCases>(in run, ref reader, 0);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadKeyedRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
@@ -279,35 +285,40 @@ namespace Nino.Core.CompilerServices
             bool shallow = raw || !NinoObject.IsDeep(ref reader);
             ref byte cursor = ref (raw ? ref reader.Peek() : ref Unsafe.NullRef<byte>());
             int available = raw ? reader.Remaining : 0;
-            for (int left = run.Count; left > 0; left--)
+            int count = run.Count;
+            if (raw && count <= 0)
+                return;
+            // Compare against a slot inside the run, so the byref is valid across allocation.
+            ref byte last = ref (raw ? ref Unsafe.Add(ref entry, (count - 1) * stride) : ref Unsafe.NullRef<byte>());
+            for (int left = count; raw || left > 0; left--)
             {
                 ref TBase value = ref NinoRun.Slot<TBase>(ref entry);
-                ref byte current = ref entry;
-                // Import the advance before the cases can exhaust the JIT's locals budget.
-                entry = ref Unsafe.Add(ref entry, stride);
                 if (raw)
                 {
-                    if (available >= sizeof(int))
+                    int read = available >= sizeof(int)
+                        ? default(TCases).TryReadRaw(NinoUnsafe.Read<int>(ref cursor), ref cursor, available, ref value)
+                        : -1;
+                    if (read >= 0)
                     {
-                        int type = NinoUnsafe.Read<int>(ref cursor);
-                        int read = default(TCases).TryReadRaw(type, ref Unsafe.Add(ref cursor, sizeof(int)),
-                            available - sizeof(int), ref value);
-                        if (read >= 0)
-                        {
-                            int consumed = sizeof(int) + read;
-                            cursor = ref Unsafe.Add(ref cursor, consumed);
-                            available -= consumed;
-                            continue;
-                        }
+                        cursor = ref Unsafe.Add(ref cursor, read);
+                        available -= read;
                     }
-
-                    reader.UnsafeAdvance(reader.Remaining - available);
-                    ReadRawFallback<TBase, TCases>(ref reader, ref value);
-                    cursor = ref reader.Peek();
-                    available = reader.Remaining;
+                    else
+                    {
+                        reader.UnsafeAdvance(reader.Remaining - available);
+                        ReadRawFallback<TBase, TCases>(ref reader, ref value);
+                        cursor = ref reader.Peek();
+                        available = reader.Remaining;
+                    }
+                    if (Unsafe.AreSame(ref entry, ref last))
+                        break;
+                    entry = ref Unsafe.Add(ref entry, stride);
                     continue;
                 }
 
+                ref byte current = ref entry;
+                // Import the advance before the cases can exhaust the JIT's locals budget.
+                entry = ref Unsafe.Add(ref entry, stride);
                 int id;
                 bool prefixChecked;
                 if (keyed)

@@ -75,12 +75,21 @@ internal sealed partial class BodyEmitter
                 if (CanReadRawDispatch(_m))
                 {
                     _w.Line(_names.Inline);
-                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value)");
-                    _w.Line($"if (available < {size}) return -1;");
-                    ReadIntoLocal(Create(_m, _names.CompactSyntax));
-                    _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref source, " +
+                    _w.Open("internal static int __ReadRawDispatch(ref byte source, int available, ref object value)");
+                    _w.Line($"if (available < sizeof(int) + {size}) return -1;");
+                    _w.Line("var previous = value;");
+                    _w.Line($"{T} __v;");
+                    _w.Open("if (previous == null)");
+                    _w.Line($"__v = {Create(_m, _names.CompactSyntax)};");
+                    _w.Line("value = __v;");
+                    _w.Close();
+                    _w.Open("else");
+                    _w.Line($"if (previous.GetType() != typeof({T})) return -1;");
+                    _w.Line($"__v = {CompilerServices}Unsafe.As<{T}>(previous);");
+                    _w.Close();
+                    _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {CoreCompilerServices}NinoUnsafe.Add(ref source, sizeof(int)), " +
                             $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref __v));");
-                    _w.Line($"return {size};");
+                    _w.Line($"return sizeof(int) + {size};");
                     _w.Close();
                 }
                 string parameters = Signature.ReadParameters(T);
