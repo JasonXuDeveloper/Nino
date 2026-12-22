@@ -10,6 +10,21 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 #nullable disable
 namespace Nino.UnitTests;
 
+[NinoType(format: NinoFormat.VersionTolerant)]
+public class ObservableBatchModel
+{
+    [ThreadStatic] internal static Action Constructing;
+    public int Id;
+
+    public ObservableBatchModel() => Constructing?.Invoke();
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class ObservableBatchSubtype : ObservableBatchModel
+{
+    public string Name;
+}
+
 /// <summary>
 /// Paths that skip the general code for some element and collection types: [NinoType] struct elements through their
 /// generated formatter, SortedDictionary, SortedList and ConcurrentDictionary through their own calls, and small
@@ -40,6 +55,15 @@ public class CollectionFastPathTests
             Inserted++;
             base.InsertItem(index, item);
         }
+    }
+
+    private static bool BatchesObservable<T>()
+    {
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        return Core.Internal.CollectionViews.ObservableEvents<T>.Usable;
+#else
+        return false;
+#endif
     }
 
     [TestMethod]
@@ -87,10 +111,196 @@ public class CollectionFastPathTests
         NinoDeserializer.Deserialize(NinoSerializer.Serialize(new ObservableCollection<int> { 8, 9 }), ref value);
         Assert.AreSame(original, value);
         CollectionAssert.AreEqual(new[] { 8, 9 }, value);
-        CollectionAssert.AreEqual(collectionEvent
-            ? new[] { nameof(NotifyCollectionChangedAction.Reset), nameof(NotifyCollectionChangedAction.Add),
-                nameof(NotifyCollectionChangedAction.Add) }
-            : new[] { "Count", "Item[]", "Count", "Item[]", "Count", "Item[]" }, notifications);
+        var expected = collectionEvent
+            ? (BatchesObservable<int>() ? new[] { "Reset" } : new[] { "Reset", "Add", "Add" })
+            : (BatchesObservable<int>() ? new[] { "Count", "Item[]" } : new[] { "Count", "Item[]", "Count", "Item[]", "Count", "Item[]" });
+        CollectionAssert.AreEqual(expected, notifications);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(2)]
+    [DataRow(4)]
+    [DataRow(7)]
+    public void ObservableBatchNotifiesInOrderWithTheCompletedContents(int count)
+    {
+        if (!BatchesObservable<int>())
+            return;
+
+        var value = new ObservableCollection<int> { 1, 2, 3, 4 };
+        var original = value;
+        var expected = Enumerable.Range(10, count).ToArray();
+        var events = new List<string>();
+        ((INotifyPropertyChanged)value).PropertyChanged += (sender, args) =>
+        {
+            Assert.AreSame(original, sender);
+            events.Add(args.PropertyName);
+            CollectionAssert.AreEqual(expected, original);
+        };
+        value.CollectionChanged += (sender, args) =>
+        {
+            Assert.AreSame(original, sender);
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            Assert.IsNull(args.NewItems);
+            Assert.IsNull(args.OldItems);
+            Assert.AreEqual(-1, args.NewStartingIndex);
+            Assert.AreEqual(-1, args.OldStartingIndex);
+            events.Add("Reset");
+            CollectionAssert.AreEqual(expected, original);
+        };
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new ObservableCollection<int>(expected)), ref value);
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(new[] { "Count", "Item[]", "Reset" }, events);
+
+        events.Clear();
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize((ObservableCollection<int>)null), ref value);
+        Assert.IsNull(value);
+        CollectionAssert.AreEqual(expected, original);
+        Assert.AreEqual(0, events.Count);
+    }
+
+    [TestMethod]
+    public void ObservableBatchNotifiesOfTheSameRejectedReadAsAList()
+    {
+        if (!BatchesObservable<string>())
+            return;
+
+        var original = new ObservableCollection<string> { "old first", "old second" };
+        var value = original;
+        var list = original.ToList();
+        var events = new List<string>();
+        byte[] payload = NinoSerializer.Serialize(new List<string> { "new first", "new second" });
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(payload.AsSpan(0, payload.Length - 1), ref list));
+        Assert.AreEqual("new first", list[0]);
+        ((INotifyPropertyChanged)original).PropertyChanged += (_, args) =>
+        {
+            CollectionAssert.AreEqual(list, original);
+            events.Add(args.PropertyName);
+        };
+        original.CollectionChanged += (_, args) =>
+        {
+            CollectionAssert.AreEqual(list, original);
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            events.Add("Reset");
+        };
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(payload.AsSpan(0, 2), ref value));
+        Assert.AreEqual(0, events.Count);
+        CollectionAssert.AreEqual(new[] { "old first", "old second" }, original);
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(payload.AsSpan(0, payload.Length - 1), ref value));
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(new[] { "Count", "Item[]", "Reset" }, events);
+    }
+
+    [TestMethod]
+    public void ObservableRefillRejectsAReentrantReadBeforeEditing()
+    {
+        var value = new ObservableCollection<int> { 1 };
+        var original = value;
+        var bytes = NinoSerializer.Serialize(new ObservableCollection<int> { 8, 9 });
+        var nested = NinoSerializer.Serialize(new ObservableCollection<int> { 42 });
+        bool batch = BatchesObservable<int>();
+        int rejected = 0;
+        bool tryingAgain = false;
+        void TryReadAgain()
+        {
+            if (tryingAgain)
+                return;
+            tryingAgain = true;
+            var before = original.ToArray();
+            var same = original;
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoDeserializer.Deserialize(nested, ref same));
+            Assert.AreSame(original, same);
+            CollectionAssert.AreEqual(before, original);
+            rejected++;
+            tryingAgain = false;
+        }
+
+        ((INotifyPropertyChanged)original).PropertyChanged += (_, _) =>
+        {
+            if (batch)
+                TryReadAgain();
+        };
+        original.CollectionChanged += (_, _) => TryReadAgain();
+        original.CollectionChanged += (_, _) => { };
+        NinoDeserializer.Deserialize(bytes, ref value);
+        Assert.AreEqual(3, rejected);
+        CollectionAssert.AreEqual(new[] { 8, 9 }, original);
+    }
+
+    [TestMethod]
+    public void ReadOnlyObservableViewSeesTheCompletedBatch()
+    {
+        if (!BatchesObservable<int>())
+            return;
+
+        var value = new ObservableCollection<int> { 1 };
+        var view = new ReadOnlyObservableCollection<int>(value);
+        var expected = new[] { 8, 9 };
+        var events = new List<string>();
+        ((INotifyPropertyChanged)view).PropertyChanged += (sender, args) =>
+        {
+            Assert.AreSame(view, sender);
+            CollectionAssert.AreEqual(expected, view.ToArray());
+            events.Add(args.PropertyName);
+        };
+        ((INotifyCollectionChanged)view).CollectionChanged += (sender, args) =>
+        {
+            Assert.AreSame(view, sender);
+            CollectionAssert.AreEqual(expected, view.ToArray());
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            events.Add("Reset");
+        };
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new ObservableCollection<int>(expected)), ref value);
+        CollectionAssert.AreEqual(new[] { "Count", "Item[]", "Reset" }, events);
+    }
+
+    [TestMethod]
+    public void ObservableRefillsInABaseTypedSlot()
+    {
+        if (!BatchesObservable<int>())
+            return;
+
+        var original = new ObservableCollection<int> { 1 };
+        Collection<int> value = original;
+        var actions = new List<NotifyCollectionChangedAction>();
+        original.CollectionChanged += (_, args) => actions.Add(args.Action);
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new Collection<int> { 8, 9 }), ref value);
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(new[] { 8, 9 }, value);
+        CollectionAssert.AreEqual(new[] { NotifyCollectionChangedAction.Reset }, actions);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ObservableBatchChecksReentrancyBeforeInvokingARecycler()
+    {
+        if (!BatchesObservable<int>())
+            return;
+
+        var value = new ObservableCollection<int> { 1 };
+        var bytes = NinoSerializer.Serialize(new ObservableCollection<int> { 8, 9 });
+        var recycled = new List<int>();
+        bool attempting = false;
+        value.CollectionChanged += (_, _) =>
+        {
+            if (attempting)
+                return;
+            attempting = true;
+            var same = value;
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoDeserializer.Deserialize(bytes, ref same));
+            Assert.AreEqual(0, recycled.Count);
+            CollectionAssert.AreEqual(new[] { 1, 2 }, value);
+        };
+        value.CollectionChanged += (_, _) => { };
+
+        NinoSettings.SetRecycler<int>(recycled.Add);
+        try { value.Add(2); }
+        finally { NinoSettings.SetRecycler<int>(null); }
+        Assert.IsTrue(attempting);
     }
 
     [TestMethod]
@@ -130,9 +340,21 @@ public class CollectionFastPathTests
     {
         var original = new ObservableCollection<int> { 1 };
         var value = original;
-        var notifications = new List<NotifyCollectionChangedAction>();
+        var oldNotifications = new List<NotifyCollectionChangedAction>();
+        var newItems = new List<int>();
+        NotifyCollectionChangedEventHandler previous = (_, args) => oldNotifications.Add(args.Action);
+        original.CollectionChanged += previous;
         SubscribingFormatter.Subscribe = () =>
-            original.CollectionChanged += (_, args) => notifications.Add(args.Action);
+        {
+            original.CollectionChanged -= previous;
+            original.CollectionChanged += (_, args) =>
+            {
+                if (args.Action == NotifyCollectionChangedAction.Reset)
+                    newItems.AddRange(original);
+                else
+                    newItems.Add((int)args.NewItems[0]);
+            };
+        };
         try
         {
             var reader = new Reader(NinoSerializer.Serialize(new List<int> { 8, 9 }));
@@ -140,13 +362,221 @@ public class CollectionFastPathTests
                 .Deserialize(ref reader, ref value);
             Assert.AreSame(original, value);
             CollectionAssert.AreEqual(new[] { 8, 9 }, value);
-            CollectionAssert.AreEqual(
-                new[] { NotifyCollectionChangedAction.Add, NotifyCollectionChangedAction.Add }, notifications);
+            if (BatchesObservable<int>())
+                Assert.AreEqual(0, oldNotifications.Count);
+            else
+                CollectionAssert.AreEqual(new[] { NotifyCollectionChangedAction.Reset }, oldNotifications);
+            CollectionAssert.AreEqual(new[] { 8, 9 }, newItems);
         }
         finally
         {
             SubscribingFormatter.Subscribe = null;
         }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public void ObservableClassRefillReusesExistingElementsAndRecyclesTheTail(int count)
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var first = new ObservableBatchModel { Id = 1 };
+        var second = new ObservableBatchModel { Id = 2 };
+        var value = new ObservableCollection<ObservableBatchModel> { first, second };
+        var original = value;
+        var expected = Enumerable.Range(8, count).ToArray();
+        byte[] bytes = NinoSerializer.Serialize(new ObservableCollection<ObservableBatchModel>(
+            expected.Select(id => new ObservableBatchModel { Id = id })));
+        int notifications = 0;
+        void Observe(object _, NotifyCollectionChangedEventArgs args)
+        {
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            Assert.AreSame(first, original[0]);
+            if (count > 1)
+                Assert.AreSame(second, original[1]);
+            CollectionAssert.AreEqual(expected, original.Select(item => item.Id).ToArray());
+            notifications++;
+        }
+        original.CollectionChanged += Observe;
+        original.CollectionChanged += Observe;
+
+        var recycled = new List<ObservableBatchModel>();
+        NinoSettings.SetRecycler<ObservableBatchModel>(recycled.Add);
+        try
+        {
+            NinoDeserializer.Deserialize(bytes, ref value);
+            Assert.AreSame(original, value);
+            Assert.AreEqual(2, notifications);
+            CollectionAssert.AreEqual(count == 1 ? new[] { second } : Array.Empty<ObservableBatchModel>(), recycled);
+        }
+        finally
+        {
+            NinoSettings.SetRecycler<ObservableBatchModel>(null);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void NullObservableClassReadLetsTheCollectionRecyclerClearIt()
+    {
+        var original = new ObservableCollection<ObservableBatchModel> { new() { Id = 1 } };
+        var value = original;
+        var actions = new List<NotifyCollectionChangedAction>();
+        original.CollectionChanged += (_, args) => actions.Add(args.Action);
+        NinoSettings.SetRecycler<ObservableCollection<ObservableBatchModel>>(collection => collection.Clear());
+        try
+        {
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize((ObservableCollection<ObservableBatchModel>)null), ref value);
+            Assert.IsNull(value);
+            Assert.AreEqual(0, original.Count);
+            CollectionAssert.AreEqual(new[] { NotifyCollectionChangedAction.Reset }, actions);
+        }
+        finally
+        {
+            NinoSettings.SetRecycler<ObservableCollection<ObservableBatchModel>>(null);
+        }
+    }
+
+    [TestMethod]
+    public void RejectedObservableClassRefillNotifiesOfThePartialList()
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var first = new ObservableBatchModel { Id = 1 };
+        var value = new ObservableCollection<ObservableBatchModel> { first, new() { Id = 2 } };
+        var bytes = NinoSerializer.Serialize(new List<ObservableBatchModel> { new() { Id = 8 }, new() { Id = 9 } });
+        var control = new List<ObservableBatchModel> { new() { Id = 1 }, new() { Id = 2 } };
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref control));
+        int notifications = 0;
+        value.CollectionChanged += (_, args) =>
+        {
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            Assert.AreSame(first, value[0]);
+            CollectionAssert.AreEqual(control.Select(item => item.Id).ToArray(), value.Select(item => item.Id).ToArray());
+            notifications++;
+        };
+        value.CollectionChanged += (_, _) => { };
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref value));
+        Assert.AreEqual(1, notifications);
+        Assert.AreEqual(8, first.Id);
+    }
+
+    [TestMethod]
+    public void ObservableClassConstructorCanSubscribeDuringRefill()
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var value = new ObservableCollection<ObservableBatchModel> { new() { Id = 1 } };
+        var bytes = NinoSerializer.Serialize(new List<ObservableBatchModel> { new() { Id = 8 }, new() { Id = 9 } });
+        int notifications = 0;
+        ObservableBatchModel.Constructing = () => value.CollectionChanged += (_, args) =>
+        {
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            CollectionAssert.AreEqual(new[] { 8, 9 }, value.Select(item => item.Id).ToArray());
+            notifications++;
+        };
+        try
+        {
+            NinoDeserializer.Deserialize(bytes, ref value);
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            ObservableBatchModel.Constructing = null;
+        }
+    }
+
+    [TestMethod]
+    public void ObservableClassRefillNotifiesBeforeAConstructorExceptionEscapes()
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var first = new ObservableBatchModel { Id = 1 };
+        var value = new ObservableCollection<ObservableBatchModel> { first };
+        var bytes = NinoSerializer.Serialize(new List<ObservableBatchModel> { new() { Id = 8 }, new() { Id = 9 } });
+        int notifications = 0;
+        value.CollectionChanged += (_, args) =>
+        {
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            Assert.AreSame(first, value[0]);
+            Assert.AreEqual(8, first.Id);
+            Assert.IsNull(value[1]);
+            notifications++;
+        };
+        value.CollectionChanged += (_, _) => { };
+        var failure = new ApplicationException("constructor failed");
+        ObservableBatchModel.Constructing = () => throw failure;
+        try
+        {
+            Assert.AreSame(failure, Assert.ThrowsExactly<ApplicationException>(() => NinoDeserializer.Deserialize(bytes, ref value)));
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            ObservableBatchModel.Constructing = null;
+        }
+    }
+
+    [TestMethod]
+    public void ObservableClassConstructorCannotEditTheCollectionDuringRefill()
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var first = new ObservableBatchModel { Id = 1 };
+        var extra = new ObservableBatchModel { Id = 77 };
+        var value = new ObservableCollection<ObservableBatchModel> { first };
+        var bytes = NinoSerializer.Serialize(new List<ObservableBatchModel> { new() { Id = 8 }, new() { Id = 9 } });
+        ObservableBatchModel.Constructing = () => value.Add(extra);
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoDeserializer.Deserialize(bytes, ref value));
+            CollectionAssert.AreEqual(new ObservableBatchModel[] { first, null }, value);
+            Assert.AreEqual(8, first.Id);
+        }
+        finally
+        {
+            ObservableBatchModel.Constructing = null;
+        }
+
+        value.Add(extra);
+        CollectionAssert.AreEqual(new ObservableBatchModel[] { first, null, extra }, value);
+    }
+
+    [TestMethod]
+    public void ObservablePolymorphicRefillReusesOnlyTheMatchingSubtype()
+    {
+        if (!BatchesObservable<ObservableBatchModel>())
+            return;
+
+        var matching = new ObservableBatchSubtype { Id = 1, Name = "old" };
+        var replacing = new ObservableBatchModel { Id = 2 };
+        var value = new ObservableCollection<ObservableBatchModel> { matching, replacing };
+        var bytes = NinoSerializer.Serialize(new List<ObservableBatchModel>
+        {
+            new ObservableBatchSubtype { Id = 8, Name = "first" }, new ObservableBatchSubtype { Id = 9, Name = "second" }
+        });
+        int notifications = 0;
+        value.CollectionChanged += (_, args) =>
+        {
+            Assert.AreEqual(NotifyCollectionChangedAction.Reset, args.Action);
+            Assert.AreSame(matching, value[0]);
+            Assert.AreEqual("first", matching.Name);
+            Assert.AreNotSame(replacing, value[1]);
+            Assert.AreEqual("second", ((ObservableBatchSubtype)value[1]).Name);
+            notifications++;
+        };
+        NinoDeserializer.Deserialize(bytes, ref value);
+        Assert.AreEqual(1, notifications);
     }
 
     [TestMethod]

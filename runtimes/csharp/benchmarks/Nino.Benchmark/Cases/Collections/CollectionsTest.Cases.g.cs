@@ -47,6 +47,8 @@ partial class CollectionsTest
     private ObservableCollection<int> _ninoObservableCollectionRefill;
     private ObservableCollection<int> _memoryPackObservableCollectionRefill;
     private ObservableCollection<int> _luminPackObservableCollectionRefill;
+    private ObservableCollection<FixedClass> _ninoObservableClassRefill;
+    private ObservableCollection<FixedClass> _luminPackObservableClassRefill;
     private SortedList<int, string> _ninoSortedListStringRefill;
     private SortedList<int, string> _memoryPackSortedListStringRefill;
     private SortedList<int, string> _luminPackSortedListStringRefill;
@@ -199,6 +201,8 @@ partial class CollectionsTest
     private static readonly byte[] NinoObservableCollectionRefillBytes;
     private static readonly byte[] MemoryPackObservableCollectionRefillBytes;
     private static readonly byte[] LuminPackObservableCollectionRefillBytes;
+    private static readonly byte[] NinoObservableClassRefillBytes;
+    private static readonly byte[] LuminPackObservableClassRefillBytes;
     private static readonly byte[] NinoSortedListStringRefillBytes;
     private static readonly byte[] MemoryPackSortedListStringRefillBytes;
     private static readonly byte[] LuminPackSortedListStringRefillBytes;
@@ -485,6 +489,9 @@ partial class CollectionsTest
         NinoObservableCollectionRefillBytes = NinoSerializer.Serialize(ObservableCollectionRefill);
         MemoryPackObservableCollectionRefillBytes = MemoryPackSerializer.Serialize(ObservableCollectionRefill);
         LuminPackObservableCollectionRefillBytes = LuminPackBuffers.Bytes(ObservableCollectionRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoObservableClassRefillBytes = NinoSerializer.Serialize(ObservableClassRefill);
+        LuminPackObservableClassRefillBytes = LuminPackBuffers.Bytes(ObservableClassRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoSortedListStringRefillBytes = NinoSerializer.Serialize(SortedListStringRefill);
         MemoryPackSortedListStringRefillBytes = MemoryPackSerializer.Serialize(SortedListStringRefill);
@@ -861,6 +868,12 @@ partial class CollectionsTest
             ObservableCollection<int> result = default;
             LuminPackSerializer.Deserialize(LuminPackObservableCollectionRefillBytes, ref result);
             _luminPackObservableCollectionRefill = result;
+        }
+        _ninoObservableClassRefill = NinoDeserializer.Deserialize<ObservableCollection<FixedClass>>(NinoObservableClassRefillBytes);
+        {
+            ObservableCollection<FixedClass> result = default;
+            LuminPackSerializer.Deserialize(LuminPackObservableClassRefillBytes, ref result);
+            _luminPackObservableClassRefill = result;
         }
         _ninoSortedListStringRefill = NinoDeserializer.Deserialize<SortedList<int, string>>(NinoSortedListStringRefillBytes);
         _memoryPackSortedListStringRefill = MemoryPackSerializer.Deserialize<SortedList<int, string>>(MemoryPackSortedListStringRefillBytes);
@@ -2866,6 +2879,22 @@ partial class CollectionsTest
     {
         LuminPackSerializer.Deserialize(LuminPackObservableCollectionRefillBytes, ref _luminPackObservableCollectionRefill);
         return _luminPackObservableCollectionRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ObservableClassRefillDeserialize")]
+    [RefillCase(nameof(_ninoObservableClassRefill), nameof(ObservableClassRefill))]
+    public ObservableCollection<FixedClass> NinoDeserializeObservableClassRefill()
+    {
+        NinoDeserializer.Deserialize(NinoObservableClassRefillBytes, ref _ninoObservableClassRefill);
+        return _ninoObservableClassRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("ObservableClassRefillDeserialize")]
+    [RefillCase(nameof(_luminPackObservableClassRefill), nameof(ObservableClassRefill))]
+    public ObservableCollection<FixedClass> LuminPackDeserializeObservableClassRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackObservableClassRefillBytes, ref _luminPackObservableClassRefill);
+        return _luminPackObservableClassRefill;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("SortedListStringRefillDeserialize")]

@@ -94,22 +94,42 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
-        // Measure the fields on a real, closed ObservableCollection<T>. The public event accessors
-        // witness which field holds each subscription and that it clears when the handler is removed.
+        // Prove the event fields and the protected methods on a real, closed ObservableCollection<T>.
         internal static class ObservableEvents<T>
         {
-            private static readonly (int Collection, int Property)? Layout = Find();
-            internal static readonly bool Usable = Layout.HasValue;
+            private sealed record EventLayout(int Collection, int Property,
+                Action<ObservableCollection<T>> Check, Func<ObservableCollection<T>, IDisposable> Block,
+                Action<ObservableCollection<T>, PropertyChangedEventArgs> RaiseProperty,
+                Action<ObservableCollection<T>, NotifyCollectionChangedEventArgs> RaiseCollection);
+
+            private static readonly PropertyChangedEventArgs CountChanged = new("Count");
+            private static readonly PropertyChangedEventArgs IndexerChanged = new("Item[]");
+            private static readonly NotifyCollectionChangedEventArgs Reset = new(NotifyCollectionChangedAction.Reset);
+            private static readonly EventLayout Layout = Find();
+            internal static readonly bool Usable = Layout != null;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool IsUnsubscribed(object instance) =>
-                Layout is { } at &&
-                ObjectFields.At<NotifyCollectionChangedEventHandler>(instance, at.Collection) == null &&
-                ObjectFields.At<PropertyChangedEventHandler>(instance, at.Property) == null;
+                ObjectFields.At<NotifyCollectionChangedEventHandler>(instance, Layout.Collection) == null &&
+                ObjectFields.At<PropertyChangedEventHandler>(instance, Layout.Property) == null;
 
-            private static (int, int)? Find()
+            internal static void CheckReentrancy(ObservableCollection<T> instance) => Layout.Check(instance);
+
+            internal static IDisposable BlockReentrancy(ObservableCollection<T> instance) => Layout.Block(instance);
+
+            internal static void Notify(ObservableCollection<T> instance) => Notify(Layout, instance);
+
+            private static void Notify(EventLayout layout, ObservableCollection<T> instance)
             {
-                (int, int) offsets = default;
+                using var blocked = layout.Block(instance);
+                layout.RaiseProperty(instance, CountChanged);
+                layout.RaiseProperty(instance, IndexerChanged);
+                layout.RaiseCollection(instance, Reset);
+            }
+
+            private static EventLayout Find()
+            {
+                EventLayout result = null;
                 return ObservableCollection && ObjectTypes.Passes(() =>
                 {
                     var probe = new ObservableCollection<T> { default };
@@ -123,18 +143,54 @@ namespace Nino.Core.Internal
                     if (collection == property || !CheckObservableList(probe))
                         return false;
 
-                    NotifyCollectionChangedEventHandler onCollection = (_, _) => { };
-                    PropertyChangedEventHandler onProperty = (_, _) => { };
+                    var layout = new EventLayout(collection, property,
+                        type.GetMethod("CheckReentrancy", flags, null, Type.EmptyTypes, null)
+                            .CreateDelegate<Action<ObservableCollection<T>>>(),
+                        type.GetMethod("BlockReentrancy", flags, null, Type.EmptyTypes, null)
+                            .CreateDelegate<Func<ObservableCollection<T>, IDisposable>>(),
+                        type.GetMethod("OnPropertyChanged", flags, null, new[] { typeof(PropertyChangedEventArgs) }, null)
+                            .CreateDelegate<Action<ObservableCollection<T>, PropertyChangedEventArgs>>(),
+                        type.GetMethod("OnCollectionChanged", flags, null, new[] { typeof(NotifyCollectionChangedEventArgs) }, null)
+                            .CreateDelegate<Action<ObservableCollection<T>, NotifyCollectionChangedEventArgs>>());
+
+                    var expected = new EventArgs[] { CountChanged, IndexerChanged, Reset };
+                    int seen = 0;
+                    bool valid = true;
+                    void Observe(object sender, EventArgs args)
+                    {
+                        valid &= ReferenceEquals(sender, probe) && seen < expected.Length &&
+                                 ReferenceEquals(args, expected[seen]);
+                        seen++;
+                        try
+                        {
+                            layout.Check(probe);
+                            valid = false;
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // Two subscribers make a reentrant edit illegal during each notification.
+                        }
+                    }
+
+                    NotifyCollectionChangedEventHandler onCollection = Observe;
+                    PropertyChangedEventHandler onProperty = Observe;
+                    NotifyCollectionChangedEventHandler second = (_, _) => { };
                     probe.CollectionChanged += onCollection;
                     changed.PropertyChanged += onProperty;
                     if (!ObjectFields.Holds(probe, collection, onCollection) ||
                         !ObjectFields.Holds(probe, property, onProperty))
                         return false;
+                    probe.CollectionChanged += second;
+                    layout.Check(probe);
+                    Notify(layout, probe);
+                    layout.Check(probe);
+                    probe.CollectionChanged -= second;
                     probe.CollectionChanged -= onCollection;
                     changed.PropertyChanged -= onProperty;
-                    offsets = (collection, property);
-                    return ObjectFields.Holds(probe, collection, null) && ObjectFields.Holds(probe, property, null);
-                }) ? offsets : null;
+                    result = layout;
+                    return valid && seen == expected.Length &&
+                           ObjectFields.Holds(probe, collection, null) && ObjectFields.Holds(probe, property, null);
+                }) ? result : null;
             }
         }
 #endif

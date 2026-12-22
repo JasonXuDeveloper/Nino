@@ -56,8 +56,11 @@ the fallback (the enumerator) out of line.
   offsets with the verified mirror offsets from its own out-of-line path. `PriorityQueue` checks its typed fields
   after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
 - Validate the inherited list on an actual `ObservableCollection<T>` before filling it. A fresh collection can
-  be filled through that list with its normal constructor-initialized event and reentrancy state. Existing
-  collections use their public mutations so subscribers see the reset and additions.
+  be filled through that list with its normal constructor-initialized event and reentrancy state. Verify the
+  protected notification and reentrancy methods against real subscriptions before batching an exact collection.
+  Refill through the list, then notify Count, Item[] and Reset within its reentrancy block. Block collection
+  mutations while element formatters or recyclers can run user code, and check for subscriptions after that block
+  ends. Derived types and unverified layouts use public mutations.
 - Fill a layout-checked `ReadOnlyCollectionBuilder<T>` through its backing array and publish the size and
   version after the read succeeds. Clear any partially read references on failure. Keep the chunked public
   fallback when sizing the whole array would exceed the read's allocation budget. On the #305 x64 matrix at

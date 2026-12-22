@@ -3,6 +3,9 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+#if NET8_0_OR_GREATER
+using System.Collections.Specialized;
+#endif
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -44,10 +47,7 @@ namespace Nino.Core
                     return;
                 }
 #if NET8_0_OR_GREATER
-                // An element formatter or recycler that calls user code can subscribe during the read.
-                if ((NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw || NinoKind<TFormatter>.Strings) &&
-                    !NinoRecycler.MayRecycle<T, TFormatter>() && CollectionViews.ObservableEvents<T>.Usable &&
-                    TryRefillObservable(ref reader, ref value))
+                if (CollectionViews.ObservableEvents<T>.Usable && TryRefillObservable(ref reader, ref value))
                     return;
 #endif
             }
@@ -83,10 +83,17 @@ namespace Nino.Core
         private static bool TryReadThroughList(ref Reader reader, ref TCollection value)
         {
             List<T> list = null;
-            if (value != null &&
-                (!CollectionViews.Collection || value.GetType() != typeof(Collection<T>) ||
-                 (list = CollectionFields.List(Unsafe.As<Collection<T>>(value))) == null))
-                return false;
+            if (value != null)
+            {
+                var type = value.GetType();
+#if NET8_0_OR_GREATER
+                if (type == typeof(ObservableCollection<T>))
+                    return CollectionViews.ObservableEvents<T>.Usable && TryRefillObservable(ref reader, ref value);
+#endif
+                if (!CollectionViews.Collection || type != typeof(Collection<T>) ||
+                    (list = CollectionFields.List(Unsafe.As<Collection<T>>(value))) == null)
+                    return false;
+            }
 
             default(ListFormatter<List<T>, T, TFormatter>).Deserialize(ref reader, ref list);
             if (list == null)
@@ -97,20 +104,84 @@ namespace Nino.Core
         }
 
 #if NET8_0_OR_GREATER
+        // These built-in readers have no user callbacks of their own. A registered recycler still can.
+        private static readonly bool CallbackFreeObservableReader =
+            typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+            typeof(TFormatter).IsGenericType && typeof(TFormatter).GetGenericTypeDefinition() is { } raw &&
+            (raw == typeof(UnmanagedFormatter<>) || raw == typeof(RawValueFormatter<>));
+
+        private static readonly NotifyCollectionChangedEventHandler ObservableReadGuards = CreateObservableReadGuards();
+
+        private static NotifyCollectionChangedEventHandler CreateObservableReadGuards()
+        {
+            NotifyCollectionChangedEventHandler guard = (_, _) => { };
+            return guard + guard;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryRefillObservable(ref Reader reader, ref TCollection value)
         {
-            if (value.GetType() != typeof(ObservableCollection<T>) ||
-                !CollectionViews.ObservableEvents<T>.IsUnsubscribed(value))
+            if (value.GetType() != typeof(ObservableCollection<T>))
                 return false;
 
-            var list = CollectionFields.List(Unsafe.As<ObservableCollection<T>>(value));
+            var observable = Unsafe.As<ObservableCollection<T>>(value);
+            var list = CollectionFields.List(observable);
             if (list == null)
                 return false;
 
-            if (reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
-                ListFormatter<List<T>, T, TFormatter>.ReadElements(ref reader, ref list, length, plain: true);
+            CollectionViews.ObservableEvents<T>.CheckReentrancy(observable);
+            if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
+                return true;
+
+            try
+            {
+                if (CallbackFreeObservableReader && !NinoRecycler.MayRecycle<T, TFormatter>())
+                    ListFormatter<List<T>, T, TFormatter>.ReadElements(ref reader, ref list, length, plain: true);
+                else
+                    RefillObservableWithCallbacks(ref reader, observable, ref list, length);
+            }
+            catch (Exception failure)
+            {
+                // A list refill can have changed its contents before an element read fails.
+                try
+                {
+                    NotifyObservableRefill(observable);
+                }
+                catch (Exception notificationFailure)
+                {
+                    failure.Data[nameof(CollectionViews.ObservableEvents<T>.Notify)] = notificationFailure;
+                }
+
+                throw;
+            }
+
+            NotifyObservableRefill(observable);
             return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RefillObservableWithCallbacks(ref Reader reader, ObservableCollection<T> observable,
+            ref List<T> list, int length)
+        {
+            // List refill can hold a span across callbacks. Two private handlers make the collection's
+            // own reentrancy check reject a mutation even if user code changes the real subscriptions.
+            observable.CollectionChanged += ObservableReadGuards;
+            try
+            {
+                using var blocked = CollectionViews.ObservableEvents<T>.BlockReentrancy(observable);
+                ListFormatter<List<T>, T, TFormatter>.ReadElements(ref reader, ref list, length, plain: true);
+            }
+            finally
+            {
+                observable.CollectionChanged -= ObservableReadGuards;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void NotifyObservableRefill(ObservableCollection<T> observable)
+        {
+            if (!CollectionViews.ObservableEvents<T>.IsUnsubscribed(observable))
+                CollectionViews.ObservableEvents<T>.Notify(observable);
         }
 #endif
 

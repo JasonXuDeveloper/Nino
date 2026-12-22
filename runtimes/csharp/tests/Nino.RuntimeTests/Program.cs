@@ -560,9 +560,23 @@ public static class Program
         {
             int changes = 0;
             bool blocked = false;
+            bool refilling = false;
+            bool tryingAgain = false;
+            var payload = NinoSerializer.Serialize(new ObservableCollection<int>(ints));
             collection.CollectionChanged += (_, args) =>
             {
                 changes++;
+                if (refilling && !tryingAgain && args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                {
+                    tryingAgain = true;
+                    blocked = false;
+                    var same = collection;
+                    try { NinoDeserializer.Deserialize(payload, ref same); }
+                    catch (InvalidOperationException) { blocked = true; }
+                    tryingAgain = false;
+                    return;
+                }
+
                 if (args.NewItems == null || (int)args.NewItems[0] != 72)
                     return;
                 try { collection.Add(73); }
@@ -571,10 +585,17 @@ public static class Program
             collection.CollectionChanged += (_, _) => { };
             collection.Add(72);
             collection.Add(74);
-            var payload = NinoSerializer.Serialize(new ObservableCollection<int>(ints));
+            if (!blocked)
+                return false;
+            refilling = true;
             var reused = collection;
             NinoDeserializer.Deserialize(payload, ref reused);
-            return blocked && changes == 3 + ints.Length && ReferenceEquals(reused, collection) &&
+#if NET8_0_OR_GREATER
+            const int refillEvents = 1;
+#else
+            int refillEvents = 1 + ints.Length;
+#endif
+            return blocked && changes == 2 + refillEvents && ReferenceEquals(reused, collection) &&
                    collection.SequenceEqual(ints);
         });
         Case("ReadOnlyBuilder", new ReadOnlyCollectionBuilder<int>(ints));

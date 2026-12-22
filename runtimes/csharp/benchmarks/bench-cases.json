@@ -88,6 +88,7 @@
     {"class":"CollectionsTest","case":"ManagedSlotsSetRefill","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"ManagedSlotsRawMapRefill","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"ObservableCollectionRefill","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"ObservableClassRefill","quick":false,"libraries":{"v4":["Nino","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"SortedListStringRefill","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"StringListRefill","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"StringIntDictionaryRefill","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},

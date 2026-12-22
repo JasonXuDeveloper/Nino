@@ -93,6 +93,7 @@ namespace Nino.Benchmark;
 [BenchCase("ManagedSlotsSetRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ManagedSlotsRawMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ObservableCollectionRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("ObservableClassRefill", Builds = "v4", Libraries = "Nino LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
 [BenchCase("SortedListStringRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
 [BenchCase("StringListRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
 [BenchCase("StringIntDictionaryRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
@@ -172,6 +173,8 @@ public partial class CollectionsTest
     private static readonly Dictionary<int, int?> ManagedSlotsRawMapRefill = MixedPairsNullableRaw;
 
     private static readonly ObservableCollection<int> ObservableCollectionRefill = new(Enumerable.Range(0, N));
+    private static readonly ObservableCollection<FixedClass> ObservableClassRefill =
+        new(Enumerable.Range(0, N).Select(i => new FixedClass { Id = i, Ticks = i * 19L }));
     private static readonly SortedList<int, string> SortedListStringRefill =
         new(Enumerable.Range(0, 500).ToDictionary(i => i, i => "v" + i.ToString(CultureInfo.InvariantCulture)));
     private static readonly List<string> StringListRefill = CreateRefillStrings();
