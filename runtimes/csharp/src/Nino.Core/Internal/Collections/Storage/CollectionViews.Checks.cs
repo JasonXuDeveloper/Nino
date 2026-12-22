@@ -1,6 +1,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+#if NET8_0_OR_GREATER
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+#endif
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
@@ -76,13 +81,63 @@ namespace Nino.Core.Internal
 
         private static bool CheckObservableCollection()
         {
-            var collection = new System.Collections.ObjectModel.ObservableCollection<int>();
-            collection.Add(7);
-            var property = typeof(System.Collections.ObjectModel.Collection<int>).GetProperty(
+            var collection = new System.Collections.ObjectModel.ObservableCollection<int> { 7 };
+            return CheckObservableList(collection);
+        }
+
+        private static bool CheckObservableList<T>(System.Collections.ObjectModel.ObservableCollection<T> collection)
+        {
+            var property = typeof(System.Collections.ObjectModel.Collection<T>).GetProperty(
                 "Items", BindingFlags.Instance | BindingFlags.NonPublic);
-            return property?.GetValue(collection) is List<int> list && list.Count == 1 && list[0] == 7 &&
+            return property?.GetValue(collection) is List<T> list && list.Count == collection.Count &&
                    ObjectFields.Holds(collection, CollectionItems, list);
         }
+
+#if NET8_0_OR_GREATER
+        // Measure the fields on a real, closed ObservableCollection<T>. The public event accessors
+        // witness which field holds each subscription and that it clears when the handler is removed.
+        internal static class ObservableEvents<T>
+        {
+            private static readonly (int Collection, int Property)? Layout = Find();
+            internal static readonly bool Usable = Layout.HasValue;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool IsUnsubscribed(object instance) =>
+                Layout is { } at &&
+                ObjectFields.At<NotifyCollectionChangedEventHandler>(instance, at.Collection) == null &&
+                ObjectFields.At<PropertyChangedEventHandler>(instance, at.Property) == null;
+
+            private static (int, int)? Find()
+            {
+                (int, int) offsets = default;
+                return ObservableCollection && ObjectTypes.Passes(() =>
+                {
+                    var probe = new ObservableCollection<T> { default };
+                    var changed = (INotifyPropertyChanged)probe;
+                    const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                    var type = typeof(ObservableCollection<T>);
+                    int collection = ObjectFields.OffsetOfField<NotifyCollectionChangedEventHandler>(
+                        probe, type.GetField(nameof(INotifyCollectionChanged.CollectionChanged), flags));
+                    int property = ObjectFields.OffsetOfField<PropertyChangedEventHandler>(
+                        probe, type.GetField(nameof(INotifyPropertyChanged.PropertyChanged), flags));
+                    if (collection == property || !CheckObservableList(probe))
+                        return false;
+
+                    NotifyCollectionChangedEventHandler onCollection = (_, _) => { };
+                    PropertyChangedEventHandler onProperty = (_, _) => { };
+                    probe.CollectionChanged += onCollection;
+                    changed.PropertyChanged += onProperty;
+                    if (!ObjectFields.Holds(probe, collection, onCollection) ||
+                        !ObjectFields.Holds(probe, property, onProperty))
+                        return false;
+                    probe.CollectionChanged -= onCollection;
+                    changed.PropertyChanged -= onProperty;
+                    offsets = (collection, property);
+                    return ObjectFields.Holds(probe, collection, null) && ObjectFields.Holds(probe, property, null);
+                }) ? offsets : null;
+            }
+        }
+#endif
 
         private static bool CheckReadOnlyCollectionBuilder(ListOffsets at)
         {

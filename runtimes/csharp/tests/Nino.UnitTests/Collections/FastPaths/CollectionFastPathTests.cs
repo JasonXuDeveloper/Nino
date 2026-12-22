@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Linq;
 using Nino.Core;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -26,6 +29,141 @@ public class CollectionFastPathTests
             Inserted++;
             base.InsertItem(index, item);
         }
+    }
+
+    private sealed class ObservableWithOverrides : ObservableCollection<int>
+    {
+        public int Inserted;
+
+        protected override void InsertItem(int index, int item)
+        {
+            Inserted++;
+            base.InsertItem(index, item);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(2)]
+    [DataRow(4)]
+    [DataRow(7)]
+    public void ObservableReuseWithoutSubscribersKeepsTheInstance(int count)
+    {
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported &&
+            Core.Internal.CollectionViews.ObservableCollection)
+            Assert.IsTrue(Core.Internal.CollectionViews.ObservableEvents<int>.Usable);
+#endif
+        int[] items = Enumerable.Range(10, count).ToArray();
+        var value = new ObservableCollection<int> { 1, 2, 3, 4 };
+        var original = value;
+        var bytes = NinoSerializer.Serialize(new ObservableCollection<int>(items));
+        NinoDeserializer.Deserialize(bytes, ref value);
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(items, value);
+
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref value));
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(items, value);
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize((ObservableCollection<int>)null), ref value);
+        Assert.IsNull(value);
+        CollectionAssert.AreEqual(items, original);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ObservableReusePreservesEitherSubscribedEvent(bool collectionEvent)
+    {
+        var value = new ObservableCollection<int> { 1, 2, 3 };
+        var original = value;
+        var notifications = new List<string>();
+        if (collectionEvent)
+            value.CollectionChanged += (_, args) => notifications.Add(args.Action.ToString());
+        else
+            ((INotifyPropertyChanged)value).PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new ObservableCollection<int> { 8, 9 }), ref value);
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(new[] { 8, 9 }, value);
+        CollectionAssert.AreEqual(collectionEvent
+            ? new[] { nameof(NotifyCollectionChangedAction.Reset), nameof(NotifyCollectionChangedAction.Add),
+                nameof(NotifyCollectionChangedAction.Add) }
+            : new[] { "Count", "Item[]", "Count", "Item[]", "Count", "Item[]" }, notifications);
+    }
+
+    [TestMethod]
+    public void ObservableReuseReadsStringsThroughTheExistingList()
+    {
+        string kept = new string('a', 8);
+        var value = new ObservableCollection<string> { kept, "before" };
+        var original = value;
+        byte[] bytes = NinoSerializer.Serialize(new ObservableCollection<string> { "aaaaaaaa", null, "after" });
+        NinoDeserializer.Deserialize(bytes, ref value);
+        Assert.AreSame(original, value);
+        CollectionAssert.AreEqual(new[] { "aaaaaaaa", null, "after" }, value);
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        if (Core.Internal.CollectionViews.ObservableEvents<string>.Usable)
+            Assert.AreSame(kept, value[0]);
+#endif
+    }
+
+    private struct SubscribingFormatter : INinoFormatter<int>
+    {
+        [ThreadStatic]
+        internal static Action Subscribe;
+
+        public void Serialize(int value, ref Writer writer) => writer.WriteValue(value);
+
+        public void Deserialize(ref Reader reader, ref int value)
+        {
+            var subscribe = Subscribe;
+            Subscribe = null;
+            subscribe?.Invoke();
+            value = reader.Read<int>();
+        }
+    }
+
+    [TestMethod]
+    public void ObservableReusePreservesSubscriptionsAddedByAnElementFormatter()
+    {
+        var original = new ObservableCollection<int> { 1 };
+        var value = original;
+        var notifications = new List<NotifyCollectionChangedAction>();
+        SubscribingFormatter.Subscribe = () =>
+            original.CollectionChanged += (_, args) => notifications.Add(args.Action);
+        try
+        {
+            var reader = new Reader(NinoSerializer.Serialize(new List<int> { 8, 9 }));
+            default(CollectionFormatter<ObservableCollection<int>, int, SubscribingFormatter>)
+                .Deserialize(ref reader, ref value);
+            Assert.AreSame(original, value);
+            CollectionAssert.AreEqual(new[] { 8, 9 }, value);
+            CollectionAssert.AreEqual(
+                new[] { NotifyCollectionChangedAction.Add, NotifyCollectionChangedAction.Add }, notifications);
+        }
+        finally
+        {
+            SubscribingFormatter.Subscribe = null;
+        }
+    }
+
+    [TestMethod]
+    public void CollectionReuseCallsOverridesInBaseTypedSlots()
+    {
+        byte[] bytes = NinoSerializer.Serialize(new List<int> { 8, 9 });
+        var derived = new ObservableWithOverrides();
+        ObservableCollection<int> observable = derived;
+        NinoDeserializer.Deserialize(bytes, ref observable);
+        Assert.AreSame(derived, observable);
+        Assert.AreEqual(2, derived.Inserted);
+
+        Collection<int> collection = derived;
+        NinoDeserializer.Deserialize(bytes, ref collection);
+        Assert.AreSame(derived, collection);
+        Assert.AreEqual(4, derived.Inserted);
+        CollectionAssert.AreEqual(new[] { 8, 9 }, collection);
     }
 
     /// <summary>

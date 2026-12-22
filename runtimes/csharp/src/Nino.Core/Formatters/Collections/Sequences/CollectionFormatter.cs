@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -32,21 +33,23 @@ namespace Nino.Core
 
         public void Deserialize(ref Reader reader, ref TCollection value)
         {
-            // Collection<T> itself: through the list it wraps (ReadThroughList).
-            if (typeof(TCollection) == typeof(System.Collections.ObjectModel.Collection<T>) &&
-                (value == null || CollectionViews.Collection &&
-                    CollectionFields.List(Unsafe.As<System.Collections.ObjectModel.Collection<T>>(value)) != null))
-            {
-                ReadThroughList(ref reader, ref value);
+            if (typeof(TCollection) == typeof(Collection<T>) && TryReadThroughList(ref reader, ref value))
                 return;
-            }
 
-            // A new ObservableCollection<T>: read as a list, then made around a copy of it (its constructor's), where
-            // Add raises an event per element.
-            if (typeof(TCollection) == typeof(System.Collections.ObjectModel.ObservableCollection<T>) && value == null)
+            if (typeof(TCollection) == typeof(ObservableCollection<T>))
             {
-                ReadObservable(ref reader, ref value);
-                return;
+                if (value == null)
+                {
+                    ReadObservable(ref reader, ref value);
+                    return;
+                }
+#if NET8_0_OR_GREATER
+                // An element formatter or recycler that calls user code can subscribe during the read.
+                if ((NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw || NinoKind<TFormatter>.Strings) &&
+                    !NinoRecycler.MayRecycle<T, TFormatter>() && CollectionViews.ObservableEvents<T>.Usable &&
+                    TryRefillObservable(ref reader, ref value))
+                    return;
+#endif
             }
 
             // Each element takes at least its fewest bytes (NinoElements.MinWireSize), which bounds what the
@@ -77,25 +80,46 @@ namespace Nino.Core
         /// override; a new <c>ObservableCollection</c> is <see cref="ReadObservable"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadThroughList(ref Reader reader, ref TCollection value)
+        private static bool TryReadThroughList(ref Reader reader, ref TCollection value)
         {
-            var list = value == null
-                ? null
-                : CollectionFields.List(Unsafe.As<System.Collections.ObjectModel.Collection<T>>(value));
+            List<T> list = null;
+            if (value != null &&
+                (!CollectionViews.Collection || value.GetType() != typeof(Collection<T>) ||
+                 (list = CollectionFields.List(Unsafe.As<Collection<T>>(value))) == null))
+                return false;
+
             default(ListFormatter<List<T>, T, TFormatter>).Deserialize(ref reader, ref list);
             if (list == null)
                 value = null;
             else if (value == null)
-                value = Unsafe.As<TCollection>(new System.Collections.ObjectModel.Collection<T>(list));
+                value = Unsafe.As<TCollection>(new Collection<T>(list));
+            return true;
         }
+
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryRefillObservable(ref Reader reader, ref TCollection value)
+        {
+            if (value.GetType() != typeof(ObservableCollection<T>) ||
+                !CollectionViews.ObservableEvents<T>.IsUnsubscribed(value))
+                return false;
+
+            var list = CollectionFields.List(Unsafe.As<ObservableCollection<T>>(value));
+            if (list == null)
+                return false;
+
+            if (reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
+                ListFormatter<List<T>, T, TFormatter>.ReadElements(ref reader, ref list, length, plain: true);
+            return true;
+        }
+#endif
 
         /// <summary>
         /// A new <c>ObservableCollection&lt;T&gt;</c>: the elements read as a <c>List&lt;T&gt;</c> (one block where they
         /// have one), into the list it wraps (<see cref="CollectionViews"/>), else into one it is made from (which
         /// copies it). Filled through
         /// <c>Add</c>, each element raised a change event, through a virtual call: 1,000 ints in 50,665 ns against
-        /// LuminPack's 488 (LuminPack's matrix, local, #305). An existing one is cleared and refilled through
-        /// <c>Add</c>, so whoever listens to it sees every change.
+        /// LuminPack's 488 (LuminPack's matrix, local, #305).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadObservable(ref Reader reader, ref TCollection value)
@@ -103,7 +127,7 @@ namespace Nino.Core
             if (CollectionViews.ObservableCollection)
             {
                 // Its own list read into in place (no one listens to a new one yet): no copy.
-                var observable = new System.Collections.ObjectModel.ObservableCollection<T>();
+                var observable = new ObservableCollection<T>();
                 var inner = CollectionFields.List(observable);
                 if (inner != null)
                 {
@@ -117,7 +141,7 @@ namespace Nino.Core
             List<T> list = null;
             default(ListFormatter<List<T>, T, TFormatter>).Deserialize(ref reader, ref list);
             if (list != null)
-                value = Unsafe.As<TCollection>(new System.Collections.ObjectModel.ObservableCollection<T>(list));
+                value = Unsafe.As<TCollection>(new ObservableCollection<T>(list));
         }
 
         private struct Adder : INinoAdder<TCollection, T>
