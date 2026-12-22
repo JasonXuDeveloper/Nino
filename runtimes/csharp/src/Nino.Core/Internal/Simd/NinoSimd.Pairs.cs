@@ -493,10 +493,12 @@ namespace Nino.Core.Internal
                     return;
             }
 
-            if (split && !AdvSimd.Arm64.IsSupported)
+            // Outside the fixed split kernel, x64 uses scalar copies. Batch mixed 4+8 packs too,
+            // where both fields fit integer loads and the Arm64 table is unavailable.
+            bool mixedWords = keySize == 4 && valueSize == 8 || keySize == 8 && valueSize == 4;
+            if (split && !AdvSimd.Arm64.IsSupported || !split && X86Base.IsSupported && mixedWords)
             {
-                // Outside the fixed 4+4 kernel, the mask plan reloads inputs and walks part arrays for each vector.
-                SplitPairsScalar<TKey, TValue>(ref key, ref value, ref pairs, count);
+                MovePairsScalar<TKey, TValue, TDirection>(ref key, ref value, ref pairs, count, batch: true);
                 return;
             }
 
@@ -528,64 +530,61 @@ namespace Nino.Core.Internal
                 count -= moved;
             }
 #endif
+            MovePairsScalar<TKey, TValue, TDirection>(ref key, ref value, ref pairs, count, batch: false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void MovePairScalar<TValue, TDirection>(ref byte key, ref byte value, ref byte pair,
+            int keySize, int valueSize) where TDirection : struct
+        {
+            if (typeof(TDirection) == typeof(UnpackPairs))
+            {
+                Unsafe.CopyBlockUnaligned(ref key, ref pair, (uint)keySize);
+                Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pair, keySize), (uint)valueSize);
+                return;
+            }
+
+            Unsafe.CopyBlockUnaligned(ref pair, ref key, (uint)keySize);
+            if (valueSize <= sizeof(long))
+                NinoUnsafe.Write(ref pair, keySize, NinoUnsafe.Read<TValue>(ref value));
+            else
+                Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref pair, keySize), ref value, (uint)valueSize);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void MovePairsScalar<TKey, TValue, TDirection>(ref byte key, ref byte value, ref byte pairs,
+            int count, bool batch) where TDirection : struct
+        {
+            int keySize = Unsafe.SizeOf<TKey>(), valueSize = Unsafe.SizeOf<TValue>();
+            int stride = keySize + valueSize;
+            if (batch)
+            {
+                while (count >= 4)
+                {
+                    MovePairScalar<TValue, TDirection>(ref key, ref value, ref pairs, keySize, valueSize);
+                    MovePairScalar<TValue, TDirection>(ref Unsafe.Add(ref key, keySize),
+                        ref Unsafe.Add(ref value, valueSize), ref Unsafe.Add(ref pairs, stride), keySize, valueSize);
+                    MovePairScalar<TValue, TDirection>(ref Unsafe.Add(ref key, 2 * keySize),
+                        ref Unsafe.Add(ref value, 2 * valueSize), ref Unsafe.Add(ref pairs, 2 * stride), keySize, valueSize);
+                    MovePairScalar<TValue, TDirection>(ref Unsafe.Add(ref key, 3 * keySize),
+                        ref Unsafe.Add(ref value, 3 * valueSize), ref Unsafe.Add(ref pairs, 3 * stride), keySize, valueSize);
+                    key = ref Unsafe.Add(ref key, 4 * keySize);
+                    value = ref Unsafe.Add(ref value, 4 * valueSize);
+                    pairs = ref Unsafe.Add(ref pairs, 4 * stride);
+                    count -= 4;
+                }
+            }
+
             for (int i = 0; i < count; i++)
             {
-                if (split)
-                {
-                    Unsafe.CopyBlockUnaligned(ref key, ref pairs, (uint)keySize);
-                    Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pairs, keySize), (uint)valueSize);
-                }
-                else
-                {
-                    Unsafe.CopyBlockUnaligned(ref pairs, ref key, (uint)keySize);
-                    // Keep the key-width displacement in the scalar store.
-                    if (valueSize <= sizeof(long))
-                        NinoUnsafe.Write(ref pairs, keySize, NinoUnsafe.Read<TValue>(ref value));
-                    else
-                        Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref pairs, keySize), ref value, (uint)valueSize);
-                }
-
+                MovePairScalar<TValue, TDirection>(ref key, ref value, ref pairs, keySize, valueSize);
                 key = ref Unsafe.Add(ref key, keySize);
                 value = ref Unsafe.Add(ref value, valueSize);
-                pairs = ref Unsafe.Add(ref pairs, keySize + valueSize);
+                pairs = ref Unsafe.Add(ref pairs, stride);
             }
         }
 
 #if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void SplitPair(ref byte key, ref byte value, ref byte pair, int keySize, int valueSize)
-        {
-            Unsafe.CopyBlockUnaligned(ref key, ref pair, (uint)keySize);
-            Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pair, keySize), (uint)valueSize);
-        }
-
-        // Each pair layout supplies constant copy sizes and offsets, even when this loop stays out of line.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void SplitPairsScalar<TKey, TValue>(ref byte key, ref byte value, ref byte pairs, int count)
-        {
-            int keySize = Unsafe.SizeOf<TKey>();
-            int valueSize = Unsafe.SizeOf<TValue>();
-            int stride = keySize + valueSize;
-            while (count >= 4)
-            {
-                SplitPair(ref key, ref value, ref pairs, keySize, valueSize);
-                SplitPair(ref Unsafe.Add(ref key, keySize), ref Unsafe.Add(ref value, valueSize),
-                    ref Unsafe.Add(ref pairs, stride), keySize, valueSize);
-                SplitPair(ref Unsafe.Add(ref key, 2 * keySize), ref Unsafe.Add(ref value, 2 * valueSize),
-                    ref Unsafe.Add(ref pairs, 2 * stride), keySize, valueSize);
-                SplitPair(ref Unsafe.Add(ref key, 3 * keySize), ref Unsafe.Add(ref value, 3 * valueSize),
-                    ref Unsafe.Add(ref pairs, 3 * stride), keySize, valueSize);
-                key = ref Unsafe.Add(ref key, 4 * keySize);
-                value = ref Unsafe.Add(ref value, 4 * valueSize);
-                pairs = ref Unsafe.Add(ref pairs, 4 * stride);
-                count -= 4;
-            }
-
-            for (int i = 0; i < count; i++)
-                SplitPair(ref Unsafe.Add(ref key, i * keySize), ref Unsafe.Add(ref value, i * valueSize),
-                    ref Unsafe.Add(ref pairs, i * stride), keySize, valueSize);
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool TryZipEqual(ref byte key, ref byte value, ref byte pairs, int count, int size)
         {
