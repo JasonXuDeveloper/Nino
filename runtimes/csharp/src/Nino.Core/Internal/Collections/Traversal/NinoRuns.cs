@@ -561,27 +561,37 @@ namespace Nino.Core.Internal
         /// Keeps the short-string kernel and its growth continuation behind one call in a generated body.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
+        internal static void WriteStringSpan<TFormatter>(ref byte first, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter =>
+            WriteStringRun<TFormatter>(ref first, count, IntPtr.Size, NinoRun.AllInUse, count, ref writer);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
+            where TFormatter : struct, INinoFormatter =>
+            WriteStringRun<TFormatter>(ref run.First, run.Count, run.Stride, run.InUse, length, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteStringRun<TFormatter>(ref byte first, int count, int stride, int inUse, int length,
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter
         {
             if (length != NoLength)
                 writer.WriteLength(length);
-            int count = run.Count;
             if (count == 0)
                 return;
 
-            if (count <= ShortRunLimit && run.InUse == NinoRun.AllInUse)
+            if (count <= ShortRunLimit && inUse == NinoRun.AllInUse)
             {
                 Writer local = default;
                 writer.CopyCursorTo(ref local);
-                NinoStringRuns.WriteOne(default(TFormatter), ref run.First, ref local);
+                NinoStringRuns.WriteOne(default(TFormatter), ref first, ref local);
                 if (count == ShortRunLimit)
-                    NinoStringRuns.WriteOne(default(TFormatter), ref NinoRun.Next(ref run.First, run.Stride), ref local);
+                    NinoStringRuns.WriteOne(default(TFormatter), ref NinoRun.Next(ref first, stride), ref local);
                 local.CopyCursorTo(ref writer);
                 return;
             }
 
-            NinoStringRuns.Write(run, default(TFormatter), ref writer);
+            NinoStringRuns.Write(ref first, count, stride, inUse, default(TFormatter), ref writer);
         }
 
         /// <summary>

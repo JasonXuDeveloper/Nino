@@ -242,40 +242,45 @@ namespace Nino.Core.Internal
 #endif
 
         // 64 chars or more: the header's size depends on the length only (2n and 2n + 1 take as many bytes).
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteLonger(ref byte destination, ref char chars, int length)
+        {
+#if NET8_0_OR_GREATER
+            if ((System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512) || HasMediumAsciiKernel(length))
+                return WriteLongerAscii(ref destination, ref chars, length);
+#endif
+            return WriteLongerCore(ref destination, ref chars, length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteLongerCore(ref byte destination, ref char chars, int length)
         {
             uint header = (uint)length * 2;
             int start = HeaderSize(header);
-            ref byte body = ref Unsafe.Add(ref destination, start);
-            bool narrowed;
-#if NET8_0_OR_GREATER
-            if (HasMediumAsciiKernel(length))
-            {
-                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-                int written = NarrowMediumAscii(ref source, ref body, length);
-                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
-            }
-            else
-            // The unaligned kernel wins on the page's shorter records. Large strings benefit from CoreLib's
-            // aligned stores, and the 1,000-char case regressed on Zen 3 and Zen 4.
-            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512)
-            {
-                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-                int written = System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512
-                    ? NarrowAsciiAvx512(ref source, ref body, length)
-                    : NarrowAsciiAvx2(ref source, ref body, length);
-                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
-            }
-            else
-#endif
-                narrowed = Narrow(ref chars, ref body, (uint)length);
-
-            if (!narrowed)
+            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
                 return WriteUtf16(ref destination, ref chars, length);
             WriteHeader(ref destination, header + 1);
             return start + length;
         }
+
+#if NET8_0_OR_GREATER
+        // Both SIMD ranges have a three-byte header. The other lengths keep CoreLib's aligned stores.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteLongerAscii(ref byte destination, ref char chars, int length)
+        {
+            ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
+            ref byte body = ref Unsafe.Add(ref destination, 3);
+            int written = length >= 512
+                ? NarrowMediumAscii(ref source, ref body, length)
+                : System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512
+                    ? NarrowAsciiAvx512(ref source, ref body, length)
+                    : NarrowAsciiAvx2(ref source, ref body, length);
+            if (written != length && !NarrowAfterAscii(ref source, ref body, (uint)length, written))
+                return WriteUtf16(ref destination, ref chars, length);
+            WriteHeader(ref destination, (uint)length * 2 + 1);
+            return 3 + length;
+        }
+#endif
 
         // Not Latin-1: the narrowed prefix is overwritten. Out of line: Copy of a size not known in advance takes all
         // its branches, which inlined grew every method writing a string by 300 to 600 bytes of code.

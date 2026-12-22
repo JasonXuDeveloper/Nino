@@ -336,7 +336,8 @@ namespace Nino.Core.Internal
 #endif
             {
                 // Put the length's grow path inside the existing run helper, where it cannot duplicate its call.
-                NinoRuns.WriteStringRun<TFormatter>(NinoRun.Of(values), values.Length, ref writer);
+                NinoRuns.WriteStringSpan<TFormatter>(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)),
+                    values.Length, ref writer);
                 return;
             }
 #endif

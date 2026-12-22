@@ -48,13 +48,20 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void Write<TItem>(scoped in NinoRun run, TItem item, ref Writer writer)
+            where TItem : struct, INinoItem =>
+            Write(ref run.First, run.Count, run.Stride, run.InUse, item, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Write<TItem>(ref byte first, int count, int stride, int inUse, TItem item,
+            ref Writer writer)
             where TItem : struct, INinoItem
         {
-            ulong left = WriteFree(run, item, ref writer.FreeSpace(out int available), available);
+            ulong left = WriteFree(ref first, count, stride, inUse, item, 0,
+                ref writer.FreeSpace(out int available), available);
             writer.Commit(available - (int)left);
             int entries = (int)(left >> 32);
             if (entries != 0)
-                WriteGrown(ref run.First, run.Count, run.Stride, run.InUse, item, run.Count - entries, ref writer);
+                WriteGrown(ref first, count, stride, inUse, item, count - entries, ref writer);
         }
 
         /// <summary>Writes a cursor run until its item needs the full formatter or the run ends.</summary>
@@ -284,7 +291,7 @@ namespace Nino.Core.Internal
             // A store that adds each element uses this method's typed local. When the item and store inline, the
             // JIT can promote its fields and knows their assignments do not need heap write barriers.
             bool oneSlot = store.OneSlot;
-            int stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
+            nint stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
             int available = end;
             ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
             bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
@@ -305,7 +312,7 @@ namespace Nino.Core.Internal
                 available -= read;
                 store.Stored(ref target);
                 if (!oneSlot)
-                    element = ref NinoRun.Next(ref element, stride);
+                    element = ref Unsafe.Add(ref element, stride);
             }
 
             left = remaining;
