@@ -49,6 +49,11 @@ namespace Nino.Core
         /// Deserializes into <paramref name="value"/>, reusing the existing instance (and nested instances) where
         /// possible. Instances that are dropped are passed to <see cref="NinoRecycler{T}"/>.
         /// </summary>
+        /// <remarks>
+        /// Do not keep a separate reference to an array in <paramref name="value"/> (a <c>T[]</c>, or the array behind an
+        /// <c>ArraySegment&lt;T&gt;</c> or a <c>Memory&lt;T&gt;</c>), nor a slice of it: the call overwrites the array
+        /// when the length matches and replaces it otherwise. Read it from <paramref name="value"/> after each call.
+        /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Deserialize<T>(ReadOnlySpan<byte> data, ref T value)
         {
@@ -188,7 +193,10 @@ namespace Nino.Core
             return NinoUnsafe.Read<T>(ref MemoryMarshal.GetReference(data));
         }
 
-        /// <summary>Deserializes into <paramref name="value"/> with an existing reader.</summary>
+        /// <summary>
+        /// Deserializes into <paramref name="value"/> with an existing reader. See
+        /// <see cref="Deserialize{T}(ReadOnlySpan{byte}, ref T)"/> for how backing storage may change.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Deserialize<T>(ref Reader reader, ref T value)
         {
@@ -245,6 +253,7 @@ namespace Nino.Core
         /// <remarks>
         /// For types known only at runtime that share no <c>[NinoType]</c> base; otherwise prefer
         /// <c>Deserialize&lt;TBase&gt;(data, ref value)</c> (see <see cref="DeserializeBoxed(ReadOnlySpan{byte}, Type)"/>).
+        /// See <see cref="Deserialize{T}(ReadOnlySpan{byte}, ref T)"/> for how backing storage may change.
         /// </remarks>
         public static void DeserializeBoxed(ReadOnlySpan<byte> data, ref object value, Type type)
         {
@@ -265,6 +274,7 @@ namespace Nino.Core
         /// <remarks>
         /// For types known only at runtime that share no <c>[NinoType]</c> base; otherwise prefer
         /// <c>Deserialize&lt;TBase&gt;</c> (see <see cref="DeserializeBoxed(ReadOnlySpan{byte}, Type)"/>).
+        /// See <see cref="Deserialize{T}(ReadOnlySpan{byte}, ref T)"/> for how backing storage may change.
         /// </remarks>
         public static void DeserializeBoxed(ref Reader reader, ref object value, Type type)
         {
@@ -295,6 +305,7 @@ namespace Nino.Core
         /// <remarks>
         /// For types known only at runtime that share no <c>[NinoType]</c> base; otherwise prefer
         /// <c>Deserialize&lt;TBase&gt;(stream, ref value)</c> (see <see cref="DeserializeBoxed(ReadOnlySpan{byte}, Type)"/>).
+        /// See <see cref="Deserialize{T}(ReadOnlySpan{byte}, ref T)"/> for how backing storage may change.
         /// </remarks>
         public static void DeserializeBoxed(Stream stream, ref object value, Type type)
         {

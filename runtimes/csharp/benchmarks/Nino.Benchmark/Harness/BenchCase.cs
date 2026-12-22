@@ -3,8 +3,8 @@ using System;
 namespace Nino.Benchmark;
 
 /// <summary>
-/// A benchmark case of the class: BenchGen (runtimes/csharp/tools/BenchGen) writes its timed methods, one serialize
-/// and one deserialize per library of Adapters/ that can express it, into the class's <c>.Cases.g.cs</c> file, named
+/// A benchmark case of the class: BenchGen (runtimes/csharp/tools/BenchGen) writes its timed methods into the class's
+/// <c>.Cases.g.cs</c> file for each library in Adapters/ that can express it. The methods are named
 /// <c>&lt;Library&gt;Serialize&lt;Name&gt;</c> and <c>&lt;Library&gt;Deserialize&lt;Name&gt;</c>, in the order of these
 /// attributes. Each property is a format: <c>{Case}</c>, <c>{Library}</c>, <c>{Slot}</c> (the library's place in a
 /// <c>Serialized&lt;Case&gt;</c> array) and the names of other properties are put in; one the case leaves out is the
@@ -39,6 +39,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
 
     /// <summary>Deserialize into the object Setup read first, with each library that can (its DeserializeInto).</summary>
     public bool InPlace { get; set; }
+
+    /// <summary>Prepare the payload without generating a timed serialize method or exporting the payload.</summary>
+    public bool DeserializeOnly { get; set; }
 
     /// <summary>The v3 build's generated serializers (NinoGen; V3Versioned.NinoGen for a version-tolerant model).</summary>
     public string? NinoGen { get; set; }

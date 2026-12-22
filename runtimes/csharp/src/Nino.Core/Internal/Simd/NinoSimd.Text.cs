@@ -798,9 +798,7 @@ namespace Nino.Core.Internal
                 }
 
                 if (n >= 4)
-                    return ((WidenFour(NinoUnsafe.Read<uint>(ref source)) ^ NinoUnsafe.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars))) |
-                            (WidenFour(NinoUnsafe.Read<uint>(ref Unsafe.Add(ref source, (nint)(n - 4)))) ^
-                             NinoUnsafe.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(n - 4)))))) == 0;
+                    return SameLatin1FourEnds(ref source, ref chars, n);
                 for (nuint i = 0; i < n; i++)
                 {
                     if (Unsafe.Add(ref source, (nint)i) != Unsafe.Add(ref chars, (nint)i))
@@ -817,10 +815,25 @@ namespace Nino.Core.Internal
         {
             uint length = (uint)value.Length;
             size = (int)length + 1;
-            return Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian &&
-                   length - 8 < 8 && length < (uint)available && source == (byte)(2 * length + 1) &&
-                   SameLatin1Ends(ref Unsafe.Add(ref source, 1),
-                       ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan())), length);
+            if (!Vector128.IsHardwareAccelerated || !BitConverter.IsLittleEndian ||
+                length - 4 >= 12 || length >= (uint)available || source != (byte)(2 * length + 1))
+                return false;
+
+            ref byte charsOnWire = ref Unsafe.Add(ref source, 1);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
+            return length < 8 ? SameLatin1FourEnds(ref charsOnWire, ref chars, length)
+                : SameLatin1Ends(ref charsOnWire, ref chars, length);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool SameLatin1FourEnds(ref byte source, ref ushort chars, nuint length)
+        {
+            nint last = (nint)(length - 4);
+            ref byte head = ref Unsafe.As<ushort, byte>(ref chars);
+            ref byte tail = ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, last));
+            var first = WidenFour(NinoUnsafe.Read<uint>(ref source)) ^ NinoUnsafe.Read<ulong>(ref head);
+            var end = WidenFour(NinoUnsafe.Read<uint>(ref Unsafe.Add(ref source, last))) ^ NinoUnsafe.Read<ulong>(ref tail);
+            return (first | end) == 0;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

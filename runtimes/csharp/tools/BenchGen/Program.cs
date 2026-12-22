@@ -3,8 +3,8 @@
 //     dotnet run --project runtimes/csharp/tools/BenchGen [-- --check] [-- <.NET root>]
 // For each class with [BenchCase] attributes (on any of its partial declarations) it writes <Class>.Cases.g.cs beside
 // the file that declares <Class>: the buffers (each adapter's Setup), the bytes every case reads (ToBytes, and Prepare
-// for a value made outside the timed region), their payload sizes, the [GlobalSetup], and per case and library one
-// serialize and one deserialize method, each the body of the adapter's template with the case's names put in. The
+// for a value made outside the timed region), their payload sizes, the [GlobalSetup], and each case's timed methods.
+// Each timed method takes the body of the adapter's template with the case's names put in. The
 // methods keep the names every script and the docs site read (<Library>Serialize<Case>, <Library>Deserialize<Case>),
 // and their IL is what the same method written by hand compiles to: an adapter's generic call in a benchmark would
 // take Nino's slower generic path, so the adapters are templates (Adapters/, not compiled) and this tool expands them as
@@ -578,7 +578,8 @@ internal sealed class BenchClass
                 if (without.Contains(adapter.Name)) continue;
                 if (adapter.When != null && benchCase.Get(adapter.When) is null or "false") continue;
                 if (adapter.Unless != null && benchCase.Get(adapter.Unless) is not (null or "false")) continue;
-                if (_toArray && !adapter.Methods.ContainsKey("SerializeToArray")) continue;
+                if (DeserializeOnly(benchCase) && benchCase.Get("InPlace") == "true" && !InPlace(benchCase, adapter)) continue;
+                if (!DeserializeOnly(benchCase) && _toArray && !adapter.Methods.ContainsKey("SerializeToArray")) continue;
                 var args = Bind(adapter, benchCase);
                 var oldArgs = benchCase.Has("Old") ? Bind(adapter, benchCase.Old()) : null;
                 if (args != null && (oldArgs != null || !benchCase.Has("Old")))
@@ -693,6 +694,7 @@ internal sealed class BenchClass
     private static string Namespace(string directive) => directive["using ".Length..].TrimEnd(';');
 
     private static bool InPlace(BenchCase c, Adapter a) => c.Get("InPlace") == "true" && a.Methods.ContainsKey("DeserializeInto");
+    private static bool DeserializeOnly(BenchCase c) => c.Get("DeserializeOnly") == "true";
     private static string Target(BenchCase c, Adapter a) => a.Field(c.Name);
 
     /// <summary>The library whose bytes a library reads: its own, or the one it <c>Reads</c>.</summary>
@@ -727,7 +729,7 @@ internal sealed class BenchClass
         sb.Append('\n').Append($"namespace {_namespace};\n\n");
         sb.Append($"partial class {_name}\n{{\n");
 
-        foreach (var adapter in _adapters.Where(Owns))
+        foreach (var adapter in _adapters.Where(HasTimedWriter).Where(Owns))
         foreach (var (_, type, field) in adapter.State())
             sb.Append($"    private {type} {field};\n");
         foreach (var (c, rows) in _cases)
@@ -788,7 +790,7 @@ internal sealed class BenchClass
         var registrations = _adapters.GroupBy(a => a.Identity ?? a).ToArray();
         foreach (var group in registrations)
         {
-            foreach (var (c, rows) in _cases)
+            foreach (var (c, rows) in _cases.Where(c => !DeserializeOnly(c.Case)))
             foreach (var row in rows.Where(r => (r.Adapter.Identity ?? r.Adapter) == group.Key))
             {
                 string payload = Bytes(c, row.Adapter);
@@ -800,11 +802,12 @@ internal sealed class BenchClass
 
         sb.Append("    }\n\n");
         sb.Append("    [GlobalSetup]\n    public void Setup()\n    {\n        OnSetup();\n");
-        foreach (var adapter in _adapters.Where(Owns))
+        foreach (var adapter in _adapters.Where(HasTimedWriter).Where(Owns))
             sb.Append(Template.Statements(adapter.Methods["Setup"], State(adapter)));
         foreach (var (c, rows) in _cases)
         foreach (var row in rows.Where(r => InPlace(c, r.Adapter)))
-            sb.Append($"        {Target(c, row.Adapter)} = {Template.Expression(row.Adapter.Methods["Deserialize"], Map(row, c, bytes: ReadBytes(c, row.Adapter)))};\n");
+            sb.Append(Template.Assign(row.Adapter.Methods["Deserialize"], Map(row, c, bytes: ReadBytes(c, row.Adapter)),
+                Target(c, row.Adapter)));
         sb.Append("    }\n\n");
         sb.Append("    /// <summary>The class's own setup, before the buffers'.</summary>\n");
         sb.Append("    partial void OnSetup();\n");
@@ -820,6 +823,7 @@ internal sealed class BenchClass
         foreach (var (verb, (c, rows)) in methods)
         foreach (var row in rows)
         {
+            if (verb == "Serialize" && DeserializeOnly(c)) continue;
             var adapter = row.Adapter;
             string name = $"{adapter.Name}{verb}{c.Name}";
             if (_methods.Contains(name)) continue; // the class writes it
@@ -836,6 +840,8 @@ internal sealed class BenchClass
             sb.Append($"    [Benchmark{(adapter.Baseline ? "(Baseline = true)" : "")}, BenchmarkCategory(\"{c.Name}{verb}\")]\n");
             if (verb == "Deserialize" && adapter.Baseline && c.Get("ReadsNull") == "true")
                 sb.Append("    [ReadsNull]\n");
+            if (DeserializeOnly(c) && InPlace(c, adapter))
+                sb.Append($"    [RefillCase(nameof({Target(c, adapter)}), nameof({Field(c, adapter)}))]\n");
             sb.Append($"    public {returns} {name}()\n    {{\n");
             sb.Append(Template.Statements(method, bound));
             sb.Append("    }\n");
@@ -844,6 +850,9 @@ internal sealed class BenchClass
         sb.Append("}\n");
         return sb.ToString();
     }
+
+    private bool HasTimedWriter(Adapter adapter) => _cases.Any(c => !DeserializeOnly(c.Case) &&
+        c.Rows.Any(row => (row.Adapter.Like ?? row.Adapter.Name) == (adapter.Like ?? adapter.Name)));
 
     private Dictionary<string, string> State(Adapter adapter)
     {
@@ -881,6 +890,24 @@ internal static class Template
         m.ExpressionBody is { } body
             ? new Substitute(map).Visit(body.Expression).ToString()
             : throw new InvalidOperationException($"{m.Identifier}: an expression body is needed here");
+
+    /// <summary>Assigns a template's result in Setup, keeping its locals in a case-local scope.</summary>
+    public static string Assign(MethodDeclarationSyntax m, Dictionary<string, string> map, string target)
+    {
+        if (m.ExpressionBody != null)
+            return $"        {target} = {Expression(m, map)};\n";
+
+        var block = (BlockSyntax)new Substitute(map).Visit(m.Body!);
+        if (block.Statements.LastOrDefault() is not ReturnStatementSyntax { Expression: { } result } tail ||
+            block.DescendantNodes().OfType<ReturnStatementSyntax>().Count() != 1)
+            throw new InvalidOperationException($"{m.Identifier}: setup needs a single return at the end of the template");
+
+        var assignment = SyntaxFactory.ExpressionStatement(SyntaxFactory.AssignmentExpression(
+            SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.IdentifierName(target), result));
+        block = block.ReplaceNode(tail, assignment);
+        return string.Concat(block.NormalizeWhitespace(eol: "\n").ToFullString().Split('\n')
+            .Select(line => "        " + line + "\n"));
+    }
 
     /// <summary>The body as statements at the indentation of a method's (eight spaces), each ending its line.</summary>
     public static string Statements(MethodDeclarationSyntax m, Dictionary<string, string> map)

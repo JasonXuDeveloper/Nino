@@ -7,7 +7,7 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
-    /// <summary><c>ArraySegment&lt;T&gt;</c>: written like an array; read into a new array.</summary>
+    /// <summary><c>ArraySegment&lt;T&gt;</c>: written like an array and refilled in its own range when the length matches.</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         argumentCount: 2, last: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
     public struct ArraySegmentFormatter<T, TFormatter> : INinoFormatter<ArraySegment<T>>
@@ -41,8 +41,17 @@ namespace Nino.Core
 
         public void Deserialize(ref Reader reader, ref ArraySegment<T> value)
         {
-            var array = NinoCollections.ReadArray<T, TFormatter>(ref reader);
-            value = array == null ? default : new ArraySegment<T>(array);
+            var array = value.Array;
+            // A present empty segment needs an array. Default memory is reserved for a null payload.
+            // Covariant arrays cannot supply a writable Memory<T>.
+            var memory = array != null && (typeof(T).IsValueType || array.GetType() == typeof(T[]))
+                ? new Memory<T>(array, value.Offset, value.Count)
+                : new Memory<T>(Array.Empty<T>());
+            default(MemoryFormatter<T, TFormatter>).Deserialize(ref reader, ref memory);
+            if (memory.Equals(default(Memory<T>)))
+                value = default;
+            else
+                MemoryMarshal.TryGetArray<T>(memory, out value);
         }
     }
 }

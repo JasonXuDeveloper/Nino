@@ -60,8 +60,13 @@ public static class Verify
             object result;
             try
             {
-                method.Invoke(bench, null);
-                result = method.Invoke(bench, null);
+                if (method.GetCustomAttribute<RefillCaseAttribute>() is { } refill)
+                    result = VerifyRefill(type, bench, method, refill, name);
+                else
+                {
+                    method.Invoke(bench, null);
+                    result = method.Invoke(bench, null);
+                }
             }
             catch (TargetInvocationException e)
             {
@@ -91,6 +96,22 @@ public static class Verify
 #endif
             Check($"{name} reads what {expectedFrom} reads", Same(expected, result, new HashSet<(object, object)>()));
         }
+    }
+
+    private static object VerifyRefill(Type type, object bench, MethodInfo method, RefillCaseAttribute refill, string name)
+    {
+        const BindingFlags fields = BindingFlags.Public | BindingFlags.NonPublic;
+        var target = type.GetField(refill.Target, fields | BindingFlags.Instance)!.GetValue(bench);
+        var expected = type.GetField(refill.Value, fields | BindingFlags.Static)!.GetValue(null);
+        object result = null;
+        for (int call = 1; call <= 2; call++)
+        {
+            result = method.Invoke(bench, null);
+            Check($"{name} keeps its target on call {call}", target != null && ReferenceEquals(target, result));
+            Check($"{name} refills its target on call {call}", Same(expected, result, new HashSet<(object, object)>()));
+        }
+
+        return result;
     }
 
     private static void Check(string what, bool ok)
@@ -183,3 +204,11 @@ public static class Verify
 /// library reads null too, instead of failing the baseline for returning none.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class ReadsNullAttribute : Attribute;
+
+/// <summary>An in-place read-only benchmark whose target and source value Verify checks on successive calls.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class RefillCaseAttribute(string target, string value) : Attribute
+{
+    public string Target { get; } = target;
+    public string Value { get; } = value;
+}

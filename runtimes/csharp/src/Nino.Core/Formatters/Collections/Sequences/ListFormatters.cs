@@ -64,6 +64,12 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
+            ReadElements(ref reader, ref value, length, plain, recursive);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadElements(ref Reader reader, ref TList value, int length, bool plain, bool recursive = false)
+        {
             // Elements far larger in memory than on the wire: out of line, grown as they are read where the data
             // could not fill as many (see ArrayFormatter). A constant false for the others, and nothing compiled.
             if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)

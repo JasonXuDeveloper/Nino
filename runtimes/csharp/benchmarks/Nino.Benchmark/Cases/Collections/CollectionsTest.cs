@@ -6,6 +6,8 @@ using System.Linq;
 using MemoryPack;
 using Nino.Benchmark.Workloads;
 #if !NINO_BENCH_V3
+using System.Collections.ObjectModel;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Nino.Core;
 using P = Nino.Benchmark.Proto;
@@ -90,6 +92,12 @@ namespace Nino.Benchmark;
 [BenchCase("ManagedSlotsMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ManagedSlotsSetRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ManagedSlotsRawMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
+[BenchCase("ObservableCollectionRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("ObservableClassRefill", Builds = "v4", Libraries = "Nino LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("SortedListStringRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("StringListRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("StringIntDictionaryRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("HashSetRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true, Value = "HashSet")]
 [BenchCase("DirectSequenceQueueSmall", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("DirectSequenceStackSmall", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("DirectSequenceBagSmall", Builds = "v4", Libraries = "Nino", Export = false)]
@@ -163,11 +171,29 @@ public partial class CollectionsTest
     private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMapRefill = ManagedSlotsMap;
     private static readonly HashSet<ManagedStruct> ManagedSlotsSetRefill = FlatEntriesManagedSet;
     private static readonly Dictionary<int, int?> ManagedSlotsRawMapRefill = MixedPairsNullableRaw;
+
+    private static readonly ObservableCollection<int> ObservableCollectionRefill = new(Enumerable.Range(0, N));
+    private static readonly ObservableCollection<FixedClass> ObservableClassRefill =
+        new(Enumerable.Range(0, N).Select(i => new FixedClass { Id = i, Ticks = i * 19L }));
+    private static readonly SortedList<int, string> SortedListStringRefill =
+        new(Enumerable.Range(0, 500).ToDictionary(i => i, i => "v" + i.ToString(CultureInfo.InvariantCulture)));
+    private static readonly List<string> StringListRefill = CreateRefillStrings();
+    private static readonly Dictionary<string, int> StringIntDictionaryRefill =
+        Enumerable.Range(0, 500).ToDictionary(i => "k" + i.ToString(CultureInfo.InvariantCulture), i => i);
+
     private static readonly ConcurrentQueue<int> DirectSequenceQueueSmall = new(Enumerable.Range(0, 24));
     private static readonly ConcurrentStack<int> DirectSequenceStackSmall = new(Enumerable.Range(0, 24));
     private static readonly ConcurrentBag<int> DirectSequenceBagSmall = new(Enumerable.Range(0, 24));
 
     private static ManagedStruct CreateManagedEntry(int i) => new() { Id = i, Name = ImmutableArrayStrings[i] };
+
+    private static List<string> CreateRefillStrings()
+    {
+        int[] lengths = [4, 5, 6, 7, 8, 12, 24, 40];
+        return Enumerable.Range(0, 100)
+            .Select(i => i.ToString("D4", CultureInfo.InvariantCulture).PadRight(lengths[i % lengths.Length], 'x'))
+            .ToList();
+    }
 
     private static ScatteredItem CreateSealedEntry(int i) =>
         new() { Id = i, Name = ImmutableArrayStrings[i], Value = i * 31L };

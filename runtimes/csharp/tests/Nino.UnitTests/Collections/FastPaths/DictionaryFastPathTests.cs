@@ -16,6 +16,31 @@ namespace Nino.UnitTests;
 public class DictionaryFastPathTests
 {
     [TestMethod]
+    public void OrderedStringKeyRefillReusesLargeMapWithoutAllocatingKeys()
+    {
+        int length = NinoSettings.DefaultMaxHashCollisions + 20;
+        var target = Enumerable.Range(0, length).ToDictionary(i => "key" + i, i => i);
+        var original = target;
+        var source = Enumerable.Range(0, length).ToDictionary(i => "key" + i, i => -i);
+        byte[] bytes = NinoSerializer.Serialize(source);
+
+        NinoDeserializer.Deserialize(bytes, ref target);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        NinoDeserializer.Deserialize(bytes, ref target);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.AreSame(original, target);
+        CollectionAssert.AreEqual(source.ToArray(), target.ToArray());
+        if (Core.Internal.CollectionFields.Run(target, length, out var run) && run.InUse == Core.CompilerServices.NinoRun.AllInUse)
+            Assert.AreEqual(0L, allocated);
+
+        // A changed last key must still enter the normal merge and remove the old key.
+        source.Remove("key" + (length - 1));
+        source.Add("last", 42);
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref target);
+        CollectionAssert.AreEquivalent(source.ToArray(), target.ToArray());
+    }
+
+    [TestMethod]
     public void FailedReadsPreserveEachMapPublicationBoundary()
     {
         var buffer = new NinoArrayBufferWriter();

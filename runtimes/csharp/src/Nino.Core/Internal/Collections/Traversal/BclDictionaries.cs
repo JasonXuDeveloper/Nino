@@ -479,6 +479,80 @@ namespace Nino.Core
         }
 
         /// <summary>
+        /// Refills a sorted list's columns, reusing a string only when its raw key still occupies the same slot.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryRefillSortedList(SortedList<TKey, TValue> list, int length, ref Reader reader)
+        {
+            if (length != list.Count || !CollectionViews.CanUseSortedList<TKey, TValue>() ||
+                list.GetType() != typeof(SortedList<TKey, TValue>) ||
+                (!typeof(TKey).IsPrimitive && !typeof(TKey).IsEnum) ||
+                NinoKind.Of<TKey, TKeyFormatter>() != NinoElementKind.Raw || !NinoLayout<TKey>.CopiesAsIs ||
+                !ReferenceEquals(list.Comparer, Comparer<TKey>.Default) ||
+                NinoRecycler.MayRecycle<TKey, TKeyFormatter>() || NinoRecycler.MayRecycle<TValue, TValueFormatter>())
+                return false;
+
+            var keys = CollectionFields.Keys(list);
+            var values = CollectionFields.Values(list);
+            var run = NinoRun.Of<TValue>(values.AsSpan(0, length));
+            var cursor = new SortedValueCursor(keys);
+            // Invalidate enumerators and hide partially refilled entries. Retain the old slots for comparison.
+            CollectionFields.Size(list) = 0;
+            CollectionFields.Version(list)++;
+            try
+            {
+                reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(), reader.Remaining));
+            }
+            catch
+            {
+                Array.Clear(values, 0, length);
+                throw;
+            }
+
+            FinishSortedList(list, keys, values, length,
+                !cursor.KeysChanged || InOrder(keys, length, CollectionFields.Comparer(list)));
+            return true;
+        }
+
+        private struct SortedValueCursor : INinoItem
+        {
+            private readonly TKey[] _keys;
+            private int _index;
+            public bool KeysChanged;
+
+            public SortedValueCursor(TKey[] keys)
+            {
+                _keys = keys;
+                _index = 0;
+                KeysChanged = false;
+            }
+
+            public bool Leaves => false;
+            public int RequiredWriteSpace => throw new NotSupportedException();
+            public long MaxSize(ref byte item) => throw new NotSupportedException();
+            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                int size = Unsafe.SizeOf<TKey>();
+                if (available < size)
+                    NinoThrow.EndOfData();
+                ref TKey key = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_keys), _index++);
+                ref TValue value = ref Unsafe.As<byte, TValue>(ref item);
+                if (!MemoryMarshal.CreateReadOnlySpan(ref source, size).SequenceEqual(
+                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), size)))
+                {
+                    key = NinoUnsafe.Read<TKey>(ref source);
+                    value = default;
+                    KeysChanged = true;
+                }
+                return size + NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref source, size),
+                    available - size, ref value);
+            }
+        }
+
+        /// <summary>
         /// The one read of a <see cref="SortedList{TKey,TValue}"/> (#350): its pairs split into its two arrays
         /// (<see cref="Split"/>), a chunk at a time through the gather, or straight out of the data where their memory
         /// is their wire form (<see cref="SplitInPlace"/>), then published when the keys come in order under its
@@ -513,7 +587,13 @@ namespace Nino.Core
             bool ordered = NinoGather.ReadProjected<KeyValuePair<TKey, TValue>,
                 KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Split>(ref split, length,
                 packedStride, ref reader);
+            FinishSortedList(list, keys, values, length, ordered);
+        }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void FinishSortedList(SortedList<TKey, TValue> list, TKey[] keys, TValue[] values,
+            int length, bool ordered)
+        {
             if (ordered)
             {
                 CollectionFields.Size(list) = length;

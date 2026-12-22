@@ -1039,12 +1039,16 @@ public class CollectionSerializationTests
         Assert.IsNull(NinoDeserializer.Deserialize<System.Collections.ObjectModel.ObservableCollection<int>>(
             NinoSerializer.Serialize((System.Collections.ObjectModel.ObservableCollection<int>)null)));
 
-        // An existing one is refilled through its own methods: its listeners see the changes.
+        // Subscribers see the changes when an existing collection is refilled.
         int changes = 0;
         readInts.CollectionChanged += (_, _) => changes++;
         NinoDeserializer.Deserialize(NinoSerializer.Serialize(new System.Collections.ObjectModel
             .ObservableCollection<int> { 7, 8 }), ref readInts);
         CollectionAssert.AreEqual(new[] { 7, 8 }, readInts);
-        Assert.IsTrue(changes >= 3, $"{changes} change events");
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        Assert.AreEqual(Core.Internal.CollectionViews.ObservableEvents<int>.Usable ? 1 : 3, changes);
+#else
+        Assert.AreEqual(3, changes);
+#endif
     }
 }

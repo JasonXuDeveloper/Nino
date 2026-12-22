@@ -18,9 +18,156 @@ public class JaggedArrays
     public System.Collections.Generic.Dictionary<string, (int Id, float[] Values)> Named;
 }
 
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class SegmentReuseEntry
+{
+    public int Id;
+}
+
 [TestClass]
 public class ArraySerializationTests
 {
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public void ArraySegmentReuseWritesOnlyTheMatchingRange(int count)
+    {
+        var backing = new[] { 90, 1, 2, 91 };
+        var segment = new ArraySegment<int>(backing, 1, 2);
+        var incoming = Enumerable.Range(10, count).ToArray();
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new ArraySegment<int>(incoming)), ref segment);
+
+        CollectionAssert.AreEqual(incoming, segment.ToArray());
+        if (count == 2)
+        {
+            Assert.AreSame(backing, segment.Array);
+            Assert.AreEqual(1, segment.Offset);
+            CollectionAssert.AreEqual(new[] { 90, 10, 11, 91 }, backing);
+        }
+        else
+        {
+            Assert.AreNotSame(backing, segment.Array);
+            Assert.AreEqual(0, segment.Offset);
+            CollectionAssert.AreEqual(new[] { 90, 1, 2, 91 }, backing);
+        }
+    }
+
+    [TestMethod]
+    public void ArraySegmentReuseDistinguishesNullAndEmpty()
+    {
+        ArraySegment<int> segment = default;
+        var present = NinoSerializer.Serialize(new ArraySegment<int>(Array.Empty<int>()));
+        NinoDeserializer.Deserialize(present, ref segment);
+        Assert.IsNotNull(segment.Array);
+        Assert.AreEqual(0, segment.Count);
+
+        var backing = new[] { 90, 91 };
+        segment = new ArraySegment<int>(backing, 1, 0);
+        NinoDeserializer.Deserialize(present, ref segment);
+        Assert.AreSame(backing, segment.Array);
+        Assert.AreEqual(1, segment.Offset);
+        Assert.AreEqual(0, segment.Count);
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(default(ArraySegment<int>)), ref segment);
+        Assert.AreEqual(default, segment);
+        CollectionAssert.AreEqual(new[] { 90, 91 }, backing);
+    }
+
+    [TestMethod]
+    public void RejectedArraySegmentReuseLeavesTheSamePartialReadAsAnArray()
+    {
+        var bytes = NinoSerializer.Serialize(new[] { "first", "second" });
+        var array = new[] { "old first", "old second" };
+        var backing = new[] { "before", array[0], array[1], "after" };
+        var segment = new ArraySegment<string>(backing, 1, 2);
+
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref array));
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref segment));
+        Assert.AreSame(backing, segment.Array);
+        Assert.AreEqual(1, segment.Offset);
+        Assert.AreEqual("first", segment[0]);
+        CollectionAssert.AreEqual(array, segment.ToArray());
+        Assert.AreEqual("before", backing[0]);
+        Assert.AreEqual("after", backing[3]);
+    }
+
+    [TestMethod]
+    public void RejectedArraySegmentResizeKeepsItsPreviousRange()
+    {
+        var backing = new[] { "before", "old", "after" };
+        var segment = new ArraySegment<string>(backing, 1, 1);
+        var bytes = NinoSerializer.Serialize(new[] { "first", "second" });
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref segment));
+        Assert.AreSame(backing, segment.Array);
+        Assert.AreEqual(1, segment.Offset);
+        Assert.AreEqual(1, segment.Count);
+        CollectionAssert.AreEqual(new[] { "before", "old", "after" }, backing);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ArraySegmentReuseRecyclesDroppedElementsOnlyInsideItsRange()
+    {
+        var before = new SegmentReuseEntry { Id = 90 };
+        var dropped = new SegmentReuseEntry { Id = 1 };
+        var reused = new SegmentReuseEntry { Id = 2 };
+        var after = new SegmentReuseEntry { Id = 91 };
+        var backing = new[] { before, dropped, reused, after };
+        var segment = new ArraySegment<SegmentReuseEntry>(backing, 1, 2);
+        var recycled = new List<SegmentReuseEntry>();
+        NinoSettings.SetRecycler<SegmentReuseEntry>(recycled.Add);
+        try
+        {
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(new SegmentReuseEntry[] { null, new() { Id = 10 } }), ref segment);
+            Assert.AreSame(backing, segment.Array);
+            CollectionAssert.AreEqual(new[] { dropped }, recycled);
+            Assert.IsNull(backing[1]);
+            Assert.AreSame(reused, backing[2]);
+            Assert.AreEqual(10, reused.Id);
+            Assert.AreSame(before, backing[0]);
+            Assert.AreSame(after, backing[3]);
+
+            recycled.Clear();
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(new SegmentReuseEntry[] { new() { Id = 11 } }), ref segment);
+            Assert.AreNotSame(backing, segment.Array);
+            Assert.AreEqual(11, segment[0].Id);
+            Assert.AreSame(reused, backing[2]);
+            Assert.AreEqual(0, recycled.Count);
+        }
+        finally
+        {
+            NinoSettings.SetRecycler<SegmentReuseEntry>(null);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ArraySegmentReuseReturnsDroppedPooledElements()
+    {
+        NinoPool<PooledChild>.Shared.Clear();
+        try
+        {
+            var before = new PooledChild { Name = "before" };
+            var dropped = new PooledChild { Name = "dropped" };
+            var after = new PooledChild { Name = "after" };
+            var backing = new[] { before, dropped, after };
+            var segment = new ArraySegment<PooledChild>(backing, 1, 1);
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(new PooledChild[] { null }), ref segment);
+
+            Assert.AreSame(backing, segment.Array);
+            Assert.IsNull(segment[0]);
+            Assert.AreSame(before, backing[0]);
+            Assert.AreSame(after, backing[2]);
+            Assert.AreSame(dropped, NinoDeserializer.Deserialize<PooledChild>(NinoSerializer.Serialize(new PooledChild())));
+        }
+        finally
+        {
+            NinoPool<PooledChild>.Shared.Clear();
+        }
+    }
+
     [TestMethod]
     public void NestedRunsKeepTheirLengthPrefixesAndReuse()
     {
