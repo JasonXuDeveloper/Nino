@@ -73,6 +73,11 @@ namespace Nino.Core.Internal
             // For 16-to-8 packing, align the source instead when entries can reach a load boundary.
             bool alignSource = NinoSimd.Prefer512 && size == 8 && Unsafe.SizeOf<T>() == 16 &&
                                count >= 2 * group && (target & 7) != 0;
+            // A 32-byte store only splits every other line at this phase. Keep the wide groups
+            // when the source can align, and narrow only the double-split AMD case.
+            if (alignSource && NinoSimd.Amd && Avx512F.VL.IsSupported && NinoBlockPlan<T, TFormatter>.GroupWords &&
+                ((nuint)Unsafe.AsPointer(ref source) & 15) != 0)
+                return WriteHalfGroups<T, TFormatter>(ref source, ref destination, count);
             int skip = alignSource
                 ? FirstAligned((nuint)Unsafe.AsPointer(ref source), Unsafe.SizeOf<T>(), 0, group, 63)
                 : FirstAligned(target, size, 0, group, 63);
@@ -108,6 +113,26 @@ namespace Nino.Core.Internal
             }
 
             return i;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteHalfGroups<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            // Four 16-byte entries produce the low 32 bytes of the normal group. Their indexes
+            // are in the first 16 dwords, so the same mask selects from two 256-bit loads.
+            var mask = NinoBlockPlan<T, TFormatter>.Group0.GetLower().AsInt32();
+            int written = count & ~3;
+            for (int left = written; left != 0; left -= 4)
+            {
+                var low = Vector256.LoadUnsafe(ref source).AsInt32();
+                var high = Vector256.LoadUnsafe(ref source, 32).AsInt32();
+                Avx512F.VL.PermuteVar8x32x2(low, mask, high).AsByte().StoreUnsafe(ref destination);
+                source = ref Unsafe.Add(ref source, 64);
+                destination = ref Unsafe.Add(ref destination, 32);
+            }
+
+            return written;
         }
 
         /// <summary>
