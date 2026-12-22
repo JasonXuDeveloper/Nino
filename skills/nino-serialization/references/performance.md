@@ -31,6 +31,9 @@ lists (by index) and dictionaries (merged by key); unchanged strings are kept (a
 ASCII). Use `List<T>` for varying counts: an array is reused only at the same length. A polymorphic slot is reused only
 when the data holds the same runtime type.
 
+Reading into an existing value may overwrite its array or replace it. Avoid holding a separate reference to the
+array or a slice of it, and get the array from the returned `ref` value after each read.
+
 - Types re-created through a constructor (records, `init`/get-only/`readonly` members) are re-created even here.
   Hot-path types: a parameterless constructor and settable members.
 - Instances the read drops go to `NinoSettings.SetRecycler<T>(handler)` for the slot's declared type, else

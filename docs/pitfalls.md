@@ -3,6 +3,69 @@
 Problems met while building Nino v4, why they matter, and what Nino does about them. Read this before
 changing the wire format, the raw-memory fast paths or the generator pipeline.
 
+## Reading into an existing value
+
+Do not keep a separate reference to the array behind a value that you read into again, nor a slice of it. At the same
+length the next read overwrites that array, so the reference shows the new elements; at another length the value gets a
+new array, and the reference still shows the old ones. Read the array from the `ref` value after each call.
+
+| Value | When it is refilled | When new storage is needed |
+|---|---|---|
+| `T[]` | The existing array has the incoming length. | The array is missing or has a different length. |
+| `Memory<T>` | The existing memory has the incoming length. | The length differs. |
+| `ArraySegment<T>` | The segment has the incoming length and its array can hold values of `T`. Only the segment's range is written. | The segment has no usable array or the length differs. |
+| `List<T>` | The existing list is refilled even when its count changes. | A missing list is created. The array inside a list can grow. |
+| `ObservableCollection<T>` | The existing collection is refilled even when its count changes. | A missing collection is created. The storage inside it can grow. |
+
+When the data represents a missing value, an array, list or observable collection becomes null. A memory or array
+segment becomes its default value. A rejected read can leave some elements changed.
+
+```csharp
+ArraySegment<int> segment = default;
+NinoDeserializer.Deserialize(first, ref segment);
+
+// Wrong: the array is kept across the next read.
+int[] cached = segment.Array;
+NinoDeserializer.Deserialize(second, ref segment);
+Use(cached);
+
+// Right: the array is taken from the segment after each read.
+NinoDeserializer.Deserialize(second, ref segment);
+Use(segment.Array, segment.Offset, segment.Count);
+```
+
+Copy the elements (`segment.ToArray()`) to keep them past the next read.
+
+### Arrays rented from a pool
+
+The arrays Nino puts into a value are ordinary ones, never rented: there is nothing to return. When you rent the array
+yourself, keep your own reference for returning it, and only for that. The read may have replaced the segment's array.
+
+```csharp
+int[] rented = ArrayPool<int>.Shared.Rent(count);
+try
+{
+    var segment = new ArraySegment<int>(rented, 0, count);
+    NinoDeserializer.Deserialize(data, ref segment);
+    Use(segment);                            // the elements: from the segment
+}
+finally
+{
+    ArrayPool<int>.Shared.Return(rented);    // the rented array, not segment.Array
+}
+```
+
+Do not use the segment after returning the array: it may still point to it.
+
+### An `ObservableCollection<T>` raises one Reset per read
+
+Reading into an existing `ObservableCollection<T>` fills it first and then notifies its subscribers once: `Count`,
+`Item[]` and a `CollectionChanged` with `Reset`. Data bindings follow it. A handler that keeps its own copy from `Add`
+events must read the collection again on `Reset`. Existing class elements can be reused, so subscribers can see the
+same objects with updated values. If a constructor or callback tries to edit the collection during the read, the
+edit throws before changing the collection. Only derived collections and runtimes on which Nino cannot raise the
+events itself keep the per-element notifications.
+
 ## Wire format and memory layout
 
 Nino copies unmanaged values as raw memory wherever it can. That is only correct when every runtime that
