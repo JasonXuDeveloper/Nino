@@ -374,6 +374,10 @@ internal sealed partial class BodyEmitter
     {
         var block = new RawBlock(AllMembers);
         string self = _m.Self;
+        // Importing the field path of a runtime-sized body into each dispatch case can exhaust the JIT's
+        // local budget before it knows the layout check. Keep those padding checks outside the dispatch.
+        bool outlineFields = _m.RawBodyFields && !block.IsConstant && _m.IsDispatchTarget &&
+            (_m.Inheritance.NinoBaseClasses.Length != 0 || _m.Inheritance.NinoInterfaces.Length != 0);
         // Marked to inline: a dispatch that writes many subtypes inline used up the JIT's budget before this
         // constant, and called it per element through a zeroed stack slot (#305).
         _w.Line($"public int BodySize {{ {_names.Inline} get => {block.Total}; }}");
@@ -389,6 +393,15 @@ internal sealed partial class BodyEmitter
             _w.Line("return;");
             _w.Close();
             _w.Line();
+        }
+
+        if (outlineFields)
+        {
+            _w.Line("__WriteRawFields(value, ref destination, offset);");
+            _w.Close();
+            _w.Line();
+            _w.Line(_names.NoInline);
+            _w.Open($"private static void __WriteRawFields({T} value, ref byte destination, int offset)");
         }
 
         for (int i = 0; i < _m.Members.Length; i++)
