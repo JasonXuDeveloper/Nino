@@ -202,6 +202,13 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    was 1.01 against round 105's base on EPYC 7763 in the full suite (n=20, both sides 209-216 ns) and 1.21 in a
    13-case line (n=72: base 190, head 210 or 245 ns), 0.98 and 1.39 on Xeon 6975P (base 69 or 98, head 97), 1.035 and
    1.065 on Neoverse-N2 (runs 41364890698, 41399172268).
+   Before you call a regression on a block copy of a few KB real, time both commits with the data at every place in a
+   cache line: a process allocates its fixtures in one order, so each build reads them from one fixed place, round after
+   round, and repeated rounds agree on a difference that is only the address. `IntDictionary` writes read 0.82 (9V74)
+   and 0.51 to 0.92 (9V45) of main's speed in three A/B runs with the same kernel on both sides; with the dictionary's
+   entries placed at each of the eight 8-byte offsets, both commits took 52 ns at offset 0 and 75 to 90 elsewhere on
+   9V45, 106 and 107 to 160 on 9V74 (probe on `bench/ab`, 8ad569fa7). The sign to look for: the base itself has two
+   speeds when its process is started again.
    On the test branch, `runtime-ab.yml` builds both sides of a Rust line with
    `RUSTFLAGS=-Cllvm-args=-align-all-functions=6` (every function at a 64-byte boundary): on Zen 5 identical code
    moved by 16 bytes changed timings by 10–50%. A side's env `NINO_AB_RUSTFLAGS=` builds without it. A side's env
