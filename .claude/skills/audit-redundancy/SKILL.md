@@ -34,6 +34,13 @@ skills fix what it finds in their files (the `audit` scopes table says who owns 
 - Keep the better copy (faster, clearer, better tested), move every caller to it, delete the rest in the same change;
   a merged public API or attribute needs the owner and a migration note.
 - Merging must not cost speed: hot paths keep their inlining (`optimize`), with runner numbers when in doubt.
+- **Two loops behind a flag in one body are still two loops.** A merge counts only when the merged body has fewer
+  branches to read than the two had together and removes lines net; otherwise leave both, or delete one because the
+  other covers its case. Round 2 of #355 folded the mixed key/value loops into the per-value run with a `mixed` flag at
+  five places, a dummy `byte` second type and two loop conditions, and the stale-key sweeps behind an `UnhashedCount`:
+  three loops fewer by count, four lines fewer in all, and harder to follow, so they were not landed.
+- **Extra setup per collection is a reason to time a merge, not to drop it**; extra work per element is a reason to
+  change it. The shared immutable read driver (41 lines fewer) was dropped once for seven static stack accesses.
 - A rule merged between skills stays in full in its owner, with a one-line pointer in the others.
 - Give a predicate that must stay mirrored (the generator's and Nino.Core's copy of one decision, which cannot share
   code across the analyzer and the runtime) a parity test that runs both over the same cases, since nothing else
