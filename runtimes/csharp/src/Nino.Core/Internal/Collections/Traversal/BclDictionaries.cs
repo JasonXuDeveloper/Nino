@@ -1,3 +1,4 @@
+using System.Threading;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -8,6 +9,33 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
+#if NET8_0_OR_GREATER
+    internal struct NinoSplitNodes : INinoNodeWalk
+    {
+        private readonly Array _keys;
+        private readonly object[] _values;
+        private readonly int _count, _keyStride;
+        private int _next;
+
+        public NinoSplitNodes(Array keys, object[] values, int count, int keyStride) =>
+            (_keys, _values, _count, _keyStride) = (keys, values, count, keyStride);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            if (_next == _count)
+                return ref Unsafe.NullRef<byte>();
+            return ref Unsafe.As<object, byte>(ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_values), _next++));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) =>
+            ref Unsafe.AddByteOffset(ref MemoryMarshal.GetArrayDataReference(_keys), (nint)(_next - 1) * _keyStride);
+
+        public void Dispose() { }
+    }
+#endif
+
     /// <summary>
     /// <see cref="DictionaryLikeFormatter{TDictionary,TKey,TValue,TKeyFormatter,TValueFormatter}"/> for the runtime's
     /// own dictionaries (and types derived from them), as <see cref="BclCollections{T,TFormatter}"/> for collections.
@@ -42,17 +70,33 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSorted(SortedDictionary<TKey, TValue> sorted, ref Writer writer)
         {
-            if (SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary)
+            bool checkedLayout = SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary;
+            bool direct = false;
+#if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            if (checkedLayout && NinoGathered.WritesNodes<TValueFormatter>() &&
+                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
             {
+                var set = CollectionFields.Set(sorted);
+                ref int version = ref CollectionFields.Version(set);
+                int before = Volatile.Read(ref version);
+                nint item = SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Item;
+                var walk = new NinoNodeTree(CollectionFields.Root(set), null,
+                    (int)SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Left,
+                    (int)SortedSetWriteOffsets<KeyValuePair<TKey, TValue>>.Right, item + valueOffset);
+                NinoGathered.WriteNodes<TValueFormatter, NinoNodeTree>(walk, set.Count, key, ref writer);
+                if (before != Volatile.Read(ref version))
+                    NinoThrow.ModifiedDuringWrite();
+                return;
+            }
+#endif
+            if (checkedLayout && !direct)
                 BclCollections<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>
                     .WriteTree(CollectionFields.Set(sorted), ref writer);
-            }
             else
-            {
-                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>>(
-                    new(sorted.GetEnumerator()), sorted.Count, ref writer);
-            }
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, SortedDictionary<TKey, TValue>.Enumerator>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        sorted.GetEnumerator(), sorted.Count, ref writer, direct);
         }
 
         /// <summary>
@@ -139,6 +183,7 @@ namespace Nino.Core
         /// bucket counted (hash flooding, <see cref="NinoSettings.MaxHashCollisions"/>). The first pair of the first
         /// dictionary of these types is added through its public API, to learn the type of its nodes.
         /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static ConcurrentDictionary<TKey, TValue> CreateConcurrentBuilt(int length, ref Reader reader)
         {
             var builds = new Builds(ConcurrentTables.Create<TKey, TValue>(length));
@@ -152,8 +197,16 @@ namespace Nino.Core
                 return builds.Concurrent;
             }
 #endif
-            NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds,
-                length, ref reader, readRuns: true);
+            if (NinoKind<TKeyFormatter>.ReadRuns || NinoKind<TValueFormatter>.ReadRuns)
+            {
+                Reader local = default;
+                reader.CopyTo(ref local);
+                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter, Builds>(ref builds, length, ref local);
+                local.CopyTo(ref reader);
+            }
+            else
+                NinoGather.ReadAll<KeyValuePair<TKey, TValue>,
+                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Builds>(ref builds, length, ref reader);
             return builds.Concurrent;
         }
 
@@ -195,21 +248,44 @@ namespace Nino.Core
                 (long)count * stride <= int.MaxValue - NinoWire.LengthSize)
             {
                 ref byte target = ref writer.ReserveCounted(count, stride);
-                NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
-                    ref target, count, split: false);
+                NinoSimd.MovePairs<TKey, TValue, NinoSimd.PackPairs>(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                    ref target, count);
                 return true;
             }
 
-            WriteSortedListGathered(keys, values, count, ref writer);
+            WriteSortedListItems(list, keys, values, count, ref writer);
             return true;
         }
 
-        // Keep the Zip state and its outgoing arguments off the packed writer's frame.
+        // Keep the split state and its outgoing arguments off the packed writer's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSortedListGathered(TKey[] keys, TValue[] values, int count, ref Writer writer) =>
+        private static void WriteSortedListItems(SortedList<TKey, TValue> list, TKey[] keys, TValue[] values, int count,
+            ref Writer writer)
+        {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>())
+            {
+                int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
+                if (!typeof(TValue).IsValueType && NinoGathered.WritesNodes<TValueFormatter>() && key != NinoRun.NoKey)
+                {
+                    ref int version = ref CollectionFields.Version(list);
+                    int before = Volatile.Read(ref version);
+                    NinoGathered.WriteNodes<TValueFormatter, NinoSplitNodes>(
+                        new(keys, Unsafe.As<object[]>(values), count, Unsafe.SizeOf<TKey>()), count, key, ref writer);
+                    if (before != Volatile.Read(ref version))
+                        NinoThrow.ModifiedDuringWrite();
+                }
+                else
+                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>
+                        .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                            list.GetEnumerator(), count, ref writer, direct: true);
+                return;
+            }
+#endif
             NinoGather.Write<KeyValuePair<TKey, TValue>,
                 KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, Zip>(
                     new Zip(keys, values, count), count, ref writer);
+        }
 
         /// <summary>
         /// A <see cref="SortedList{TKey,TValue}"/>'s keys and values where the formatter needs typed pairs.
@@ -255,28 +331,33 @@ namespace Nino.Core
                    RawFormatter.Is<TValue, TValueFormatter>();
         }
 
-        /// <summary>
-        /// Its buckets walked where their chains can be read (<see cref="ConcurrentTables.Pairs{TKey,TValue}"/>), in the
-        /// enumerator's order without its two interface calls per pair, else through its enumerator; typed here rather
-        /// than left to the shared loop of <see cref="NinoCollections.WriteEnumerable{T,TFormatter}"/>, whose guess at
-        /// the dictionary type is made once for every dictionary with these keys and values (4x slower when a
-        /// Dictionary was seen first), and without its count (which takes every lock, and may not match the pairs
-        /// walked after it).
-        /// </summary>
+        // A bucket walk avoids taking every lock for Count before capturing the enumeration.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteConcurrent(ConcurrentDictionary<TKey, TValue> concurrent, ref Writer writer)
         {
-            if (ConcurrentTables.Plan<TKey, TValue>.Chained)
+            bool checkedLayout = ConcurrentTables.Plan<TKey, TValue>.Chained;
+            bool direct = false;
+#if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            if (checkedLayout && NinoGathered.WritesNodes<TValueFormatter>())
             {
+                int key = NinoGathered.NodeKey<TKey, TKeyFormatter>();
+                if (key != NinoRun.NoKey)
+                {
+                    var walk = ConcurrentTables.NodeWalk(concurrent, out int offset);
+                    NinoGathered.WriteNodes<TValueFormatter, ConcurrentTables.BucketNodeWalk>(walk, -1,
+                        key + (offset << 8), ref writer);
+                    return;
+                }
+            }
+#endif
+            if (checkedLayout && !direct)
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
                     ConcurrentTables.Pairs<TKey, TValue>>(new(concurrent), -1, ref writer);
-            }
             else
-            {
-                NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>>(
-                    new(concurrent.GetEnumerator()), -1, ref writer);
-            }
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, IEnumerator<KeyValuePair<TKey, TValue>>>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        concurrent.GetEnumerator(), -1, ref writer, direct);
         }
 
         /// <summary>
@@ -284,7 +365,8 @@ namespace Nino.Core
         /// (<see cref="ConcurrentTables.Builder{TKey,TValue}"/>), each key's bucket counted. The first pair of the first
         /// dictionary of these types is added through its public API, to learn the type of its nodes.
         /// </summary>
-        private struct Builds : INinoGatherTarget<KeyValuePair<TKey, TValue>>
+        private struct Builds : INinoGatherTarget<KeyValuePair<TKey, TValue>>,
+            NinoGather.INativeTarget<KeyValuePair<TKey, TValue>>, NinoGather.IPairTarget<TKey, TValue>
         {
             public readonly ConcurrentDictionary<TKey, TValue> Concurrent;
             private IntPtr _nodes;
@@ -297,27 +379,34 @@ namespace Nino.Core
                 _builder = _nodes != IntPtr.Zero ? new ConcurrentTables.Builder<TKey, TValue>(concurrent, _nodes) : default;
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(Span<KeyValuePair<TKey, TValue>> chunk) => Add((ReadOnlySpan<KeyValuePair<TKey, TValue>>)chunk);
 
-            public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
+            public void Add(scoped ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk) =>
+                NinoGather.Deliver<KeyValuePair<TKey, TValue>, Builds>(ref this, chunk);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(KeyValuePair<TKey, TValue> pair) => Add(pair.Key, pair.Value);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(TKey key, TValue value)
             {
-                ref KeyValuePair<TKey, TValue> first = ref MemoryMarshal.GetReference(chunk);
-                for (int i = 0; i < chunk.Length; i++)
-                {
-                    var pair = Unsafe.Add(ref first, i);
-                    if (NinoUnsafe.IsNull(pair.Key))
-                        NinoThrow.NullKey(Concurrent);
-                    if (_nodes == IntPtr.Zero)
-                    {
-                        // Empty, so it cannot hold the key yet.
-                        Concurrent.TryAdd(pair.Key, pair.Value);
-                        _nodes = ConcurrentTables.TypeOfNodes(Concurrent, pair.Key);
-                        ConcurrentTables.Plan<TKey, TValue>.NodeType = _nodes;
-                        _builder = new ConcurrentTables.Builder<TKey, TValue>(Concurrent, _nodes);
-                    }
-                    else if (!_builder.Add(pair.Key, pair.Value))
-                        NinoThrow.DuplicateKey(Concurrent.GetType());
-                }
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(Concurrent);
+                if (_nodes == IntPtr.Zero)
+                    AddFirst(key, value);
+                else if (!_builder.Add(key, value))
+                    NinoThrow.DuplicateKey(Concurrent.GetType());
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private void AddFirst(TKey key, TValue value)
+            {
+                // Empty, so it cannot hold the key yet.
+                Concurrent.TryAdd(key, value);
+                _nodes = ConcurrentTables.TypeOfNodes(Concurrent, key);
+                ConcurrentTables.Plan<TKey, TValue>.NodeType = _nodes;
+                _builder = new ConcurrentTables.Builder<TKey, TValue>(Concurrent, _nodes);
             }
         }
 
@@ -485,8 +574,8 @@ namespace Nino.Core
                 if (NinoGather.InPlace<KeyValuePair<TKey, TValue>,
                         KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>())
                 {
-                    NinoSimd.MovePairs(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
-                        chunk.Length, split: true);
+                    NinoSimd.MovePairs<TKey, TValue, NinoSimd.UnpackPairs>(ref key, ref value, ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref pair),
+                        chunk.Length);
                     return;
                 }
 
@@ -540,8 +629,8 @@ namespace Nino.Core
             }
 #endif
             // Also refills both arrays when the fused kernel stopped partway because of an inversion.
-            NinoSimd.MovePairs(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
-                ref source, length, split: true);
+            NinoSimd.MovePairs<TKey, TValue, NinoSimd.UnpackPairs>(ref NinoUnsafe.GetArrayDataReference(keys), ref NinoUnsafe.GetArrayDataReference(values),
+                ref source, length);
             return ordered != 0 && InOrder(keys, length, comparer);
         }
 

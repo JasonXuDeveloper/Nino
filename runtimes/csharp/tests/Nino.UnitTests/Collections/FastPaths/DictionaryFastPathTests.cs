@@ -235,6 +235,21 @@ public class DictionaryFastPathTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DenseIntStringRefillCanLeaveTheOrderedPrefix(bool replaceKey)
+    {
+        var target = new Dictionary<int, string> { [1] = "old", [2] = "old", [3] = "old" };
+        var original = target;
+        var input = new Dictionary<int, string> { [1] = "first", [replaceKey ? 4 : 2] = "second", [3] = "third" };
+
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(input), ref target);
+
+        Assert.AreSame(original, target);
+        CollectionAssert.AreEquivalent(input.ToArray(), target.ToArray());
+    }
+
+    [TestMethod]
     public void SmallDictionaryRefillUsesItsValueTypeKeyComparer()
     {
         var target = new Dictionary<int, string>(new Modulo16Comparer())

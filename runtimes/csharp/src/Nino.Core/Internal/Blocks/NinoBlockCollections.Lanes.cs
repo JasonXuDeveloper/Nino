@@ -88,16 +88,28 @@ namespace Nino.Core.Internal
         /// from their memory to their blocks (<see cref="NinoWrites"/>) or back: returns the values moved. Not inlined,
         /// as <see cref="WriteGroups{T, TFormatter}"/>.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe int Lanes<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Lanes<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
             where TFormatter : struct, INinoFormatter<T>
             where TDirection : struct, INinoDirection
+        {
+            if (Avx2.IsSupported)
+                return Lanes<T, TFormatter, TDirection, Vector256<byte>>(ref source, ref destination, count);
+            return Lanes<T, TFormatter, TDirection, Vector128<byte>>(ref source, ref destination, count);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe int Lanes<T, TFormatter, TDirection, TMask>(
+            ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+            where TMask : struct
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
             bool writes = typeof(TDirection) == typeof(NinoWrites);
             int from = writes ? Unsafe.SizeOf<T>() : size, to = writes ? size : Unsafe.SizeOf<T>();
             int group = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Group;
-            int width = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Width;
+            int width = Unsafe.SizeOf<TMask>();
             int last = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Last(count, from, to);
             // The first value whose loads start inside the source (a window may start before the group's values),
             // then the first from there whose vectors start on a boundary of their width, so that no store straddles
@@ -110,74 +122,77 @@ namespace Nino.Core.Internal
             for (; i < start; i++)
                 Move<T, TFormatter, TDirection>(ref source, ref destination, i, size);
 
-            // The indices from an array, so they stay in registers (see ReadGroups).
-            if (width == 32)
-            {
-                var masks = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Masks32;
-                Vector256<byte> a0 = masks[0], b0 = masks[1], a1 = masks[2], b1 = masks[3], a2 = masks[4],
-                    b2 = masks[5], a3 = masks[6], b3 = masks[7];
-                if (skip > start && start <= last)
-                {
-                    Lanes32<T, TFormatter, TDirection>(ref Unsafe.Add(ref source, (nint)start * from),
-                        ref Unsafe.Add(ref destination, (nint)start * to), a0, b0, a1, b1, a2, b2, a3, b3);
-                    i = skip;
-                }
-
-                if (i <= last)
-                {
-                    // Cursors bumped a group at a time and a count down, not a multiply and an add per group.
-                    int n = (last - i) / group + 1;
-                    ref byte at = ref Unsafe.Add(ref source, (nint)i * from);
-                    ref byte into = ref Unsafe.Add(ref destination, (nint)i * to);
-                    i += n * group;
-                    do
-                    {
-                        Lanes32<T, TFormatter, TDirection>(ref at, ref into, a0, b0, a1, b1, a2, b2, a3, b3);
-                        at = ref Unsafe.Add(ref at, (nint)group * from);
-                        into = ref Unsafe.Add(ref into, (nint)group * to);
-                    } while (--n != 0);
-                }
-
-                if (i < last + group && last >= start)
-                {
-                    Lanes32<T, TFormatter, TDirection>(ref Unsafe.Add(ref source, (nint)last * from),
-                        ref Unsafe.Add(ref destination, (nint)last * to), a0, b0, a1, b1, a2, b2, a3, b3);
-                    i = last + group;
-                }
-            }
+            // Specialize the whole driver by width. Keep the masks in locals and call
+            // the ISA leaf directly at each site to give its inlining the original budget.
+            TMask[] masks;
+            if (typeof(TMask) == typeof(Vector256<byte>))
+                masks = (TMask[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Masks32;
             else
+                masks = (TMask[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Masks16;
+            TMask a0 = masks[0], b0 = masks[1], a1 = masks[2], b1 = masks[3];
+            TMask a2 = masks[4], b2 = masks[5], a3 = masks[6], b3 = masks[7];
+
+            if (skip > start && start <= last)
             {
-                var masks = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Masks16;
-                Vector128<byte> a0 = masks[0], b0 = masks[1], a1 = masks[2], b1 = masks[3], a2 = masks[4],
-                    b2 = masks[5], a3 = masks[6], b3 = masks[7];
-                if (skip > start && start <= last)
-                {
-                    Lanes16<T, TFormatter, TDirection>(ref Unsafe.Add(ref source, (nint)start * from),
-                        ref Unsafe.Add(ref destination, (nint)start * to), a0, b0, a1, b1, a2, b2, a3, b3);
-                    i = skip;
-                }
+                ref byte at = ref Unsafe.Add(ref source, (nint)start * from);
+                ref byte into = ref Unsafe.Add(ref destination, (nint)start * to);
+                if (typeof(TMask) == typeof(Vector256<byte>))
+                    Lanes32<T, TFormatter, TDirection>(ref at, ref into,
+                        Unsafe.As<TMask, Vector256<byte>>(ref a0), Unsafe.As<TMask, Vector256<byte>>(ref b0),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a1), Unsafe.As<TMask, Vector256<byte>>(ref b1),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a2), Unsafe.As<TMask, Vector256<byte>>(ref b2),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a3), Unsafe.As<TMask, Vector256<byte>>(ref b3));
+                else
+                    Lanes16<T, TFormatter, TDirection>(ref at, ref into,
+                        Unsafe.As<TMask, Vector128<byte>>(ref a0), Unsafe.As<TMask, Vector128<byte>>(ref b0),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a1), Unsafe.As<TMask, Vector128<byte>>(ref b1),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a2), Unsafe.As<TMask, Vector128<byte>>(ref b2),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a3), Unsafe.As<TMask, Vector128<byte>>(ref b3));
+                i = skip;
+            }
 
-                if (i <= last)
+            if (i <= last)
+            {
+                int n = (last - i) / group + 1;
+                ref byte at = ref Unsafe.Add(ref source, (nint)i * from);
+                ref byte into = ref Unsafe.Add(ref destination, (nint)i * to);
+                i += n * group;
+                do
                 {
-                    // Cursors bumped a group at a time and a count down, not a multiply and an add per group.
-                    int n = (last - i) / group + 1;
-                    ref byte at = ref Unsafe.Add(ref source, (nint)i * from);
-                    ref byte into = ref Unsafe.Add(ref destination, (nint)i * to);
-                    i += n * group;
-                    do
-                    {
-                        Lanes16<T, TFormatter, TDirection>(ref at, ref into, a0, b0, a1, b1, a2, b2, a3, b3);
-                        at = ref Unsafe.Add(ref at, (nint)group * from);
-                        into = ref Unsafe.Add(ref into, (nint)group * to);
-                    } while (--n != 0);
-                }
+                    if (typeof(TMask) == typeof(Vector256<byte>))
+                        Lanes32<T, TFormatter, TDirection>(ref at, ref into,
+                            Unsafe.As<TMask, Vector256<byte>>(ref a0), Unsafe.As<TMask, Vector256<byte>>(ref b0),
+                            Unsafe.As<TMask, Vector256<byte>>(ref a1), Unsafe.As<TMask, Vector256<byte>>(ref b1),
+                            Unsafe.As<TMask, Vector256<byte>>(ref a2), Unsafe.As<TMask, Vector256<byte>>(ref b2),
+                            Unsafe.As<TMask, Vector256<byte>>(ref a3), Unsafe.As<TMask, Vector256<byte>>(ref b3));
+                    else
+                        Lanes16<T, TFormatter, TDirection>(ref at, ref into,
+                            Unsafe.As<TMask, Vector128<byte>>(ref a0), Unsafe.As<TMask, Vector128<byte>>(ref b0),
+                            Unsafe.As<TMask, Vector128<byte>>(ref a1), Unsafe.As<TMask, Vector128<byte>>(ref b1),
+                            Unsafe.As<TMask, Vector128<byte>>(ref a2), Unsafe.As<TMask, Vector128<byte>>(ref b2),
+                            Unsafe.As<TMask, Vector128<byte>>(ref a3), Unsafe.As<TMask, Vector128<byte>>(ref b3));
+                    at = ref Unsafe.Add(ref at, (nint)group * from);
+                    into = ref Unsafe.Add(ref into, (nint)group * to);
+                } while (--n != 0);
+            }
 
-                if (i < last + group && last >= start)
-                {
-                    Lanes16<T, TFormatter, TDirection>(ref Unsafe.Add(ref source, (nint)last * from),
-                        ref Unsafe.Add(ref destination, (nint)last * to), a0, b0, a1, b1, a2, b2, a3, b3);
-                    i = last + group;
-                }
+            if (i < last + group && last >= start)
+            {
+                ref byte at = ref Unsafe.Add(ref source, (nint)last * from);
+                ref byte into = ref Unsafe.Add(ref destination, (nint)last * to);
+                if (typeof(TMask) == typeof(Vector256<byte>))
+                    Lanes32<T, TFormatter, TDirection>(ref at, ref into,
+                        Unsafe.As<TMask, Vector256<byte>>(ref a0), Unsafe.As<TMask, Vector256<byte>>(ref b0),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a1), Unsafe.As<TMask, Vector256<byte>>(ref b1),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a2), Unsafe.As<TMask, Vector256<byte>>(ref b2),
+                        Unsafe.As<TMask, Vector256<byte>>(ref a3), Unsafe.As<TMask, Vector256<byte>>(ref b3));
+                else
+                    Lanes16<T, TFormatter, TDirection>(ref at, ref into,
+                        Unsafe.As<TMask, Vector128<byte>>(ref a0), Unsafe.As<TMask, Vector128<byte>>(ref b0),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a1), Unsafe.As<TMask, Vector128<byte>>(ref b1),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a2), Unsafe.As<TMask, Vector128<byte>>(ref b2),
+                        Unsafe.As<TMask, Vector128<byte>>(ref a3), Unsafe.As<TMask, Vector128<byte>>(ref b3));
+                i = last + group;
             }
 
             return i;

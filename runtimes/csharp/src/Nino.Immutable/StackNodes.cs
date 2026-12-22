@@ -86,6 +86,23 @@ namespace Nino.Immutable
 
         public static StackNode<T> Of(ImmutableStack<T> stack) => Unsafe.As<StackNode<T>>(stack);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static StackNode<T> Take(ref StackNode<T> current, ref StackNode<T> then)
+        {
+            var node = current;
+            var tail = node._tail;
+            if (tail == null)
+            {
+                node = then;
+                then = null;
+                tail = node?._tail;
+                if (tail == null)
+                    return null;
+            }
+            current = tail;
+            return node;
+        }
+
         /// <summary>
         /// The elements of <paramref name="queue"/> front to back: its front stack, then its back one reversed, which
         /// the queue keeps once its enumerator or a dequeue has made it; false until then, or where the mirror does not
@@ -146,30 +163,44 @@ namespace Nino.Immutable
         {
             ref T at = ref MemoryMarshal.GetReference(chunk);
             var node = _node;
+            var then = _then;
             int filled = 0;
-            while (filled < chunk.Length)
-            {
-                var tail = node._tail;
-                if (tail == null)
-                {
-                    // The empty stack at the end of the first: on to the second.
-                    if (_then == null)
-                        break;
-                    node = _then;
-                    _then = null;
-                    continue;
-                }
-
-                Unsafe.Add(ref at, filled++) = node._head;
-                node = tail;
-            }
-
+            while (filled < chunk.Length && StackNode<T>.Take(ref node, ref then) is { } item)
+                Unsafe.Add(ref at, filled++) = item._head;
             _node = node;
+            _then = then;
             return filled;
         }
+
+#if NET8_0_OR_GREATER
+        internal StackNodeWalk ReferenceNodes() =>
+            new(Unsafe.As<StackNode<object>>(_node), Unsafe.As<StackNode<object>>(_then));
+#endif
 
         public void Finish()
         {
         }
     }
+
+#if NET8_0_OR_GREATER
+    internal struct StackNodeWalk : INinoNodeWalk
+    {
+        private StackNode<object> _node, _then;
+
+        internal StackNodeWalk(StackNode<object> node, StackNode<object> then) => (_node, _then) = (node, then);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            var node = StackNode<object>.Take(ref _node, ref _then);
+            if (node == null)
+                return ref Unsafe.NullRef<byte>();
+            return ref Unsafe.As<object, byte>(ref node._head);
+        }
+
+        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+
+        public void Dispose() { }
+    }
+#endif
 }

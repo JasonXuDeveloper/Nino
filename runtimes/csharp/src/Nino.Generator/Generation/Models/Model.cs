@@ -633,7 +633,7 @@ internal sealed record UsageRegistration(FormatterRegistration? Formatter, Equat
 
 // The formatter of a type that holds itself through collections (FormatterResolver.GeneratedNestingFormatter): the struct
 // Name (in NinoGen) counts a level of TypeName and calls Body, which names Name again for the elements.
-internal sealed record NestingModel(string Name, string TypeName, string Body);
+internal sealed record NestingModel(string Name, string TypeName, string Body, bool SelfList);
 
 // A generated formatter, as the registry lists it. Arity: its number of type parameters (0 if not generic).
 // Registration: how the registry registers it (non-generic types only, else null).
@@ -673,7 +673,7 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
-    int DispatchPrefixSize, bool ClosedGeneric = false)
+    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);

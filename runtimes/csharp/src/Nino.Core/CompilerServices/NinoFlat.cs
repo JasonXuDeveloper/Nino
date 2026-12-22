@@ -166,6 +166,22 @@ namespace Nino.Core.CompilerServices
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly struct Sealed : INinoItem
         {
+            public bool SupportsCursorWrite
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TBody).SupportsCursorWrite;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+            {
+                object value = Unsafe.As<byte, object>(ref item);
+                cursor.Room(1, ref writer) = value == null ? NinoWire.Null : NinoWire.NotNull;
+                cursor.Advance(1);
+                if (value != null)
+                    default(TBody).WriteCursor(ref Unsafe.As<object, byte>(ref value), ref cursor, ref writer);
+            }
+
             /// <inheritdoc/>
             public bool Leaves
             {
@@ -214,7 +230,12 @@ namespace Nino.Core.CompilerServices
             /// to the recycler (<see cref="NinoRecycler"/>).
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                ReadFreshAt(ref source, available, ref item, fresh: false);
+
+            /// <summary>Reads a sealed run item, optionally replacing scratch storage from a previous group.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadFreshAt(ref byte source, int available, ref byte item, bool fresh)
             {
                 if (available < 1)
                     NinoThrow.EndOfData();
@@ -223,22 +244,27 @@ namespace Nino.Core.CompilerServices
                 {
                     if (flag != NinoWire.Null)
                         NinoThrow.InvalidPresence(flag);
-                    if (Unsafe.As<byte, object>(ref item) != null)
+                    if (!fresh && Unsafe.As<byte, object>(ref item) != null)
                         return NinoFlatRuns.Left;
+                    if (fresh)
+                        Unsafe.As<byte, object>(ref item) = null;
                     return 1;
                 }
 
-                // One copy of the body's reads for new and existing objects: a second inlined into the loop (fresh as a
-                // constant) spilled it to 87 stack accesses (ScatteredTest's read into a million items, 1.6 times the base).
-                object value = Unsafe.As<byte, object>(ref item);
-                bool made = value == null;
-                if (made)
-                    value = default(TLayout).Create();
+                object value = fresh ? null : Unsafe.As<byte, object>(ref item);
+                if (value == null)
+                    return ReadNew(ref source, available, ref item);
+                return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                    ref Unsafe.As<object, byte>(ref value), fresh: false);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static int ReadNew(ref byte source, int available, ref byte item)
+            {
+                object value = default(TLayout).Create();
                 int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
-                    ref Unsafe.As<object, byte>(ref value), made);
-                // After the read: a rejected or left one leaves no new object (the size tested only for a body that may
-                // leave: a test after every body read a flat class's runs in 1.05 times their time).
-                if (made && (!default(TBody).Leaves || size >= 0))
+                    ref Unsafe.As<object, byte>(ref value), fresh: true);
+                if (size >= 0 || !default(TBody).Leaves)
                     Unsafe.As<byte, object>(ref item) = value;
                 return size + 1;
             }

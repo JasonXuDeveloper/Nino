@@ -117,6 +117,7 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
         public static readonly bool DenseWriteRuns = default(TFormatter).HasDenseWriteRun;
 #endif
+        public static readonly bool NodeWrite = default(TFormatter).HasNodeWrite;
 
         /// <summary><see cref="INinoFormatter.HasReadRun"/>: the values of a run in a row read in one generated
         /// loop.</summary>

@@ -46,8 +46,8 @@ namespace Nino.Core
 
                 // A comparer can reject or observe one insertion before the following pair is read.
                 var target = new NinoMapAdds<TKey, TValue, OrderedDictionary<TKey, TValue>>(map);
-                NinoGather.ReadEach<KeyValuePair<TKey, TValue>, NinoGather.PairItems<TKey, TValue, TKeyFormatter,
-                    TValueFormatter>, NinoMapAdds<TKey, TValue, OrderedDictionary<TKey, TValue>>>(
+                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter,
+                    NinoMapAdds<TKey, TValue, OrderedDictionary<TKey, TValue>>>(
                     ref target, length, ref reader);
             }
         }

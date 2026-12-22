@@ -91,3 +91,7 @@ about to run or change: most of these cost a session before they were written do
   static initializer; no runtime code generation under IL2CPP; IL2CPP's `Pack` never moves a BCL struct field (measure layouts
   on the running runtime; Burst gets `Pack` wrong too; a new layout form gets a `LayoutShapes` case) and an IL2CPP-only failure is debugged in the benchmark player, logging before any Nino call; WebGL has no Burst (C kernels, SIMD only under
   `__wasm_simd128__`, vector extensions instead of `wasm_simd128.h`); the Burst kernels write Nino.Core's bytes.
+  Write a value chosen by a generic `typeof` test as two statements (`if`/`else`), never `?:`: IL2CPP gives both arms
+  of a conditional one C++ temporary, and with `T` a shared `KeyValuePair` their C++ types differ, so the player build
+  fails with "no viable overloaded '='" while every .NET build passes (`LegacyItems.Fill`, #576: Unity 2022.3 and 6000).
+

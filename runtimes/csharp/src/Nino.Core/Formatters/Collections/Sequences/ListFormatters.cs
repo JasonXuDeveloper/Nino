@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -51,8 +52,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TList value) => Read(ref reader, ref value, plain: false);
 
+        /// <summary>Reads a derived list whose generated element formatter is its recursive nesting adapter.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void Read(ref Reader reader, ref TList value, bool plain)
+        public void DeserializeNested(ref Reader reader, ref TList value) =>
+            Read(ref reader, ref value, plain: false, recursive: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Read(ref Reader reader, ref TList value, bool plain, bool recursive = false)
         {
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
@@ -66,13 +73,13 @@ namespace Nino.Core
             }
 
             // Keep dense leaf reads straight into the list. Flat bodies keep their run driver.
-            if (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat)
+            if (!recursive && (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat))
             {
                 reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
                 return;
             }
 
-            Fill(ref value, length, ref reader, plain);
+            Fill(ref value, length, ref reader, plain, recursive);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -87,19 +94,64 @@ namespace Nino.Core
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Fill(ref TList value, int length, ref Reader reader, bool plain)
+        private static void Fill(ref TList value, int length, ref Reader reader, bool plain, bool recursive)
         {
+#if NET8_0_OR_GREATER
+            if (!typeof(T).IsValueType && length != 0)
+            {
+                FillReferences(ref value, length, plain, recursive, ref reader);
+                return;
+            }
+#endif
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
-            var list = Prepare(ref value, length, overwritten, plain);
+            var list = Prepare(ref value, length, overwritten, plain, recursive);
+#if NET8_0_OR_GREATER
+            if (length == 0)
+            {
+                // Match SetCount's version bump and reference clearing without opening an empty run.
+                list.Clear();
+                return;
+            }
+#endif
             var span = ListAccess.Open(list, length, overwritten, out var buffer);
             NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
             ListAccess.Close(list, length, buffer);
         }
 
+#if NET8_0_OR_GREATER
+        // Open a fresh plain list's backing array while building it. Existing lists still keep their live slots
+        // for reuse and clear the dropped tail through SetCount.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void FillReferences(ref TList value, int length, bool plain, bool recursive, ref Reader reader)
+        {
+            ref T first = ref Unsafe.NullRef<T>();
+            if (value == null)
+            {
+                bool exact = !recursive && (plain || typeof(TList) == typeof(List<T>));
+                if (exact && CollectionViews.List)
+                {
+                    value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
+                }
+                else if (!exact)
+                    first = ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
+                else
+                    first = ref OpenReferenceFallback(ref value, length, plain: true);
+            }
+            else
+                first = ref OpenReferenceFallback(ref value, length, plain);
+            NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true, ownsReader: true);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ref T OpenReferenceFallback(scoped ref TList value, int length, bool plain) =>
+            ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
+#endif
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static TList Prepare(ref TList value, int length, bool overwritten, bool plain)
+        private static TList Prepare(ref TList value, int length, bool overwritten, bool plain, bool recursive = false)
         {
             var list = value;
             if (list == null)
@@ -110,6 +162,8 @@ namespace Nino.Core
                     value = list = plain ? ListAccess.CreateOverwritten<TList, T>(length, uninitialized, plain: true)
                         : ListAccess.CreateOverwritten<TList, T>(length, uninitialized);
                 }
+                else if (recursive)
+                    value = list = NinoActivator<TList>.Create();
                 else
                     value = list = plain ? ListAccess.Create<TList, T>(length, plain: true)
                         : ListAccess.Create<TList, T>(length);

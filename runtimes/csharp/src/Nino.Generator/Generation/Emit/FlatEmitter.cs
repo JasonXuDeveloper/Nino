@@ -159,6 +159,9 @@ internal static class FlatEmitter
                $"default({item}).WriteAt(ref destination, available, ref item);");
         w.Line($"{names.Inline} public int ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
                $"default({item}).ReadAt(ref source, available, ref item, fresh);");
+        if (HasSealedRunItem(m))
+            w.Line($"{names.Inline} public int ReadFreshAt(ref byte source, int available, ref byte item, bool fresh) => " +
+                   $"default({item}).ReadFreshAt(ref source, available, ref item, fresh);");
         w.Close();
         w.Close();
     }
@@ -196,9 +199,7 @@ internal static class FlatEmitter
             return;
         }
 
-        if (m.Kind == FormatterKind.SealedClass && !m.IsGeneric && !m.TrackReferences &&
-            flat.RunDepth == 1 && flat.StableGetters &&
-            flat.Format == NinoFormat.Positional)
+        if (HasSealedRunItem(m))
             EmitCursorItem(w, names, flat.Checks ? "__Fields.Nested" : "__Flat.Nested", sealedItem: true);
 
         Hook(w, names, flat.Checks, $"public void WriteFlat(in {Services}NinoRun run, ref {Core}Writer writer)",
@@ -206,6 +207,10 @@ internal static class FlatEmitter
         Hook(w, names, flat.Checks, $"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader)",
             "Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
     }
+
+    private static bool HasSealedRunItem(TypeModel m) =>
+        m.Kind == FormatterKind.SealedClass && !m.IsGeneric && !m.TrackReferences &&
+        m.Flat is { RunDepth: 1, StableGetters: true, Format: NinoFormat.Positional };
 
     private static void EmitCursorItem(CodeWriter w, FormatterNames names, string body, bool sealedItem)
     {
@@ -217,19 +222,9 @@ internal static class FlatEmitter
         w.Line($"{names.Inline} long {item}.MaxSize(ref byte item) => default({body}).MaxSize(ref item);");
         w.Line($"{names.Inline} int {item}.WriteAt(ref byte destination, int available, ref byte item) => " +
                $"default({body}).WriteAt(ref destination, available, ref item);");
-        if (sealedItem)
-        {
-            w.Line(names.Inline);
-            w.Open($"int {item}.ReadAt(ref byte source, int available, ref byte item, bool fresh)");
-            w.Line("if (fresh) global::System.Runtime.CompilerServices.Unsafe.As<byte, object>(ref item) = null;");
-            w.Line($"return default({body}).ReadAt(ref source, available, ref item, fresh);");
-            w.Close();
-        }
-        else
-        {
-            w.Line($"{names.Inline} int {item}.ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
-                   $"default({body}).ReadAt(ref source, available, ref item, fresh);");
-        }
+        string read = sealedItem ? "ReadFreshAt" : "ReadAt";
+        w.Line($"{names.Inline} int {item}.ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
+               $"default({body}).{read}(ref source, available, ref item, fresh);");
     }
 
     private static void Hook(CodeWriter w, FormatterNames names, bool checks, string signature, string operation,

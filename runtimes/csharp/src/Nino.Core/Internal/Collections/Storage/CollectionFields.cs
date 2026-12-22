@@ -396,7 +396,8 @@ namespace Nino.Core.Internal
         /// first). The list's own fields are set at the end, by the caller and <see cref="Close{T}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Append<T>(LinkedList<T> list, LinkedListNode<T> node, LinkedListNode<T> last)
+        public static void Append<T>(LinkedList<T> list, LinkedListNode<T> node, LinkedListNode<T> last,
+            ref LinkedListNode<T> first)
         {
             var m = Unsafe.As<LinkedNode<T>>(node);
             m.list = list;
@@ -405,6 +406,8 @@ namespace Nino.Core.Internal
                 m.prev = last;
                 Unsafe.As<LinkedNode<T>>(last).next = node;
             }
+            else
+                first = node;
         }
 
         /// <summary>Closes the ring of nodes <see cref="Append{T}"/> linked.</summary>

@@ -317,7 +317,7 @@ HashTables.Checks.cs         its startup checks (the hashing of each implementat
 
 ```
 NinoCollections.cs           shared collection helpers (rented reads of collections built in one go, enumerable writes
-                             through the gather, AddAll)
+                             through the gather, AddAll), including RentedItems (a borrowed array as ICollection<T>)
 NinoKind.cs                  the one element-kind decision every collection reads: NinoKind<TFormatter> (what a formatter
                              says of every value, read once: Traits, IsString, Strings, Cursor, the run loop, prefetch,
                              the sized and external top-level writes), NinoKind<T, TFormatter> (NinoElementKind: raw,
@@ -329,9 +329,8 @@ NinoRuns.cs                  the one write of a run (NinoRun) of any stride and 
                              one loop per direction (WriteLoop, ReadLoop; WriteEach, ReadEach out of line); strings and
                              pairs holding them handed to the string run kernels, one call out of line (WriteStrings,
                              ReadStrings); a polymorphic base's run loop (KeyOf: the keys a pair's run writes), a generic base's
-                             closed read loop (ReadRun, from ReadClasses)
-NinoPayload.cs               the one read of a raw payload the caller bounded (#295): NinoUnsafe.CopyElements, or the
-                             checked copy (NinoRuns writes the same steps out)
+                             closed read loop (ReadRun, from ReadClasses); NinoPayload copies an already bounded
+                             raw payload, with the checked copy for layouts that require validation
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
                              cursor form (Part, Pair, Cursor; each item's bottom item picked outside the loop into the
@@ -361,8 +360,6 @@ NinoDictionary.cs            the dictionary's top layer: its entries reached and
 NinoNullables.cs             fixed-stride nullable encoding, the slot payload read and the host layout probe
 BclCollections.cs            runtime-owned collections using their checked views, gathered: SortedSet's tree, LinkedList's
                              ring (Ring) and its nodes linked as read (Links)
-RentedItems.cs               the first items of a rented array as one ICollection<T> that is its own enumerator, for
-                             the constructors that take an IEnumerable<T> (an ArraySegment there is a box)
 BclDictionaries.cs           runtime-owned concurrent and sorted dictionaries, gathered; SortedList written by one zip
                              (Zip, the interleave kernels as its layer) and read by one split into its two arrays (Split;
                              pairs whose memory is their wire form straight out of the data, SplitInPlace) and

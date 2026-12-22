@@ -132,11 +132,19 @@ namespace Nino.Core.CompilerServices
             if (ReferenceEquals(comparer, Comparer<T>.Default))
                 return Increasing();
 
-            return IncreasingTail(comparer, 1, Count, useDefault: false);
+            return OrderTail<Ascending>(comparer, 1, Count, useDefault: false);
         }
 
         /// <summary>Whether the run is strictly increasing under the default comparer.</summary>
-        public bool Increasing()
+        public bool Increasing() => Ordered<Ascending>();
+
+        /// <summary>Whether the run is strictly decreasing under the default comparer.</summary>
+        public bool Decreasing() => Ordered<Descending>();
+
+        private readonly struct Ascending { }
+        private readonly struct Descending { }
+
+        private bool Ordered<TDirection>() where TDirection : struct
         {
             int count = Count;
             int at = 1;
@@ -150,32 +158,33 @@ namespace Nino.Core.CompilerServices
                     : _wire;
                 at = IntegerOrder.Code switch
                 {
-                    TypeCode.SByte => CheckVectors<sbyte>(bytes),
-                    TypeCode.Byte => CheckVectors<byte>(bytes),
-                    TypeCode.Int16 => CheckVectors<short>(bytes),
-                    TypeCode.UInt16 or TypeCode.Char => CheckVectors<ushort>(bytes),
-                    TypeCode.Int32 => CheckVectors<int>(bytes),
-                    TypeCode.UInt32 => CheckVectors<uint>(bytes),
-                    TypeCode.Int64 => CheckVectors<long>(bytes),
-                    TypeCode.UInt64 => CheckVectors<ulong>(bytes),
+                    TypeCode.SByte => CheckVectors<sbyte, TDirection>(bytes),
+                    TypeCode.Byte => CheckVectors<byte, TDirection>(bytes),
+                    TypeCode.Int16 => CheckVectors<short, TDirection>(bytes),
+                    TypeCode.UInt16 or TypeCode.Char => CheckVectors<ushort, TDirection>(bytes),
+                    TypeCode.Int32 => CheckVectors<int, TDirection>(bytes),
+                    TypeCode.UInt32 => CheckVectors<uint, TDirection>(bytes),
+                    TypeCode.Int64 => CheckVectors<long, TDirection>(bytes),
+                    TypeCode.UInt64 => CheckVectors<ulong, TDirection>(bytes),
                     _ => 1
                 };
                 if (at == 0)
                     return false;
             }
 #endif
-            return IncreasingTail(null, at, count, useDefault: true);
+            return OrderTail<TDirection>(null, at, count, useDefault: true);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private bool IncreasingTail(IComparer<T> comparer, int at, int count, bool useDefault)
+        private bool OrderTail<TDirection>(IComparer<T> comparer, int at, int count, bool useDefault)
+            where TDirection : struct
         {
             for (; at < count; at++)
             {
                 var left = this[at - 1];
                 var right = this[at];
                 int order = useDefault ? Comparer<T>.Default.Compare(left, right) : comparer.Compare(left, right);
-                if (order >= 0)
+                if (typeof(TDirection) == typeof(Descending) ? order <= 0 : order >= 0)
                     return false;
             }
             return true;
@@ -189,7 +198,8 @@ namespace Nino.Core.CompilerServices
             internal static readonly bool IsInteger = Code == TypeCode.Char || Code >= TypeCode.SByte && Code <= TypeCode.UInt64;
         }
 
-        private static int CheckVectors<TLane>(ReadOnlySpan<byte> bytes) where TLane : unmanaged
+        private static int CheckVectors<TLane, TDirection>(ReadOnlySpan<byte> bytes)
+            where TLane : unmanaged where TDirection : struct
         {
             int size = Unsafe.SizeOf<TLane>();
             ref byte first = ref MemoryMarshal.GetReference(bytes);
@@ -198,7 +208,9 @@ namespace Nino.Core.CompilerServices
             {
                 var left = NinoUnsafe.Read<Vector128<TLane>>(ref first, offset);
                 var right = NinoUnsafe.Read<Vector128<TLane>>(ref first, offset + size);
-                if (!Vector128.LessThanAll(left, right))
+                if (!(typeof(TDirection) == typeof(Descending)
+                    ? Vector128.GreaterThanAll(left, right)
+                    : Vector128.LessThanAll(left, right)))
                     return 0;
             }
             return offset / size + 1;

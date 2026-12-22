@@ -173,28 +173,13 @@ namespace Nino.Immutable
             var dictionary = ImmutableDictionary<long, int>.Empty.AddRange(set.Select(item => new KeyValuePair<long, int>(item, (int)item + 1)));
             var built = SetTree<long>.Create(new NinoTreeInput<long>(set.ToArray()));
             return built.SequenceEqual(set) && built.Remove(0).SequenceEqual(set.Remove(0)) &&
-                   Walks(SetTree<long>.ItemsOf(set), set, set.Count) &&
-                   Walks(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
-        }
-
-        private static bool Walks<T, TSource>(TSource source, IEnumerable<T> collection, int count)
-            where TSource : struct, INinoGatherSource<T>
-        {
-            var walked = new T[count + 1];
-            int filled = source.Fill(walked);
-            source.Finish();
-            int at = 0;
-            foreach (var item in collection)
-                if (at >= filled || !EqualityComparer<T>.Default.Equals(walked[at++], item))
-                    return false;
-            return filled == count && at == count;
+                   ObjectTypes.MatchesWalk(SetTree<long>.ItemsOf(set), set, set.Count) &&
+                   ObjectTypes.MatchesWalk(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
         }
 
         private static bool CheckDictionary()
         {
-            var pairs = new KeyValuePair<string, int>[40];
-            for (int i = 0; i < pairs.Length; i++)
-                pairs[i] = new KeyValuePair<string, int>("k" + i, i);
+            var pairs = ObjectTypes.ProbeEntries("k", 0, 40);
             var built = DictionaryTree<string, int>.Create(pairs, pairs.Length, out _);
             if (built == null || built.Count != 40 || built.ContainsKey("k40"))
                 return false;
@@ -211,9 +196,7 @@ namespace Nino.Immutable
 
         private static bool CheckSet()
         {
-            var items = new string[40];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = "s" + i;
+            var items = ObjectTypes.ProbeNames("s", 0, 40);
             var built = SetTree<string>.Create(new NinoTreeInput<string>(items));
             if (built == null || built.Count != 40 || built.Contains("s40"))
                 return false;
@@ -280,10 +263,46 @@ namespace Nino.Immutable
             return BuildOrdered(new NinoTreeInput<TItem>(items.AsSpan(0, count)), keys, empty);
         }
 
+        private readonly struct DistinctHashes { }
+        private readonly struct GroupedHashes { }
+
+        private readonly ref struct BuildInput
+        {
+            public readonly ReadOnlySpan<TItem> Items;
+            public readonly ReadOnlySpan<int> Hashes, Groups;
+            public readonly Node Empty;
+            public readonly nint Type;
+
+            public BuildInput(NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, ReadOnlySpan<int> groups,
+                Node empty)
+            {
+                var wire = items.GetStorage(out var decoded);
+                Items = wire.IsEmpty ? decoded : MemoryMarshal.CreateReadOnlySpan(
+                    ref Unsafe.As<byte, TItem>(ref MemoryMarshal.GetReference(wire)), items.Count);
+                Hashes = hashes;
+                Groups = groups;
+                Empty = empty;
+                Type = ObjectTypes.TypeOf(empty);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TItem Item(int index)
+            {
+                ref TItem item = ref Unsafe.Add(ref MemoryMarshal.GetReference(Items), index);
+                return RuntimeHelpers.IsReferenceOrContainsReferences<TItem>()
+                    ? item
+                    : NinoUnsafe.Read<TItem>(ref Unsafe.As<TItem, byte>(ref item));
+            }
+        }
+
         public static Node BuildOrdered(NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, Node empty,
-            ReadOnlySpan<int> groups = default) =>
-            Make(in items, hashes, groups, 0, groups.IsEmpty ? hashes.Length : groups.Length, empty,
-                ObjectTypes.TypeOf(empty));
+            ReadOnlySpan<int> groups = default)
+        {
+            var input = new BuildInput(items, hashes, groups, empty);
+            return groups.IsEmpty
+                ? Make<DistinctHashes>(in input, 0, hashes.Length)
+                : Make<GroupedHashes>(in input, 0, groups.Length);
+        }
 
         /// <summary>
         /// The items under <paramref name="root"/> (subtrees ending at <paramref name="empty"/>) in the order the
@@ -302,6 +321,14 @@ namespace Nino.Immutable
             where TFormatter : struct, INinoFormatter<TItem>
             where TEnd : struct, IEnd
         {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TFormatter>())
+            {
+                NinoGathered.WriteNodes<TFormatter, NinoHashNodeTree>(
+                    NodeWalk(root, default(TEnd).EmptyNode, 0), count, NinoRun.NoKey, ref writer);
+                return;
+            }
+#endif
 #if NET10_0_OR_GREATER
             int size = FixedPlan<TFormatter>.Size;
             if (size > 0)
@@ -342,7 +369,7 @@ namespace Nino.Immutable
                 NinoGathered.WriteFixedItem<TItem, TFormatter>(in bucket._firstValue, ref Unsafe.Add(ref cursor, 1));
                 cursor = ref Unsafe.Add(ref cursor, FixedPlan<TFormatter>.Size);
                 if (bucket._additionalElements != NoMore)
-                    return ref NinoTreeWalk.WriteFixedSubtree<TItem, TFormatter, ListTree<TItem>.FixedNodes>(
+                    return ref NinoTreeWalk.WriteFixedSubtree<TItem, TFormatter, ListNode<TItem>.FixedNodes<ListNodeShape>>(
                         bucket._additionalElements, ref cursor, ref end);
                 return ref cursor;
             }
@@ -357,6 +384,18 @@ namespace Nino.Immutable
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void BadCount() => throw new InvalidOperationException("Nino: invalid immutable hash tree.");
+#endif
+
+#if NET8_0_OR_GREATER
+        private static class BucketOffsets
+        {
+            internal static readonly int Item = NinoTreeWalk.OffsetOf(Sample, ref Sample._value._firstValue);
+            internal static readonly int Rest = NinoTreeWalk.OffsetOf(Sample, ref Sample._value._additionalElements);
+        }
+
+        public static NinoHashNodeTree NodeWalk(Node root, Node end, int value) =>
+            new(root, end, LeftAt, RightAt, NoMore, BucketOffsets.Item + value,
+                BucketOffsets.Rest, ListNode<TItem>.KeyAt + value, ListNode<TItem>.LeftAt, ListNode<TItem>.RightAt);
 #endif
 
         internal struct Items : INinoGatherSource<TItem>
@@ -455,45 +494,50 @@ namespace Nino.Immutable
             }
         }
 
-        private static Node Make(in NinoTreeInput<TItem> items, ReadOnlySpan<int> hashes, ReadOnlySpan<int> groups,
-            int start, int count, Node empty, IntPtr type)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Node Make<TGrouping>(scoped in BuildInput input, int start, int count)
+            where TGrouping : struct
         {
+            var empty = input.Empty;
             if (count == 0)
                 return empty;
 
             int leftCount = (count - 1) >> 1;
             int mid = start + leftCount;
-            ref int firstGroup = ref MemoryMarshal.GetReference(groups);
-            int index = groups.IsEmpty ? mid : Unsafe.Add(ref firstGroup, mid);
+            int index = mid;
             var more = NoMore;
-            if (!groups.IsEmpty)
+            if (typeof(TGrouping) == typeof(GroupedHashes))
             {
-                int end = mid + 1 == groups.Length ? hashes.Length : Unsafe.Add(ref firstGroup, mid + 1);
+                var groups = input.Groups;
+                ref int firstGroup = ref MemoryMarshal.GetReference(groups);
+                index = Unsafe.Add(ref firstGroup, mid);
+                int end = mid + 1 == groups.Length ? input.Hashes.Length : Unsafe.Add(ref firstGroup, mid + 1);
                 if (end > index + 1)
                 {
                     // Appending in bucket order keeps the runtime's promotion order when the first value is removed.
                     var bucket = ImmutableList.CreateBuilder<TItem>();
                     for (int i = index + 1; i < end; i++)
-                        bucket.Add(items[i]);
+                        bucket.Add(input.Item(i));
                     more = ListTree<TItem>.ViewOf(bucket.ToImmutable())._root;
                 }
             }
 
-            Node left = leftCount == 0 ? empty : Make(in items, hashes, groups, start, leftCount, empty, type);
+            Node left = leftCount == 0 ? empty : Make<TGrouping>(in input, start, leftCount);
             int rightCount = count - leftCount - 1;
-            Node right = rightCount == 0 ? empty : Make(in items, hashes, groups, mid + 1, rightCount, empty, type);
+            Node right = rightCount == 0 ? empty : Make<TGrouping>(in input, mid + 1, rightCount);
             var node = new Node
             {
-                _key = Unsafe.Add(ref MemoryMarshal.GetReference(hashes), index),
-                _value = new Bucket { _firstValue = items[index], _additionalElements = more },
+                _key = Unsafe.Add(ref MemoryMarshal.GetReference(input.Hashes), index),
+                _value = new Bucket { _firstValue = input.Item(index), _additionalElements = more },
                 _frozen = true,
                 _left = left,
                 _right = right,
                 _height = (byte)(1 + Math.Max(left._height, right._height))
             };
-            ObjectTypes.Retype(node, type);
+            ObjectTypes.Retype(node, input.Type);
             return node;
         }
+
     }
 
     /// <summary>A class item as the element of a fill (<see cref="HashTree{TItem}.Items"/>): a struct of one reference.</summary>
@@ -552,6 +596,11 @@ namespace Nino.Immutable
         /// <summary>The pairs of <paramref name="dictionary"/> in its enumerator's order, a chunk at a time.</summary>
         public static HashTree<KeyValuePair<TKey, TValue>>.Items PairsOf(ImmutableDictionary<TKey, TValue> dictionary) =>
             HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(ViewOf(dictionary)._root, End);
+
+#if NET8_0_OR_GREATER
+        internal static NinoHashNodeTree NodeWalk(ImmutableDictionary<TKey, TValue> dictionary, int value) =>
+            HashTree<KeyValuePair<TKey, TValue>>.NodeWalk(ViewOf(dictionary)._root, End, value);
+#endif
 
         internal static void Write<TFormatter>(ImmutableDictionary<TKey, TValue> dictionary, ref Writer writer)
             where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>> =>
@@ -664,6 +713,17 @@ namespace Nino.Immutable
             var aligned = ImmutableCollections.RentAligned(items);
             try
             {
+                var keys = hashes.AsSpan(0, count);
+                if (new NinoTreeInput<int>(keys).Decreasing())
+                {
+                    // Distinct hashes in reverse order need neither a comparison sort nor a collision scan.
+                    keys.Reverse();
+                    var values = aligned.AsSpan(0, count);
+                    values.Reverse();
+                    var ordered = new NinoTreeInput<T>(values);
+                    return CreateOrdered(in ordered, keys);
+                }
+
                 Array.Sort(hashes, aligned, 0, count);
                 return CreateBuckets(new NinoTreeInput<T>(aligned.AsSpan(0, count)), hashes.AsSpan(0, count));
             }

@@ -111,8 +111,7 @@ namespace Nino.Core.Internal
             Justification = "The optional layout probe is gated by RuntimeFeature.IsDynamicCodeSupported.")]
         private static bool Check()
         {
-            if (!RuntimeFeature.IsDynamicCodeSupported || Environment.Version.Major < 10 ||
-                Type.GetType("Mono.RuntimeStructs") != null)
+            if (!ObjectTypes.CanProbeCoreClr(10))
                 return false;
 
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -153,8 +152,7 @@ namespace Nino.Core.Internal
                 var empty = new ConcurrentBag<T>();
                 var own = get(empty, true);
                 if (own != null && ReferenceEquals(own, ObjectFields.At<object>(empty, _queues)) &&
-                    ObjectFields.At<int>(own, _head) == 0 && ObjectFields.At<int>(own, _tail) == 0 &&
-                    ObjectFields.At<int>(own, _added) == 0 && ObjectFields.At<int>(own, _stolen) == 0 &&
+                    ObjectFields.MatchInts(own, (_head, 0), (_tail, 0), (_added, 0), (_stolen, 0)) &&
                     ObjectFields.At<int>(own, _mask) == ObjectFields.At<T[]>(own, _array).Length - 1)
                     _local = get;
             }

@@ -731,7 +731,7 @@ namespace Nino.Core
 
         private static readonly Vector128<byte> Own16_0 = Spread24(16, 0, false).GetLower(),
             Own16_1 = Spread24(16, 1, false).GetLower(), Own16_2 = Spread24(16, 2, false).GetLower(),
-            Before16_0 = Spread24(16, 0, true).GetLower(), Before16_1 = Spread24(16, 1, true).GetLower(),
+            Before16_1 = Spread24(16, 1, true).GetLower(),
             Before16_2 = Spread24(16, 2, true).GetLower();
 
         private static readonly bool PermutesFlags24 = Avx2.IsSupported && !Avx512F.IsSupported && Stride == 24 &&

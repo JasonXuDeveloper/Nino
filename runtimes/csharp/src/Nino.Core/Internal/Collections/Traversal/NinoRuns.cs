@@ -7,58 +7,23 @@ using Nino.Core.CompilerServices;
 namespace Nino.Core.Internal
 {
     /// <summary>
-    /// The one write and the one read of a run of a collection's storage (<see cref="NinoRun"/>), over
-    /// <c>&lt;T, TFormatter&gt;</c> only, for a run of any stride (#355): <see cref="Write{T,TFormatter}(NinoRun, bool,
-    /// bool, int, ref Writer)"/> and <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>. Every collection
-    /// writes its elements through them and reads them into its storage through the same view: values in a row (an
-    /// array, a list, a span, each half of a ring, a gathered chunk), the entries of a set and of a dictionary, each
-    /// the element (a storage element whose formatter composes its items at their offsets,
-    /// <see cref="NinoMapEntryFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>, filled then linked by
-    /// <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>), and the values of a set's entries at the entries' stride:
-    /// never a loop shape of its own. Each element kind is moved by its kernel, and what no kernel moves by the one
-    /// loop of values one by one per direction (<see cref="WriteLoop{T,TFormatter}"/>,
-    /// <see cref="ReadLoop{T,TFormatter}"/>), inlined into each entry point with its constants, so a run in a row steps
-    /// by a constant (the write of a row spells the loop out, <see cref="WriteEach{T,TFormatter}(ref
-    /// byte, int, int, ref Writer)"/>):
-    /// <list type="bullet">
-    /// <item>raw elements and blocks (a storage element of raw items or blocks among them): one block, copied, or
-    /// moved by the block kernels, which skip the bytes of an element that are not on the wire;</item>
-    /// <item>slots: one block, through the slot kernels;</item>
-    /// <item>a polymorphic base's values: its generated loop over the run (<see cref="INinoFormatter.WriteRun"/>),
-    /// the dispatch inline and the writer in a local; a pair of them, its value formatter's loop over the run of its
-    /// values with their keys (<see cref="NinoItems.WriteRun{TA,TB,TFormatterA,TFormatterB}"/>);</item>
-    /// <item>strings and pairs holding them: the string run kernels (<see cref="NinoStringRuns"/>), one call not
-    /// generic over the element;</item>
-    /// <item>others: value by value through the formatter, a constrained call.</item>
-    /// </list>
-    /// Entries a set or a dictionary freed are skipped (<see cref="NinoRun.Skips"/>); the kinds moved as one block take
-    /// a run of values in a row without free entries, else they go value by value. Reads fill a run whose every entry is in use, and read
-    /// a polymorphic base's values through its formatter's <c>Deserialize</c> (its subtype switch inlined there).
+    /// Reads and writes a <see cref="NinoRun"/> over &lt;T, TFormatter&gt;. The run can be contiguous, strided or sparse.
+    /// Each element kind uses its own kernel. The general loops inline into the entry point so dense runs can step
+    /// by a constant stride. Reads fill dense runs, while writes skip freed entries in hash tables.
     /// </summary>
     internal static class NinoRuns
     {
-        /// <summary>
-        /// The <c>length</c> of <see cref="Write{T,TFormatter}(NinoRun, int, ref Writer)"/> where the caller writes
-        /// the collection's length itself (a ring in two runs, the chunks of a gather).
-        /// </summary>
+        /// <summary>The caller writes the collection length, as for a ring or a gather.</summary>
         public const int NoLength = -1;
 
         // At one or two elements the formatter loop avoids opening a separate run kernel.
         internal const int ShortRunLimit = 2;
-
 
         /// <summary>Writes the elements of <paramref name="values"/> (the count is the caller's).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter>(ReadOnlySpan<T> values, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T> =>
             Write<T, TFormatter>(NinoRun.Of(values), true, false, NoLength, ref writer);
-
-        /// <summary>Writes <paramref name="length"/> (not <see cref="NoLength"/>), then the elements of
-        /// <paramref name="values"/>: an array's, a span's.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write<T, TFormatter>(ReadOnlySpan<T> values, int length, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T> =>
-            Write<T, TFormatter>(NinoRun.Of(values), true, true, length, ref writer);
 
         /// <summary>
         /// Writes the length of a run in two segments, then the <paramref name="firstCount"/> elements in a row from
@@ -209,19 +174,18 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Keep small non-recursive formatters out of the calling collection's inlining budget.
-            // Empty rows write only their optional length.
-            if (NinoElements.OutlineWriteEach<T, TFormatter>())
+            if (row && (NinoKind<TFormatter>.Traits & NinoBodyTraits.CursorRow) != 0)
             {
-                if (row && count == 0)
-                {
-                    if (counted)
-                        writer.WriteLength(length);
-                }
-                else if (row)
-                    WriteEach<T, TFormatter>(ref run.First, count, length, ref writer);
-                else
-                    WriteEach<T, TFormatter>(in run, length, ref writer);
+                writer.UnsafeSetPosition(WriteCursorRow<T, TFormatter>(ref run.First, count,
+                    counted ? length : NoLength, writer.UnsafeBuffer, writer.Position));
+                return;
+            }
+
+            // Outline sparse writes, whose in-use test and stride need more live state.
+            // A dense run keeps the caller's writer fields promotable through the common loop.
+            if (!row && NinoElements.OutlineWriteEach<T, TFormatter>())
+            {
+                WriteEach<T, TFormatter>(in run, length, ref writer);
                 return;
             }
 
@@ -237,23 +201,22 @@ namespace Nino.Core.Internal
                 WriteLoop<T, TFormatter>(ref run.First, count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }
 
-        /// <summary>
-        /// Writes the optional length and the dense row through the caller's writer.
-        /// A by-value Writer uses an argument home on SysV x64: the old short flat loop reloaded and stored
-        /// the cursor through that home. The loop stays out of the calling collection's inlining budget.
-        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteEach<T, TFormatter>(scoped ref byte first, int count, int length, ref Writer writer)
+        private static int WriteCursorRow<T, TFormatter>(scoped ref byte first, int count, int length,
+            NinoArrayBufferWriter buffer, int position)
             where TFormatter : struct, INinoFormatter<T>
         {
+            var writer = new Writer(buffer);
+            writer.UnsafeSetPosition(position);
             if (length != NoLength)
                 writer.WriteLength(length);
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);
+            return writer.Position;
         }
 
         /// <summary>
-        /// As <see cref="WriteEach{T,TFormatter}(ref byte, int, int, ref Writer)"/>, the entries of <paramref name="run"/>
-        /// (any stride, free entries skipped): a set's or a dictionary's; <paramref name="length"/> written first.
+        /// Writes the entries of <paramref name="run"/> (any stride, free entries skipped), preceded by
+        /// <paramref name="length"/> when the caller has not already written it.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void WriteEach<T, TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
@@ -281,18 +244,77 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             writer.WriteLength(count);
-            foreach (T group in groups)
-                default(TFormatter).Serialize(group, ref writer);
+            var items = groups.GetEnumerator();
+            try
+            {
+                WriteEnumeratedItems<T, TFormatter, IEnumerator<T>>(ref items, count, ref writer, validateCount: false);
+            }
+            finally
+            {
+                items?.Dispose();
+            }
         }
 
-        /// <summary>
-        /// The one loop that writes a run's values one by one (the other kinds are kernels: blocks, slots, strings, a
-        /// polymorphic base's generated loop): <paramref name="count"/> entries <paramref name="stride"/> bytes apart
-        /// from <paramref name="value"/>, those <paramref name="inUse"/> says are free skipped, each value after its
-        /// key where <paramref name="key"/> is not <see cref="NinoRun.NoKey"/> (<see cref="NinoRun.WriteEach{T,
-        /// TFormatter}"/>, the deep path of a pair's generated loop), a slot as a run of slots writes it. Inlined into
-        /// each entry point, whose constants fold its tests: a run in a row steps by the value's size.
-        /// </summary>
+        /// <summary>Writes forward from a public enumerator, checking or patching the count.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteEnumerated<T, TFormatter, TEnumerator>(TEnumerator items, int count,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            try
+            {
+                int patch = WriteLengthOrReserve(count, ref writer);
+                int written = WriteCheckedEnumeratedItems<T, TFormatter, TEnumerator>(ref items, count, ref writer);
+                if (patch >= 0)
+                    writer.PatchInt32(patch, written);
+            }
+            finally
+            {
+                items.Dispose();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteLengthOrReserve(int count, ref Writer writer)
+        {
+            if (count < 0)
+                return writer.ReserveInt32();
+            writer.WriteLength(count);
+            return -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteCheckedEnumeratedItems<T, TFormatter, TEnumerator>(ref TEnumerator items, int count,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            int limit = count < 0 ? int.MaxValue : count;
+            int written = WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref items, limit, ref writer,
+                validateCount: true);
+            if ((count >= 0 && written != count) || (written == limit && items.MoveNext()))
+                NinoThrow.ModifiedDuringWrite();
+            return written;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteEnumeratedItems<T, TFormatter, TEnumerator>(ref TEnumerator items, int limit,
+            ref Writer writer, bool validateCount)
+            where TFormatter : struct, INinoFormatter<T>
+            where TEnumerator : IEnumerator<T>
+        {
+            int written = 0;
+            while ((!validateCount || written < limit) && items.MoveNext())
+            {
+                default(TFormatter).Serialize(items.Current, ref writer);
+                if (validateCount)
+                    written++;
+            }
+            return written;
+        }
+
+        /// <summary>Writes active entries at their stride, emitting a key when the run has one.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteLoop<T, TFormatter>(scoped ref byte value, int count, int stride, int key, int inUse,
             ref Writer writer)
@@ -357,17 +379,6 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader, prechecked, fresh);
 
-        /// <summary>
-        /// Reads <paramref name="count"/> elements into the slots starting at <paramref name="first"/> (a
-        /// multi-dimensional array's), as <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/> reads a span.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
-            bool fresh = false)
-            where TFormatter : struct, INinoFormatter<T> =>
-            Read<T, TFormatter>(new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
-                NinoRun.NoKey, NinoRun.AllInUse), ref reader, prechecked, fresh);
-
         /// <summary>Reads into unpublished scratch storage, where the keyed run can fill each pair in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
@@ -416,12 +427,12 @@ namespace Nino.Core.Internal
         /// </summary>
         /// <param name="prechecked">The collection length already proved its entire fixed-stride payload fits.</param>
         /// <param name="fresh">See <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>.</param>
+        /// <param name="ownsReader">The caller holds the loop's reader and needs no separate local copy.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Read<T, TFormatter>(scoped NinoRun run, ref Reader reader, bool prechecked, bool fresh)
+        public static void Read<T, TFormatter>(ref T first, int count, ref Reader reader, bool prechecked = false,
+            bool fresh = false, bool ownsReader = false)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int count = run.Count;
-            ref T first = ref Unsafe.As<byte, T>(ref run.First);
             // Test each fixed kind's readonly field directly. Through a local kind, the JIT can import
             // the other branches before folding the kind and keep the caller's reader in memory.
             // Raw elements: one bounds check and one block copy (see Write). Values Nino checks (bools, Untrusted
@@ -486,14 +497,18 @@ namespace Nino.Core.Internal
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
                 !ShortFlatValues<T, TFormatter>(count))
             {
+                var run = new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse);
                 ReadCursorRun<T, TFormatter>(run, ref reader);
                 return;
             }
 
             if (typeof(T).IsValueType)
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
+            else if (ownsReader)
+                ReadClassCore<T, TFormatter>(ref first, count, ref reader);
             else
-                ReadClassRun<T, TFormatter>(ref first, count, ref reader);
+                ReadClassElements<T, TFormatter>(ref first, count, ref reader);
         }
 
         /// <summary>
@@ -703,27 +718,30 @@ namespace Nino.Core.Internal
             NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards) &&
             (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadClassRun<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T> =>
-            ReadClassElements<T, TFormatter>(ref item, count, ref reader);
-
         /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadClassElements<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            Reader copy = reader;
+            Reader copy = default;
+            reader.CopyTo(ref copy);
+            ReadClassCore<T, TFormatter>(ref item, count, ref copy);
+            copy.CopyTo(ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadClassCore<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
             bool flat = UseFlatClassRead<TFormatter>(count);
             if (flat || NinoKind<TFormatter>.ReadRuns)
             {
                 var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
                     NinoRun.NoKey, NinoRun.AllInUse));
-                ReadFormattedRun<TFormatter>(in run, ref copy, flat);
+                ReadFormattedRun<TFormatter>(in run, ref reader, flat);
             }
             else
-                ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref copy);
-            reader = copy;
+                ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
         }
 
         /// <summary>
@@ -753,5 +771,23 @@ namespace Nino.Core.Internal
         public static bool ScattersItems<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw ||
             NinoKind.Of<T, TFormatter>() == NinoElementKind.Block && NinoBlockCollections.ReadSize<T, TFormatter>() > 0;
+    }
+
+    /// <summary>
+    /// Copies an already bounded raw payload (#295). The checked copy never publishes a rejected value.
+    /// <see cref="NinoRuns"/> spells these steps out: the additional inline level exhausted the JIT's budget
+    /// for the queue read (508 to 600 bytes).
+    /// </summary>
+    internal static class NinoPayload
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadRaw<T>(scoped ref byte destination, scoped ref byte source, int count, bool fresh,
+            bool mayOverlap)
+        {
+            if (NinoLayout<T>.CopiesAsIs)
+                NinoUnsafe.CopyElements(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>(), mayOverlap);
+            else if (count != 0)
+                NinoChecks.CopyValues<T>(ref destination, ref source, count, fresh);
+        }
     }
 }

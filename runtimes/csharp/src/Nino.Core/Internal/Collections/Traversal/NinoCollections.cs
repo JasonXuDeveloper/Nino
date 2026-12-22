@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
@@ -101,9 +102,50 @@ namespace Nino.Core.Internal
         private static void WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
+#if NET8_0_OR_GREATER
+            if (count > NinoGather<T>.Length && NinoGather.InPlace<T, TFormatter>() &&
+                values.GetType() == typeof(ReadOnlyCollection<T>) && ReadOnlyBacking<T>.Usable)
+            {
+                var backing = ReadOnlyBacking<T>.Items((ReadOnlyCollection<T>)values);
+                if (backing.GetType() == typeof(List<T>))
+                {
+                    var list = (List<T>)backing;
+                    var version = list.GetEnumerator();
+                    var items = ListAccess.AsSpan(list);
+                    if (items.Length != count)
+                        NinoThrow.ModifiedDuringWrite();
+                    WriteSpan<T, TFormatter>(items, ref writer);
+                    _ = version.MoveNext();
+                    return;
+                }
+
+                if (backing.GetType() == typeof(T[]))
+                {
+                    WriteSpan<T, TFormatter>((T[])backing, ref writer);
+                    return;
+                }
+            }
+#endif
             NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(values.GetEnumerator()),
                 count, ref writer);
         }
+
+#if NET8_0_OR_GREATER
+        private static class ReadOnlyBacking<T>
+        {
+            internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Items")]
+            internal static extern IList<T> Items(ReadOnlyCollection<T> collection);
+
+            private static bool Check()
+            {
+                var items = new List<T> { default };
+                var view = items.AsReadOnly();
+                return ReferenceEquals(Items(view), items) && view.Count == 1;
+            }
+        }
+#endif
 
         /// <summary>
         /// Writes a collection declared as an interface: count (-1 = null), then the elements. Lists and arrays
@@ -265,16 +307,6 @@ namespace Nino.Core.Internal
                 chunks);
         }
 
-        /// <summary><see cref="ReadRented{T,TFormatter}"/> for pairs.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static KeyValuePair<TKey, TValue>[] ReadPairsRented<TKey, TValue, TKeyFormatter, TValueFormatter>(
-            int length, ref Reader reader)
-            where TKeyFormatter : struct, INinoFormatter<TKey>
-            where TValueFormatter : struct, INinoFormatter<TValue> =>
-            ReadRented<KeyValuePair<TKey, TValue>,
-                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
-                length, ref reader);
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReturnRented<T>(T[] array) =>
             ArrayPool<T>.Shared.Return(array, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
@@ -366,5 +398,41 @@ namespace Nino.Core.Internal
             default(ArrayFormatter<T, TFormatter>).Deserialize(ref reader, ref array);
             return array;
         }
+    }
+
+    /// <summary>
+    /// The first <c>count</c> items of a rented array, for a constructor or method that takes an
+    /// <see cref="IEnumerable{T}"/> (ConcurrentQueue, ConcurrentBag, SortedSet, ConcurrentDictionary, List.AddRange): one
+    /// object that is its own enumerator, read once, and an <see cref="ICollection{T}"/> whose <c>CopyTo</c> the
+    /// runtime's copy takes. An <see cref="ArraySegment{T}"/> in its place is a box, and boxes its struct enumerator too,
+    /// checking its range per item (89738283: 7% slower on x64 runners).
+    /// </summary>
+    internal sealed class RentedItems<T> : ICollection<T>, IEnumerator<T>
+    {
+        private readonly T[] _items;
+        private readonly int _count;
+        private int _index = -1;
+
+        public RentedItems(T[] items, int count)
+        {
+            _items = items;
+            _count = count;
+        }
+
+        public int Count => _count;
+        public bool IsReadOnly => true;
+        public T Current => _items[_index];
+        object System.Collections.IEnumerator.Current => Current;
+
+        public bool MoveNext() => ++_index < _count;
+        public IEnumerator<T> GetEnumerator() => this;
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+        public void CopyTo(T[] array, int arrayIndex) => Array.Copy(_items, 0, array, arrayIndex, _count);
+        public void Reset() => _index = -1;
+        public void Dispose() { }
+        public void Add(T item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+        public bool Contains(T item) => throw new NotSupportedException();
+        public bool Remove(T item) => throw new NotSupportedException();
     }
 }

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -9,6 +11,72 @@ namespace Nino.UnitTests;
 [TestClass]
 public class PolymorphismTests
 {
+    [TestMethod]
+    public void FixedPolymorphicRunResumesAfterNullAndReplacement()
+    {
+        FixedRunBase[] source = Enumerable.Range(0, 32)
+            .Select(i => i % 2 == 0 ? (FixedRunBase)new FixedRunOne { Id = i, X = i * 2 }
+                : new FixedRunTwo { Id = i, X = i * 3, Y = -i }).ToArray();
+        var target = NinoDeserializer.Deserialize<FixedRunBase[]>(NinoSerializer.Serialize(source));
+        var first = target[0];
+        var last = target[^1];
+        source[3] = null;
+        source[4] = new FixedRunTwo { Id = 4, X = 17, Y = -89 };
+
+        var bytes = NinoSerializer.Serialize(source);
+        NinoDeserializer.Deserialize(bytes, ref target);
+
+        Assert.AreSame(first, target[0]);
+        Assert.AreSame(last, target[^1]);
+        Assert.IsNull(target[3]);
+        var replaced = (FixedRunTwo)target[4];
+        Assert.AreEqual(17, replaced.X);
+        Assert.AreEqual(-89, replaced.Y);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize<FixedRunBase[]>(bytes.AsSpan(0, bytes.Length - 1)));
+    }
+
+    [TestMethod]
+    public void SplitPairsAndQueueAndLookupPreservePolymorphicWireOrder()
+    {
+        TestClass[] items = { new TestClass2 { A = 3, C = 7 }, null, new() { A = 5 } };
+        var queue = ImmutableQueue.Create(items[0]).Enqueue(items[1]).Enqueue(items[2]);
+        var wire = NinoSerializer.Serialize(items);
+        CollectionAssert.AreEqual(wire, NinoSerializer.Serialize(queue));
+        _ = queue.Last();
+        CollectionAssert.AreEqual(wire, NinoSerializer.Serialize(queue));
+
+        var map = new SortedList<string, TestClass> { ["c"] = items[2], ["a"] = items[0], ["b"] = items[1] };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(map.ToArray()), NinoSerializer.Serialize(map));
+
+        IGrouping<int, TestClass> group = items.ToLookup(_ => 7).First();
+        var groupWire = wire.Take(sizeof(int)).Concat(NinoSerializer.Serialize(7)).Concat(wire.Skip(sizeof(int)));
+        CollectionAssert.AreEqual(groupWire.ToArray(), NinoSerializer.Serialize(group));
+    }
+
+    [TestMethod]
+    public void OrderedAndImmutableWalksUseTheSameWireOrderAsRuns()
+    {
+        TestClass[] items = { new TestClass2 { A = 3, B = "derived", C = 7 }, null, new() { A = 5 } };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(items),
+            NinoSerializer.Serialize(ImmutableList.CreateRange(items)));
+
+        var keyed = ImmutableSortedDictionary<int, TestClass>.Empty
+            .Add(3, items[2]).Add(1, items[0]).Add(2, items[1]);
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(new[]
+        {
+            new KeyValuePair<int, TestClass>(1, items[0]), new(2, items[1]), new(3, items[2])
+        }), NinoSerializer.Serialize(keyed));
+
+        // The tuple contains a reference, so the node writer cannot encode its key from a raw key descriptor.
+        var sorted = new SortedDictionary<(int, string), TestClass> { [(2, "b")] = items[1], [(1, "a")] = items[0] };
+        CollectionAssert.AreEqual(NinoSerializer.Serialize(new[]
+        {
+            new KeyValuePair<(int, string), TestClass>((1, "a"), items[0]), new((2, "b"), items[1])
+        }), NinoSerializer.Serialize(sorted));
+    }
+
     [TestMethod]
     public void TestPolymorphism()
     {
@@ -147,4 +215,23 @@ public class PolymorphismTests
             }
         }
     }
+}
+
+[NinoType]
+public abstract class FixedRunBase
+{
+    public int Id;
+}
+
+[NinoType]
+public sealed class FixedRunOne : FixedRunBase
+{
+    public int X;
+}
+
+[NinoType]
+public sealed class FixedRunTwo : FixedRunBase
+{
+    public int X;
+    public int Y;
 }

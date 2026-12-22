@@ -247,10 +247,15 @@ internal sealed class FormatterResolver
                     text.IndexOf(entry.Key, System.StringComparison.Ordinal) < 0)
                     continue;
                 // Null when no rule binds the type after all (its elements did): written as its formatter would be.
-                string body = (Resolve(entry.Value.Type, entry.Value.Utf8)?.Code ?? Cached(entry.Value.Type)).ToString();
+                var formatter = Resolve(entry.Value.Type, entry.Value.Utf8)?.Code ?? Cached(entry.Value.Type);
+                string body = formatter.ToString();
+                bool selfList = formatter.Name == TypeNames.Core + "ListFormatter" && formatter.Args.Length == 3 &&
+                                formatter.Args[2].Name == entry.Key &&
+                                _compilation.GetTypeByMetadataName("Nino.Core.ListFormatter`3")
+                                    ?.GetMembers("DeserializeNested").Length > 0;
                 string name = entry.Key.Substring(TypeNames.Gen.Length);
                 (found ??= new SortedDictionary<string, NestingModel>(System.StringComparer.Ordinal))
-                    .Add(entry.Key, new NestingModel(name, TypeNames.Global(entry.Value.Type), body));
+                    .Add(entry.Key, new NestingModel(name, TypeNames.Global(entry.Value.Type), body, selfList));
                 if (NamesNestingFormatter(body))
                     pending.Push(body);
             }

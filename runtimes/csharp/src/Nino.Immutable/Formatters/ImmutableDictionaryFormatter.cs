@@ -27,20 +27,28 @@ namespace Nino.Immutable
             Write(value, ref writer);
         }
 
-        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
-        // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
+        // Keep the walk's setup off the caller's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue> value, ref Writer writer)
         {
-            if (HashTrees.Usable)
+            bool direct = false;
+#if NET8_0_OR_GREATER
+            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
+            if (HashTrees.Usable && NinoGathered.WritesNodes<TValueFormatter>() &&
+                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
+            {
+                var walk = DictionaryTree<TKey, TValue>.NodeWalk(value, valueOffset);
+                NinoGathered.WriteNodes<TValueFormatter, NinoHashNodeTree>(walk, value.Count, key, ref writer);
+                return;
+            }
+#endif
+            if (HashTrees.Usable && !direct)
                 DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
                     value, ref writer);
             else
-                NinoGathered.Write<KeyValuePair<TKey, TValue>,
-                    KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>,
-                    NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>.Enumerator>
+                    .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                        value.GetEnumerator(), value.Count, ref writer, direct);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableDictionary<TKey, TValue> value)

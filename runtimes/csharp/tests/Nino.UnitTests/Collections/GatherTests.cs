@@ -352,7 +352,7 @@ namespace Nino.UnitTests
         private static int[] Counts<T>()
         {
             int length = NinoGather<T>.Length;
-            return new[] { 0, 1, 5, length - 1, length, length + 1, 2 * length + 3 };
+            return new[] { 0, 1, 5, 8, 9, length - 1, length, length + 1, 2 * length + 3 };
         }
 
         private static IEnumerable<T> Yield<T>(IEnumerable<T> items)
@@ -371,6 +371,7 @@ namespace Nino.UnitTests
                 Same(expected, new LinkedList<T>(items), name);
                 Same(expected, new ConcurrentQueue<T>(items), name);
                 Same(expected, new ReadOnlyCollection<T>(items), name);
+                Same(expected, new List<T>(items).AsReadOnly(), name + " list-backed read-only");
                 Same(expected, (ICollection<T>)new ObservableCollection<T>(items), name);
                 CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(Yield(items)), name + " enumerated");
                 Same(expected, new ConcurrentStack<T>(items), name);
@@ -464,6 +465,18 @@ namespace Nino.UnitTests
             var strings = new ConcurrentDictionary<string, DispatchRoot>(Enumerable.Range(0, 3000)
                 .Select(i => new KeyValuePair<string, DispatchRoot>("k" + i, Root(i))));
             Same(NinoSerializer.Serialize(strings.ToArray()), strings, "string keys", reads: false);
+        }
+
+        [TestMethod]
+        public void ImmutablePolymorphicValuesWriteCollisionBucketsInEnumerationOrder()
+        {
+            var colliding = Enumerable.Range(0, 135).Select(i => (long)i | ((long)i << 32));
+            var other = Enumerable.Range(1, 35).Select(i => 7919L * i);
+            var entries = colliding.Concat(other)
+                .Select((key, i) => new KeyValuePair<long, DispatchRoot>(key, Root(i)));
+            var map = ImmutableDictionary.CreateRange(entries);
+
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(map.ToArray()), NinoSerializer.Serialize(map));
         }
 
         /// <summary>A grouping that only enumerates: its count patched after its elements, which follow its key.</summary>

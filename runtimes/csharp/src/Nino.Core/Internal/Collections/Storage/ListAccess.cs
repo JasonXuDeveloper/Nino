@@ -77,8 +77,14 @@ namespace Nino.Core.Internal
         {
             if (plain && CollectionViews.List)
             {
+#if NET8_0_OR_GREATER
+                var created = uninitialized ? new List<T>() : new List<T>(count);
+                if (uninitialized)
+                    CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, true);
+#else
                 var created = new List<T>();
                 CollectionFields.Items(created) = NinoUnsafe.NewArray<T>(count, uninitialized);
+#endif
                 CollectionFields.Size(created) = count;
                 return Unsafe.As<TList>(created);
             }
@@ -171,6 +177,17 @@ namespace Nino.Core.Internal
             return ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items(list));
 #endif
         }
+
+#if NET8_0_OR_GREATER
+        // A derived list can be factory-created with storage already in use.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ref T OpenCreatedReferences<TList, T>(scoped ref TList value, int count) where TList : List<T>
+        {
+            TList list = value = NinoActivator<TList>.Create();
+            CollectionsMarshal.SetCount(list, count);
+            return ref MemoryMarshal.GetReference(CollectionsMarshal.AsSpan(list));
+        }
+#endif
 
         /// <summary>
         /// The first element of <paramref name="list"/> (a new one when null) holding <paramref name="count"/>

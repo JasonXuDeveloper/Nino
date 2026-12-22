@@ -23,9 +23,7 @@ namespace Nino.Immutable
             Write(value, ref writer);
         }
 
-        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
-        // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
+        // Keep the walk's setup off the caller's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableQueue<T> value, ref Writer writer)
         {
@@ -36,11 +34,20 @@ namespace Nino.Immutable
             // reverses and the queue keeps, and where the mirror does not match. Through IEnumerable<T> each step was
             // two interface calls (1.6 times the time), and walked into a rented array first, 1.2 times (local quick
             // runs).
-            if (StackNode<T>.TryItems(value, out var nodes))
-                NinoGathered.Write<T, TFormatter, StackItems<T>>(nodes, -1, ref writer);
-            else
-                NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, Enumerator>>(
-                    new(new Enumerator(value.GetEnumerator())), -1, ref writer);
+            if (!StackNode<T>.TryItems(value, out var nodes))
+            {
+                NinoGathered.Enumerated<T, Enumerator>.Write<TFormatter>(new(value.GetEnumerator()), -1, ref writer);
+                return;
+            }
+#if NET8_0_OR_GREATER
+            if (!typeof(T).IsValueType && NinoGathered.WritesNodes<TFormatter>())
+            {
+                NinoGathered.WriteNodes<TFormatter, StackNodeWalk>(nodes.ReferenceNodes(), -1, NinoRun.NoKey,
+                    ref writer);
+                return;
+            }
+#endif
+            NinoGathered.Write<T, TFormatter, StackItems<T>>(nodes, -1, ref writer);
         }
 
         private struct Enumerator : IEnumerator<T>

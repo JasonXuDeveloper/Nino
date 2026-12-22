@@ -19,6 +19,44 @@ namespace Nino.Core
         public static readonly nint Item = Offsets.Item;
     }
 
+#if NET8_0_OR_GREATER
+    internal struct LinkedNodeWalk : INinoNodeWalk
+    {
+        private readonly object _head;
+        private object _node;
+        private int _left;
+
+        public LinkedNodeWalk(object head, int count)
+        {
+            _head = _node = head;
+            _left = count;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            if (_left == 0)
+            {
+                if (_node != _head)
+                    NinoThrow.ModifiedDuringWrite();
+                return ref Unsafe.NullRef<byte>();
+            }
+            if (_node == null)
+                NinoThrow.ModifiedDuringWrite();
+            // The checked ring layout places class element references at the same offset.
+            var node = Unsafe.As<CollectionFields.LinkedNode<object>>(_node);
+            _node = node.next;
+            _left--;
+            return ref Unsafe.As<object, byte>(ref node.item);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+
+        public void Dispose() { }
+    }
+#endif
+
     /// <summary>
     /// <see cref="CollectionFormatter{TCollection,T,TFormatter}"/> for the runtime's own collections (and types derived
     /// from them): each one through its own methods, or its fields where <see cref="CollectionViews"/> checked their
@@ -64,8 +102,8 @@ namespace Nino.Core
             }
             else
             {
-                NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>>(
-                    new(sorted.GetEnumerator()), sorted.Count, ref writer);
+                NinoGathered.Enumerated<T, SortedSet<T>.Enumerator>.Write<TFormatter>(
+                    sorted.GetEnumerator(), sorted.Count, ref writer);
             }
         }
 
@@ -104,6 +142,16 @@ namespace Nino.Core
                 int before = Volatile.Read(ref version);
                 int count = linked.Count;
                 var head = CollectionFields.Head(linked);
+#if NET8_0_OR_GREATER
+                if (NinoGathered.WritesNodes<TFormatter>())
+                {
+                    NinoGathered.WriteNodes<TFormatter, LinkedNodeWalk>(new(head, count), count, NinoRun.NoKey,
+                        ref writer);
+                    if (Volatile.Read(ref version) != before)
+                        NinoThrow.ModifiedDuringWrite();
+                    return;
+                }
+#endif
                 var ring = new Ring(linked, head, count, before);
                 if (NinoGather.InPlace<T, TFormatter>())
                     NinoGather.WriteInPlace<T, Ring>(ref ring, count, ref writer);
@@ -112,8 +160,8 @@ namespace Nino.Core
             }
             else
             {
-                NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, LinkedList<T>.Enumerator>>(
-                    new(linked.GetEnumerator()), linked.Count, ref writer);
+                NinoGathered.Enumerated<T, LinkedList<T>.Enumerator>.Write<TFormatter>(
+                    linked.GetEnumerator(), linked.Count, ref writer);
             }
         }
 
@@ -274,74 +322,6 @@ namespace Nino.Core
             }
         }
 
-        /// <summary>
-        /// Each chunk's items linked as new nodes, and the list's fields set once at the end (<see cref="Close"/>), where
-        /// its layout was checked: AddLast checks the node, links it in and bumps the count and the version per element
-        /// (a third of the time a list of ints takes to build). Until then the list is empty: a read rejected half way
-        /// leaves no node in it.
-        /// </summary>
-        private struct Links : INinoGatherTarget<T>
-        {
-            private readonly LinkedList<T> _list;
-            private LinkedListNode<T> _first, _last;
-            private int _count;
-
-            public Links(LinkedList<T> list)
-            {
-                _list = list;
-                _first = _last = null;
-                _count = 0;
-            }
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Add(Span<T> chunk) =>
-                AddItems(ref MemoryMarshal.GetReference(chunk), chunk.Length, unaligned: false);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private LinkedListNode<T> Append(T item, LinkedListNode<T> last)
-            {
-                var node = new LinkedListNode<T>(item);
-                CollectionFields.Append(_list, node, last);
-                return node;
-            }
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void ReadNative(int length, ref Reader reader)
-            {
-                if (length == 0)
-                    return;
-
-                ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
-                AddItems(ref Unsafe.As<byte, T>(ref source), length, unaligned: true);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private void AddItems(scoped ref T item, int length, bool unaligned)
-            {
-                if (length == 0)
-                    return;
-
-                var last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, _last);
-                _first ??= last;
-                ref T end = ref Unsafe.Add(ref item, length);
-                for (item = ref Unsafe.Add(ref item, 1); !Unsafe.AreSame(ref item, ref end);
-                    item = ref Unsafe.Add(ref item, 1))
-                    last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, last);
-                _last = last;
-                _count += length;
-            }
-
-            public void Close()
-            {
-                if (_last == null)
-                    return;
-                CollectionFields.Close(_first, _last);
-                CollectionFields.Head(_list) = _first;
-                CollectionFields.Count(_list) = _count;
-                CollectionFields.Version(_list)++;
-            }
-        }
-
         private struct AddLast : INinoAdder<LinkedList<T>, T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -349,29 +329,34 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Read a chunk at a time and linked (<see cref="Links"/>), or added through AddLast where the list's layout
-        /// is not known or it is not empty. Out of line: the target's fields and both calls
-        /// inlined into every read of a list took stack there (asm.py).
+        /// Links into a checked empty list, or uses AddLast for the public path. Generated dispatch
+        /// delivers each decoded value straight to the node builder.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadLinked(LinkedList<T> linked, int length, ref Reader reader)
         {
             if (!CollectionViews.LinkedList || linked.Count != 0)
             {
-                var adds = new NinoGather.Adds<LinkedList<T>, T, AddLast>(linked);
-                NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<LinkedList<T>, T, AddLast>>(ref adds, length,
-                    ref reader);
+                ReadLinkedPublic(linked, length, ref reader);
                 return;
             }
 
-            var links = new Links(linked);
+            var links = new LinkedListReadTarget<T>(linked);
             if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
                 links.ReadNative(length, ref reader);
-            else if (NinoKind<TFormatter>.ReadRuns && length >= 16)
-                NinoGather.ReadGeneratedRun<T, TFormatter, Links>(ref links, length, ref reader);
+            else if (NinoKind<TFormatter>.ReadRuns)
+                links.ReadDispatched<TFormatter>(length, ref reader);
             else
-                NinoGather.ReadAll<T, TFormatter, Links>(ref links, length, ref reader);
-            links.Close();
+                NinoGather.ReadAll<T, TFormatter, LinkedListReadTarget<T>>(ref links, length, ref reader);
+            links.Close(length);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadLinkedPublic(LinkedList<T> linked, int length, ref Reader reader)
+        {
+            var adds = new NinoGather.Adds<LinkedList<T>, T, AddLast>(linked);
+            NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<LinkedList<T>, T, AddLast>>(ref adds, length,
+                ref reader);
         }
 
         /// <summary>
@@ -440,6 +425,84 @@ namespace Nino.Core
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(SortedSet<T> target, T item) => target.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// Each chunk's items linked as new nodes, and the list's fields set once at the end (<see cref="Close"/>), where
+    /// its layout was checked: AddLast checks the node, links it in and bumps the count and the version per element
+    /// (a third of the time a list of ints takes to build). Until then the list is empty: a read rejected half way
+    /// leaves no node in it.
+    /// </summary>
+    internal struct LinkedListReadTarget<T> : INinoGatherTarget<T>
+    {
+        internal readonly LinkedList<T> List;
+        internal LinkedListNode<T> First;
+        private LinkedListNode<T> _last;
+
+        public LinkedListReadTarget(LinkedList<T> list)
+        {
+            List = list;
+            First = _last = null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(Span<T> chunk)
+        {
+            if (chunk.Length == 1)
+                Add(MemoryMarshal.GetReference(chunk));
+            else
+                AddItems(ref MemoryMarshal.GetReference(chunk), chunk.Length, unaligned: false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private LinkedListNode<T> Append(T item, LinkedListNode<T> last)
+        {
+            var node = new LinkedListNode<T>(item);
+            CollectionFields.Append(List, node, last, ref First);
+            return node;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void Add(T item) => _last = Append(item, _last);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ReadDispatched<TFormatter>(int count, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T> =>
+            _last = NinoGather.ReadLinked<T, TFormatter>(ref this, count, _last, ref reader);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void ReadNative(int length, ref Reader reader)
+        {
+            if (length == 0)
+                return;
+
+            ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
+            AddItems(ref Unsafe.As<byte, T>(ref source), length, unaligned: true);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void AddItems(scoped ref T item, int length, bool unaligned)
+        {
+            if (length == 0)
+                return;
+
+            var last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, _last);
+            ref T end = ref Unsafe.Add(ref item, length);
+            for (item = ref Unsafe.Add(ref item, 1); !Unsafe.AreSame(ref item, ref end);
+                item = ref Unsafe.Add(ref item, 1))
+                last = Append(unaligned ? NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item)) : item, last);
+            _last = last;
+        }
+
+        public void Close(int count)
+        {
+            if (_last == null)
+                return;
+            CollectionFields.Close(First, _last);
+            CollectionFields.Head(List) = First;
+            CollectionFields.Count(List) = count;
+            CollectionFields.Version(List)++;
         }
     }
 }

@@ -111,7 +111,8 @@ namespace Nino.Core
             if (KeyedRead)
                 NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
             else
-                NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+                NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItems.BorrowedReader>(
+                    in run, KeyAt, ValueAt, ref reader);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

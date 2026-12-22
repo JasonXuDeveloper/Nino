@@ -31,6 +31,10 @@ internal sealed partial class BodyEmitter
         (m.DispatchesSubtypes || m.Inheritance.NinoBaseClasses.Length != 0 ||
          m.Inheritance.NinoInterfaces.Length != 0 || m.Inheritance.NinoGenericAncestors.Length != 0);
 
+    internal static bool CanReadRawDispatch(TypeModel m) =>
+        m.Kind == FormatterKind.SealedClass && m.RawBodyFields && !m.Construction.Recreate &&
+        !m.Pooled && DispatchPrefixSize(m) > 0;
+
     // Only the leading fixed block can use the outer reader's bounds. Framed bodies have their own
     // boundary. The raw-field path reads its whole block even when the field-by-field path delegates.
     internal static int DispatchPrefixSize(TypeModel m)
@@ -68,6 +72,18 @@ internal sealed partial class BodyEmitter
             _w.Line($"internal const int __DispatchPrefixSize = {size.ToString(CultureInfo.InvariantCulture)};");
             if (size != 0)
             {
+                if (CanReadRawDispatch(_m))
+                {
+                    _w.Line(_names.Inline);
+                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value, {T} existing)");
+                    _w.Line($"if (available < {size}) return -1;");
+                    _w.Line("if (existing == null)");
+                    _w.IndentedLine($"value = existing = {Create(_m, _names.CompactSyntax)};");
+                    _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref source, " +
+                            $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref existing));");
+                    _w.Line($"return {size};");
+                    _w.Close();
+                }
                 string parameters = Signature.ReadParameters(T);
                 _w.Line(EmitForwardersReturningSignature("ReadBody", parameters) +
                         " => __ReadDispatchBody(ref reader, ref value, false);");

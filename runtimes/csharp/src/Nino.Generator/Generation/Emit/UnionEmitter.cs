@@ -103,6 +103,9 @@ internal static class UnionEmitter
         w.Close();
         w.Line();
 
+        // Inline the small type-id switch into the common value run. The exact case readers remain outlined.
+        if (cases.Length <= 5)
+            w.Line(names.Inline);
         w.Open(Signature.ReadBody(type));
         w.Line("int id = reader.UnsafeRead<int>();");
         w.Open($"if (id == {NinoWire.NullTypeId})");

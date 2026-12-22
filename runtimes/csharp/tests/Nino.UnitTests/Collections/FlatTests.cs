@@ -90,6 +90,19 @@ namespace Nino.UnitTests
 
         private static readonly int[] Counts = { 1, 2, 7, 100, 1000 };
 
+        [TestMethod]
+        public void StringMapReadsFreshSealedValuesAcrossChunks()
+        {
+            var source = new Dictionary<string, FlatMany>();
+            for (int i = 0; i < 37; i++)
+                source.Add($"key-{i:00}", i % 3 == 0 ? null : new FlatMany { Id = i, Name = $"item-{i}" });
+
+            var result = NinoDeserializer.Deserialize<Dictionary<string, FlatMany>>(NinoSerializer.Serialize(source));
+            Assert.AreEqual(source.Count, result.Count);
+            foreach (var pair in source)
+                Assert.IsTrue(Same(pair.Value, result[pair.Key]), pair.Key);
+        }
+
         /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or its twin.</summary>
         private static Type Formatter<T>(string twin = null)
         {
@@ -624,6 +637,27 @@ namespace Nino.UnitTests
             string name = target.Name;
             NinoDeserializer.Deserialize(NinoSerializer.Serialize(many), ref target);
             Assert.AreSame(name, target.Name);
+        }
+
+        [TestMethod]
+        public void FlatRunRetainsMatchingShortStrings()
+        {
+            int[] lengths = { 7, 8, 9, 15, 16, 17, 9, 15, 8 };
+            var source = lengths.Select(length => new FlatMany { Name = new string('é', length) }).ToArray();
+            var target = lengths.Select(length => new FlatMany { Name = new string('é', length) }).ToArray();
+            target[6].Name = "x" + target[6].Name.Substring(1);
+            target[7].Name = target[7].Name.Substring(1) + "x";
+            target[8].Name = null;
+            var previous = target.Select(value => value.Name).ToArray();
+
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref target);
+
+            for (int i = 0; i < source.Length; i++)
+            {
+                Assert.AreEqual(source[i].Name, target[i].Name);
+                if (i < 6)
+                    Assert.AreSame(previous[i], target[i].Name);
+            }
         }
 
         [TestMethod]

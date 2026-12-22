@@ -121,6 +121,24 @@ namespace Nino.Core.CompilerServices
             cursor.Advance(size);
         }
 
+        /// <summary>Writes a fixed raw key followed by its exact subtype in a single reservation.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void RawPair<TKey, TSub, TFormatter>(object value, ref byte key, ref NinoWriteCursor cursor,
+            ref Writer writer)
+            where TKey : struct
+            where TSub : class
+            where TFormatter : struct, INinoRawBodyFormatter<TSub>
+        {
+            int keySize = Unsafe.SizeOf<TKey>();
+            int header = keySize + sizeof(int);
+            int size = header + default(TFormatter).BodySize;
+            ref byte block = ref cursor.Room(size, ref writer);
+            NinoUnsafe.Write(ref block, Unsafe.ReadUnaligned<TKey>(ref key));
+            NinoUnsafe.Write(ref block, keySize, default(TFormatter).TypeId);
+            default(TFormatter).WriteRawBody(Unsafe.As<TSub>(value), ref block, header);
+            cursor.Advance(size);
+        }
+
         /// <summary>
         /// <see cref="Raw{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/> through <paramref name="writer"/>
         /// alone (the single-value dispatch): the cursor taken and given back around it, which is
@@ -162,10 +180,18 @@ namespace Nino.Core.CompilerServices
         /// (<see cref="NinoSubtypes{TBase}.Serialize"/>), given the cursor back around it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer) where TBase : class
+        public static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer) where TBase : class =>
+            Other(value, ref cursor, ref writer, outline: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer, bool outline)
+            where TBase : class
         {
             cursor.Back(ref writer);
-            Other(value, ref writer);
+            if (outline)
+                NinoSubtypes<TBase>.SerializeDeep(value, ref writer);
+            else
+                Other(value, ref writer);
             cursor.Take(ref writer);
         }
 

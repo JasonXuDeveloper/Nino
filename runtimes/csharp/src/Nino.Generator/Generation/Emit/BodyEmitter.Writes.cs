@@ -100,10 +100,12 @@ internal sealed partial class BodyEmitter
     /// The raw members of <paramref name="block"/> (keyed: each after its key and length) in the reservation that
     /// <paramref name="reserve"/> returns.
     /// </summary>
-    private string EmitRawBlock(MemberRange group, RawBlock block, string reserve)
+    private string EmitRawBlock(MemberRange group, RawBlock block, string reserve, bool presence = false)
     {
         string p = "__p" + _blocks++;
         _w.Line($"ref byte {p} = ref {reserve};");
+        if (presence)
+            _w.Line($"{p} = {NinoWire.NotNull};");
         bool headers = block.HeaderOffsets.Length != 0;
         for (int i = 0; i < group.Count; i++)
         {
@@ -125,6 +127,25 @@ internal sealed partial class BodyEmitter
         }
 
         return p;
+    }
+
+    public void EmitCursorRowSerialize()
+    {
+        _blocks = 0;
+        _w.Open(Signature.Serialize(T));
+        _w.Open("if (value == null)");
+        _w.Line($"writer.UnsafeWrite((byte){NinoWire.Null});");
+        _w.Line("return;");
+        _w.Close();
+
+        // A leaf has no reference header or callback between the flag and the leading fixed fields.
+        var groups = RawBlock.Groups(OwnMembers);
+        groups.MoveNext();
+        var first = groups.Current;
+        var block = new RawBlock(first, start: 1);
+        EmitRawBlock(first, block, $"writer.Reserve({block.Total})", presence: true);
+        EmitPositionalWrites(groups);
+        _w.Close();
     }
 
     private void EmitPositionalWrites(MemberGroups groups, bool batch = true)
@@ -203,12 +224,11 @@ internal sealed partial class BodyEmitter
     {
         string id = "__run" + _blocks++;
         string cursor = id + "Start", available = id + "Available", written = id + "Written";
-        string item = id + "String";
+        string item = CoreCompilerServices + "NinoUtf16Item";
         string symbolic = "";
         string layoutChecks = "";
         HashSet<string>? checkedLayouts = null;
         int fixedSize = 0;
-        bool strings = false;
         for (int i = 0; i < run.Count; i++)
         {
             var member = run[i];
@@ -217,13 +237,10 @@ internal sealed partial class BodyEmitter
                 fixedSize += raw.Bytes;
             else if (IsBoundedString(member))
             {
-                if (!strings)
-                    _w.Line($"var {item} = default({CoreCompilerServices}NinoUtf16Item);");
-                strings = true;
                 string snapshot = id + "String" + i;
                 _w.Line($"string {snapshot} = {Get(_m, member, "value")};");
-                _w.Line($"ref byte {snapshot}Ref = ref {CompilerServices}Unsafe.As<string, byte>(ref {snapshot});");
-                symbolic = RawBlock.AppendSymbolic(symbolic, $"{item}.MaxSize(ref {snapshot}Ref)");
+                _w.Line($"var {snapshot}Snapshot = new {item}.Snapshot({snapshot});");
+                symbolic = RawBlock.AppendSymbolic(symbolic, $"{snapshot}Snapshot.MaxSize");
             }
             else
             {
@@ -258,7 +275,7 @@ internal sealed partial class BodyEmitter
                 _w.Line($"int {size} = {raw.Expression};");
             }
             else if (IsBoundedString(member))
-                _w.Line($"int {size} = {item}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}), {available} - {offset}, ref {id}String{i}Ref);");
+                _w.Line($"int {size} = {id}String{i}Snapshot.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}));");
             else
             {
                 string value = id + "Nullable" + i;
@@ -277,15 +294,18 @@ internal sealed partial class BodyEmitter
         _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}), {available} - {written});");
         _w.Close();
         _w.Open("else");
-        _w.Line($"{id}Slow(value, ref writer);");
+        _w.Line($"writer.UnsafeSetPosition({id}Slow(value, writer.UnsafeBuffer, writer.Position));");
         _w.Close();
-        // Retain the existing incremental growth policy when the worst-case bound does not fit.
+        // Pass the owner and position so the cold call needs neither a Writer argument home nor a return buffer.
         _w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        _w.Open($"static void {id}Slow({T} value, ref {Core}Writer writer)");
+        _w.Open($"static int {id}Slow({T} value, {Core}NinoArrayBufferWriter buffer, int position)");
+        _w.Line($"var writer = new {Core}Writer(buffer);");
+        _w.Line("writer.UnsafeSetPosition(position);");
         if (keyed)
             EmitKeyedWrites(new MemberGroups(run), batch: false, lengthPrefix: id + "Length");
         else
             EmitPositionalWrites(new MemberGroups(run), batch: false);
+        _w.Line("return writer.Position;");
         _w.Close();
     }
 

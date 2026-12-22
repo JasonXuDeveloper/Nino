@@ -82,13 +82,6 @@ namespace Nino.Core.Internal
         public static object RootOf<T>(SortedSet<T> set) =>
             SortedSetNodes.Layout != 0 && CanFill(set) ? CollectionFields.Root(set) : null;
 
-        /// <summary><see cref="RootOf{T}(SortedSet{T})"/> of the set of <paramref name="dictionary"/>'s pairs.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static object RootOf<TKey, TValue>(SortedDictionary<TKey, TValue> dictionary) =>
-            SortedSetNodes.Layout != 0 && CollectionViews.SortedDictionary
-                ? CollectionFields.Root(CollectionFields.Set(dictionary))
-                : null;
-
 
         internal static bool IncreasingDefaultKeys<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
         {
@@ -242,26 +235,20 @@ namespace Nino.Core.Internal
         /// <summary>Built as Nino builds it, a set works through its public API: lookups, order, adds and removes.</summary>
         private static bool CheckBuilt(int layout)
         {
-            var items = new string[40];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = "s" + (i + 10).ToString(CultureInfo.InvariantCulture);
+            var items = ObjectTypes.ProbeNames("s", 10, 40, invariant: true);
             var set = new SortedSet<string>(StringComparer.Ordinal);
             CollectionFields.Root(set) = Build(new NinoTreeInput<string>(items), layout,
                 TypeOfNodes<string>());
             CollectionFields.Count(set) = items.Length;
             CollectionFields.Version(set)++;
-            int at = 0;
-            foreach (var item in set)
-                if (item != items[at++])
-                    return false;
-            if (at != 40 || set.Min != "s10" || set.Max != "s49" || !set.Contains("s33") || set.Contains("s50") ||
+            if (!ObjectTypes.MatchesOrder<string>(set, items) || set.Min != "s10" || set.Max != "s49" || !set.Contains("s33") || set.Contains("s50") ||
                 set.GetViewBetween("s20", "s29").Count != 10)
                 return false;
             for (int i = 0; i < 40; i += 2)
                 set.Remove(items[i]);
             for (int i = 50; i < 70; i++)
                 set.Add("s" + i.ToString(CultureInfo.InvariantCulture));
-            at = 0;
+            int at = 0;
             string previous = null;
             foreach (var item in set)
             {
@@ -290,43 +277,6 @@ namespace Nino.Core.Internal
         /// <summary>The root of the red-black tree of the ordered items.</summary>
         public static object Build(NinoTreeInput<T> items) =>
             SortedSetNodes.Build(items, SortedSetNodes.Layout, Type);
-
-        /// <summary>The root of the red-black tree of <c>items[0..count)</c> (in order, none twice, count not 0).</summary>
-        public static object Build(T[] items, int count)
-        {
-#if NET10_0_OR_GREATER
-            if (BclBuilder.Available)
-                return BclBuilder.Build(null, items, 0, count - 1, null);
-#endif
-            return Build(new NinoTreeInput<T>(items.AsSpan(0, count)));
-        }
-
-#if NET10_0_OR_GREATER
-        private static class BclBuilder
-        {
-            private const string Node = "System.Collections.Generic.SortedSet`1+Node[[!0]], System.Collections";
-
-            // Bind the actual BCL builder once for this element type; older or unknown runtimes use the mirror.
-            // Only for T without references: shared generic code (__Canon) resolves the accessor's node type per
-            // instantiation, which the check below cannot prove for every reference T.
-            internal static readonly bool Available =
-                !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ObjectTypes.Passes(Check);
-
-            [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ConstructRootFromSortedArray")]
-            [return: UnsafeAccessorType(Node)]
-            internal static extern object Build(SortedSet<T> owner, T[] items, int start, int end,
-                [UnsafeAccessorType(Node)] object redNode);
-
-            private static bool Check()
-            {
-                object built = Build(null, new T[1], 0, 0, null);
-                return built != null && ObjectTypes.TypeOf(built) == Type &&
-                       ObjectFields.At<byte>(built, At.Color) == 0 &&
-                       ObjectFields.At<object>(built, At.Left) == null &&
-                       ObjectFields.At<object>(built, At.Right) == null;
-            }
-        }
-#endif
 
         /// <summary>
         /// The items under <paramref name="root"/> in order, walked into the chunks of a gather

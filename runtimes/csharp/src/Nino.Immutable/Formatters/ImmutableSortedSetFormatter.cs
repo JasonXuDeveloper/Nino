@@ -24,9 +24,7 @@ namespace Nino.Immutable
             Write(value, ref writer);
         }
 
-        // Out of line, like Nino.Core's BclCollections.WriteSorted. Inlined,
-        // the walk's setup (its source built and passed by value) took registers and stack from every caller (asm.py,
-        // a top-level ImmutableSortedSet<int> write: 43 stack accesses, 33 out of line).
+        // Keep the walk's setup off the caller's frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableSortedSet<T> value, ref Writer writer)
         {
@@ -34,8 +32,8 @@ namespace Nino.Immutable
             if (SortedTrees.Usable)
                 SortedSetTree<T>.Write<TFormatter>(value, ref writer);
             else
-                NinoGathered.Write<T, TFormatter, NinoGathered.Enumerated<T, ImmutableSortedSet<T>.Enumerator>>(
-                    new(value.GetEnumerator()), value.Count, ref writer);
+                NinoGathered.Enumerated<T, ImmutableSortedSet<T>.Enumerator>.Write<TFormatter>(
+                    value.GetEnumerator(), value.Count, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableSortedSet<T> value)
@@ -85,7 +83,21 @@ namespace Nino.Immutable
             var items = ImmutableCollections.RentAligned(input);
             try
             {
-                return Build(new ArraySegment<T>(items, 0, input.Count));
+                if (!SortedTrees.Usable)
+                    return Build(new ArraySegment<T>(items, 0, input.Count));
+
+                // Sort the rented workspace in place. The public builder would copy it before sorting.
+                var values = items.AsSpan(0, input.Count);
+                var sorted = new NinoTreeInput<T>(values);
+                if (sorted.Decreasing())
+                    values.Reverse();
+                else
+                {
+                    Array.Sort(items, 0, input.Count);
+                    if (!sorted.Increasing())
+                        ImmutableCollections.DuplicateKey(typeof(ImmutableSortedSet<T>));
+                }
+                return SortedSetTree<T>.CreateOrdered(sorted);
             }
             finally
             {

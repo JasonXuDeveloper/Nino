@@ -33,16 +33,8 @@ namespace Nino.Core.Internal
         {
             int lanes = Vector128<T>.Count;
             int pairSize = 2 * Unsafe.SizeOf<T>();
-            nuint offset = 0;
             int complete = count & -lanes;
-            for (; offset < (uint)complete; offset += (uint)lanes)
-            {
-                var a = Vector128.LoadUnsafe(ref first, offset);
-                var b = Vector128.LoadUnsafe(ref second, offset);
-                nuint bytes = offset * (uint)pairSize;
-                TZip.Low(a, b).AsByte().StoreUnsafe(ref target, bytes);
-                TZip.High(a, b).AsByte().StoreUnsafe(ref target, bytes + 16);
-            }
+            InterleaveVectors<T, TZip, ZipWidth128>(ref first, ref second, ref target, complete);
 
             if (complete == count)
                 return;
@@ -107,36 +99,76 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void Interleave512<T, TZip>(ref T first, ref T second, ref byte target, int count)
-            where T : unmanaged where TZip : struct, IZip<T>
+            where T : unmanaged where TZip : struct, IZip<T> =>
+            InterleaveVectors<T, TZip, ZipWidth512>(ref first, ref second, ref target, count);
+
+        private readonly struct ZipWidth512 : IZipWidth
         {
-            int lanes = Vector512<T>.Count;
-            var lower = TZip.PairIndices;
-            var upper = lower + Vector512.Create(TZip.HalfLanes);
-            for (int i = 0; i < count; i += lanes)
+            public static int Lanes<T>() where T : unmanaged => Vector512<T>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Store<T, TZip>(ref T first, ref T second, ref byte target)
+                where T : unmanaged where TZip : struct, IZip<T>
             {
-                var a = Vector512.LoadUnsafe(ref first, (nuint)i);
-                var b = Vector512.LoadUnsafe(ref second, (nuint)i);
+                var lower = TZip.PairIndices;
+                var upper = lower + Vector512.Create(TZip.HalfLanes);
+                var a = Vector512.LoadUnsafe(ref first);
+                var b = Vector512.LoadUnsafe(ref second);
                 TZip.Permute(a, lower, b).AsByte().StoreUnsafe(ref target);
                 TZip.Permute(a, upper, b).AsByte().StoreUnsafe(ref target, 64);
-                target = ref Unsafe.Add(ref target, 128);
             }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Interleave256<T, TZip>(ref T first, ref T second, ref byte target, int count)
-            where T : unmanaged where TZip : struct, IZip<T>
+            where T : unmanaged where TZip : struct, IZip<T> =>
+            InterleaveVectors<T, TZip, ZipWidth256>(ref first, ref second, ref target, count);
+
+        private interface IZipWidth
         {
-            int lanes = Vector256<T>.Count;
-            for (int i = 0; i < count; i += lanes)
+            static abstract int Lanes<T>() where T : unmanaged;
+            static abstract void Store<T, TZip>(ref T first, ref T second, ref byte target)
+                where T : unmanaged where TZip : struct, IZip<T>;
+        }
+
+        private readonly struct ZipWidth128 : IZipWidth
+        {
+            public static int Lanes<T>() where T : unmanaged => Vector128<T>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Store<T, TZip>(ref T first, ref T second, ref byte target)
+                where T : unmanaged where TZip : struct, IZip<T> =>
+                Zip128<T, TZip>(ref first, ref second, ref target);
+        }
+
+        private readonly struct ZipWidth256 : IZipWidth
+        {
+            public static int Lanes<T>() where T : unmanaged => Vector256<T>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Store<T, TZip>(ref T first, ref T second, ref byte target)
+                where T : unmanaged where TZip : struct, IZip<T>
             {
-                var a = Vector256.LoadUnsafe(ref first, (nuint)i);
-                var b = Vector256.LoadUnsafe(ref second, (nuint)i);
+                var a = Vector256.LoadUnsafe(ref first);
+                var b = Vector256.LoadUnsafe(ref second);
                 var low = TZip.Low(a, b).AsByte();
                 var high = TZip.High(a, b).AsByte();
                 // Unpack interleaves within each 128-bit lane. Join the lanes in pair order.
                 Avx2.Permute2x128(low, high, 0x20).StoreUnsafe(ref target);
                 Avx2.Permute2x128(low, high, 0x31).StoreUnsafe(ref target, 32);
-                target = ref Unsafe.Add(ref target, 64);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void InterleaveVectors<T, TZip, TWidth>(ref T first, ref T second, ref byte target, int count)
+            where T : unmanaged where TZip : struct, IZip<T> where TWidth : struct, IZipWidth
+        {
+            int lanes = TWidth.Lanes<T>();
+            uint pairSize = 2 * (uint)Unsafe.SizeOf<T>();
+            for (nuint offset = 0; offset < (uint)count; offset += (uint)lanes)
+            {
+                TWidth.Store<T, TZip>(ref Unsafe.Add(ref first, offset), ref Unsafe.Add(ref second, offset),
+                    ref Unsafe.Add(ref target, offset * pairSize));
             }
         }
 
@@ -333,32 +365,73 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void DeinterleaveInt32_512(ref byte source, ref int first, ref int second, int count)
+        internal static void DeinterleaveInt32_512(ref byte source, ref int first, ref int second, int count) =>
+            DeinterleaveInt32Vectors<UnzipInt32Width512>(ref source, ref first, ref second, count);
+
+        private readonly struct UnzipInt32Width512 : IUnzipInt32Width
         {
-            var even = Vector512.Create(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
-            var odd = even + Vector512.Create(1);
-            for (int i = 0; i < count; i += Vector512<int>.Count)
+            public static int Lanes => Vector512<int>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Move(ref byte source, ref int first, ref int second)
             {
-                var a = Vector512.LoadUnsafe(ref source, (nuint)i * 8).AsInt32();
-                var b = Vector512.LoadUnsafe(ref source, (nuint)i * 8 + 64).AsInt32();
-                Avx512F.PermuteVar16x32x2(a, even, b).StoreUnsafe(ref first, (nuint)i);
-                Avx512F.PermuteVar16x32x2(a, odd, b).StoreUnsafe(ref second, (nuint)i);
+                var even = Vector512.Create(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+                var odd = even + Vector512.Create(1);
+                var a = Vector512.LoadUnsafe(ref source).AsInt32();
+                var b = Vector512.LoadUnsafe(ref source, 64).AsInt32();
+                Avx512F.PermuteVar16x32x2(a, even, b).StoreUnsafe(ref first);
+                Avx512F.PermuteVar16x32x2(a, odd, b).StoreUnsafe(ref second);
             }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void DeinterleaveInt32_256(ref byte source, ref int first, ref int second, int count)
+        private static void DeinterleaveInt32_256(ref byte source, ref int first, ref int second, int count) =>
+            DeinterleaveInt32Vectors<UnzipInt32Width256>(ref source, ref first, ref second, count);
+
+        private interface IUnzipInt32Width
         {
-            for (int i = 0; i < count; i += Vector256<int>.Count)
+            static abstract int Lanes { get; }
+            static abstract void Move(ref byte source, ref int first, ref int second);
+        }
+
+        private readonly struct UnzipInt32Width128 : IUnzipInt32Width
+        {
+            public static int Lanes => Vector128<int>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Move(ref byte source, ref int first, ref int second)
             {
-                var a = Vector256.LoadUnsafe(ref source, (nuint)i * 8).AsSingle();
-                var b = Vector256.LoadUnsafe(ref source, (nuint)i * 8 + 32).AsSingle();
+                var a = Vector128.LoadUnsafe(ref source).AsInt32();
+                var b = Vector128.LoadUnsafe(ref source, 16).AsInt32();
+                EvenInt32(a, b).StoreUnsafe(ref first);
+                OddInt32(a, b).StoreUnsafe(ref second);
+            }
+        }
+
+        private readonly struct UnzipInt32Width256 : IUnzipInt32Width
+        {
+            public static int Lanes => Vector256<int>.Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Move(ref byte source, ref int first, ref int second)
+            {
+                var a = Vector256.LoadUnsafe(ref source).AsSingle();
+                var b = Vector256.LoadUnsafe(ref source, 32).AsSingle();
                 // Shuffle selects alternating values per 128-bit lane. Reorder the resulting 64-bit groups.
                 var keys = Avx.Shuffle(a, b, 0x88).AsInt64();
                 var values = Avx.Shuffle(a, b, 0xDD).AsInt64();
-                Avx2.Permute4x64(keys, 0xD8).AsInt32().StoreUnsafe(ref first, (nuint)i);
-                Avx2.Permute4x64(values, 0xD8).AsInt32().StoreUnsafe(ref second, (nuint)i);
+                Avx2.Permute4x64(keys, 0xD8).AsInt32().StoreUnsafe(ref first);
+                Avx2.Permute4x64(values, 0xD8).AsInt32().StoreUnsafe(ref second);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void DeinterleaveInt32Vectors<TWidth>(ref byte source, ref int first, ref int second, int count)
+            where TWidth : struct, IUnzipInt32Width
+        {
+            for (int i = 0; i < count; i += TWidth.Lanes)
+                TWidth.Move(ref Unsafe.Add(ref source, (nuint)i * 8), ref Unsafe.Add(ref first, (uint)i),
+                    ref Unsafe.Add(ref second, (uint)i));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -370,24 +443,14 @@ namespace Nino.Core.Internal
                 return;
             }
 
+            int pairs = 0;
             if (AdvSimd.Arm64.IsSupported || Sse2.IsSupported)
             {
-                while (count >= Vector128<int>.Count)
-                {
-                    var a = Vector128.LoadUnsafe(ref source).AsInt32();
-                    var b = Vector128.LoadUnsafe(ref source, 16).AsInt32();
-                    var keys = EvenInt32(a, b);
-                    var values = OddInt32(a, b);
-                    keys.StoreUnsafe(ref first);
-                    values.StoreUnsafe(ref second);
-                    source = ref Unsafe.Add(ref source, 32);
-                    first = ref Unsafe.Add(ref first, 4);
-                    second = ref Unsafe.Add(ref second, 4);
-                    count -= 4;
-                }
+                pairs = count & -Vector128<int>.Count;
+                DeinterleaveInt32Vectors<UnzipInt32Width128>(ref source, ref first, ref second, pairs);
             }
 
-            for (int i = 0; i < count; i++)
+            for (int i = pairs; i < count; i++)
             {
                 Unsafe.Add(ref first, i) = NinoUnsafe.Read<int>(ref Unsafe.Add(ref source, i * 8));
                 Unsafe.Add(ref second, i) = NinoUnsafe.Read<int>(ref Unsafe.Add(ref source, i * 8 + 4));
@@ -401,11 +464,15 @@ namespace Nino.Core.Internal
 
 #endif
 
+        internal readonly struct PackPairs { }
+        internal readonly struct UnpackPairs { }
+
         /// <summary>Combines or separates two tightly packed arrays. The caller proves the element layouts.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void MovePairs<TKey, TValue>(ref TKey keys, ref TValue values, ref byte pairs, int count,
-            bool split)
+        internal static void MovePairs<TKey, TValue, TDirection>(ref TKey keys, ref TValue values, ref byte pairs, int count)
+            where TDirection : struct
         {
+            bool split = typeof(TDirection) == typeof(UnpackPairs);
             if (count == 0)
                 return;
 
@@ -463,16 +530,19 @@ namespace Nino.Core.Internal
 #endif
             for (int i = 0; i < count; i++)
             {
-                ref byte pairedValue = ref Unsafe.Add(ref pairs, keySize);
                 if (split)
                 {
                     Unsafe.CopyBlockUnaligned(ref key, ref pairs, (uint)keySize);
-                    Unsafe.CopyBlockUnaligned(ref value, ref pairedValue, (uint)valueSize);
+                    Unsafe.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pairs, keySize), (uint)valueSize);
                 }
                 else
                 {
                     Unsafe.CopyBlockUnaligned(ref pairs, ref key, (uint)keySize);
-                    Unsafe.CopyBlockUnaligned(ref pairedValue, ref value, (uint)valueSize);
+                    // Keep the key-width displacement in the scalar store.
+                    if (valueSize <= sizeof(long))
+                        NinoUnsafe.Write(ref pairs, keySize, NinoUnsafe.Read<TValue>(ref value));
+                    else
+                        Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref pairs, keySize), ref value, (uint)valueSize);
                 }
 
                 key = ref Unsafe.Add(ref key, keySize);

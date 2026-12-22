@@ -145,8 +145,7 @@ namespace Nino.Core.Internal
         [UnconditionalSuppressMessage("Aot", "IL3050", Justification = "The optional probe requires dynamic code.")]
         private static bool Check()
         {
-            if (!RuntimeFeature.IsDynamicCodeSupported || Environment.Version.Major < 10 ||
-                Type.GetType("Mono.RuntimeStructs") != null)
+            if (!ObjectTypes.CanProbeCoreClr(10))
                 return false;
             var type = typeof(ConcurrentQueue<T>);
             var snap = type.GetMethod("SnapForObservation", Fields);

@@ -67,17 +67,18 @@ namespace Nino.Core
             // Through a local: a writer in memory would store a field and load it back. The array's data directly, not
             // through a Span (its conversion and GetReference were two inline levels under every Grow, which the JIT
             // gave up as "too deep" in collections' writes: AppData Lookups, Events).
-            ref byte start = ref Unsafe.NullRef<byte>();
-            int length = 0;
-            if (buffer != null)
+            if (buffer == null)
             {
-                start = ref MemoryMarshal.GetArrayDataReference(buffer);
-                length = buffer.Length;
+                _start = ref Unsafe.NullRef<byte>();
+                _cur = ref Unsafe.Add(ref _start, (nuint)(uint)pos);
+                _avail = -pos;
+                return;
             }
 
+            ref byte start = ref MemoryMarshal.GetArrayDataReference(buffer);
             _start = ref start;
             _cur = ref Unsafe.Add(ref start, (nuint)(uint)pos);
-            _avail = length - pos;
+            _avail = buffer.Length - pos;
 #else
             _buffer = buffer;
             _pos = pos;
@@ -283,6 +284,15 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public ref byte UnsafeCursor(out int available) => ref FreeSpace(out available);
+
+        /// <summary>The buffer owner for generated code that hands a cold write its absolute position.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly NinoArrayBufferWriter UnsafeBuffer => _owner;
+
+        /// <summary>Reopens the current buffer after a generated write that may have grown it.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public void UnsafeSetPosition(int position) => SetBuffer(_owner.Buffer, position);
 
         /// <summary>
         /// Generated run loops: moves this writer to <paramref name="cursor"/>, a reference <see cref="UnsafeCursor"/>

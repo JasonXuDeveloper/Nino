@@ -30,7 +30,8 @@ internal static class NestingEmitter
             w.Line();
             w.Open(Signature.Deserialize(f.TypeName));
             w.Line($"reader.EnterStruct(typeof({f.TypeName}));");
-            w.Line($"default({f.Body}).Deserialize(ref reader, ref value);");
+            string method = f.SelfList ? "DeserializeNested" : "Deserialize";
+            w.Line($"default({f.Body}).{method}(ref reader, ref value);");
             w.Line("reader.ExitStruct();");
             w.Close();
             w.Close();

@@ -25,7 +25,10 @@ namespace Nino.Core
         /// </summary>
         bool HasCursorItem => false;
 
-        /// <summary>Whether the formatter supplies a positional sealed item that opens one inline body.</summary>
+        /// <summary>
+        /// Whether the formatter supplies a positional sealed item that opens one inline body.
+        /// A fresh read replaces the destination without reading or reusing its previous value.
+        /// </summary>
         bool HasSealedRunItem => false;
 
         bool INinoItem.Leaves => false;
@@ -68,6 +71,14 @@ namespace Nino.Core
         /// #405).
         /// </summary>
         void WriteRun(NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteRun));
+
+        /// <summary>Whether this generated dispatch can consume a walk of value slots.</summary>
+        bool HasNodeWrite => false;
+
+        /// <summary>Writes a walk with its count header already written or reserved.</summary>
+        int WriteNodes<TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TWalk : struct, INinoNodeWalk =>
+            throw new NotSupportedException();
 
         /// <summary>Whether dense rows have a generated write entry without a run descriptor.</summary>
         bool HasDenseWriteRun => false;
