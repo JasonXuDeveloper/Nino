@@ -562,7 +562,14 @@ namespace Nino.Core.Internal
         internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
             where TReader : struct, IElementReader<T>
             where TTarget : struct, INinoGatherTarget<T> =>
-            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, SpanDelivery>(
+            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, SpanDelivery<T, TTarget>>(
+                ref target, length, 0, ref reader);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadEachNative<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
+            where TReader : struct, IElementReader<T>
+            where TTarget : struct, INinoGatherTarget<T>, INativeTarget<T> =>
+            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, ElementDelivery<T, TTarget>>(
                 ref target, length, 0, ref reader);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -573,7 +580,7 @@ namespace Nino.Core.Internal
             Reader local = default;
             reader.CopyTo(ref local);
             last = ReadEach<T, TFormatter, Formatted<T, TFormatter>, LinkedListReadTarget<T>, LinkedListNode<T>,
-                LinkedDelivery>(ref target, length, last, ref local);
+                LinkedDelivery<T>>(ref target, length, last, ref local);
             local.CopyTo(ref reader);
             return last;
         }
@@ -584,9 +591,9 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
             where TReader : struct, IElementReader<T>
             where TTarget : struct, INinoGatherTarget<T>
-            where TDelivery : struct
+            where TDelivery : struct, IElementDelivery<T, TTarget>
         {
-            bool links = typeof(TDelivery) == typeof(LinkedDelivery);
+            bool links = typeof(TDelivery) == typeof(LinkedDelivery<T>);
             for (int i = 0; i < length; i++)
             {
                 if (links)
@@ -604,15 +611,36 @@ namespace Nino.Core.Internal
                 {
                     T item = default;
                     default(TReader).Read(ref reader, ref item);
-                    target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+                    default(TDelivery).Add(ref target, ref item);
                 }
             }
             return state;
         }
 
-        private readonly struct SpanDelivery { }
+        private interface IElementDelivery<T, TTarget>
+        {
+            void Add(ref TTarget target, ref T item);
+        }
 
-        private readonly struct LinkedDelivery { }
+        private readonly struct SpanDelivery<T, TTarget> : IElementDelivery<T, TTarget>
+            where TTarget : struct, INinoGatherTarget<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(ref TTarget target, ref T item) => target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+        }
+
+        private readonly struct ElementDelivery<T, TTarget> : IElementDelivery<T, TTarget>
+            where TTarget : struct, INativeTarget<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(ref TTarget target, ref T item) => target.Add(item);
+        }
+
+        private readonly struct LinkedDelivery<T> : IElementDelivery<T, LinkedListReadTarget<T>>
+        {
+            public void Add(ref LinkedListReadTarget<T> target, ref T item) =>
+                target.Add(MemoryMarshal.CreateSpan(ref item, 1));
+        }
 
         internal interface IElementReader<T>
         {

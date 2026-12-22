@@ -192,6 +192,12 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TElementFormatter : struct, INinoFormatter<TElement>
     {
+        private static readonly bool RawRead = IsBuiltInRaw<TKeyFormatter>() && IsBuiltInRaw<TElementFormatter>();
+
+        private static bool IsBuiltInRaw<TFormatter>() =>
+            typeof(TFormatter).IsGenericType && typeof(TFormatter).GetGenericTypeDefinition() is { } raw &&
+            (raw == typeof(UnmanagedFormatter<>) || raw == typeof(RawValueFormatter<>));
+
         public void Serialize(ILookup<TKey, TElement> value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))
@@ -220,12 +226,27 @@ namespace Nino.Core
                         reader.Remaining)
                     : count);
             var target = new NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>(lookup);
-            NinoGather.ReadEach<NinoGrouping<TKey, TElement>, GroupReader,
-                NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>>(
-                ref target, count, ref reader);
+
+            // Isolate the raw loop's cursor from the outer reader's reference and deferral state.
+            if (RawRead)
+            {
+                Reader cursor = default;
+                reader.CopyCursorTo(ref cursor);
+                ReadGroups(ref target, count, ref cursor);
+                cursor.CopyCursorTo(ref reader);
+            }
+            else
+                ReadGroups(ref target, count, ref reader);
 
             value = lookup;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadGroups(ref NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>,
+            GroupAdder> target, int count, ref Reader reader) =>
+            NinoGather.ReadEachNative<NinoGrouping<TKey, TElement>, GroupReader,
+                NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>>(
+                ref target, count, ref reader);
 
         private readonly struct GroupReader : NinoGather.IElementReader<NinoGrouping<TKey, TElement>>
         {
