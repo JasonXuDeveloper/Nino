@@ -168,7 +168,15 @@ internal static partial class ModelBuilder
                    (traits & replaces) == 0 && implementation != null && StartsDefault(implementation, ct),
             ReadsLoop: raw == null && readsLoop,
             PlainStore: implementation is IFieldSymbol ||
-                        implementation is IPropertySymbol property && IsAutoProperty(property));
+                        implementation is IPropertySymbol property && IsAutoProperty(property))
+        {
+            NullableFixedWire = custom == null && !formatter.Open && formatter.Name == Core + "NullableFormatter" &&
+                memberType is INamedTypeSymbol { TypeArguments.Length: 1 } nullable &&
+                (facts.IsBlockItem(nullable.TypeArguments[0]) ||
+                 formatter.Args[1].Generated &&
+                 nullable.TypeArguments[0] is INamedTypeSymbol { IsGenericType: false } element &&
+                 facts.IsFixedSize(element)),
+        };
     }
 
     /// <summary>

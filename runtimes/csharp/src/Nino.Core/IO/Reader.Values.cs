@@ -182,14 +182,7 @@ namespace Nino.Core
             if ((uint)size < (uint)avail && block == NinoWire.NotNull)
             {
                 Skip(1 + size);
-#if NET8_0_OR_GREATER
-                if (NullableWords<T>.Applies)
-                {
-                    NullableWords<T>.Read(ref block, ref value);
-                    return;
-                }
-#endif
-                value = NinoLayout<T>.Read(ref Unsafe.Add(ref block, 1));
+                ReadRawNullablePayload(ref block, ref value);
                 return;
             }
 
@@ -199,6 +192,66 @@ namespace Nino.Core
                 NinoThrow.NotNull(avail == 0 ? -1 : block);
             Skip(1);
             NinoRecycler.DiscardNullable(ref value);
+        }
+
+        /// <summary>Reads a raw nullable member from a detached cursor and returns the bytes consumed.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ReadCursorNullableRaw<T>(ref byte source, int available, ref T? value) where T : unmanaged =>
+            ReadCursorNullableCore<T, RawValueFormatter<T>>(ref source, available, ref value, raw: true, fixedSize: 0);
+
+        /// <summary>
+        /// Reads a nullable member from a detached cursor using a context-free formatter with a known wire width.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ReadCursorNullable<T, TFormatter>(ref byte source, int available, ref T? value,
+            int fixedSize = -1)
+            where T : struct
+            where TFormatter : struct, INinoFormatter<T> =>
+            ReadCursorNullableCore<T, TFormatter>(ref source, available, ref value, raw: false,
+                fixedSize < 0 ? default(TFormatter).FixedSize : fixedSize);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadCursorNullableCore<T, TFormatter>(ref byte source, int available, ref T? value,
+            bool raw, int fixedSize)
+            where T : struct
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = raw ? NinoLayout<T>.Size : fixedSize;
+            if (size >= 0 && size < available && source == NinoWire.NotNull)
+            {
+                if (raw)
+                    ReadRawNullablePayload(ref source, ref value);
+                else
+                {
+                    ref byte data = ref Unsafe.Add(ref source, 1);
+                    var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, size));
+                    T item = value.GetValueOrDefault();
+                    default(TFormatter).Deserialize(ref reader, ref item);
+                    value = item;
+                }
+                return 1 + size;
+            }
+
+            // Near the end, null only needs the flag. A present value must fit in the cursor window.
+            if (available <= 0 || source != NinoWire.Null)
+                NinoThrow.NotNull(available <= 0 ? -1 : source);
+            NinoRecycler.DiscardNullable(ref value);
+            return 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadRawNullablePayload<T>(ref byte flag, ref T? value) where T : struct
+        {
+#if NET8_0_OR_GREATER
+            if (NullableWords<T>.Applies)
+            {
+                NullableWords<T>.Read(ref flag, ref value);
+                return;
+            }
+#endif
+            value = NinoLayout<T>.Read(ref Unsafe.Add(ref flag, 1));
         }
 
         /// <summary>Consumes 4 bytes if they equal <paramref name="expected"/>; otherwise consumes nothing.</summary>

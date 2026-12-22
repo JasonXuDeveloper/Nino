@@ -137,6 +137,9 @@ internal sealed record MemberModel(
     // wrote (an auto-property). Reads into an existing instance then store no string that is unchanged.
     bool PlainStore)
 {
+    /// <summary>A nullable whose element formatter advertises a context-free fixed wire size.</summary>
+    public bool NullableFixedWire { get; init; }
+
     /// <summary>Whether the member is a string, which generated code reads and writes through the reader and writer.</summary>
     public bool IsString => (Traits & (FormatterTraits.String | FormatterTraits.Utf8String)) != 0;
 }
