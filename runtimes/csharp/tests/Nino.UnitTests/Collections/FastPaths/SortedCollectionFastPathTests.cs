@@ -106,6 +106,43 @@ public class SortedCollectionFastPathTests
     }
 
     [TestMethod]
+    public void SortedListRefillWithMatchingKeysKeepsEqualStrings()
+    {
+        var unchanged = new string('x', 7);
+        var target = new SortedList<int, string> { [1] = unchanged, [2] = "old", [3] = "gone" };
+        var original = target;
+        var iterator = target.GetEnumerator();
+        var bytes = NinoSerializer.Serialize(new SortedList<int, string>
+        {
+            [1] = new string('x', 7), [2] = "new", [3] = null
+        });
+
+        NinoDeserializer.Deserialize(bytes, ref target);
+        Assert.AreSame(original, target);
+        if (Core.Internal.CollectionViews.CanUseSortedList<int, string>())
+            Assert.AreSame(unchanged, target[1]);
+        CollectionAssert.AreEqual(new[] { unchanged, "new", null }, target.Values.ToArray());
+        Assert.ThrowsExactly<InvalidOperationException>(() => iterator.MoveNext());
+
+        // A late mismatch still validates incoming order and uses the list's normal insertion fallback.
+        var changedKeys = NinoSerializer.Serialize(new Dictionary<int, string> { [1] = "first", [2] = "second", [0] = "last" });
+        NinoDeserializer.Deserialize(changedKeys, ref target);
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 }, target.Keys.ToArray());
+        CollectionAssert.AreEqual(new[] { "last", "first", "second" }, target.Values.ToArray());
+
+        Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize(changedKeys.AsSpan(0, changedKeys.Length - 1), ref target));
+        Assert.AreEqual(0, target.Count);
+
+        NinoDeserializer.Deserialize(bytes, ref target);
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new SortedList<int, string> { [2] = "shorter" }), ref target);
+        Assert.AreSame(original, target);
+        CollectionAssert.AreEqual(new[] { 2 }, target.Keys.ToArray());
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize((SortedList<int, string>)null), ref target);
+        Assert.IsNull(target);
+    }
+
+    [TestMethod]
     public void DuplicateKeysAreAClearError()
     {
         // Distinct under the writer's comparer, the same under the reader's.

@@ -960,6 +960,10 @@ namespace Nino.Core
                 // Factories may also return a populated map from a pool.
                 if (map.Count != 0)
                 {
+                    if (NinoKind<TValueFormatter>.Strings && map is SortedList<TKey, TValue> list &&
+                        BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryRefillSortedList(list, length, ref reader))
+                        return;
+
                     NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>,
                         KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(map);
                     map.Clear();
