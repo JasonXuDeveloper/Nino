@@ -459,7 +459,7 @@ internal static class FormatterEmitter
             : new[]
             {
                 $"{rootFormatter}.__ReadSubtype(id, ref reader, ref {CoreCompilerServices}NinoObject.AsBaseSlot<{t}, {rootType}>(ref value));",
-                $"{CoreCompilerServices}NinoObject.EnsureSubtype<{t}>(value);",
+                $"{CoreCompilerServices}NinoObject.EnsureSubtype<{t}>(ref value);",
             };
         w.Line(names.Inline);
         w.Open(Signature.Serialize(t));

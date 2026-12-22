@@ -117,10 +117,7 @@ public class BlockStructTests
     {
         foreach (int length in Enumerable.Range(0, 70).Concat(new[] { 300, 1000, 1001 }))
         {
-            // Built in zeroed memory: their padding is zero.
-            var values = new T[length];
-            for (int i = 0; i < length; i++)
-                values[i] = create(i);
+            var values = Padding.Zeroed(Enumerable.Range(0, length).Select(create).ToArray());
             var data = NinoSerializer.Serialize(values);
             string what = $"{typeof(T).Name}[{length}]";
             var garbage = new T[length];
