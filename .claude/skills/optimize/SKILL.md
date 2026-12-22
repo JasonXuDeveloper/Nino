@@ -708,6 +708,15 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   `dotnet-trace collect --providers Microsoft-Windows-DotNETRuntime:0x80000000000:4` (.NET 10's randomized sampling)
   names the types and stacks, which `asm.py dump --boxes` does for boxes only. `DOTNET_JitDisasmDiffable=1` prints
   listings without addresses, for a hand diff outside `asm.py`.
+- **Sample both sides before explaining a slower case; do not infer the cause from static counts.**
+  `runtimes/csharp/benchmarks/asm/loop.sh <base> <head> <Class.Method>` loops the method in one process per side (±2 %
+  on a quiet x64 machine) and prints each side's methods by share. In #355 four rounds that cut calls, stack accesses
+  and instructions left MixedPairsStringSealed at 0.82 of main and slowed ScatteredShapesInto; the samples named the
+  causes at once: a per-pair add that did not inline into its loop (0.83 to 1.04 once the read and the add were one
+  loop), and a class body that kept the reader in memory.
+- **Fewer instructions can be slower: look for a value updated in memory once per element or member.** Two bodies of
+  1,320 bytes, 19 calls each, ran 12 % apart because one advanced `[reader+8]` and `[reader+18]` for every nullable
+  member, a chain of store-to-load forwards, where main held both in registers.
 - Timings on a shared machine vary by ±15 %: read the code before trusting a local difference, and take the decision
   from runners (`benchmark`). The wire format must not change unless that is the point: compare the bytes.
 

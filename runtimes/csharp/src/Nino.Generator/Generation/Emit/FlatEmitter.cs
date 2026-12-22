@@ -204,8 +204,18 @@ internal static class FlatEmitter
 
         Hook(w, names, flat.Checks, $"public void WriteFlat(in {Services}NinoRun run, ref {Core}Writer writer)",
             "Write", $"Write{kind}<{t}, {formatter}>(in run, ref writer, {depth})", flat.GenericBlock);
-        Hook(w, names, flat.Checks, $"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader)",
-            "Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
+        // Nullable scalars already have a generated reader that advances a single cursor in field order.
+        // Keep the item chain for string and nested runs, where bypassing the formatter can save work.
+        if (m.Kind == FormatterKind.SealedClass && !flat.Generic && flat.Format == NinoFormat.Positional &&
+            flat.Items.Any(static item => item.Kind == FlatItemKind.Slot) &&
+            flat.Items.All(static item => item.Kind is not (FlatItemKind.String or FlatItemKind.Utf8 or FlatItemKind.Nested)))
+        {
+            w.Line(names.Inline);
+            w.Line($"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader) => __Flat.ReadSealedFormatted<{t}, {formatter}>(in run, ref reader);");
+        }
+        else
+            Hook(w, names, flat.Checks, $"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader)",
+                "Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
     }
 
     private static bool HasSealedRunItem(TypeModel m) =>

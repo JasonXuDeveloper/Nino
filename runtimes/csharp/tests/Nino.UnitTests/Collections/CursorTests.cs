@@ -40,6 +40,17 @@ namespace Nino.UnitTests
         [NinoMember(4)] public int Suffix;
     }
 
+    [NinoType]
+    public sealed class CursorNullableBody
+    {
+        public int? Count;
+        public bool? Enabled { get; set; }
+        public DayOfWeek? Day;
+        public DateTimeOffset? Stamp;
+        public IntPtr? Address;
+        public KeyValuePair<int, bool>? Pair;
+    }
+
     /// <summary>
     /// Strings in either encoding, and pairs of a string with a string, a raw value or a block, are written and read by
     /// the string run kernels (<see cref="NinoStringRuns"/>, #355), each item at its offset in the element, their data,
@@ -115,6 +126,50 @@ namespace Nino.UnitTests
             BinaryPrimitives.WriteInt32LittleEndian(partial.AsSpan(1), size - 1);
             byte[] partialAndNext = partial.Concat(next).ToArray();
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorBody>(partialAndNext));
+        }
+
+        [TestMethod]
+        public void NullableClassMembersAdvanceTheCursor()
+        {
+            var values = new[]
+            {
+                new CursorNullableBody
+                {
+                    Count = 17,
+                    Enabled = true,
+                    Day = DayOfWeek.Monday,
+                    Stamp = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)),
+                    Address = new IntPtr(23),
+                    Pair = new KeyValuePair<int, bool>(29, true),
+                },
+                new CursorNullableBody(),
+            };
+            byte[] bytes = NinoSerializer.Serialize(values);
+            var existing = new[] { new CursorNullableBody(), values[0] };
+            NinoDeserializer.Deserialize(bytes, ref existing);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(existing));
+
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                byte[] prefix = bytes.AsSpan(0, length).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorNullableBody[]>(prefix),
+                    $"Truncated payload of {length} bytes");
+            }
+
+            const int countFlag = sizeof(int) + 1; // Array length and first class presence.
+            byte[] bad = bytes.ToArray();
+            bad[countFlag] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorNullableBody[]>(bad));
+
+            bad = bytes.ToArray();
+            const int boolFlag = countFlag + 1 + sizeof(int);
+            bad[boolFlag + 1] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorNullableBody[]>(bad));
+
+            bad = bytes.ToArray();
+            const int stampFlag = boolFlag + 2 + 1 + sizeof(int);
+            bad[stampFlag] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CursorNullableBody[]>(bad));
         }
 
         private static readonly string[] Texts =

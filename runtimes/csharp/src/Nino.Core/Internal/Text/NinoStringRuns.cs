@@ -466,69 +466,6 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The pairs of a <see cref="Dictionary{TKey,TValue}"/> keyed by strings added one at a time as each is read
-        /// into the one entry (<see cref="MapTable{TKey,TValue}.Add(Dictionary{TKey,TValue}, TKey, TValue, bool,
-        /// bool)"/>): generic over the value only, a value without references or a string
-        /// (<see cref="PairAdds"/>), so never shared code.
-        /// </summary>
-        internal readonly struct KeyAdds<TValue> : INinoRunStore
-        {
-            private readonly Dictionary<string, TValue> _dictionary;
-            private readonly bool _insert, _walk;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public KeyAdds(Dictionary<string, TValue> dictionary, bool insert, bool walk)
-            {
-                _dictionary = dictionary;
-                _insert = insert;
-                _walk = walk;
-            }
-
-            public bool OneSlot
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => true;
-            }
-
-            // A call on the store's home, as <see cref="SetAdds"/>'s.
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Stored(ref byte element)
-            {
-                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
-                MapTable<string, TValue>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
-            }
-        }
-
-        /// <summary>As <see cref="KeyAdds{TValue}"/>, a dictionary whose values are strings and keys are not.</summary>
-        internal readonly struct ValueAdds<TKey> : INinoRunStore
-        {
-            private readonly Dictionary<TKey, string> _dictionary;
-            private readonly bool _insert, _walk;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ValueAdds(Dictionary<TKey, string> dictionary, bool insert, bool walk)
-            {
-                _dictionary = dictionary;
-                _insert = insert;
-                _walk = walk;
-            }
-
-            public bool OneSlot
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => true;
-            }
-
-            // A call on the store's home, as <see cref="SetAdds"/>'s.
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Stored(ref byte element)
-            {
-                ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, string>>(ref element);
-                MapTable<TKey, string>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
-            }
-        }
-
-        /// <summary>
         /// A read slot for two strings in either encoding. Its concrete members keep the item chain out of
         /// shared generic code, where invoking its read required an indirect call per pair.
         /// </summary>
@@ -553,68 +490,7 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>A scratch pair with one string key and a value of the other item type.</summary>
-        internal struct StringKey<T>
-        {
-            public string Key;
-            public T Value;
-
-            internal readonly struct KeyMember : INinoMember
-            {
-                public int Size => Unsafe.SizeOf<string>();
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public ref byte Ref(ref byte item) =>
-                    ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Key);
-            }
-
-            internal readonly struct ValueMember : INinoMember
-            {
-                public int Size => Unsafe.SizeOf<T>();
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public ref byte Ref(ref byte item) =>
-                    ref Unsafe.As<T, byte>(ref Unsafe.As<byte, StringKey<T>>(ref item).Value);
-            }
-        }
-
-        /// <summary>As <see cref="KeyAdds{TValue}"/>, a dictionary of strings to strings: not generic.</summary>
-        internal readonly struct PairAdds : INinoRunStore
-        {
-            private readonly Dictionary<string, string> _dictionary;
-            private readonly bool _insert, _walk;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public PairAdds(Dictionary<string, string> dictionary, bool insert, bool walk)
-            {
-                _dictionary = dictionary;
-                _insert = insert;
-                _walk = walk;
-            }
-
-            public bool OneSlot
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => true;
-            }
-
-            // A call on the store's home, as <see cref="SetAdds"/>'s.
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            public void Stored(ref byte element)
-            {
-                ref var entry = ref Unsafe.As<byte, StringPair>(ref element);
-                MapTable<string, string>.Add(_dictionary, entry.Key, entry.Value, _insert, _walk);
-            }
-        }
-
-        /// <summary>
-        /// As <see cref="PairAdds"/>, into a dictionary that guards its own buckets (strings on .NET: neither inserted
-        /// nor walked, <see cref="HashTables.Plan{TKey,TValue}"/>): each pair added through the dictionary, a repeated
-        /// key invalid data, inline in the read loop. Its one field, the dictionary, leaves the loop its source, bytes
-        /// left, count and slot in the callee-saved registers; through <see cref="PairAdds"/>' call on its home each
-        /// pair took a call more and its key and value back from memory (CommonTypesTest's StringDictionary: 1,000
-        /// pairs read in 1.16 to 1.50 times main's time on runners, run 46116965014).
-        /// </summary>
+        /// <summary>Adds a string pair to a dictionary that guards its own buckets.</summary>
         internal readonly struct GuardedPairAdds : INinoRunStore
         {
             private readonly Dictionary<string, string> _dictionary;
@@ -632,31 +508,6 @@ namespace Nino.Core.Internal
             public void Stored(ref byte element)
             {
                 ref var entry = ref Unsafe.As<byte, StringPair>(ref element);
-                if (entry.Key == null)
-                    NinoThrow.NullKey(_dictionary);
-                NinoCollections.AddUnique(_dictionary, entry.Key, entry.Value);
-            }
-        }
-
-        /// <summary>As <see cref="GuardedPairAdds"/>, a dictionary keyed by strings whose values are not strings
-        /// (<see cref="KeyAdds{TValue}"/>).</summary>
-        internal readonly struct GuardedKeyAdds<TValue> : INinoRunStore
-        {
-            private readonly Dictionary<string, TValue> _dictionary;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public GuardedKeyAdds(Dictionary<string, TValue> dictionary) => _dictionary = dictionary;
-
-            public bool OneSlot
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => true;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Stored(ref byte element)
-            {
-                ref var entry = ref Unsafe.As<byte, StringKey<TValue>>(ref element);
                 if (entry.Key == null)
                     NinoThrow.NullKey(_dictionary);
                 NinoCollections.AddUnique(_dictionary, entry.Key, entry.Value);

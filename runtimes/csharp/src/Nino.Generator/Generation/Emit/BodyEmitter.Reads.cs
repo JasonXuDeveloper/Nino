@@ -529,7 +529,7 @@ internal sealed partial class BodyEmitter
         bool previous = false;
         foreach (var group in RawBlock.Groups(members))
         {
-            bool direct = group[0].Raw != null;
+            bool direct = group[0].Raw != null || group[0].NullableFixedWire || CursorNullable(group[0]) >= 0;
             if (previous && direct)
                 return true;
             previous = direct;
@@ -650,10 +650,9 @@ internal sealed partial class BodyEmitter
             return;
         }
 
-        string formatter = Formatter(member);
         if (!inPlace)
         {
-            EmitFormatterRead(formatter, r, Local(member), cursor);
+            EmitFormatterRead(member, r, Local(member), cursor);
             return;
         }
 
@@ -663,7 +662,7 @@ internal sealed partial class BodyEmitter
             // so its reuse path folds away; then stored.
             _w.Open();
             _w.Line($"{member.TypeName} __t = null;");
-            EmitFormatterRead(formatter, r, "__t", cursor);
+            EmitFormatterRead(member, r, "__t", cursor);
             _w.Line(Set(_m, member, _mode.Target, "__t"));
             _w.Close();
             return;
@@ -672,14 +671,14 @@ internal sealed partial class BodyEmitter
         var reference = Ref(_m, member, _mode.Target);
         if (reference != null)
         {
-            EmitFormatterRead(formatter, r, reference, cursor);
+            EmitFormatterRead(member, r, reference, cursor);
             return;
         }
 
         // Properties: read through a local so the existing instance is reused, then assign it back.
         _w.Open();
         _w.Line($"var __t = {Get(_m, member, _mode.Target)};");
-        EmitFormatterRead(formatter, r, "__t", cursor);
+        EmitFormatterRead(member, r, "__t", cursor);
         _w.Line(Set(_m, member, _mode.Target, "__t"));
         _w.Close();
     }
@@ -697,10 +696,48 @@ internal sealed partial class BodyEmitter
         return "__text.Value";
     }
 
-    private void EmitFormatterRead(string formatter, string reader, string value, bool cursor)
+    // The fixed-width built-ins read only their wire value, with no reference or deferral context.
+    private static int FixedBuiltInBytes(string formatter) => formatter switch
     {
+        Core + "DateTimeOffsetFormatter" => NinoWire.DateTimeOffsetSize,
+        Core + "IntPtrFormatter" or Core + "UIntPtrFormatter" => sizeof(long),
+        _ => -1,
+    };
+
+    private static int CursorNullable(MemberModel member)
+    {
+        var formatter = member.Formatter;
+        if (formatter.Name == Core + "UnmanagedNullableFormatter")
+            return 0;
+        return formatter.Name == Core + "NullableFormatter" && formatter.Args.Length == 2
+            ? FixedBuiltInBytes(formatter.Args[1].Name)
+            : -1;
+    }
+
+    private void EmitFormatterRead(MemberModel member, string reader, string value, bool cursor)
+    {
+        int fixedSize = cursor ? CursorNullable(member) : -1;
+        if (cursor && (fixedSize >= 0 || member.NullableFixedWire))
+        {
+            _w.Open();
+            string read;
+            if (fixedSize == 0)
+                read = $"{Core}Reader.ReadCursorNullableRaw(ref __cur, __avail, ref {value})";
+            else
+            {
+                var args = member.Formatter.Args;
+                string size = fixedSize > 0 ? ", " + fixedSize.ToString(CultureInfo.InvariantCulture) : "";
+                read = $"{Core}Reader.ReadCursorNullable<{args[0]}, {args[1]}>(ref __cur, __avail, ref {value}{size})";
+            }
+            _w.Line($"int __size = {read};");
+            AdvanceReadCursor("__size");
+            _w.Close();
+            return;
+        }
+
         if (cursor)
             GiveReadCursor(reader);
+        string formatter = Formatter(member);
         if (reader == "__r")
         {
             // An outlined member must take the caller's ref, not the hot struct body's local reader.

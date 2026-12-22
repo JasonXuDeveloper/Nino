@@ -51,53 +51,20 @@ namespace Nino.Immutable
                         value.GetEnumerator(), value.Count, ref writer, direct);
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableDictionary<TKey, TValue> value)
+        public void Deserialize(ref Reader reader, ref ImmutableDictionary<TKey, TValue> value) =>
+            ImmutableCollections.ReadMap<TKey, TValue, TKeyFormatter, TValueFormatter, ImmutableDictionary<TKey, TValue>, Builder>(
+                ref reader, ref value);
+
+        private readonly struct Builder : IImmutableBuilder<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>>
         {
-            if (NinoTreeInput<TKey>.ReadsRaw<TKeyFormatter>() && NinoTreeInput<TValue>.ReadsRaw<TValueFormatter>())
-            {
-                var original = reader;
-                int stride = Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
-                var payload = ImmutableCollections.ReadWire(ref reader, stride, out int count);
-                if (count <= 0)
-                {
-                    value = count == 0 ? ImmutableDictionary<TKey, TValue>.Empty : null;
-                    return;
-                }
+            public ImmutableDictionary<TKey, TValue> Empty => ImmutableDictionary<TKey, TValue>.Empty;
 
-                if (ImmutableReadCache<ImmutableDictionary<TKey, TValue>>.Find(payload) is { } cached)
-                {
-                    value = cached;
-                    return;
-                }
-
-                // A pair is a block of its key and value, with no CLR padding between them on the wire.
-                // Decode a miss through the existing pair kernel.
-                var built = Read(ref original);
-                value = ImmutableReadCache<ImmutableDictionary<TKey, TValue>>.Remember(payload, built);
-                return;
-            }
-
-            value = Read(ref reader);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ImmutableDictionary<TKey, TValue> Build(KeyValuePair<TKey, TValue>[] pairs, int count) => BuildTree(pairs, count);
         }
 
-        private static ImmutableDictionary<TKey, TValue> Read(ref Reader reader)
-        {
-            var pairs = NinoTreeInput<KeyValuePair<TKey, TValue>>.ReadRented<
-                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(ref reader, out int count);
-            if (pairs == null)
-                return null;
-            try
-            {
-                return Build(pairs, count);
-            }
-            finally
-            {
-                NinoTreeInput<KeyValuePair<TKey, TValue>>.ReturnRented(pairs);
-            }
-        }
-        // As ImmutableHashSet<T>'s, out of line.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableDictionary<TKey, TValue> Build(KeyValuePair<TKey, TValue>[] pairs, int count)
+        private static ImmutableDictionary<TKey, TValue> BuildTree(KeyValuePair<TKey, TValue>[] pairs, int count)
         {
             if (count == 0)
                 return ImmutableDictionary<TKey, TValue>.Empty;

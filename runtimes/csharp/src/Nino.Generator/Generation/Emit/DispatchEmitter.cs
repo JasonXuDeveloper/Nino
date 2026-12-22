@@ -783,12 +783,7 @@ internal static class DispatchEmitter
         w.Line($"{services}NinoRun.WriteDeepRow<{t}, {root.Self}>(ref first, count, ref writer);");
         w.Line("return;");
         w.Close();
-        w.Line($"ref {t} item = ref {services}NinoRun.Slot<{t}>(ref first);");
-        w.Open("for (; count > 0; count--, item = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref item, 1))");
-        w.Line("var value = item;");
-        w.Line("if (value == null) writer.UnsafeWrite(0);");
-        w.Line($"else if (!default(__Cases).TryWriteBody(value, ref writer)) {WriteOtherCase(services, "ref writer")};");
-        w.Close();
+        w.Line($"{services}NinoDispatch.WriteBodies<{t}, __Cases>(ref first, count, global::System.IntPtr.Size, ref writer);");
         w.Close();
         w.Line("#endif");
     }
@@ -826,7 +821,7 @@ internal static class DispatchEmitter
 
         string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
         w.Line(writeBodies
-            ? $"{services}NinoDispatch.WriteBodies<{t}, __Cases>(run, ref target);"
+            ? $"{services}NinoDispatch.WriteBodies<{t}, __Cases>(ref run.First, run.Count, run.Stride, ref target);"
             : $"{writeRun}(run, ref target, entries: false, outlineUnknown: true);");
         w.Close();
         w.Line();

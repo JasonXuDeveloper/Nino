@@ -211,7 +211,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
+        internal static void ReadEach<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
             Reader copy = reader;

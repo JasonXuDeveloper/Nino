@@ -400,8 +400,7 @@ namespace Nino.Core.Internal
                 AddRawSetEntry(set, ref first, ref entry, ref head, i, key, hash, bias);
             }
 
-            ObjectFields.At<int>(set, SetFields.Bound) = count;
-            ObjectFields.At<int>(set, SetFields.Count) = count;
+            PublishCount(set, count, in SetFields);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -475,8 +474,7 @@ namespace Nino.Core.Internal
                 entry = ref Unsafe.Add(ref entry, stride);
             }
 
-            ObjectFields.At<int>(table, at.Bound) = count;
-            ObjectFields.At<int>(table, at.Count) = count;
+            PublishCount(table, count, in at);
         }
 
         // CoreCLR's public comparer unwraps its internal string comparer. Existing buckets must use the stored hash.

@@ -114,7 +114,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// As <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, the read: the pairs of <paramref name="run"/> from
         /// the data at <paramref name="data"/> (<paramref name="end"/> bytes), each handed to <paramref name="store"/>
-        /// (in place, or a set's or a dictionary's adds); returns the bytes read.
+        /// (in place or into fresh dictionary entries); returns the bytes read.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Read<TA, TB, TFormatterA, TFormatterB, TStore>(scoped in NinoRun run, int a, int b,
@@ -137,41 +137,18 @@ namespace Nino.Core.Internal
             where TStore : struct, INinoRunStore
         {
             return NinoCursor.FormatterItem<TFormatterB>()
-                ? ReadPair<TB, TItemA, TFormatterB, TStore>(run, a, b, ref data, end, store)
-                : ReadPair<TB, TItemA, NinoScalarCursor<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
+                ? ReadPair<TItemA, TFormatterB, TStore>(run, a, b, ref data, end, store)
+                : ReadPair<TItemA, NinoScalarCursor<TB, TFormatterB>, TStore>(run, a, b, ref data, end, store);
         }
 
-        /// <summary>
-        /// The read of a pair's run, <typeparamref name="TItemA"/> at <paramref name="a"/> and
-        /// <typeparamref name="TItemB"/> at <paramref name="b"/>: in place over the run rebased to the first item, as
-        /// the write's (<see cref="WriteSecond{TItemA,TB,TFormatterB}"/>), one offset fewer in a register; into one
-        /// slot handed to a store (<see cref="INinoRunStore.OneSlot"/>) at both offsets, the store taking the element
-        /// as it is.
-        /// </summary>
+        /// <summary>Reads a pair in place over the run rebased to its first item.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadPair<TB, TItemA, TItemB, TStore>(scoped in NinoRun run, int a, int b, ref byte data, int end,
+        private static int ReadPair<TItemA, TItemB, TStore>(scoped in NinoRun run, int a, int b, ref byte data, int end,
             TStore store)
             where TItemA : struct, INinoItem
             where TItemB : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            if (store.OneSlot)
-            {
-                if ((typeof(TItemA) == typeof(StringFormatter) || typeof(TItemA) == typeof(Utf8StringFormatter)) &&
-                    (typeof(TItemB) == typeof(StringFormatter) || typeof(TItemB) == typeof(Utf8StringFormatter)))
-                {
-                    return ReadStringSlot<TItemA, TItemB, TStore>(run, ref data, end, store);
-                }
-
-                if (typeof(TItemA) == typeof(StringFormatter) || typeof(TItemA) == typeof(Utf8StringFormatter))
-                {
-                    var pair = default(NinoItemAt<NinoStringRuns.StringKey<TB>.KeyMember, TItemA,
-                        NinoItemAt<NinoStringRuns.StringKey<TB>.ValueMember, TItemB>>);
-                    return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringKey<TB>));
-                }
-
-                return NinoStringRuns.Read(run, Of<TItemA, TItemB>(a, b), ref data, end, store);
-            }
             var items = run.Items(a);
             var pairItems = From<TItemA, TItemB>(b - a);
             return typeof(TStore) == typeof(NinoStringRuns.InPlace)
@@ -185,20 +162,10 @@ namespace Nino.Core.Internal
         {
             // The cursor loop uses its own typed scratch pair. This run only supplies the count.
             var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            return ReadStringSlot<StringFormatter, StringFormatter, NinoStringRuns.GuardedPairAdds>(run,
-                ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadStringSlot<TItemA, TItemB, TStore>(scoped in NinoRun run, ref byte data, int end,
-            TStore store)
-            where TItemA : struct, INinoItem
-            where TItemB : struct, INinoItem
-            where TStore : struct, INinoRunStore
-        {
-            var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, TItemA,
-                NinoItemAt<NinoStringRuns.StringPair.ValueMember, TItemB>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, store, default(NinoStringRuns.StringPair));
+            var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, StringFormatter,
+                NinoItemAt<NinoStringRuns.StringPair.ValueMember, StringFormatter>>);
+            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary),
+                default(NinoStringRuns.StringPair));
         }
 
         /// <summary>The chain of a pair: <typeparamref name="TItemA"/> at <paramref name="a"/>, then
@@ -427,27 +394,6 @@ namespace Nino.Core.Internal
                 default(TFormatterA).Deserialize(ref reader, ref Unsafe.As<byte, TA>(ref key));
                 default(TFormatterB).Deserialize(ref reader, ref Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)));
             }
-        }
-
-        // Bind the key and value before entering the one-slot cursor loop for a fresh guarded map.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void ReadSealedMap<TValue, TKeyFormatter, TValueFormatter>(
-            Dictionary<string, TValue> dictionary, int length, ref Reader reader)
-            where TKeyFormatter : struct, INinoFormatter<string>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-        {
-            ref byte data = ref reader.Peek();
-            var run = new NinoRun(ref data, length, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            NinoStringRuns.StringKey<TValue> slot = default;
-            ref byte first = ref Unsafe.As<NinoStringRuns.StringKey<TValue>, byte>(ref slot);
-            int key = (int)Unsafe.ByteOffset(ref first, ref Unsafe.As<string, byte>(ref slot.Key));
-            int value = (int)Unsafe.ByteOffset(ref first, ref Unsafe.As<TValue, byte>(ref slot.Value));
-            // The item chain depends only on the concrete formatter types. The generic slot layout is resolved once.
-            var pair = Of<TKeyFormatter, TValueFormatter>(key, value);
-            int read = NinoStringRuns.ReadCore(run, ref pair, ref data, reader.Remaining,
-                new NinoStringRuns.GuardedKeyAdds<TValue>(dictionary), slot,
-                next: 0, allowLeave: false, out _);
-            reader.UnsafeAdvance(read);
         }
 
         /// <summary>The first item can be decoded together with the second item's type id.</summary>

@@ -132,6 +132,13 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoFormatter<T> =>
             NinoFlatRuns.ReadRun<T, TFormatter, Sealed>(in run, ref reader, depth);
 
+        /// <summary>Reads a run of sealed values through their formatter's generated body.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadSealedFormatted<T, TFormatter>(in NinoRun run, ref Reader reader)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T> =>
+            NinoFlatRuns.ReadEach<T, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
+
         /// <summary>As <see cref="ReadSealed{T,TFormatter}"/>, a class that is not sealed: another type id through
         /// <typeparamref name="TFormatter"/>.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]

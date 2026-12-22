@@ -217,12 +217,11 @@ namespace Nino.UnitTests
         private static FlatBareTwin Twin(FlatBare v) => v == null ? null : new FlatBareTwin { A = v.A, B = v.B, C = v.C, D = v.D };
 
         /// <summary>
-        /// Step B of #355: properties (through their accessors), raw T?s (slot items) and bodies without a string go
-        /// through the one item chain, with the bytes of twins written by generated bodies, read back new and into
-        /// existing elements, the runs through the kernels (their drivers on the stack), and hostile data rejected.
+        /// Flat runs with strings use the item chain. The string-free slot body reads through its formatter.
+        /// Both match the bytes of the twins, read into fresh and existing elements, and reject incomplete input.
         /// </summary>
         [TestMethod]
-        public void PropertiesAndSlotsTakeTheChain()
+        public void FlatRunsWithAndWithoutStrings()
         {
             Assert.IsTrue(HasFlat(Formatter<FlatSlots>()));
             Assert.IsTrue(HasFlat(Formatter<FlatBare>()));
@@ -255,6 +254,10 @@ namespace Nino.UnitTests
                 byte[] bareBytes = NinoSerializer.Serialize(bare);
                 CollectionAssert.AreEqual(NinoSerializer.Serialize(bare.Select(Twin).ToArray()), bareBytes, $"bare {count}");
                 CollectionAssert.AreEqual(bareBytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatBare[]>(bareBytes)));
+                CollectionAssert.AreEqual(bareBytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<FlatBare>>(bareBytes)));
+                var existingBare = Enumerable.Range(0, count).Select(_ => new FlatBare { B = 7, D = 9 }).ToArray();
+                NinoDeserializer.Deserialize(bareBytes, ref existingBare);
+                CollectionAssert.AreEqual(bareBytes, NinoSerializer.Serialize(existingBare), $"bare into existing {count}");
             }
 
             // A presence byte of a T? other than 0 or 1, in a run: invalid data.
@@ -268,7 +271,7 @@ namespace Nino.UnitTests
             Assert.IsTrue(slotReads[0].Contains("NinoFlat`2.ReadSealed"), "FlatSlots[] read");
             var (bareWrites, bareReads) = Stacks(Enumerable.Range(0, 100).Select(static i => new FlatBare { A = i }).ToArray());
             Assert.IsTrue(bareWrites[0].Contains("NinoFlat`2.WriteSealed"), "FlatBare[] write");
-            Assert.IsTrue(bareReads[0].Contains("NinoFlat`2.ReadSealed"), "FlatBare[] read");
+            Assert.IsTrue(bareReads[0].Contains("NinoFlatRuns.ReadEach"), "FlatBare[] read");
         }
 
         /// <summary>

@@ -102,11 +102,7 @@ namespace Nino.Core.CompilerServices
         {
             try
             {
-                int patch = -1;
-                if (count < 0)
-                    patch = writer.ReserveInt32();
-                else
-                    writer.WriteLength(count);
+                int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
 
                 int written = default(TFormatter).WriteNodes(walk, count, key, ref writer);
                 if (patch >= 0)
@@ -202,10 +198,9 @@ namespace Nino.Core.CompilerServices
         bool Take(object node, ref T item);
     }
 
-    /// <summary>The checked offsets and item accessor of a fixed-width tree's node layout.</summary>
-    /// <typeparam name="T">The item stored at each node.</typeparam>
+    /// <summary>The checked layout of a binary tree's nodes.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public interface INinoFixedTreeNodes<T>
+    public interface INinoTreeLayout
     {
         /// <summary>The collection's empty node, or null for a null-terminated layout.</summary>
         object EmptyNode { get; }
@@ -213,20 +208,12 @@ namespace Nino.Core.CompilerServices
         nint LeftOffset { get; }
         /// <summary>The byte offset of the right child.</summary>
         nint RightOffset { get; }
-        /// <summary>Copies the item at a nonempty node to the destination.</summary>
-        /// <param name="node">A nonempty node of the verified layout.</param>
-        /// <param name="item">The destination for the item.</param>
-        void CopyItem(object node, ref T item);
     }
 
     /// <summary>Emits a node of a verified tree into a bounded, fixed-width reservation.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public interface INinoFixedTreeWriter
+    public interface INinoFixedTreeWriter : INinoTreeLayout
     {
-        object EmptyNode { get; }
-        nint LeftOffset { get; }
-        nint RightOffset { get; }
-
         /// <summary>Emits a node after the last written byte and returns the new position.</summary>
         ref byte Write(object node, ref byte cursor, ref byte limit);
 
@@ -285,12 +272,12 @@ namespace Nino.Core.CompilerServices
         /// <param name="count">The number of items in the tree.</param>
         /// <param name="writer">The writer that receives the count and items.</param>
         /// <returns>True if the tree was written. False leaves the writer untouched.</returns>
-        /// <remarks>Callers must verify that the nodes match the supplied layout and check the version of mutable trees.</remarks>
+        /// <remarks>Callers must verify the layout, provide exactly one item per node and check mutable tree versions.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryWriteFixedNodes<T, TFormatter, TNodes>(object root, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoFixedTreeNodes<T>
+            where TNodes : struct, INinoTreeLayout, INinoTreeNodes<T>
         {
             var kind = NinoKind.Of<T, TFormatter>();
             if (kind != NinoElementKind.Raw && kind != NinoElementKind.Block)
@@ -353,12 +340,12 @@ namespace Nino.Core.CompilerServices
             return ref cursor;
         }
 
-        /// <summary>Writes a verified fixed-width subtree into an existing reservation.</summary>
+        /// <summary>Writes a verified fixed-width subtree with one item per node into an existing reservation.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref byte WriteFixedSubtree<T, TFormatter, TNodes>(object root, ref byte cursor, ref byte end)
             where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoFixedTreeNodes<T>
+            where TNodes : struct, INinoTreeLayout, INinoTreeNodes<T>
         {
             if (NinoGather.FixedSize<T, TFormatter>() <= 0)
                 NinoThrow.ModifiedDuringWrite();
@@ -367,7 +354,7 @@ namespace Nino.Core.CompilerServices
 
         private readonly struct FixedItems<T, TFormatter, TNodes> : INinoFixedTreeWriter
             where TFormatter : struct, INinoFormatter<T>
-            where TNodes : struct, INinoFixedTreeNodes<T>
+            where TNodes : struct, INinoTreeLayout, INinoTreeNodes<T>
         {
             public object EmptyNode => default(TNodes).EmptyNode;
             public nint LeftOffset => default(TNodes).LeftOffset;
@@ -397,11 +384,11 @@ namespace Nino.Core.CompilerServices
             private static void Put(object node, ref byte destination)
             {
                 if (NinoGather.InPlace<T, TFormatter>())
-                    default(TNodes).CopyItem(node, ref Unsafe.As<byte, T>(ref destination));
+                    default(TNodes).Take(node, ref Unsafe.As<byte, T>(ref destination));
                 else
                 {
                     T item = default;
-                    default(TNodes).CopyItem(node, ref item);
+                    default(TNodes).Take(node, ref item);
                     NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
                 }
             }

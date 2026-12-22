@@ -8,8 +8,80 @@ using Nino.Core;
 
 namespace Nino.Immutable
 {
+    internal interface IImmutableBuilder<T, TCollection>
+    {
+        TCollection Empty { get; }
+        TCollection Build(T[] items, int count);
+    }
+
     internal static class ImmutableCollections
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadMap<TKey, TValue, TKeyFormatter, TValueFormatter, TCollection, TBuilder>(
+            ref Reader reader, ref TCollection value)
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+            where TCollection : class
+            where TBuilder : struct, IImmutableBuilder<KeyValuePair<TKey, TValue>, TCollection>
+        {
+            if (NinoTreeInput<TKey>.ReadsRaw<TKeyFormatter>() && NinoTreeInput<TValue>.ReadsRaw<TValueFormatter>())
+            {
+                var original = reader;
+                if (TryReadCached<KeyValuePair<TKey, TValue>, TCollection, TBuilder>(ref reader,
+                        Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), out var payload, out var cached))
+                    value = cached;
+                else
+                {
+                    // Decode compact wire pairs through their formatter, including pairs with CLR padding.
+                    var built = ReadItems<KeyValuePair<TKey, TValue>,
+                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, TCollection, TBuilder>(ref original);
+                    value = ImmutableReadCache<TCollection>.Remember(payload, built);
+                }
+                return;
+            }
+
+            value = ReadItems<KeyValuePair<TKey, TValue>,
+                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, TCollection, TBuilder>(ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryReadCached<T, TCollection, TBuilder>(
+            ref Reader reader, int stride, out ReadOnlySpan<byte> payload, out TCollection value)
+            where TCollection : class
+            where TBuilder : struct, IImmutableBuilder<T, TCollection>
+        {
+            int count = reader.ReadLength(stride);
+            if (count <= 0)
+            {
+                payload = default;
+                value = count == 0 ? default(TBuilder).Empty : null;
+                return true;
+            }
+
+            payload = reader.ReadRaw(count * stride);
+            value = ImmutableReadCache<TCollection>.Find(payload);
+            return value != null;
+        }
+
+        internal static TCollection ReadItems<T, TFormatter, TCollection, TBuilder>(ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TCollection : class
+            where TBuilder : struct, IImmutableBuilder<T, TCollection>
+        {
+            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
+            if (items == null)
+                return null;
+
+            try
+            {
+                return default(TBuilder).Build(items, count);
+            }
+            finally
+            {
+                NinoTreeInput<T>.ReturnRented(items);
+            }
+        }
+
         // Sorting and some public builders need random access to the whole run.
         internal static T[] RentAligned<T>(NinoTreeInput<T> input)
         {
@@ -25,13 +97,6 @@ namespace Nino.Immutable
             T[] array = null;
             default(ArrayFormatter<T, TFormatter>).Deserialize(ref reader, ref array);
             return array;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ReadOnlySpan<byte> ReadWire(ref Reader reader, int stride, out int count)
-        {
-            count = reader.ReadLength(stride);
-            return count > 0 ? reader.ReadRaw(count * stride) : default;
         }
 
         /// <summary>

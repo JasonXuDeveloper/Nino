@@ -182,8 +182,7 @@ namespace Nino.Immutable
         }
 
         /// <summary>A node's key and value, which it keeps as two fields, made into its pair.</summary>
-        private readonly struct NodePairs : INinoTreeNodes<KeyValuePair<TKey, TValue>>,
-            INinoFixedTreeNodes<KeyValuePair<TKey, TValue>>
+        private readonly struct NodePairs : INinoTreeLayout, INinoTreeNodes<KeyValuePair<TKey, TValue>>
         {
             public object EmptyNode => End;
             public nint LeftOffset => LeftAt;
@@ -192,15 +191,9 @@ namespace Nino.Immutable
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public bool Take(object node, ref KeyValuePair<TKey, TValue> item)
             {
-                CopyItem(node, ref item);
-                return true;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void CopyItem(object node, ref KeyValuePair<TKey, TValue> item)
-            {
                 var pair = Unsafe.As<Node>(node);
                 item = new KeyValuePair<TKey, TValue>(pair._key, pair._value);
+                return true;
             }
         }
 
@@ -313,7 +306,7 @@ namespace Nino.Immutable
         public static NinoTreeItems<T> Items(ListNode<T> root, ListNode<T> end) =>
             new(root, end, LeftAt, RightAt, KeyAt);
 
-        internal readonly struct FixedNodes<TShape> : INinoFixedTreeNodes<T> where TShape : struct
+        internal readonly struct FixedNodes<TShape> : INinoTreeLayout, INinoTreeNodes<T> where TShape : struct
         {
             public object EmptyNode
             {
@@ -322,7 +315,12 @@ namespace Nino.Immutable
             }
             public nint LeftOffset => LeftAt;
             public nint RightOffset => RightAt;
-            public void CopyItem(object node, ref T item) => item = Unsafe.As<ListNode<T>>(node)._key;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Take(object node, ref T item)
+            {
+                item = Unsafe.As<ListNode<T>>(node)._key;
+                return true;
+            }
         }
     }
 
