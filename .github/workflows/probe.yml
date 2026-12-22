@@ -1,0 +1,67 @@
+name: Machine code probe (test branch)
+
+# Development only, on the test branch: never merge this file into main. A push that changes this file times one
+# benchmark on two commits on AMD's AVX-512 runners and prints the machine code the JIT made for it.
+on:
+  push:
+    branches: [bench/ab]
+    paths: [.github/workflows/probe.yml]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 2f44b0d2b
+  HEAD: 1c62ae5300572865fbf44b346580641b8943dc52
+  CLASS: CollectionsTest
+  METHOD: NinoSerializeIntDictionary
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - id: cpu
+        run: |
+          lscpu | grep 'Model name'
+          lscpu | grep -qE 'EPYC 9V' && echo go=true >> "$GITHUB_OUTPUT" || echo "::notice::not an AMD AVX-512 processor"
+      - if: steps.cpu.outputs.go == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ env.HEAD }}
+          persist-credentials: false
+      - if: steps.cpu.outputs.go == 'true'
+        uses: ./.github/actions/setup-dotnet
+      - if: steps.cpu.outputs.go == 'true'
+        run: |
+          set -uo pipefail
+          PERF=0 ROUNDS=3 runtimes/csharp/benchmarks/asm/loop.sh "$BASE" "$HEAD" "$CLASS.$METHOD"
+          cd /tmp/nino-loop
+          run() { # side
+            dll=$(ls "$1"/runtimes/csharp/benchmarks/Nino.Benchmark/bin/Release/net*/Nino.Benchmark.dll | sort -V | tail -1)
+            dotnet exec --additionalprobingpath ~/.nuget/packages host/loop.dll "$dll" "$CLASS" "$METHOD" 5 | tail -1
+          }
+          for r in 1 2; do for s in base head; do
+            echo "no PGO $s $(DOTNET_TieredPGO=0 run $s)"
+            echo "no tiering $s $(DOTNET_TieredCompilation=0 run $s)"
+            echo "256-bit $s $(DOTNET_PreferredVectorBitWidth=256 run $s)"
+          done; done
+          for s in base head; do
+            DOTNET_JitStdOutFile=/tmp/dis-$s.txt DOTNET_JitDisasm='WriteGroups* WriteEach* WriteFree* WriteEntries* Write* WriteRaw* NinoSerializeIntDictionary* Serialize*' run $s > /dev/null
+            echo "##### $s"
+            python3 - /tmp/dis-$s.txt <<'PY'
+          import sys
+          t = open(sys.argv[1]).read().split('; Assembly listing for method ')[1:]
+          last = {}
+          for x in t:
+              h = x.split('\n', 1)[0]
+              if 'Tier0' in h or 'Instrumented' in h: continue
+              if any(k in h for k in ('Nino.Core', 'CollectionsTest')): last[h.split(' (')[0]] = x
+          for x in last.values(): print('; METHOD ' + x)
+          PY
+          done
