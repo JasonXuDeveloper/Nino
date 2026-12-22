@@ -37,43 +37,30 @@ namespace Nino.Immutable
                     value.GetEnumerator(), value.Count, ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableHashSet<T> value)
-        {
-            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
-            {
-                value = ReadRaw(ref reader);
-                return;
-            }
-
-            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
-            if (items == null)
-            {
-                value = null;
-                return;
-            }
-
-            try
-            {
-                value = Build(items.AsSpan(0, count));
-            }
-            finally
-            {
-                NinoTreeInput<T>.ReturnRented(items);
-            }
-        }
+        public void Deserialize(ref Reader reader, ref ImmutableHashSet<T> value) =>
+            value = NinoTreeInput<T>.ReadsRaw<TFormatter>()
+                ? ReadRaw(ref reader)
+                : ImmutableCollections.ReadItems<T, TFormatter, ImmutableHashSet<T>, Builder>(ref reader);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static ImmutableHashSet<T> ReadRaw(ref Reader reader)
         {
-            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
-            if (count <= 0)
-                return count == 0 ? ImmutableHashSet<T>.Empty : null;
-            if (ImmutableReadCache<ImmutableHashSet<T>>.Find(payload) is { } cached)
-                return cached;
+            if (ImmutableCollections.TryReadCached<T, ImmutableHashSet<T>, Builder>(ref reader, Unsafe.SizeOf<T>(),
+                    out var payload, out var value))
+                return value;
 
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
             var built = HashTrees.Usable ? SetTree<T>.Create(input) : BuildAligned(input);
             return ImmutableReadCache<ImmutableHashSet<T>>.Remember(payload, built);
+        }
+
+        private readonly struct Builder : IImmutableBuilder<T, ImmutableHashSet<T>>
+        {
+            public ImmutableHashSet<T> Empty => ImmutableHashSet<T>.Empty;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ImmutableHashSet<T> Build(T[] items, int count) =>
+                BuildTree(items.AsSpan(0, count));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -82,7 +69,7 @@ namespace Nino.Immutable
             var items = ImmutableCollections.RentAligned(input);
             try
             {
-                return Build(items.AsSpan(0, input.Count));
+                return BuildTree(items.AsSpan(0, input.Count));
             }
             finally
             {
@@ -93,7 +80,7 @@ namespace Nino.Immutable
         // Built as its tree where it can be (HashTrees), else added one by one to a builder (CreateRange enumerates
         // through IEnumerable<T>); out of line.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableHashSet<T> Build(ReadOnlySpan<T> items)
+        private static ImmutableHashSet<T> BuildTree(ReadOnlySpan<T> items)
         {
             // Empty: the shared instance, which a builder would return too, without allocating one.
             if (items.Length == 0)

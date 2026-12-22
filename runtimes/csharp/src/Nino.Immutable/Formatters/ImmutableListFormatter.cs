@@ -34,45 +34,32 @@ namespace Nino.Immutable
                     value.GetEnumerator(), value.Count, ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableList<T> value)
-        {
-            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
-            {
-                value = ReadRaw(ref reader);
-                return;
-            }
-
-            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
-            if (items == null)
-            {
-                value = null;
-                return;
-            }
-
-            try
-            {
-                value = SortedTrees.Usable
-                    ? ListTree<T>.Create(new NinoTreeInput<T>(items.AsSpan(0, count)))
-                    : ImmutableList.CreateRange(new ArraySegment<T>(items, 0, count));
-            }
-            finally
-            {
-                NinoTreeInput<T>.ReturnRented(items);
-            }
-        }
+        public void Deserialize(ref Reader reader, ref ImmutableList<T> value) =>
+            value = NinoTreeInput<T>.ReadsRaw<TFormatter>()
+                ? ReadRaw(ref reader)
+                : ImmutableCollections.ReadItems<T, TFormatter, ImmutableList<T>, Builder>(ref reader);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static ImmutableList<T> ReadRaw(ref Reader reader)
         {
-            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
-            if (count <= 0)
-                return count == 0 ? ImmutableList<T>.Empty : null;
-            if (ImmutableReadCache<ImmutableList<T>>.Find(payload) is { } cached)
-                return cached;
+            if (ImmutableCollections.TryReadCached<T, ImmutableList<T>, Builder>(ref reader, Unsafe.SizeOf<T>(),
+                    out var payload, out var value))
+                return value;
 
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
             var built = SortedTrees.Usable ? ListTree<T>.Create(input) : BuildPublic(input);
             return ImmutableReadCache<ImmutableList<T>>.Remember(payload, built);
+        }
+
+        private readonly struct Builder : IImmutableBuilder<T, ImmutableList<T>>
+        {
+            public ImmutableList<T> Empty => ImmutableList<T>.Empty;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ImmutableList<T> Build(T[] items, int count) =>
+                SortedTrees.Usable
+                    ? ListTree<T>.Create(new NinoTreeInput<T>(items.AsSpan(0, count)))
+                    : ImmutableList.CreateRange(new ArraySegment<T>(items, 0, count));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

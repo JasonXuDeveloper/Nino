@@ -36,45 +36,32 @@ namespace Nino.Immutable
                     value.GetEnumerator(), value.Count, ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableSortedSet<T> value)
-        {
-            if (NinoTreeInput<T>.ReadsRaw<TFormatter>())
-            {
-                value = ReadRaw(ref reader);
-                return;
-            }
-
-            var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
-            if (items == null)
-            {
-                value = null;
-                return;
-            }
-
-            try
-            {
-                value = Build(new ArraySegment<T>(items, 0, count));
-            }
-            finally
-            {
-                NinoTreeInput<T>.ReturnRented(items);
-            }
-        }
+        public void Deserialize(ref Reader reader, ref ImmutableSortedSet<T> value) =>
+            value = NinoTreeInput<T>.ReadsRaw<TFormatter>()
+                ? ReadRaw(ref reader)
+                : ImmutableCollections.ReadItems<T, TFormatter, ImmutableSortedSet<T>, Builder>(ref reader);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static ImmutableSortedSet<T> ReadRaw(ref Reader reader)
         {
-            var payload = ImmutableCollections.ReadWire(ref reader, Unsafe.SizeOf<T>(), out int count);
-            if (count <= 0)
-                return count == 0 ? ImmutableSortedSet<T>.Empty : null;
-            if (ImmutableReadCache<ImmutableSortedSet<T>>.Find(payload) is { } cached)
-                return cached;
+            if (ImmutableCollections.TryReadCached<T, ImmutableSortedSet<T>, Builder>(ref reader, Unsafe.SizeOf<T>(),
+                    out var payload, out var value))
+                return value;
 
             var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
             var built = SortedTrees.Usable && input.Increasing()
                 ? SortedSetTree<T>.CreateOrdered(input)
                 : BuildAligned(input);
             return ImmutableReadCache<ImmutableSortedSet<T>>.Remember(payload, built);
+        }
+
+        private readonly struct Builder : IImmutableBuilder<T, ImmutableSortedSet<T>>
+        {
+            public ImmutableSortedSet<T> Empty => ImmutableSortedSet<T>.Empty;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ImmutableSortedSet<T> Build(T[] items, int count) =>
+                BuildTree(new ArraySegment<T>(items, 0, count));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -84,7 +71,7 @@ namespace Nino.Immutable
             try
             {
                 if (!SortedTrees.Usable)
-                    return Build(new ArraySegment<T>(items, 0, input.Count));
+                    return BuildTree(new ArraySegment<T>(items, 0, input.Count));
 
                 // Sort the rented workspace in place. The public builder would copy it before sorting.
                 var values = items.AsSpan(0, input.Count);
@@ -107,7 +94,7 @@ namespace Nino.Immutable
 
         // Built as its tree where it can be (SortedTrees), else by CreateRange, which sorts the elements.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableSortedSet<T> Build(ArraySegment<T> items) =>
+        private static ImmutableSortedSet<T> BuildTree(ArraySegment<T> items) =>
             items.Count == 0 ? ImmutableSortedSet<T>.Empty
             : SortedTrees.Usable && SortedSetTree<T>.Create(items.AsSpan()) is { } set
                 ? set
