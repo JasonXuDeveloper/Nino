@@ -199,11 +199,20 @@ namespace Nino.Core.CompilerServices
         /// Generated subtype dispatch: after a base's dispatch read a slot declared as <typeparamref name="T"/>,
         /// rejects data that named a type of the base that is not a <typeparamref name="T"/>.
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void EnsureSubtype<T>(object value) where T : class
+        /// <remarks>
+        /// Never inlined: the base's dispatch stored the object through a retyped reference (<see cref="AsBaseSlot{TSub,TBase}"/>),
+        /// so where the JIT sees the slot's declaration it takes the object for a <typeparamref name="T"/> and drops the
+        /// check, in Tier1 and without tiering, also for a value loaded from the slot as an object.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void EnsureSubtype<T>(ref T slot) where T : class
         {
-            if (value != null && value is not T)
-                NinoThrow.NotASubtype(typeof(T), value.GetType());
+            object value = Unsafe.As<T, object>(ref slot);
+            if (value == null || value is T)
+                return;
+            // The caller's slot must not keep an object its declared type does not allow.
+            slot = null;
+            NinoThrow.NotASubtype(typeof(T), value.GetType());
         }
 
         /// <summary>
