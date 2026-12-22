@@ -10,12 +10,13 @@ AssemblyLoadContext.Default.Resolving += (context, name) =>
     string path = Path.Combine(directory, name.Name + ".dll");
     return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
 };
-var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly).GetTypes().First(t => t.Name == args[1]);
+var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly).GetTypes().FirstOrDefault(t => t.Name == args[1])
+    ?? throw new ArgumentException($"no benchmark class {args[1]}");
 object instance = Activator.CreateInstance(type)!;
 foreach (var setup in type.GetMethods().Where(m => m.GetCustomAttributes().Any(a => a.GetType().Name == "GlobalSetupAttribute")))
     setup.Invoke(instance, null);
 
-var method = type.GetMethod(args[2])!;
+var method = type.GetMethod(args[2]) ?? throw new ArgumentException($"{args[1]} has no method {args[2]}");
 object? target = method.IsStatic ? null : instance;
 Func<object?> call;
 if (method.ReturnType == typeof(void))
