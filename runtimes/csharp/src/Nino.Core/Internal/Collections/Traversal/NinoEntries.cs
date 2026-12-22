@@ -173,21 +173,21 @@ namespace Nino.Core.Internal
         public static void Read(TTable table, int length, ref Reader reader, bool unpublished = false)
         {
             if (Blocks)
-            {
-                ref byte source = ref reader.ReadElements(length, NinoKind.Stride<TEntry, TFormatter>());
-                if (length == 0)
-                    return;
-                if (!unpublished)
-                    AddBlock(table, ref source, length);
-                else
-                    AddNewBlock(table, ref source, length);
-                return;
-            }
+                ReadBlock(table, length, ref reader, unpublished);
+            else if (length != 0)
+                ReadEach(table, length, ref reader, unpublished);
+        }
 
-            // An empty collection skips the outlined call.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadBlock(TTable table, int length, ref Reader reader, bool unpublished)
+        {
+            ref byte source = ref reader.ReadElements(length, NinoKind.Stride<TEntry, TFormatter>());
             if (length == 0)
                 return;
-            ReadEach(table, length, ref reader, unpublished);
+            if (unpublished)
+                AddNewBlock(table, ref source, length);
+            else
+                AddBlock(table, ref source, length);
         }
 
         /// <summary>
@@ -218,13 +218,13 @@ namespace Nino.Core.Internal
         private static void AddBlockEntries(TTable table, ref byte source, int length)
         {
             // The one loop of the adds that does not read from the reader: the caller took the block.
-            var adds = new NinoTableAdds<TEntry, TTable>(table, false, table.Walks);
+            bool walk = table.Walks;
             int size = NinoKind.Stride<TEntry, TFormatter>();
             for (int i = 0; i < length; i++, source = ref Unsafe.Add(ref source, size))
             {
                 TEntry entry = default;
                 default(TFormatter).ReadBlock(ref entry, ref source);
-                adds.Add(ref entry);
+                table.Add(ref entry, insert: false, walk);
             }
         }
 
@@ -302,24 +302,35 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadEach(TTable table, int length, ref Reader reader, bool unpublished)
         {
-            Reader local = default;
-            reader.CopyTo(ref local);
             bool insert = table.CanInsert(length);
-            if (NinoEntries.ShouldFill(insert, length))
+            if (TryFillEach(table, length, ref reader, insert, unpublished))
+                return;
+
+            bool walk = table.Walks;
+            Reader local = reader;
+            for (int i = 0; i < length; i++)
             {
-                if (unpublished)
-                    FillAndLinkEach(table, length, ref local);
-                else
-                    FillEach(table, length, ref local);
-            }
-            else
-            {
-                var adds = new NinoTableAdds<TEntry, TTable>(table, insert, table.Walks);
-                NinoGather.ReadEach<TEntry, NinoGather.Formatted<TEntry, TFormatter>, NinoTableAdds<TEntry, TTable>>(
-                    ref adds, length, ref local);
+                TEntry entry = default;
+                default(TFormatter).Deserialize(ref local, ref entry);
+                table.Add(ref entry, insert, walk);
             }
 
-            local.CopyTo(ref reader);
+            reader = local;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryFillEach(TTable table, int length, ref Reader reader, bool insert, bool unpublished)
+        {
+            if (!NinoEntries.ShouldFill(insert, length))
+                return false;
+
+            Reader local = reader;
+            if (unpublished)
+                FillAndLinkEach(table, length, ref local);
+            else
+                FillEach(table, length, ref local);
+            reader = local;
+            return true;
         }
 
         /// <summary>
@@ -360,9 +371,7 @@ namespace Nino.Core.Internal
     /// <summary>
     /// The adds of a hashed collection's entries read apart, one store for a set's and a dictionary's: each entry
     /// inserted (<see cref="HashTables.Insert{T}"/>) where the table takes it, else added by the collection and its
-    /// bucket walked as <see cref="HashTables.Plan{T}"/> says. What <see cref="NinoGather"/>'s read loops hand a chunk
-    /// (slots read by their kernels) or each value to, and <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>' adds
-    /// from a block.
+    /// bucket walked as <see cref="HashTables.Plan{T}"/> says. Receives chunks from the slot kernels.
     /// </summary>
     internal readonly struct NinoTableAdds<TEntry, TTable> : INinoGatherTarget<TEntry>
         where TTable : struct, INinoHashTable<TEntry, TTable>
@@ -520,11 +529,14 @@ namespace Nino.Core.Internal
         public static void Add(Dictionary<TKey, TValue> dictionary, TKey key, TValue value, bool insert, bool walk)
         {
             if (insert)
-            {
                 HashTables.Insert(dictionary, key, value);
-                return;
-            }
+            else
+                AddChecked(dictionary, key, value, walk);
+        }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void AddChecked(Dictionary<TKey, TValue> dictionary, TKey key, TValue value, bool walk)
+        {
             if (NinoUnsafe.IsNull(key))
                 NinoThrow.NullKey(dictionary);
             NinoCollections.AddUnique(dictionary, key, value);
