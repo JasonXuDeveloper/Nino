@@ -64,8 +64,8 @@ public class BlockFastPathTests
     {
         foreach (int count in new[] { 1, 2, 7, 8, 9, 32, 33, 63, 64, 65, 1000, 1001 })
         {
-            var values = Enumerable.Range(0, count).Select(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i))
-                .ToArray();
+            var values = Padding.Zeroed(Enumerable.Range(0, count).Select(i => ((double)i, -7L * i, (double)i / 3, (float)i, (byte)i))
+                .ToArray());
             var data = GuardedMemory.AtEnd(NinoSerializer.Serialize(values));
             if (data.IsEmpty)
                 Assert.Inconclusive("This host could not allocate a guard page.");
@@ -83,7 +83,7 @@ public class BlockFastPathTests
         // Every count up to a few groups: a group from the first value and one ending at the last, over the aligned ones.
         foreach (int n in Enumerable.Range(30, 100).Concat(new[] { 1000, 1001 }))
         {
-            var values = Enumerable.Range(0, n).Select(make).ToArray();
+            var values = Padding.Zeroed(Enumerable.Range(0, n).Select(make).ToArray());
             var bytes = NinoSerializer.Serialize(values);
             for (int shift = 0; shift < 8; shift++)
             {
@@ -96,8 +96,7 @@ public class BlockFastPathTests
                 NinoDeserializer.Deserialize(bytes, ref read);
                 CollectionAssert.AreEqual(values, read, $"{typeof(T)} n={n} shift={shift}");
                 // Every byte written, padding as zero, whatever the memory held: new arrays read as blocks are
-                // allocated uninitialized (NinoElements.CopiedWhole), and stale bytes must not show through. The
-                // values were built in zeroed memory, so their padding is zero.
+                // allocated uninitialized (NinoElements.CopiedWhole), and stale bytes must not show through.
                 if (block)
                     AssertSameBytes(values, read, $"{typeof(T)} n={n} shift={shift}");
             }

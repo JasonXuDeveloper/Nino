@@ -351,7 +351,7 @@ internal static class DispatchEmitter
         w.Line(GeneratedCode.Inline);
         w.Open(ReadSubtype(t));
         w.Line($"{via.Self}.__ReadSubtype(id, ref reader, ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value), prefixChecked);");
-        w.Line($"{services}NinoObject.EnsureSubtype<{t}>(value);");
+        w.Line($"{services}NinoObject.EnsureSubtype<{t}>(ref value);");
         w.Close();
     }
 
