@@ -1501,22 +1501,25 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
         {
-            if (fresh)
+            // An empty slot (every one of a new array or list) decodes here too: through ReadStringOver each string of
+            // a new collection took a call more, and string reads took 1.1 to 1.2 times main's time (run 50966972337).
+            string current = fresh ? null : At(ref item);
+            if (current == null)
             {
                 SizedString freshRead = NinoStrings.Read(ref source, available, null);
                 At(ref item) = freshRead.Value;
                 return freshRead.Size;
             }
 
-            string current = At(ref item);
 #if NET8_0_OR_GREATER
-            if (!inlineReuse && current != null && NinoSimd.TryReuseLatin1Block(ref source, available, current, out int size))
+            if (!inlineReuse && NinoSimd.TryReuseLatin1Block(ref source, available, current, out int size))
                 return size;
 #endif
             SizedString read = inlineReuse
                 ? NinoStrings.Read(ref source, available, current)
                 : Reader.ReadStringOver(ref source, available, current);
-            if (!ReferenceEquals(read.Value, current))
+            // Read the slot on the reuse arm so its old value is not live across the decoder.
+            if (!ReferenceEquals(read.Value, At(ref item)))
                 At(ref item) = read.Value;
             return read.Size;
         }
@@ -1631,6 +1634,22 @@ namespace Nino.Core.CompilerServices
         where TFormatter : struct, INinoFormatter<T>
         where TSize : struct, INinoSize
     {
+        /// <inheritdoc/>
+        bool INinoItem.SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoItem.WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = RequiredWriteSpace;
+            ref byte destination = ref cursor.Room(size, ref writer);
+            cursor.Advance(WriteAt(ref destination, size, ref item));
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {

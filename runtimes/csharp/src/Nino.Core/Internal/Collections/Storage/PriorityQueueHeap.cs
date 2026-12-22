@@ -56,7 +56,7 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Adopt<TElement, TPriority, TFormatter>(PriorityQueue<TElement, TPriority> queue,
-            int count, ref Reader reader, out bool adopted) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
+            int count, ref Reader reader, bool fresh, out bool adopted) where TFormatter : struct, INinoFormatter<(TElement, TPriority)>
         {
             var nodes = Fields<TElement, TPriority>.Nodes(queue);
             adopted = queue.Count == 0 && nodes.Length >= count;
@@ -65,7 +65,8 @@ namespace Nino.Core.Internal
                 return;
             }
             var heap = new System.Span<(TElement, TPriority)>(nodes, 0, count);
-            if (!NinoElements.ReadOverwrites<(TElement, TPriority), TFormatter>())
+            // A previous failed adoption can leave references in an existing queue's unpublished slots.
+            if (!fresh && !NinoElements.ReadOverwrites<(TElement, TPriority), TFormatter>())
                 heap.Clear();
             NinoRuns.Read<(TElement, TPriority), TFormatter>(heap, ref reader);
             if (InHeapOrder(heap, queue.Comparer))

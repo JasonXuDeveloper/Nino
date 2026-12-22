@@ -191,8 +191,10 @@ namespace Nino.Core.Internal
             int next = 0;
             while (true)
             {
-                reader.UnsafeAdvance(NinoStringRuns.ReadUntilLeave<TItem>(run, ref next, ref reader.Peek(),
-                    reader.Remaining));
+                var (elementsLeft, bytesLeft) = NinoStringRuns.ReadUntilLeave<TItem>(run, next, ref reader.Peek(),
+                    reader.Remaining);
+                reader.UnsafeAdvance(reader.Remaining - bytesLeft);
+                next = count - elementsLeft;
                 if (next >= count)
                     return;
                 ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), ref reader);

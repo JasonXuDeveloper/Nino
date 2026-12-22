@@ -92,6 +92,11 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
+            if (typeof(TFormatterA) == typeof(StringFormatter) && typeof(TFormatterB) == typeof(StringFormatter))
+                return NinoStringRuns.WriteFree(run, default(NinoItemAt<StringMapKey, StringFormatter,
+                    NinoItemAt<StringMapValue, StringFormatter>>), ref destination, available,
+                    Unsafe.SizeOf<CollectionFields.MapEntry<string, string>>());
+
             return NinoCursor.FormatterItem<TFormatterA>()
                 ? FreeSecond<TFormatterA, TB, TFormatterB>(run, a, b, ref destination, available)
                 : FreeSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(
@@ -109,6 +114,24 @@ namespace Nino.Core.Internal
                 ? NinoStringRuns.WriteFree(items, From<TItemA, TFormatterB>(b - a), ref destination, available)
                 : NinoStringRuns.WriteFree(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a),
                     ref destination, available);
+        }
+
+        private readonly struct StringMapKey : INinoMember
+        {
+            public int Size => IntPtr.Size;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Ref(ref byte item) =>
+                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Key);
+        }
+
+        private readonly struct StringMapValue : INinoMember
+        {
+            public int Size => IntPtr.Size;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Ref(ref byte item) =>
+                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Value);
         }
 
         /// <summary>
