@@ -91,9 +91,11 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int ReadCursor(ref TList value, int length, ref byte data, int available, bool plain)
         {
+            bool fresh = plain && value == null;
             var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            int read = length == 0 ? 0 : NinoStringRuns.ReadInline<T, TFormatter>(NinoRun.Of<T>(span), ref data, available);
+            int read = length == 0 ? 0 : NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(span), default,
+                ref data, available, fresh);
             ListAccess.Close(list, length, buffer);
             return read;
         }

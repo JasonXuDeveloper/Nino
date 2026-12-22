@@ -31,13 +31,6 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadInline<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
-            where TFormatter : struct, INinoFormatter
-        {
-            return ReadDense<T, TFormatter>(run, default, ref data, end);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int end, bool fresh = false)
             where TItem : struct, INinoItem =>
             fresh
@@ -293,14 +286,15 @@ namespace Nino.Core.Internal
             bool oneSlot = store.OneSlot;
             int stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
             int available = end;
-            ref byte element = ref (typeof(TSlot) != typeof(byte)
-                ? ref Unsafe.As<TSlot, byte>(ref slot)
-                : ref Unsafe.Add(ref run.First, (nint)next * stride));
+            ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
             bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
             int remaining = run.Count - next;
             for (; remaining > 0; remaining--)
             {
-                int read = item.ReadAt(ref source, available, ref element, fresh);
+                ref byte target = ref (typeof(TSlot) == typeof(byte)
+                    ? ref element
+                    : ref Unsafe.As<TSlot, byte>(ref slot));
+                int read = item.ReadAt(ref source, available, ref target, fresh);
                 if (read < 0 && item.Leaves)
                 {
                     if (allowLeave)
@@ -309,7 +303,7 @@ namespace Nino.Core.Internal
                 }
                 source = ref Unsafe.Add(ref source, (nint)(uint)read);
                 available -= read;
-                store.Stored(ref element);
+                store.Stored(ref target);
                 if (!oneSlot)
                     element = ref NinoRun.Next(ref element, stride);
             }

@@ -236,8 +236,8 @@ namespace Nino.Core.Internal
 
             var array = ArrayPool<T>.Shared.Rent(length);
             var span = new Span<T>(array, 0, length);
-            // Over default values: a rented array holds old ones (unless every element is overwritten).
-            if (!NinoElements.ReadOverwrites<T, TFormatter>())
+            // The fresh string cursor overwrites every slot, including nulls.
+            if (!NinoKind<TFormatter>.Strings && !NinoElements.ReadOverwrites<T, TFormatter>())
                 span.Clear();
             // A finally, not a catch that rethrows: a rethrow is a new throw from the catch, on top of the stack of
             // the first, so a failure deep in data that nests through here (a collection holding itself) would

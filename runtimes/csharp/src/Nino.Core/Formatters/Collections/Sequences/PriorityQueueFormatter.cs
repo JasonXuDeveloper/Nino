@@ -61,7 +61,8 @@ namespace Nino.Core
                 return;
 
             var queue = value;
-            if (queue == null)
+            bool fresh = queue == null;
+            if (fresh)
             {
                 // Sized for the pairs, unless they would take far more memory than the data (large elements or
                 // priorities): then it grows as they are added.
@@ -81,7 +82,7 @@ namespace Nino.Core
 
             if (length == 0)
                 return;
-            Read(queue, length, ref reader);
+            Read(queue, length, ref reader, fresh);
         }
 
         /// <summary>
@@ -89,18 +90,18 @@ namespace Nino.Core
         /// (<see cref="PriorityQueueHeap.Adopt"/>), else enqueued a chunk at a time.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
+        private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader, bool fresh)
         {
             if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 // An existing queue's heap grown for them as enqueuing them would grow it (step by step, to the same
                 // capacity), unless it would take far more memory than the data.
-                if (NinoElements.Fits(length, Unsafe.SizeOf<(TElement, TPriority)>(), reader.Remaining))
+                if (!fresh && NinoElements.Fits(length, Unsafe.SizeOf<(TElement, TPriority)>(), reader.Remaining))
                 {
                     for (int capacity = queue.EnsureCapacity(0); capacity < length;)
                         capacity = queue.EnsureCapacity(capacity + 1);
                 }
-                PriorityQueueHeap.Adopt<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(queue, length, ref reader, out bool adopted);
+                PriorityQueueHeap.Adopt<TElement, TPriority, ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(queue, length, ref reader, fresh, out bool adopted);
                 if (adopted)
                 {
                     return;

@@ -1634,6 +1634,22 @@ namespace Nino.Core.CompilerServices
         where TSize : struct, INinoSize
     {
         /// <inheritdoc/>
+        bool INinoItem.SupportsCursorWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => true;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoItem.WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            int size = RequiredWriteSpace;
+            ref byte destination = ref cursor.Room(size, ref writer);
+            cursor.Advance(WriteAt(ref destination, size, ref item));
+        }
+
+        /// <inheritdoc/>
         public bool Leaves
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]

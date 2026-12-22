@@ -394,6 +394,13 @@ namespace Nino.Core.Internal
         internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (NinoKind<TFormatter>.Strings)
+            {
+                reader.UnsafeAdvance(NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(values), default,
+                    ref reader.Peek(), reader.Remaining, fresh: true));
+                return;
+            }
+
             if (typeof(T).IsValueType && (RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue) &&
                 NinoKind<TFormatter>.ReadRuns)
