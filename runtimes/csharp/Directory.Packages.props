@@ -51,7 +51,7 @@
         <!-- The patched version of a package the Roslyn test libraries bring in (security advisory): never
              referenced, it pins the transitive dependency in Nino.UnitTests (CentralPackageTransitivePinningEnabled
              there). -->
-        <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14"/>
+        <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16"/>
     </ItemGroup>
 
     <!-- Benchmarks. -->
