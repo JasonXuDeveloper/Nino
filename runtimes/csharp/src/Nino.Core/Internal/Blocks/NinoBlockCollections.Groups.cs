@@ -68,7 +68,14 @@ namespace Nino.Core.Internal
             // group, by one more group each, unaligned, over values the aligned groups also write (the same bytes):
             // one at a time, up to a group less one at each end took up to a fifth of the time (1,000 (int, long):
             // 123 to 149 ns by the alignment of the blocks, 100 to 125 with the two groups).
-            int skip = FirstAligned((nuint)Unsafe.AsPointer(ref destination), size, 0, group, 63);
+            nuint target = (nuint)Unsafe.AsPointer(ref destination);
+            // A length header can leave 8-byte blocks at phase 4. No entry can then align the stores.
+            // For 16-to-8 packing, align the source instead when entries can reach a load boundary.
+            bool alignSource = NinoSimd.Prefer512 && size == 8 && Unsafe.SizeOf<T>() == 16 &&
+                               count >= 2 * group && (target & 7) != 0;
+            int skip = alignSource
+                ? FirstAligned((nuint)Unsafe.AsPointer(ref source), Unsafe.SizeOf<T>(), 0, group, 63)
+                : FirstAligned(target, size, 0, group, 63);
             if (skip > 0)
             {
                 WriteGroup<T, TFormatter>(ref source, ref destination, 0, size);
