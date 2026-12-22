@@ -106,6 +106,14 @@ What works everywhere so far:
 - **Cache a successfully read immutable raw tree by the exact payload.** Keep one value and at most 64 KiB of
   privately owned payload per closed collection type and thread. Compare the bytes, including signed-zero and
   NaN representations. Run the normal length checks on hits and publish only after the complete read succeeds.
+- **Never pass a mirror to code that casts it to the real type** (an `[UnsafeAccessor]` with `UnsafeAccessorType`
+  parameters, a real constructor or method): the mirror class is sealed and unrelated, so once the JIT inlines the
+  call it folds the cast to "always throws", drops what follows and leaves a trap there; the cast then succeeds on the
+  real object and the process dies, only in Tier1 and with no message (exit 134, 133 on macOS). `ImmutableSortedSet<T>`
+  built its nodes through the runtime's constructor this way: the fuzzer's `Imm` target crashed on Arm64 and x64
+  while every unit test passed. Allocate the mirror and `Retype` it, as every other tree does, and test a builder
+  after tier-up (`ImmutableTreesBuildTheSameOnceTheirBuildersAreOptimized`). To find such a trap, run the fuzzer's
+  `worker` with `DOTNET_JitDisasm=<method>` and look for `brk` / `int3` on the hot path.
 - **Hash tables filled this way still count collisions** (`audit-security`: `HashTables`, `ConcurrentTables`).
 - **Fill a new hash table's entries through their run, then link them** (#355 step 4): a read of a new `HashSet` or
   `Dictionary` that `HashTables.CanInsert` accepts reads its values into the entries with `NinoEntries` (each entry

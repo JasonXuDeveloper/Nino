@@ -285,10 +285,6 @@ namespace Nino.Immutable
                 ref T middle = ref Unsafe.Add(ref first, leftCount);
                 var right = Child(ref Unsafe.Add(ref middle, 1), count - leftCount - 1, empty, type);
                 T key = Load(ref middle);
-#if NET10_0_OR_GREATER
-                if (sorted && SortedSetTree<T>.RuntimeNode.Usable)
-                    return Unsafe.As<ListNode<T>>(SortedSetTree<T>.RuntimeNode.Create(key, left, right, true));
-#endif
                 return CreateNode(key, left, right, count, (byte)(1 + Math.Max(left._height, right._height)), type);
             }
 
@@ -415,31 +411,5 @@ namespace Nino.Immutable
             if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<SortedSetNodeShape>>(root, set.Count, ref writer))
                 ListNode<T>.Items(root, End).Write<TFormatter>(set.Count, ref writer);
         }
-
-#if NET10_0_OR_GREATER
-        // Bind to the real constructor on runtimes that support translated private reference signatures.
-        // A changed signature leaves the already checked mirror path available.
-        internal static class RuntimeNode
-        {
-            private const string NodeType =
-                "System.Collections.Immutable.ImmutableSortedSet`1+Node[[!0]], System.Collections.Immutable";
-            public static readonly bool Usable = ObjectTypes.Passes(Check);
-
-            [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-            [return: UnsafeAccessorType(NodeType)]
-            public static extern object Create(T key, [UnsafeAccessorType(NodeType)] object left,
-                [UnsafeAccessorType(NodeType)] object right, bool frozen);
-
-            private static bool Check()
-            {
-                var node = Create(default, End, End, true);
-                if (node.GetType() != End.GetType())
-                    return false;
-
-                var view = Unsafe.As<ListNode<T>>(node);
-                return view._left == End && view._right == End && view._height == 1 && view._count == 1 && view._frozen;
-            }
-        }
-#endif
     }
 }

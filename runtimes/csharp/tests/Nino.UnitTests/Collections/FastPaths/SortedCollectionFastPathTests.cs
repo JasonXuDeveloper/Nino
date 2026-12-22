@@ -371,6 +371,42 @@ public class SortedCollectionFastPathTests
         }
     }
 
+    // The JIT sees a mirror node's declared class, not its real one, so a direct build can be right in Tier0 and wrong
+    // once optimized (ImmutableSortedSet<int> trapped in Tier1). The sleeps let the tier-up timer run between bursts,
+    // and every payload differs, so the last-instance cache never answers.
+    [TestMethod]
+    [Timeout(60000)]
+    public void ImmutableTreesBuildTheSameOnceTheirBuildersAreOptimized()
+    {
+        int seed = 0;
+        for (int burst = 0; burst < 10; burst++)
+        {
+            for (int i = 0; i < 200; i++, seed++)
+            {
+                int first = seed;
+                var numbers = Enumerable.Range(first, 1 + i % 40).ToArray();
+                var names = numbers.Select(n => "n" + (n + 100000)).ToArray();
+                var raw = NinoSerializer.Serialize(numbers);
+                var text = NinoSerializer.Serialize(names);
+                CollectionAssert.AreEqual(numbers, NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(raw).ToArray());
+                CollectionAssert.AreEqual(numbers, NinoDeserializer.Deserialize<ImmutableList<int>>(raw).ToArray());
+                CollectionAssert.AreEquivalent(numbers, NinoDeserializer.Deserialize<ImmutableHashSet<int>>(raw).ToArray());
+                CollectionAssert.AreEqual(names, NinoDeserializer.Deserialize<ImmutableSortedSet<string>>(text).ToArray());
+                CollectionAssert.AreEqual(names, NinoDeserializer.Deserialize<ImmutableList<string>>(text).ToArray());
+                CollectionAssert.AreEquivalent(names, NinoDeserializer.Deserialize<ImmutableHashSet<string>>(text).ToArray());
+
+                var pairs = NinoSerializer.Serialize(numbers.ToDictionary(n => n, n => -n));
+                CollectionAssert.AreEqual(numbers, NinoDeserializer.Deserialize<ImmutableSortedDictionary<int, int>>(pairs).Keys.ToArray());
+                CollectionAssert.AreEquivalent(numbers, NinoDeserializer.Deserialize<ImmutableDictionary<int, int>>(pairs).Keys.ToArray());
+
+                // The public API walks and rebalances the nodes that Nino built.
+                var set = NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(raw).Add(first - 1).Remove(first);
+                CollectionAssert.AreEqual(numbers.Skip(1).Prepend(first - 1).ToArray(), set.ToArray());
+            }
+            Thread.Sleep(120);
+        }
+    }
+
     [TestMethod]
     public void Int32SetReadsKeepDuplicateAndTruncationRules()
     {
