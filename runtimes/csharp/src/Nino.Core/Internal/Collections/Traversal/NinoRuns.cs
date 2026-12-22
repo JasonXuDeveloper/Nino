@@ -347,10 +347,20 @@ namespace Nino.Core.Internal
         /// and keys with references.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int KeyOf<TKey, TKeyFormatter>() where TKeyFormatter : struct, INinoFormatter<TKey> =>
-            NinoKind<TKeyFormatter>.IsString ? NinoRun.KeyAt(0, -1)
-            : RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() ? NinoRun.NoKey
-            : Keys<TKey, TKeyFormatter>.Key;
+        public static int KeyOf<TKey, TKeyFormatter>() where TKeyFormatter : struct, INinoFormatter<TKey>
+        {
+            if (NinoKind<TKeyFormatter>.IsString)
+                return NinoRun.KeyAt(0, -1);
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() || !BitConverter.IsLittleEndian)
+                return NinoRun.NoKey;
+#if NET8_0_OR_GREATER
+            // Fixed-width primitives have neither a platform-dependent layout nor padding.
+            if (typeof(TKey).IsPrimitive && typeof(TKey) != typeof(IntPtr) && typeof(TKey) != typeof(UIntPtr) &&
+                typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)))
+                return NinoRun.KeyAt(0, Unsafe.SizeOf<TKey>());
+#endif
+            return Keys<TKey, TKeyFormatter>.Key;
+        }
 
         private static class Keys<TKey, TKeyFormatter> where TKeyFormatter : struct, INinoFormatter<TKey>
         {
@@ -362,7 +372,7 @@ namespace Nino.Core.Internal
                 int size = NinoKind.Stride<TKey, TKeyFormatter>();
                 bool memory = kind == NinoElementKind.Raw && !NinoLayout<TKey>.HasPadding ||
                               kind == NinoElementKind.Block && NinoBlockPlan<TKey, TKeyFormatter>.IsMemory;
-                return BitConverter.IsLittleEndian && memory && size is > 0 and < 0xFF ? NinoRun.KeyAt(0, size) : NinoRun.NoKey;
+                return memory && size is > 0 and < 0xFF ? NinoRun.KeyAt(0, size) : NinoRun.NoKey;
             }
         }
 

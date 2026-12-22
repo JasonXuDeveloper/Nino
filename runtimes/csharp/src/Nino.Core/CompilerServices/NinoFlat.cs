@@ -5,6 +5,11 @@ using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
+    // Identifies a flat body that is one fixed-size block from its type alone.
+    internal interface INinoFixedFlatBlock
+    {
+    }
+
     // The generator seam of #355: a class whose generated body is flat (raw members, bools, strings and the flat bodies
     // of other generated types) is a chain of items at its members (NinoItemChain.cs, the one chain every composite is), moved by the run
     // kernels. The generator emits a member accessor per member, a layout struct (INinoFlatLayout: construction, the
@@ -46,8 +51,11 @@ namespace Nino.Core.CompilerServices
         /// <summary>The keyed dispatcher found no member for the entry's key.</summary>
         public const int UnknownKey = -1;
 
-        private static readonly bool FixedRunBody = typeof(TBody).IsGenericType &&
-            typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>) || default(TLayout).HasFixedRunBody;
+        private static readonly bool FixedRunBody =
+#if !NET8_0_OR_GREATER
+            typeof(TBody).IsGenericType && typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>) ||
+#endif
+            default(TLayout).HasFixedRunBody;
 
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) of a
@@ -61,7 +69,13 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (FixedRunBody && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
+            // The JIT knows the block type even when its layout class has not been initialized.
+            bool fixedRunBody =
+#if NET8_0_OR_GREATER
+                typeof(INinoFixedFlatBlock).IsAssignableFrom(typeof(TBody)) ||
+#endif
+                FixedRunBody;
+            if (fixedRunBody && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
                 writer.Depth + depth <= NinoDepth.Inline)
             {
                 NinoFlatRuns.WriteSealedBlock<TBody>(in run, ref writer);

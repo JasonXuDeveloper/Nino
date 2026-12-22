@@ -734,7 +734,7 @@ namespace Nino.Core.CompilerServices
     /// checks nothing in it. A part of a generated chain (<see cref="NinoGroup{T1,T2}"/>).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem
+    public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem, INinoFixedFlatBlock
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
