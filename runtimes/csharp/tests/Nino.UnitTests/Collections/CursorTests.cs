@@ -63,6 +63,29 @@ namespace Nino.UnitTests
     public class CursorTests
     {
         [TestMethod]
+        [DataRow(4)]
+        [DataRow(5)]
+        [DataRow(7)]
+        [DataRow(8)]
+        [DataRow(15)]
+        [DataRow(16)]
+        public void ShortLatin1ListRefillKeepsOnlyEqualStrings(int length)
+        {
+            string retained = new string('é', length);
+            var value = new List<string> { retained, new string('a', length) };
+            var original = value;
+            string replacement = new string('a', length - 1) + "b";
+            byte[] bytes = NinoSerializer.Serialize(new List<string> { new string('é', length), replacement });
+
+            NinoDeserializer.Deserialize(bytes, ref value);
+            Assert.AreSame(original, value);
+            Assert.AreSame(retained, value[0]);
+            Assert.AreEqual(replacement, value[1]);
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref value));
+        }
+
+        [TestMethod]
         public void ClassCursorResumesAfterCollectionsAndNestedBodies()
         {
             var input = new CursorBody
