@@ -120,15 +120,18 @@ namespace Nino.Core
                 NinoThrow.ModifiedDuringWrite();
         }
 
-        private readonly struct FixedNodes : INinoFixedTreeNodes<T>
+        private readonly struct FixedNodes : INinoTreeLayout, INinoTreeNodes<T>
         {
             public object EmptyNode => null;
             public nint LeftOffset => SortedSetWriteOffsets<T>.Left;
             public nint RightOffset => SortedSetWriteOffsets<T>.Right;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void CopyItem(object node, ref T item) =>
+            public bool Take(object node, ref T item)
+            {
                 item = ObjectFields.At<T>(node, SortedSetWriteOffsets<T>.Item);
+                return true;
+            }
         }
 
         /// <summary>Walked along its ring of nodes a chunk at a time where its layout was checked, else its enumerator.
