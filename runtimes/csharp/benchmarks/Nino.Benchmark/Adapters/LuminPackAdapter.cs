@@ -7,7 +7,7 @@ using LuminPack.Utility;
 
 namespace Nino.Benchmark.Adapters;
 
-[BenchLibrary("LuminPack", Order = 9, Slot = 9, Builds = "v4")]
+[BenchLibrary("LuminPack", Order = 9, Slot = 9, Builds = "v4", Unless = "DeserializeOnly")]
 internal static class LuminPackAdapter
 {
     public static void Setup(out LuminBufferWriter buffer, int capacity)
@@ -32,5 +32,15 @@ internal static class LuminPackAdapter
         T result = default;
         LuminPackSerializer.Deserialize(bytes, ref result);
         return result;
+    }
+}
+
+[BenchLibrary("LuminPack", Like = "LuminPack", When = "DeserializeOnly")]
+internal static class LuminPackRefillAdapter
+{
+    public static T DeserializeInto<T>(byte[] bytes, ref T target)
+    {
+        LuminPackSerializer.Deserialize(bytes, ref target);
+        return target;
     }
 }

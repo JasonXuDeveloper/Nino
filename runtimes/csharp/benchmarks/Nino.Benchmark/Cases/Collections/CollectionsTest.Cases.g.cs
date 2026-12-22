@@ -12,6 +12,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -43,6 +44,21 @@ partial class CollectionsTest
     private Dictionary<int, ManagedStruct?> _ninoManagedSlotsMapRefill;
     private HashSet<ManagedStruct> _ninoManagedSlotsSetRefill;
     private Dictionary<int, int?> _ninoManagedSlotsRawMapRefill;
+    private ObservableCollection<int> _ninoObservableCollectionRefill;
+    private ObservableCollection<int> _memoryPackObservableCollectionRefill;
+    private ObservableCollection<int> _luminPackObservableCollectionRefill;
+    private SortedList<int, string> _ninoSortedListStringRefill;
+    private SortedList<int, string> _memoryPackSortedListStringRefill;
+    private SortedList<int, string> _luminPackSortedListStringRefill;
+    private List<string> _ninoStringListRefill;
+    private List<string> _memoryPackStringListRefill;
+    private List<string> _luminPackStringListRefill;
+    private Dictionary<string, int> _ninoStringIntDictionaryRefill;
+    private Dictionary<string, int> _memoryPackStringIntDictionaryRefill;
+    private Dictionary<string, int> _luminPackStringIntDictionaryRefill;
+    private HashSet<int> _ninoHashSetRefill;
+    private HashSet<int> _memoryPackHashSetRefill;
+    private HashSet<int> _luminPackHashSetRefill;
 
     private static readonly P.NullableLongList NullableLongsProto;
     private static readonly byte[] NinoNullableLongsBytes;
@@ -180,6 +196,21 @@ partial class CollectionsTest
     private static readonly byte[] NinoManagedSlotsMapRefillBytes;
     private static readonly byte[] NinoManagedSlotsSetRefillBytes;
     private static readonly byte[] NinoManagedSlotsRawMapRefillBytes;
+    private static readonly byte[] NinoObservableCollectionRefillBytes;
+    private static readonly byte[] MemoryPackObservableCollectionRefillBytes;
+    private static readonly byte[] LuminPackObservableCollectionRefillBytes;
+    private static readonly byte[] NinoSortedListStringRefillBytes;
+    private static readonly byte[] MemoryPackSortedListStringRefillBytes;
+    private static readonly byte[] LuminPackSortedListStringRefillBytes;
+    private static readonly byte[] NinoStringListRefillBytes;
+    private static readonly byte[] MemoryPackStringListRefillBytes;
+    private static readonly byte[] LuminPackStringListRefillBytes;
+    private static readonly byte[] NinoStringIntDictionaryRefillBytes;
+    private static readonly byte[] MemoryPackStringIntDictionaryRefillBytes;
+    private static readonly byte[] LuminPackStringIntDictionaryRefillBytes;
+    private static readonly byte[] NinoHashSetRefillBytes;
+    private static readonly byte[] MemoryPackHashSetRefillBytes;
+    private static readonly byte[] LuminPackHashSetRefillBytes;
     private static readonly byte[] NinoDirectSequenceQueueSmallBytes;
     private static readonly byte[] NinoDirectSequenceStackSmallBytes;
     private static readonly byte[] NinoDirectSequenceBagSmallBytes;
@@ -450,6 +481,26 @@ partial class CollectionsTest
         NinoManagedSlotsSetRefillBytes = NinoSerializer.Serialize(ManagedSlotsSetRefill);
 
         NinoManagedSlotsRawMapRefillBytes = NinoSerializer.Serialize(ManagedSlotsRawMapRefill);
+
+        NinoObservableCollectionRefillBytes = NinoSerializer.Serialize(ObservableCollectionRefill);
+        MemoryPackObservableCollectionRefillBytes = MemoryPackSerializer.Serialize(ObservableCollectionRefill);
+        LuminPackObservableCollectionRefillBytes = LuminPackBuffers.Bytes(ObservableCollectionRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoSortedListStringRefillBytes = NinoSerializer.Serialize(SortedListStringRefill);
+        MemoryPackSortedListStringRefillBytes = MemoryPackSerializer.Serialize(SortedListStringRefill);
+        LuminPackSortedListStringRefillBytes = LuminPackBuffers.Bytes(SortedListStringRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoStringListRefillBytes = NinoSerializer.Serialize(StringListRefill);
+        MemoryPackStringListRefillBytes = MemoryPackSerializer.Serialize(StringListRefill);
+        LuminPackStringListRefillBytes = LuminPackBuffers.Bytes(StringListRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoStringIntDictionaryRefillBytes = NinoSerializer.Serialize(StringIntDictionaryRefill);
+        MemoryPackStringIntDictionaryRefillBytes = MemoryPackSerializer.Serialize(StringIntDictionaryRefill);
+        LuminPackStringIntDictionaryRefillBytes = LuminPackBuffers.Bytes(StringIntDictionaryRefill, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoHashSetRefillBytes = NinoSerializer.Serialize(HashSet);
+        MemoryPackHashSetRefillBytes = MemoryPackSerializer.Serialize(HashSet);
+        LuminPackHashSetRefillBytes = LuminPackBuffers.Bytes(HashSet, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoDirectSequenceQueueSmallBytes = NinoSerializer.Serialize(DirectSequenceQueueSmall);
 
@@ -804,6 +855,41 @@ partial class CollectionsTest
         _ninoManagedSlotsMapRefill = NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct?>>(NinoManagedSlotsMapRefillBytes);
         _ninoManagedSlotsSetRefill = NinoDeserializer.Deserialize<HashSet<ManagedStruct>>(NinoManagedSlotsSetRefillBytes);
         _ninoManagedSlotsRawMapRefill = NinoDeserializer.Deserialize<Dictionary<int, int?>>(NinoManagedSlotsRawMapRefillBytes);
+        _ninoObservableCollectionRefill = NinoDeserializer.Deserialize<ObservableCollection<int>>(NinoObservableCollectionRefillBytes);
+        _memoryPackObservableCollectionRefill = MemoryPackSerializer.Deserialize<ObservableCollection<int>>(MemoryPackObservableCollectionRefillBytes);
+        {
+            ObservableCollection<int> result = default;
+            LuminPackSerializer.Deserialize(LuminPackObservableCollectionRefillBytes, ref result);
+            _luminPackObservableCollectionRefill = result;
+        }
+        _ninoSortedListStringRefill = NinoDeserializer.Deserialize<SortedList<int, string>>(NinoSortedListStringRefillBytes);
+        _memoryPackSortedListStringRefill = MemoryPackSerializer.Deserialize<SortedList<int, string>>(MemoryPackSortedListStringRefillBytes);
+        {
+            SortedList<int, string> result = default;
+            LuminPackSerializer.Deserialize(LuminPackSortedListStringRefillBytes, ref result);
+            _luminPackSortedListStringRefill = result;
+        }
+        _ninoStringListRefill = NinoDeserializer.Deserialize<List<string>>(NinoStringListRefillBytes);
+        _memoryPackStringListRefill = MemoryPackSerializer.Deserialize<List<string>>(MemoryPackStringListRefillBytes);
+        {
+            List<string> result = default;
+            LuminPackSerializer.Deserialize(LuminPackStringListRefillBytes, ref result);
+            _luminPackStringListRefill = result;
+        }
+        _ninoStringIntDictionaryRefill = NinoDeserializer.Deserialize<Dictionary<string, int>>(NinoStringIntDictionaryRefillBytes);
+        _memoryPackStringIntDictionaryRefill = MemoryPackSerializer.Deserialize<Dictionary<string, int>>(MemoryPackStringIntDictionaryRefillBytes);
+        {
+            Dictionary<string, int> result = default;
+            LuminPackSerializer.Deserialize(LuminPackStringIntDictionaryRefillBytes, ref result);
+            _luminPackStringIntDictionaryRefill = result;
+        }
+        _ninoHashSetRefill = NinoDeserializer.Deserialize<HashSet<int>>(NinoHashSetRefillBytes);
+        _memoryPackHashSetRefill = MemoryPackSerializer.Deserialize<HashSet<int>>(MemoryPackHashSetRefillBytes);
+        {
+            HashSet<int> result = default;
+            LuminPackSerializer.Deserialize(LuminPackHashSetRefillBytes, ref result);
+            _luminPackHashSetRefill = result;
+        }
     }
 
     /// <summary>The class's own setup, before the buffers'.</summary>
@@ -2756,6 +2842,126 @@ partial class CollectionsTest
     {
         NinoDeserializer.Deserialize(NinoManagedSlotsRawMapRefillBytes, ref _ninoManagedSlotsRawMapRefill);
         return _ninoManagedSlotsRawMapRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ObservableCollectionRefillDeserialize")]
+    [RefillCase(nameof(_ninoObservableCollectionRefill), nameof(ObservableCollectionRefill))]
+    public ObservableCollection<int> NinoDeserializeObservableCollectionRefill()
+    {
+        NinoDeserializer.Deserialize(NinoObservableCollectionRefillBytes, ref _ninoObservableCollectionRefill);
+        return _ninoObservableCollectionRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("ObservableCollectionRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackObservableCollectionRefill), nameof(ObservableCollectionRefill))]
+    public ObservableCollection<int> MemoryPackDeserializeObservableCollectionRefill()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackObservableCollectionRefillBytes, ref _memoryPackObservableCollectionRefill);
+        return _memoryPackObservableCollectionRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("ObservableCollectionRefillDeserialize")]
+    [RefillCase(nameof(_luminPackObservableCollectionRefill), nameof(ObservableCollectionRefill))]
+    public ObservableCollection<int> LuminPackDeserializeObservableCollectionRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackObservableCollectionRefillBytes, ref _luminPackObservableCollectionRefill);
+        return _luminPackObservableCollectionRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SortedListStringRefillDeserialize")]
+    [RefillCase(nameof(_ninoSortedListStringRefill), nameof(SortedListStringRefill))]
+    public SortedList<int, string> NinoDeserializeSortedListStringRefill()
+    {
+        NinoDeserializer.Deserialize(NinoSortedListStringRefillBytes, ref _ninoSortedListStringRefill);
+        return _ninoSortedListStringRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("SortedListStringRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackSortedListStringRefill), nameof(SortedListStringRefill))]
+    public SortedList<int, string> MemoryPackDeserializeSortedListStringRefill()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackSortedListStringRefillBytes, ref _memoryPackSortedListStringRefill);
+        return _memoryPackSortedListStringRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("SortedListStringRefillDeserialize")]
+    [RefillCase(nameof(_luminPackSortedListStringRefill), nameof(SortedListStringRefill))]
+    public SortedList<int, string> LuminPackDeserializeSortedListStringRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackSortedListStringRefillBytes, ref _luminPackSortedListStringRefill);
+        return _luminPackSortedListStringRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("StringListRefillDeserialize")]
+    [RefillCase(nameof(_ninoStringListRefill), nameof(StringListRefill))]
+    public List<string> NinoDeserializeStringListRefill()
+    {
+        NinoDeserializer.Deserialize(NinoStringListRefillBytes, ref _ninoStringListRefill);
+        return _ninoStringListRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("StringListRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackStringListRefill), nameof(StringListRefill))]
+    public List<string> MemoryPackDeserializeStringListRefill()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackStringListRefillBytes, ref _memoryPackStringListRefill);
+        return _memoryPackStringListRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("StringListRefillDeserialize")]
+    [RefillCase(nameof(_luminPackStringListRefill), nameof(StringListRefill))]
+    public List<string> LuminPackDeserializeStringListRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackStringListRefillBytes, ref _luminPackStringListRefill);
+        return _luminPackStringListRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("StringIntDictionaryRefillDeserialize")]
+    [RefillCase(nameof(_ninoStringIntDictionaryRefill), nameof(StringIntDictionaryRefill))]
+    public Dictionary<string, int> NinoDeserializeStringIntDictionaryRefill()
+    {
+        NinoDeserializer.Deserialize(NinoStringIntDictionaryRefillBytes, ref _ninoStringIntDictionaryRefill);
+        return _ninoStringIntDictionaryRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("StringIntDictionaryRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackStringIntDictionaryRefill), nameof(StringIntDictionaryRefill))]
+    public Dictionary<string, int> MemoryPackDeserializeStringIntDictionaryRefill()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackStringIntDictionaryRefillBytes, ref _memoryPackStringIntDictionaryRefill);
+        return _memoryPackStringIntDictionaryRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("StringIntDictionaryRefillDeserialize")]
+    [RefillCase(nameof(_luminPackStringIntDictionaryRefill), nameof(StringIntDictionaryRefill))]
+    public Dictionary<string, int> LuminPackDeserializeStringIntDictionaryRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackStringIntDictionaryRefillBytes, ref _luminPackStringIntDictionaryRefill);
+        return _luminPackStringIntDictionaryRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("HashSetRefillDeserialize")]
+    [RefillCase(nameof(_ninoHashSetRefill), nameof(HashSet))]
+    public HashSet<int> NinoDeserializeHashSetRefill()
+    {
+        NinoDeserializer.Deserialize(NinoHashSetRefillBytes, ref _ninoHashSetRefill);
+        return _ninoHashSetRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("HashSetRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackHashSetRefill), nameof(HashSet))]
+    public HashSet<int> MemoryPackDeserializeHashSetRefill()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackHashSetRefillBytes, ref _memoryPackHashSetRefill);
+        return _memoryPackHashSetRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("HashSetRefillDeserialize")]
+    [RefillCase(nameof(_luminPackHashSetRefill), nameof(HashSet))]
+    public HashSet<int> LuminPackDeserializeHashSetRefill()
+    {
+        LuminPackSerializer.Deserialize(LuminPackHashSetRefillBytes, ref _luminPackHashSetRefill);
+        return _luminPackHashSetRefill;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceQueueSmallSerialize")]
