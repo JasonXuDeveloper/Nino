@@ -320,6 +320,39 @@ namespace Nino.UnitTests
             Assert.AreEqual(typeof(DispatchMid), midBack.GetType());
         }
 
+        /// <summary>
+        /// A slot of a class below the root is read by the root's dispatch and checked after it. The check must hold in
+        /// optimized code, where the JIT knows the slot's declared type (it was folded away), for every kind of slot,
+        /// and leave no sibling behind in the caller's variable. The sleeps let the tier-up timer run between bursts.
+        /// </summary>
+        [TestMethod]
+        [Timeout(60000)]
+        public void SiblingInAMiddleSlotIsRejectedInOptimizedCode()
+        {
+            var sibling = new DispatchSibling { A = 1, D = 2 };
+            var one = NinoSerializer.Serialize<DispatchRoot>(sibling);
+            var array = NinoSerializer.Serialize(new DispatchRoot[] { new DispatchMid(), sibling });
+            var map = NinoSerializer.Serialize(new Dictionary<int, DispatchRoot> { [1] = sibling });
+            for (int burst = 0; burst < 10; burst++, System.Threading.Thread.Sleep(120))
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<DispatchMid>(one));
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<DispatchMid[]>(array));
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<List<DispatchMid>>(array));
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<int, DispatchMid>>(map));
+
+                    DispatchMid target = null;
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(one, ref target));
+                    Assert.IsNull(target);
+                    var slots = new DispatchMid[2];
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(array, ref slots));
+                    foreach (object slot in slots)
+                        Assert.IsTrue(slot is null or DispatchMid);
+                }
+            }
+        }
+
         [TestMethod]
         public void SiblingTypeInAMiddleSlotIsRejected()
         {
