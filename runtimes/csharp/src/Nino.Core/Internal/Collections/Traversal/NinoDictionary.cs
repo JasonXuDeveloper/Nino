@@ -449,7 +449,9 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryRefillOrderedStringKeys(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
         {
-            if (count - 1 > NinoLimits.MaxHashCollisions || PairsMayRecycle ||
+            // Matching keys never visit or extend a bucket. A mismatch goes through the ordinary
+            // merge, which checks the bucket when it inserts a key.
+            if (PairsMayRecycle ||
                 !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
                 !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
                 return false;
