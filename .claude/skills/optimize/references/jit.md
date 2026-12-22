@@ -179,16 +179,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   generic arguments where the formatter alone describes its operations. On Arm64 Tier1, the guarded
   `Dictionary<string, string>` read retained 2,100 code bytes and 31 stack accesses, and the free-space write
   retained 2,100 code bytes and 19 stack accesses against `ec2da9ad2`. Neither loop gained a runtime-handle lookup.
-  A write loop that may outgrow the buffer takes only the free space (`ref writer.FreeSpace(out int available)`, the
-  bytes left) and returns where it stopped. Its out-of-line driver grows the buffer and resumes. The x64 loop keeps
-  the value, end, stride, cursor and bytes left in five callee-saved registers with only the string kernels'
-  slow paths as calls (Tier1 x64, the
-  all-in-use body; with free entries the in-use test takes a sixth and the bytes left go to the stack). The driver
-  inline cost AppData's lookups 117 to 301 stack accesses, its first pass inline alone 15 to 47 in a string array's
-  caller, against 29 out of line (the writer and the `NinoRun` argument copied once per collection). A read loop
-  takes the data and its end, and its store by value, returning what it counts. The former
-  `NinoDictionary.MergeCursors` returned keys already present in the high half. A store passed by reference and
-  copied back kept its address in a register and the caller's store in memory.
+  Count the values live across the calls of a loop against x64's five callee-saved registers (`rbx`, `r12`–`r15`).
+  Drop values needed only after it. Commit a bounded write by its final cursor and buffer end, then grow from the
+  stopped element to the last. A writer-free caller can derive its packed remainder from the same loop. Return a
+  read's bytes left or give its advanced source back to the reader so the initial length is dead. Pass stores by
+  value and keep known strides and occupancy constant. In #355's Articles `WriteStringSpan`, the writer, first,
+  count and initial space stayed alive through string calls. The element, last element and buffer end spilled on
+  native Haswell. On the matched emulated x64 listings, committing the cursor and passing the unwritten range to
+  growth removed all seven stack-reference instructions in the dense loop, including the save and reload of first
+  around the 4–7-character pack. Keep these loops behind the established caller boundary: inlining the old driver
+  into AppData's Lookups grew stack accesses from 117 to 301.
   For a dense run of one or two cursor items, take the writer's cursor once and write the items directly through
   their existing sizing and write operations. Passing those runs to the general loop put the Arm64 Quick
   `MediaContent` write at 1.09 times the feat baseline in the initial full sweep. After unrolling the two calls,

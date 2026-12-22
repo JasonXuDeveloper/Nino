@@ -555,11 +555,14 @@ namespace Nino.Core.CompilerServices
             // flat struct's runs read in 1.04 times step B's time; through this one 0.96).
             if (default(TBody).Leaves || depth != 0)
                 ReadLeaving<T, TFormatter>(in run, ref reader, depth);
-            else
+            else if (run.Stride == Unsafe.SizeOf<T>())
             {
-                TBody item = default;
-                reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref item, ref reader.Peek(), reader.Remaining));
+                int bytesLeft = NinoStringRuns.ReadDenseRemaining<T, TBody>(run, ref reader.Peek(), reader.Remaining);
+                reader.UnsafeAdvance(reader.Remaining - bytesLeft);
             }
+            else
+                reader.UnsafeAdvance(NinoStringRuns.Read(run, default(TBody), ref reader.Peek(), reader.Remaining,
+                    default(NinoStringRuns.InPlace)));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

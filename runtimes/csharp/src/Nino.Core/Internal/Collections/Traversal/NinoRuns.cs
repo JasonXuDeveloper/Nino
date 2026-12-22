@@ -396,8 +396,9 @@ namespace Nino.Core.Internal
         {
             if (NinoKind<TFormatter>.Strings)
             {
-                reader.UnsafeAdvance(NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(values), default,
-                    ref reader.Peek(), reader.Remaining, fresh: true));
+                ref byte cursor = ref NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(values), default,
+                    ref reader.Peek(), reader.Remaining, out int bytesLeft, fresh: true);
+                reader.GiveCursor(ref cursor, bytesLeft);
                 return;
             }
 
@@ -562,8 +563,11 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void WriteStringSpan<TFormatter>(ref byte first, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter =>
-            WriteStringRun<TFormatter>(ref first, count, IntPtr.Size, NinoRun.AllInUse, count, ref writer);
+            where TFormatter : struct, INinoFormatter
+        {
+            writer.WriteLength(count);
+            WriteStringRun<TFormatter>(ref first, count, IntPtr.Size, NinoRun.AllInUse, NoLength, ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteStringRun<TFormatter>(scoped in NinoRun run, int length, ref Writer writer)
@@ -625,10 +629,14 @@ namespace Nino.Core.Internal
         /// <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes read.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int ReadCursorRun<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
-            where TFormatter : struct, INinoFormatter<T> =>
-            NinoCursor.FormatterItem<TFormatter>()
-                ? NinoStringRuns.ReadDense<T, TFormatter>(run, default, ref data, end)
-                : default(TFormatter).ReadCursorRun(run, ref data, end);
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!NinoCursor.FormatterItem<TFormatter>())
+                return default(TFormatter).ReadCursorRun(run, ref data, end);
+
+            NinoStringRuns.ReadDense<T, TFormatter>(run, default, ref data, end, out int bytesLeft);
+            return end - bytesLeft;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte TakeElements(ref Reader reader, int count, int stride, bool prechecked) =>

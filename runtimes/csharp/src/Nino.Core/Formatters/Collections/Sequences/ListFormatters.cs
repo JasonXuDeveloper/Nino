@@ -81,7 +81,7 @@ namespace Nino.Core
             // Keep dense leaf reads straight into the list. Flat bodies keep their run driver.
             if (!recursive && (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat))
             {
-                reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
+                ReadCursor(ref value, length, ref reader, plain);
                 return;
             }
 
@@ -89,15 +89,15 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadCursor(ref TList value, int length, ref byte data, int available, bool plain)
+        private static void ReadCursor(ref TList value, int length, ref Reader reader, bool plain)
         {
             bool fresh = plain && value == null;
             var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            int read = length == 0 ? 0 : NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(span), default,
-                ref data, available, fresh);
+            ref byte cursor = ref NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(span), default,
+                ref reader.Peek(), reader.Remaining, out int bytesLeft, fresh);
             ListAccess.Close(list, length, buffer);
-            return read;
+            reader.GiveCursor(ref cursor, bytesLeft);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>

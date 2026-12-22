@@ -1518,7 +1518,8 @@ namespace Nino.Core.CompilerServices
             SizedString read = inlineReuse
                 ? NinoStrings.Read(ref source, available, current)
                 : Reader.ReadStringOver(ref source, available, current);
-            if (!ReferenceEquals(read.Value, current))
+            // Read the slot on the reuse arm so its old value is not live across the decoder.
+            if (!ReferenceEquals(read.Value, At(ref item)))
                 At(ref item) = read.Value;
             return read.Size;
         }
