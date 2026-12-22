@@ -128,6 +128,14 @@ the runtime it targets.
   `DateTimeOffset` (short minutes), `DOTNET_EnableHWIntrinsic=0` the SIMD paths; 32-bit and Arm layouts only under
   `Nino.RuntimeTests` (`platforms`).
 
+- **A type check on a value the JIT already believes to have that type.** After a store through a retyped reference
+  (`Unsafe.As<TSub, TBase>(ref slot)`), `value is T` on the slot's declared type is folded to true in optimized code,
+  also through an `object` local or a `ref` once inlined. `EnsureSubtype` was one: a sibling's type id put a
+  `DispatchSibling` into a `DispatchMid` variable, by default after tier-up (v4 previews and rcs), while every test
+  passed, since they run Debug builds and a few calls. Keep such a check in a method that is never inlined, clear the
+  slot before it throws, and test it in optimized code (`SiblingInAMiddleSlotIsRejectedInOptimizedCode`; the whole
+  suite with `-c Release` and `DOTNET_TieredCompilation=0`, which one CI job runs).
+
 ## Proof
 
 - `runtimes/csharp/tests/Nino.Fuzz` (`runtimes/csharp/tests/Nino.Fuzz/README.md`): `selftest`, then a timed run with and without
