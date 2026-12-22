@@ -33,17 +33,10 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoDispatch
     {
-        /// <summary>Writes a shallow run, testing keys and free entries when <paramref name="entries"/> is true.</summary>
-        // The generated call supplies a constant, keeping the key and in-use test out of the dense loop.
+        /// <summary>Writes a shallow run, optionally testing entries and outlining the unknown-subtype lookup.</summary>
+        // The generated call supplies constants, keeping the key and in-use test out of the dense loop.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase> =>
-            WriteRun<TBase, TCases>(run, ref writer, entries, outlineUnknown: false);
-
-        /// <summary>Writes a shallow run with an optional outlined registry lookup for unknown subtypes.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool outlineUnknown)
+        public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool outlineUnknown = false)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase> =>
             WriteRun<TBase, TCases, EncodedKey>(run, ref writer, entries, outlineUnknown);
@@ -130,10 +123,7 @@ namespace Nino.Core.CompilerServices
                         continue;
 #endif
 
-                    int size = Unsafe.SizeOf<TKey>();
-                    ref byte destination = ref cursor.Room(size, ref writer);
-                    Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<TKey>(ref key));
-                    cursor.Advance(size);
+                    WriteWord<TKey>(ref key, ref cursor, ref writer);
                 }
 
                 if (value == null)
@@ -206,11 +196,7 @@ namespace Nino.Core.CompilerServices
                 }
                 else if (typeof(TKey) != typeof(NoWalkKey))
                 {
-                    int size = Unsafe.SizeOf<TKey>();
-                    ref byte destination = ref cursor.Room(size, ref writer);
-                    Unsafe.WriteUnaligned(ref destination,
-                        Unsafe.ReadUnaligned<TKey>(ref walk.Key(ref slot, keyOffset)));
-                    cursor.Advance(size);
+                    WriteWord<TKey>(ref walk.Key(ref slot, keyOffset), ref cursor, ref writer);
                 }
 
                 TBase value = NinoRun.Value<TBase>(ref slot);
@@ -224,6 +210,14 @@ namespace Nino.Core.CompilerServices
                 : left == 0 && !Unsafe.IsNullRef(ref walk.TakeValue()))
                 NinoThrow.ModifiedDuringWrite();
             return limit - left;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteWord<TKey>(ref byte key, ref NinoWriteCursor cursor, ref Writer writer) where TKey : struct
+        {
+            int size = Unsafe.SizeOf<TKey>();
+            Unsafe.WriteUnaligned(ref cursor.Room(size, ref writer), Unsafe.ReadUnaligned<TKey>(ref key));
+            cursor.Advance(size);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
