@@ -34,6 +34,18 @@ partial class PolymorphicTest
     private ArrayBufferWriter<byte> _jsonBuffer;
     private Utf8JsonWriter _jsonWriter;
     private LuminBufferWriter _luminPackBuffer;
+    private WidePolymorphicBase[] _ninoPolymorphicWideOrderedRefill;
+    private WidePolymorphicBase[] _memoryPackPolymorphicWideOrderedRefill;
+    private WidePolymorphicBase[] _luminPackPolymorphicWideOrderedRefill;
+    private WidePolymorphicBase[] _ninoPolymorphicWideShuffledRefill;
+    private WidePolymorphicBase[] _memoryPackPolymorphicWideShuffledRefill;
+    private WidePolymorphicBase[] _luminPackPolymorphicWideShuffledRefill;
+    private MixedWidePolymorphicBase[] _ninoPolymorphicWideFixedOrderedRefill;
+    private MixedWidePolymorphicBase[] _memoryPackPolymorphicWideFixedOrderedRefill;
+    private MixedWidePolymorphicBase[] _luminPackPolymorphicWideFixedOrderedRefill;
+    private MixedWidePolymorphicBase[] _ninoPolymorphicWideFixedShuffledRefill;
+    private MixedWidePolymorphicBase[] _memoryPackPolymorphicWideFixedShuffledRefill;
+    private MixedWidePolymorphicBase[] _luminPackPolymorphicWideFixedShuffledRefill;
 
     // Serialized<Case>[slot]: the bytes each library reads (MessagePack 0, MemoryPack 1, Nino 2, Protobuf 3, GoogleProtobuf 4, Json 5, LuminPack 9).
     private static readonly byte[][] SerializedPolymorphicClass;
@@ -54,6 +66,14 @@ partial class PolymorphicTest
     private static readonly byte[][] SerializedPolymorphicFooLinkedListSmall;
     private static readonly byte[][] SerializedPolymorphicFooHashSet;
     private static readonly byte[][] SerializedPolymorphicWideArray;
+    private static readonly byte[][] SerializedPolymorphicWideShuffled;
+    private static readonly byte[][] SerializedPolymorphicWideMixedArray;
+    private static readonly byte[][] SerializedPolymorphicWideMixedShuffled;
+    private static readonly byte[][] SerializedPolymorphicWideFixedShuffled;
+    private static readonly byte[][] SerializedPolymorphicWideOrderedRefill;
+    private static readonly byte[][] SerializedPolymorphicWideShuffledRefill;
+    private static readonly byte[][] SerializedPolymorphicWideFixedOrderedRefill;
+    private static readonly byte[][] SerializedPolymorphicWideFixedShuffledRefill;
 
     static PolymorphicTest()
     {
@@ -129,8 +149,49 @@ partial class PolymorphicTest
         SerializedPolymorphicFooHashSet[2] = NinoSerializer.Serialize(PolymorphicFooHashSet);
 
         SerializedPolymorphicWideArray = new byte[10][];
+        SerializedPolymorphicWideArray[1] = MemoryPackSerializer.Serialize(PolymorphicWideArray);
         SerializedPolymorphicWideArray[2] = NinoSerializer.Serialize(PolymorphicWideArray);
         SerializedPolymorphicWideArray[9] = LuminPackBuffers.Bytes(PolymorphicWideArray, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideShuffled = new byte[10][];
+        SerializedPolymorphicWideShuffled[1] = MemoryPackSerializer.Serialize(PolymorphicWideShuffled);
+        SerializedPolymorphicWideShuffled[2] = NinoSerializer.Serialize(PolymorphicWideShuffled);
+        SerializedPolymorphicWideShuffled[9] = LuminPackBuffers.Bytes(PolymorphicWideShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideMixedArray = new byte[10][];
+        SerializedPolymorphicWideMixedArray[1] = MemoryPackSerializer.Serialize(PolymorphicWideMixedArray);
+        SerializedPolymorphicWideMixedArray[2] = NinoSerializer.Serialize(PolymorphicWideMixedArray);
+        SerializedPolymorphicWideMixedArray[9] = LuminPackBuffers.Bytes(PolymorphicWideMixedArray, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideMixedShuffled = new byte[10][];
+        SerializedPolymorphicWideMixedShuffled[1] = MemoryPackSerializer.Serialize(PolymorphicWideMixedShuffled);
+        SerializedPolymorphicWideMixedShuffled[2] = NinoSerializer.Serialize(PolymorphicWideMixedShuffled);
+        SerializedPolymorphicWideMixedShuffled[9] = LuminPackBuffers.Bytes(PolymorphicWideMixedShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideFixedShuffled = new byte[10][];
+        SerializedPolymorphicWideFixedShuffled[1] = MemoryPackSerializer.Serialize(PolymorphicWideFixedShuffled);
+        SerializedPolymorphicWideFixedShuffled[2] = NinoSerializer.Serialize(PolymorphicWideFixedShuffled);
+        SerializedPolymorphicWideFixedShuffled[9] = LuminPackBuffers.Bytes(PolymorphicWideFixedShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideOrderedRefill = new byte[10][];
+        SerializedPolymorphicWideOrderedRefill[1] = MemoryPackSerializer.Serialize(PolymorphicWideOrdered);
+        SerializedPolymorphicWideOrderedRefill[2] = NinoSerializer.Serialize(PolymorphicWideOrdered);
+        SerializedPolymorphicWideOrderedRefill[9] = LuminPackBuffers.Bytes(PolymorphicWideOrdered, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideShuffledRefill = new byte[10][];
+        SerializedPolymorphicWideShuffledRefill[1] = MemoryPackSerializer.Serialize(PolymorphicWideShuffled);
+        SerializedPolymorphicWideShuffledRefill[2] = NinoSerializer.Serialize(PolymorphicWideShuffled);
+        SerializedPolymorphicWideShuffledRefill[9] = LuminPackBuffers.Bytes(PolymorphicWideShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideFixedOrderedRefill = new byte[10][];
+        SerializedPolymorphicWideFixedOrderedRefill[1] = MemoryPackSerializer.Serialize(PolymorphicWideFixedOrdered);
+        SerializedPolymorphicWideFixedOrderedRefill[2] = NinoSerializer.Serialize(PolymorphicWideFixedOrdered);
+        SerializedPolymorphicWideFixedOrderedRefill[9] = LuminPackBuffers.Bytes(PolymorphicWideFixedOrdered, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedPolymorphicWideFixedShuffledRefill = new byte[10][];
+        SerializedPolymorphicWideFixedShuffledRefill[1] = MemoryPackSerializer.Serialize(PolymorphicWideFixedShuffled);
+        SerializedPolymorphicWideFixedShuffledRefill[2] = NinoSerializer.Serialize(PolymorphicWideFixedShuffled);
+        SerializedPolymorphicWideFixedShuffledRefill[9] = LuminPackBuffers.Bytes(PolymorphicWideFixedShuffled, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicClass), SerializedPolymorphicClass[2]);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooArray), SerializedPolymorphicFooArray[2]);
@@ -146,6 +207,10 @@ partial class PolymorphicTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooLinkedListSmall), SerializedPolymorphicFooLinkedListSmall[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicFooHashSet), SerializedPolymorphicFooHashSet[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicWideArray), SerializedPolymorphicWideArray[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicWideShuffled), SerializedPolymorphicWideShuffled[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicWideMixedArray), SerializedPolymorphicWideMixedArray[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicWideMixedShuffled), SerializedPolymorphicWideMixedShuffled[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePolymorphicWideFixedShuffled), SerializedPolymorphicWideFixedShuffled[2].Length);
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClass), SerializedPolymorphicClass[1]);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[1]);
@@ -153,6 +218,11 @@ partial class PolymorphicTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooNullableArray), SerializedPolymorphicFooNullableArray[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicFooNullableList), SerializedPolymorphicFooNullableList[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[1]);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicWideArray), SerializedPolymorphicWideArray[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicWideShuffled), SerializedPolymorphicWideShuffled[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicWideMixedArray), SerializedPolymorphicWideMixedArray[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicWideMixedShuffled), SerializedPolymorphicWideMixedShuffled[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializePolymorphicWideFixedShuffled), SerializedPolymorphicWideFixedShuffled[1].Length);
 
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicClass), SerializedPolymorphicClass[0]);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializePolymorphicFooArray), SerializedPolymorphicFooArray[0]);
@@ -181,6 +251,10 @@ partial class PolymorphicTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicFooNullableList), SerializedPolymorphicFooNullableList[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicClassArray), SerializedPolymorphicClassArray[9]);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicWideArray), SerializedPolymorphicWideArray[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicWideShuffled), SerializedPolymorphicWideShuffled[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicWideMixedArray), SerializedPolymorphicWideMixedArray[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicWideMixedShuffled), SerializedPolymorphicWideMixedShuffled[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePolymorphicWideFixedShuffled), SerializedPolymorphicWideFixedShuffled[9].Length);
     }
 
     [GlobalSetup]
@@ -196,6 +270,34 @@ partial class PolymorphicTest
         // What JsonSerializer's own writers use: no validation of the writer's calls.
         _jsonWriter = new Utf8JsonWriter(_jsonBuffer, new JsonWriterOptions { SkipValidation = true });
         _luminPackBuffer = LuminPackBuffers.Rent();
+        _ninoPolymorphicWideOrderedRefill = NinoDeserializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideOrderedRefill[2]);
+        _memoryPackPolymorphicWideOrderedRefill = MemoryPackSerializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideOrderedRefill[1]);
+        {
+            WidePolymorphicBase[] result = default;
+            LuminPackSerializer.Deserialize(SerializedPolymorphicWideOrderedRefill[9], ref result);
+            _luminPackPolymorphicWideOrderedRefill = result;
+        }
+        _ninoPolymorphicWideShuffledRefill = NinoDeserializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideShuffledRefill[2]);
+        _memoryPackPolymorphicWideShuffledRefill = MemoryPackSerializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideShuffledRefill[1]);
+        {
+            WidePolymorphicBase[] result = default;
+            LuminPackSerializer.Deserialize(SerializedPolymorphicWideShuffledRefill[9], ref result);
+            _luminPackPolymorphicWideShuffledRefill = result;
+        }
+        _ninoPolymorphicWideFixedOrderedRefill = NinoDeserializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedOrderedRefill[2]);
+        _memoryPackPolymorphicWideFixedOrderedRefill = MemoryPackSerializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedOrderedRefill[1]);
+        {
+            MixedWidePolymorphicBase[] result = default;
+            LuminPackSerializer.Deserialize(SerializedPolymorphicWideFixedOrderedRefill[9], ref result);
+            _luminPackPolymorphicWideFixedOrderedRefill = result;
+        }
+        _ninoPolymorphicWideFixedShuffledRefill = NinoDeserializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedShuffledRefill[2]);
+        _memoryPackPolymorphicWideFixedShuffledRefill = MemoryPackSerializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedShuffledRefill[1]);
+        {
+            MixedWidePolymorphicBase[] result = default;
+            LuminPackSerializer.Deserialize(SerializedPolymorphicWideFixedShuffledRefill[9], ref result);
+            _luminPackPolymorphicWideFixedShuffledRefill = result;
+        }
     }
 
     /// <summary>The class's own setup, before the buffers'.</summary>
@@ -542,10 +644,114 @@ partial class PolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("PolymorphicWideArraySerialize")]
+    public int MemoryPackSerializePolymorphicWideArray()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicWideArray);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideArraySerialize")]
     public int LuminPackSerializePolymorphicWideArray()
     {
         _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(PolymorphicWideArray, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideShuffledSerialize")]
+    public int NinoSerializePolymorphicWideShuffled()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PolymorphicWideShuffled, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledSerialize")]
+    public int MemoryPackSerializePolymorphicWideShuffled()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicWideShuffled);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledSerialize")]
+    public int LuminPackSerializePolymorphicWideShuffled()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(PolymorphicWideShuffled, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideMixedArraySerialize")]
+    public int NinoSerializePolymorphicWideMixedArray()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PolymorphicWideMixedArray, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedArraySerialize")]
+    public int MemoryPackSerializePolymorphicWideMixedArray()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicWideMixedArray);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedArraySerialize")]
+    public int LuminPackSerializePolymorphicWideMixedArray()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(PolymorphicWideMixedArray, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideMixedShuffledSerialize")]
+    public int NinoSerializePolymorphicWideMixedShuffled()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PolymorphicWideMixedShuffled, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedShuffledSerialize")]
+    public int MemoryPackSerializePolymorphicWideMixedShuffled()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicWideMixedShuffled);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedShuffledSerialize")]
+    public int LuminPackSerializePolymorphicWideMixedShuffled()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(PolymorphicWideMixedShuffled, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideFixedShuffledSerialize")]
+    public int NinoSerializePolymorphicWideFixedShuffled()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PolymorphicWideFixedShuffled, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledSerialize")]
+    public int MemoryPackSerializePolymorphicWideFixedShuffled()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, PolymorphicWideFixedShuffled);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledSerialize")]
+    public int LuminPackSerializePolymorphicWideFixedShuffled()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(PolymorphicWideFixedShuffled, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
 
@@ -814,11 +1020,193 @@ partial class PolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("PolymorphicWideArrayDeserialize")]
+    public WidePolymorphicBase[] MemoryPackDeserializePolymorphicWideArray()
+    {
+        return MemoryPackSerializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideArray[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideArrayDeserialize")]
     public WidePolymorphicBase[] LuminPackDeserializePolymorphicWideArray()
     {
         WidePolymorphicBase[] result = default;
         LuminPackSerializer.Deserialize(SerializedPolymorphicWideArray[9], ref result);
         return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideShuffledDeserialize")]
+    public WidePolymorphicBase[] NinoDeserializePolymorphicWideShuffled()
+    {
+        return NinoDeserializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideShuffled[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledDeserialize")]
+    public WidePolymorphicBase[] MemoryPackDeserializePolymorphicWideShuffled()
+    {
+        return MemoryPackSerializer.Deserialize<WidePolymorphicBase[]>(SerializedPolymorphicWideShuffled[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledDeserialize")]
+    public WidePolymorphicBase[] LuminPackDeserializePolymorphicWideShuffled()
+    {
+        WidePolymorphicBase[] result = default;
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideShuffled[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideMixedArrayDeserialize")]
+    public MixedWidePolymorphicBase[] NinoDeserializePolymorphicWideMixedArray()
+    {
+        return NinoDeserializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideMixedArray[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedArrayDeserialize")]
+    public MixedWidePolymorphicBase[] MemoryPackDeserializePolymorphicWideMixedArray()
+    {
+        return MemoryPackSerializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideMixedArray[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedArrayDeserialize")]
+    public MixedWidePolymorphicBase[] LuminPackDeserializePolymorphicWideMixedArray()
+    {
+        MixedWidePolymorphicBase[] result = default;
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideMixedArray[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideMixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] NinoDeserializePolymorphicWideMixedShuffled()
+    {
+        return NinoDeserializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideMixedShuffled[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] MemoryPackDeserializePolymorphicWideMixedShuffled()
+    {
+        return MemoryPackSerializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideMixedShuffled[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideMixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] LuminPackDeserializePolymorphicWideMixedShuffled()
+    {
+        MixedWidePolymorphicBase[] result = default;
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideMixedShuffled[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideFixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] NinoDeserializePolymorphicWideFixedShuffled()
+    {
+        return NinoDeserializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedShuffled[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] MemoryPackDeserializePolymorphicWideFixedShuffled()
+    {
+        return MemoryPackSerializer.Deserialize<MixedWidePolymorphicBase[]>(SerializedPolymorphicWideFixedShuffled[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledDeserialize")]
+    public MixedWidePolymorphicBase[] LuminPackDeserializePolymorphicWideFixedShuffled()
+    {
+        MixedWidePolymorphicBase[] result = default;
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideFixedShuffled[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideOrderedRefillDeserialize")]
+    [RefillCase(nameof(_ninoPolymorphicWideOrderedRefill), nameof(PolymorphicWideOrdered))]
+    public WidePolymorphicBase[] NinoDeserializePolymorphicWideOrderedRefill()
+    {
+        NinoDeserializer.Deserialize(SerializedPolymorphicWideOrderedRefill[2], ref _ninoPolymorphicWideOrderedRefill);
+        return _ninoPolymorphicWideOrderedRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideOrderedRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackPolymorphicWideOrderedRefill), nameof(PolymorphicWideOrdered))]
+    public WidePolymorphicBase[] MemoryPackDeserializePolymorphicWideOrderedRefill()
+    {
+        MemoryPackSerializer.Deserialize(SerializedPolymorphicWideOrderedRefill[1], ref _memoryPackPolymorphicWideOrderedRefill);
+        return _memoryPackPolymorphicWideOrderedRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideOrderedRefillDeserialize")]
+    [RefillCase(nameof(_luminPackPolymorphicWideOrderedRefill), nameof(PolymorphicWideOrdered))]
+    public WidePolymorphicBase[] LuminPackDeserializePolymorphicWideOrderedRefill()
+    {
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideOrderedRefill[9], ref _luminPackPolymorphicWideOrderedRefill);
+        return _luminPackPolymorphicWideOrderedRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideShuffledRefillDeserialize")]
+    [RefillCase(nameof(_ninoPolymorphicWideShuffledRefill), nameof(PolymorphicWideShuffled))]
+    public WidePolymorphicBase[] NinoDeserializePolymorphicWideShuffledRefill()
+    {
+        NinoDeserializer.Deserialize(SerializedPolymorphicWideShuffledRefill[2], ref _ninoPolymorphicWideShuffledRefill);
+        return _ninoPolymorphicWideShuffledRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackPolymorphicWideShuffledRefill), nameof(PolymorphicWideShuffled))]
+    public WidePolymorphicBase[] MemoryPackDeserializePolymorphicWideShuffledRefill()
+    {
+        MemoryPackSerializer.Deserialize(SerializedPolymorphicWideShuffledRefill[1], ref _memoryPackPolymorphicWideShuffledRefill);
+        return _memoryPackPolymorphicWideShuffledRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideShuffledRefillDeserialize")]
+    [RefillCase(nameof(_luminPackPolymorphicWideShuffledRefill), nameof(PolymorphicWideShuffled))]
+    public WidePolymorphicBase[] LuminPackDeserializePolymorphicWideShuffledRefill()
+    {
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideShuffledRefill[9], ref _luminPackPolymorphicWideShuffledRefill);
+        return _luminPackPolymorphicWideShuffledRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideFixedOrderedRefillDeserialize")]
+    [RefillCase(nameof(_ninoPolymorphicWideFixedOrderedRefill), nameof(PolymorphicWideFixedOrdered))]
+    public MixedWidePolymorphicBase[] NinoDeserializePolymorphicWideFixedOrderedRefill()
+    {
+        NinoDeserializer.Deserialize(SerializedPolymorphicWideFixedOrderedRefill[2], ref _ninoPolymorphicWideFixedOrderedRefill);
+        return _ninoPolymorphicWideFixedOrderedRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedOrderedRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackPolymorphicWideFixedOrderedRefill), nameof(PolymorphicWideFixedOrdered))]
+    public MixedWidePolymorphicBase[] MemoryPackDeserializePolymorphicWideFixedOrderedRefill()
+    {
+        MemoryPackSerializer.Deserialize(SerializedPolymorphicWideFixedOrderedRefill[1], ref _memoryPackPolymorphicWideFixedOrderedRefill);
+        return _memoryPackPolymorphicWideFixedOrderedRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedOrderedRefillDeserialize")]
+    [RefillCase(nameof(_luminPackPolymorphicWideFixedOrderedRefill), nameof(PolymorphicWideFixedOrdered))]
+    public MixedWidePolymorphicBase[] LuminPackDeserializePolymorphicWideFixedOrderedRefill()
+    {
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideFixedOrderedRefill[9], ref _luminPackPolymorphicWideFixedOrderedRefill);
+        return _luminPackPolymorphicWideFixedOrderedRefill;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PolymorphicWideFixedShuffledRefillDeserialize")]
+    [RefillCase(nameof(_ninoPolymorphicWideFixedShuffledRefill), nameof(PolymorphicWideFixedShuffled))]
+    public MixedWidePolymorphicBase[] NinoDeserializePolymorphicWideFixedShuffledRefill()
+    {
+        NinoDeserializer.Deserialize(SerializedPolymorphicWideFixedShuffledRefill[2], ref _ninoPolymorphicWideFixedShuffledRefill);
+        return _ninoPolymorphicWideFixedShuffledRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledRefillDeserialize")]
+    [RefillCase(nameof(_memoryPackPolymorphicWideFixedShuffledRefill), nameof(PolymorphicWideFixedShuffled))]
+    public MixedWidePolymorphicBase[] MemoryPackDeserializePolymorphicWideFixedShuffledRefill()
+    {
+        MemoryPackSerializer.Deserialize(SerializedPolymorphicWideFixedShuffledRefill[1], ref _memoryPackPolymorphicWideFixedShuffledRefill);
+        return _memoryPackPolymorphicWideFixedShuffledRefill;
+    }
+
+    [Benchmark, BenchmarkCategory("PolymorphicWideFixedShuffledRefillDeserialize")]
+    [RefillCase(nameof(_luminPackPolymorphicWideFixedShuffledRefill), nameof(PolymorphicWideFixedShuffled))]
+    public MixedWidePolymorphicBase[] LuminPackDeserializePolymorphicWideFixedShuffledRefill()
+    {
+        LuminPackSerializer.Deserialize(SerializedPolymorphicWideFixedShuffledRefill[9], ref _luminPackPolymorphicWideFixedShuffledRefill);
+        return _luminPackPolymorphicWideFixedShuffledRefill;
     }
 }
 #else

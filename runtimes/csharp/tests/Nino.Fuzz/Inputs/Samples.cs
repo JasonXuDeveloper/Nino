@@ -229,6 +229,18 @@ namespace Nino.Fuzz
                 A = new Cat { Lives = 3 }, Objs = new() { leaf, o, new Circle { Id = 9 }, null, t, new RawS { A = 1 }, new Pair2 { B = 2 } },
                 Tagged = Bird(7), F = Flag(1), Flags = new[] { Flag(2), Flag(3), default },
                 Birds = new() { Bird(8), Bird(9), null },
+                FixedCases = new CopyShape[]
+                {
+                    new CopyShapeA { X = 17, Y = -4 }, new CopyShapeB { X = 4, Y = 8, Z = 32 },
+                    new CopyShapeC { Y = 1 }, new CopyShapeD { Y = 2 }, new CopyShapeE { Y = 3 },
+                    new CopyShapeF { Y = 5 }, new CopyShapeG { Y = 8 }, new CopyShapeH { Y = 13 },
+                    null, new CopyShapeText { Text = "fallback" },
+                },
+                NarrowCases = new CopyMiddleShape[]
+                {
+                    new CopyShapeA { Y = 10 }, new CopyShapeB { Z = 20 }, new CopyShapeC { Y = 30 },
+                    new CopyShapeD { Y = 40 }, new CopyShapeE { Y = 50 }
+                },
             };
         }
 

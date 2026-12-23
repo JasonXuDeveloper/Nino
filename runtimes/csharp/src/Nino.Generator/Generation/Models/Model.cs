@@ -137,9 +137,6 @@ internal sealed record MemberModel(
     // wrote (an auto-property). Reads into an existing instance then store no string that is unchanged.
     bool PlainStore)
 {
-    /// <summary>The declaring class of a directly accessible, fixed-width field.</summary>
-    public string DispatchFieldOwner { get; init; } = "";
-
     /// <summary>A nullable whose element formatter advertises a context-free fixed wire size.</summary>
     public bool NullableFixedWire { get; init; }
 
@@ -289,7 +286,8 @@ internal sealed record TypeModel(
     CallbackModel? Callbacks = null,
     EquatableArray<UnionCase> Cases = default,
     // The items of a flat body (FlatRules), or null: the chain serves runs, eligible single writes, or nesting only.
-    FlatModel? Flat = null)
+    FlatModel? Flat = null,
+    bool RetypeConstruction = false)
 {
     public bool IsGeneric => TypeParameters.Length != 0;
 
@@ -413,6 +411,11 @@ internal sealed record TypeModel(
     /// <summary>Whether the raw body can be addressed as one block of fields.</summary>
     public bool RawBodyFields => RawBody && Members.All(static x =>
         !x.IsProperty && (x.Access != MemberAccess.Partial || !x.ConstructionOnly));
+
+    /// <summary>Whether an exact dispatch can try to prove the whole raw body contiguous.</summary>
+    public bool HasDispatchCopyPlan => IsDispatchTarget && !IsGeneric && RawBodyFields &&
+        Members.All(static member => member.Access is MemberAccess.Direct or MemberAccess.Cast &&
+            member.Raw is { IsConstant: true, Read: RawRead.Plain });
 
     /// <summary>
     /// Whether the body can run with a local reader: it opens no class body, has no keyed or reference
@@ -680,7 +683,7 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
     int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
-    EquatableArray<DispatchField> SharedFields = default)
+    int BoundedRead = -1, bool CopyPlan = false, bool RetypeConstruction = false)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);
@@ -688,9 +691,6 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     // The exact value parameter distinguishes the overloads for closed generic cases.
     public string SharedWriteName => ClosedGeneric ? "Write" : "Write_" + Self;
 }
-
-// A fixed-width field that can be named through its real declaring class, shared across exact subtypes.
-internal sealed record DispatchField(string DeclaringType, string Name, int Size);
 
 // A closed generic [NinoType] ancestor (global name) and its definition (global name, as the definition's TypeModel
 // names it).

@@ -1208,10 +1208,11 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
     [TestMethod]
     public void DispatchOutputUsesTheSymbolAtCompileTimeAndUpdatesWhenATypeIsSealed()
     {
+        // Managed members keep this hierarchy on the generated exact-type chain.
         var compilation = Create(("Types.cs", Usings + """
             [NinoType] public abstract class Root { public int A; }
-            [NinoType] public class Open : Root { public int B; }
-            [NinoType] public sealed class Leaf : Root { public int C; }
+            [NinoType] public class Open : Root { public string B; }
+            [NinoType] public sealed class Leaf : Root { public string C; }
             }
             """));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator());

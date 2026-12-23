@@ -351,7 +351,9 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         Sealed: m.Kind == FormatterKind.SealedClass,
                         DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m),
                         RawCursorRead: BodyEmitter.CanReadRawDispatch(m),
-                        SharedFields: DispatchEmitter.SharedFields(m))
+                        BoundedRead: m.BoundedEntry ? m.Depth.Bound : -1,
+                        CopyPlan: m.HasDispatchCopyPlan,
+                        RetypeConstruction: m.RetypeConstruction)
                     : null;
             })
             .Select(static (x, _) => new EquatableArray<DispatchEntry>(

@@ -129,6 +129,30 @@ internal static class FlatEmitter
 
     private static FlatItem RawBodyBlock(TypeModel m) => new(FlatItemKind.Block, 0, m.Members.Length);
 
+    /// <summary>Builds a copy plan only if the whole body, including any inherited fields, is contiguous.</summary>
+    public static void EmitDispatchCopyPlan(CodeWriter w, TypeModel m)
+    {
+        var block = RawBodyBlock(m);
+        string first = MemberCode.Ref(m, m.Members[0], "value")!;
+        w.Line();
+        w.Open("internal static int __DispatchCopyPlan(int fallback)");
+        w.Line("int plan = __DispatchCopy.Value;");
+        w.Line("return plan != 0 ? plan : fallback;");
+        w.Close();
+        w.Open("private static class __DispatchCopy");
+        w.Line("internal static readonly int Value = Prove();");
+        w.Open("private static int Prove()");
+        w.Line($"if (!{Services}NinoDispatch.WriteMap.UsesObjectHeader) return 0;");
+        w.Line($"var value = {Services}NinoBlockCheck.Probe<{m.TypeName}>();");
+        w.Line("if (value != null");
+        EmitBlockProof(w, m, block);
+        w.Line(")");
+        w.IndentedLine($"return {Services}NinoDispatch.EncodeCopyPlan(value, in {first}, {BlockOffset(m, block, block.Count)});");
+        w.Line("return 0;");
+        w.Close();
+        w.Close();
+    }
+
     private const string GenericBlockAccessor = "__GenericBlock";
     private const string GenericBlockBools = "__GenericBlockBools";
 
@@ -366,20 +390,22 @@ internal static class FlatEmitter
         w.Line($"var value = {Services}NinoBlockCheck.Probe<{m.TypeName}>();");
         w.Line("return value != null");
         for (int c = 0; c < blocks.Length; c++)
-        {
-            var item = blocks[c];
-            string first = MemberCode.Ref(m, m.Members[item.Member], "value")!;
-            for (int i = item.Member; i < item.Member + item.Count; i++)
-            {
-                var member = m.Members[i];
-                bool last = c == blocks.Length - 1 && i == item.Member + item.Count - 1;
-                w.Line($"    && {Services}NinoBlockCheck.IsAt(in {first}, in {MemberCode.Ref(m, member, "value")}, " +
-                       $"{BlockOffset(m, item, i - item.Member)}, {FieldSize(member)}){(last ? ";" : "")}");
-            }
-        }
+            EmitBlockProof(w, m, blocks[c], c == blocks.Length - 1 ? ";" : "");
 
         w.Close();
         w.Close();
+    }
+
+    private static void EmitBlockProof(CodeWriter w, TypeModel m, FlatItem item, string suffix = "")
+    {
+        string first = MemberCode.Ref(m, m.Members[item.Member], "value")!;
+        for (int i = item.Member; i < item.Member + item.Count; i++)
+        {
+            var member = m.Members[i];
+            string end = i == item.Member + item.Count - 1 ? suffix : "";
+            w.Line($"    && {Services}NinoBlockCheck.IsAt(in {first}, in {MemberCode.Ref(m, member, "value")}, " +
+                   $"{BlockOffset(m, item, i - item.Member)}, {FieldSize(member)}){end}");
+        }
     }
 
     /// <summary>

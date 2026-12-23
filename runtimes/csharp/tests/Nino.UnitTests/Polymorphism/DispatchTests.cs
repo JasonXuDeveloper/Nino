@@ -11,7 +11,7 @@ using Nino.UnitTests.GenericPolymorphism;
 namespace Nino.UnitTests
 {
     // Bases dispatch the subtypes of their assembly through generated code: the hierarchy's root over all of them, a
-    // class below it over its own where they are at most half of the root's (DispatchMid, one of four), else through
+    // class below it over its own where they are at most half of the root's (DispatchMid, one of five), else through
     // the root's (ForwardMid, three of five).
 
     [NinoType(format: NinoFormat.VersionTolerant)]
@@ -43,6 +43,18 @@ namespace Nino.UnitTests
     public sealed class DispatchHolder : DispatchRoot
     {
         public List<DispatchRoot> Kids;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class DispatchBounded : DispatchRoot
+    {
+        public DispatchPayload Payload;
+    }
+
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class DispatchPayload
+    {
+        public int Number;
     }
 
     [NinoType]
@@ -84,6 +96,27 @@ namespace Nino.UnitTests
     [TestClass]
     public class DispatchTests
     {
+        [TestMethod, DataRow(127), DataRow(130)]
+        public void BoundedSubtypeReadsInShallowAndDeferredSlots(int parentCount)
+        {
+            DispatchRoot leaf = new DispatchBounded { A = 7, Payload = new DispatchPayload { Number = 41 } };
+            byte[] bytes = NinoSerializer.Serialize(leaf);
+            DispatchRoot shallow = new DispatchSibling();
+            NinoDeserializer.Deserialize(bytes, ref shallow);
+            Assert.AreEqual(41, ((DispatchBounded)shallow).Payload.Number);
+            NinoDeserializer.Deserialize(bytes, ref shallow);
+            Assert.AreEqual(7, shallow.A);
+
+            DispatchRoot nested = leaf;
+            for (int i = 0; i < parentCount; i++)
+                nested = new DispatchHolder { Kids = new List<DispatchRoot> { nested } };
+
+            DispatchRoot deep = NinoDeserializer.Deserialize<DispatchRoot>(NinoSerializer.Serialize(nested));
+            while (deep is DispatchHolder holder)
+                deep = holder.Kids[0];
+            Assert.AreEqual(41, ((DispatchBounded)deep).Payload.Number);
+        }
+
         [NinoType(format: NinoFormat.VersionTolerant)]
         public abstract class CacheRoot
         {
@@ -109,6 +142,168 @@ namespace Nino.UnitTests
             public int D;
         }
 
+        [NinoType] public abstract class CopyReadRoot { public int X; }
+        [NinoType] public abstract class CopyReadMiddle : CopyReadRoot { }
+        [NinoType] public sealed class CopyReadA : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadB : CopyReadRoot { public int Y; public int Z; }
+        [NinoType] public sealed class CopyReadC : CopyReadMiddle { public int Y; public int Z; }
+        [NinoType] public sealed class CopyReadD : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadE : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadF : CopyReadMiddle { public int Y; }
+
+        [NinoType]
+        public sealed class CopyReadConstructor : CopyReadRoot
+        {
+            public int Y;
+            [NinoIgnore] public int Marker;
+            public CopyReadConstructor() => Marker = 37;
+        }
+
+        [NinoType]
+        public sealed class CopyReadInitializer : CopyReadRoot
+        {
+            public int Y;
+            [NinoIgnore] public int Marker = 41;
+        }
+
+        [NinoType]
+        public sealed class CopyReadFinalizer : CopyReadRoot
+        {
+            public int Y;
+            internal static int Finalized;
+            ~CopyReadFinalizer() => System.Threading.Interlocked.Increment(ref Finalized);
+        }
+
+        [TestMethod]
+        public void CopyReadKeepsExactSlotsAndReplacesOtherTypes()
+        {
+            CopyReadRoot[] values =
+            {
+                new CopyReadA { X = 1, Y = 17 }, new CopyReadB { X = 2, Y = 23, Z = -4 },
+                new CopyReadConstructor { X = 3, Y = 29 }, new CopyReadInitializer { X = 4, Y = 31 }
+            };
+            var same = new CopyReadA();
+            CopyReadRoot[] reused = { same, new CopyReadA(), null, null };
+            var bytes = NinoSerializer.Serialize(values);
+            NinoDeserializer.Deserialize(bytes, ref reused);
+            Assert.AreSame(same, reused[0]);
+            Assert.AreEqual(17, same.Y);
+            Assert.AreEqual(-4, ((CopyReadB)reused[1]).Z);
+            Assert.AreEqual(37, ((CopyReadConstructor)reused[2]).Marker);
+            Assert.AreEqual(41, ((CopyReadInitializer)reused[3]).Marker);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(reused));
+        }
+
+        [TestMethod]
+        public void CopyReadRejectsWrongIdSiblingAndTruncatedBody()
+        {
+            CopyReadRoot[] values = { new CopyReadA { X = 1, Y = 17 } };
+            var sample = NinoSerializer.Serialize(values);
+            var wrong = (byte[])sample.Clone();
+            BitConverter.GetBytes(int.MaxValue).CopyTo(wrong, sizeof(int));
+            var retained = new CopyReadA { X = 9, Y = 99 };
+            CopyReadRoot[] reused = { retained };
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(wrong, ref reused));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(sample.AsSpan(0, sample.Length - 1), ref reused));
+            Assert.AreEqual(99, retained.Y);
+            CopyReadRoot[] siblings = { new CopyReadB { Y = 23 } };
+            var siblingBytes = NinoSerializer.Serialize(siblings);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CopyReadMiddle[]>(siblingBytes));
+        }
+
+#if NET8_0_OR_GREATER
+        [TestMethod]
+        [DoNotParallelize]
+        public void CopyReadPreservesFinalizationAndSurvivesCompaction()
+        {
+            if (Nino.Core.CompilerServices.NinoDispatch.WriteMap.UsesObjectHeader && IntPtr.Size == 8 &&
+                !System.Reflection.Metadata.MetadataUpdater.IsSupported)
+            {
+                var formatter = typeof(CopyReadRoot).Assembly.GetTypes()
+                    .Single(static type => type.Name.EndsWith("_CopyReadRootFormatter", StringComparison.Ordinal));
+                const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic;
+                var readTypes = formatter.GetNestedType("__ReadTypes", hidden)!;
+                var map = (Nino.Core.CompilerServices.NinoDispatch.ReadMap<CopyReadRoot>)readTypes
+                    .GetField("Map", hidden | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+                Assert.IsTrue(map.CanAllocate);
+            }
+
+            var original = new CopyReadFinalizer { X = 3, Y = 7 };
+            CopyReadFinalizer.Finalized = 0;
+            var finalizerBytes = NinoSerializer.Serialize<CopyReadRoot[]>(new CopyReadRoot[] { original });
+            ReadFinalizable(finalizerBytes);
+            for (int i = 0; i < 5 && CopyReadFinalizer.Finalized == 0; i++)
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+            }
+            Assert.AreEqual(1, CopyReadFinalizer.Finalized);
+            GC.KeepAlive(original);
+
+            var values = Enumerable.Range(0, 512).Select(static i => i % 2 == 0
+                ? (CopyReadRoot)new CopyReadA { X = i, Y = -i }
+                : new CopyReadB { X = i, Y = 2 * i, Z = -3 * i }).ToArray();
+            var bytes = NinoSerializer.Serialize(values);
+            var live = new CopyReadRoot[4][];
+            for (int i = 0; i < live.Length; i++)
+            {
+                live[i] = NinoDeserializer.Deserialize<CopyReadRoot[]>(bytes);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(live[i]));
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ReadFinalizable(byte[] bytes)
+        {
+            var value = NinoDeserializer.Deserialize<CopyReadRoot[]>(bytes);
+            Assert.AreEqual(7, ((CopyReadFinalizer)value[0]).Y);
+        }
+#endif
+
+        [NinoType] public abstract class CopyWriteRoot { public int Inherited; }
+        [NinoType] public sealed class CopyWriteA : CopyWriteRoot { public int Number; }
+        [NinoType] public sealed class CopyWriteB : CopyWriteRoot { public int First; public int Second; }
+        [NinoType] public sealed class CopyWriteProperty : CopyWriteRoot { public int Number { get; set; } }
+        [NinoType] public sealed class CopyWriteText : CopyWriteRoot { public string Text; }
+        [NinoType] public sealed class CopyWriteNested : CopyWriteRoot { public DispatchPayload Child; }
+        [NinoType] public abstract class CopyWriteGeneric<T> { public T Inherited; }
+        [NinoType] public sealed class CopyWriteGenericA : CopyWriteGeneric<int> { public int Number; }
+        [NinoType] public sealed class CopyWriteGenericB : CopyWriteGeneric<int> { public int Number { get; set; } }
+        [NinoType] public sealed class CopyWriteGenericC : CopyWriteGeneric<int> { public string Text; }
+
+        [TestMethod]
+        public void CopyWriteMixedRunsUseOneWireOrderAcrossFallbacks()
+        {
+            CopyWriteRoot[] values =
+            {
+                new CopyWriteA { Inherited = -1, Number = 11 },
+                new CopyWriteB { Inherited = 2, First = 17, Second = 19 },
+                new CopyWriteProperty { Inherited = 3, Number = 23 },
+                new CopyWriteText { Inherited = 4, Text = new string('z', 513) },
+                null,
+                new CopyWriteNested { Inherited = 5, Child = new DispatchPayload { Number = 31 } },
+                new CopyWriteB { Inherited = 6, First = 37, Second = -41 }
+            };
+            using var buffer = new NinoArrayBufferWriter(1);
+            NinoSerializer.Serialize(values, buffer);
+            CollectionAssert.AreEqual(Elements(values, values.Length), buffer.WrittenSpan.ToArray());
+            var restored = NinoDeserializer.Deserialize<CopyWriteRoot[]>(buffer.WrittenSpan);
+            Assert.AreEqual(23, ((CopyWriteProperty)restored[2]).Number);
+            Assert.AreEqual(513, ((CopyWriteText)restored[3]).Text.Length);
+            Assert.AreEqual(31, ((CopyWriteNested)restored[5]).Child.Number);
+            Assert.AreEqual(-41, ((CopyWriteB)restored[6]).Second);
+
+            CopyWriteGeneric<int>[] generic =
+            {
+                new CopyWriteGenericA { Inherited = 7, Number = -43 },
+                new CopyWriteGenericB { Inherited = 8, Number = 47 },
+                new CopyWriteGenericC { Inherited = 9, Text = "generic" },
+                new CopyWriteGenericA { Inherited = 10, Number = 53 }
+            };
+            CollectionAssert.AreEqual(Elements(generic, generic.Length), NinoSerializer.Serialize(generic));
+        }
+
         [NinoType] public abstract class WideRoot { public int Value; }
         [NinoType] public class WideA : WideRoot { }
         [NinoType] public class WideB : WideA { }
@@ -132,6 +327,13 @@ namespace Nino.UnitTests
         [NinoType] public sealed class WideT : WideRoot { }
         [NinoType] public sealed class WideU : WideRoot { }
         [NinoType] public sealed class WideExtra : WideRoot { public int Extra; }
+        [NinoType]
+        public sealed class WideGap : WideRoot
+        {
+            public int First;
+            [NinoIgnore] public int Unserialized;
+            public int Last;
+        }
         [NinoType] public sealed class WideGeneric<T> : WideB { public T Item; }
         [NinoType] public sealed class WideHolder { public WideRoot Value; }
 
@@ -216,6 +418,67 @@ namespace Nino.UnitTests
             BitConverter.GetBytes(0x5EED1200).CopyTo(bytes, sizeof(int));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot[]>(bytes));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot>(bytes.AsSpan(sizeof(int))));
+        }
+
+        [TestMethod]
+        public void WideFixedBodiesPreserveEachFieldAndSkipUnserializedStorage()
+        {
+            WideRoot[] values =
+            {
+                new WideExtra { Value = -10, Extra = 42 },
+                new WideGap { Value = 7, First = -19, Unserialized = 99, Last = 53 },
+                null,
+                new WideA { Value = int.MinValue }
+            };
+            using var buffer = new NinoArrayBufferWriter(1);
+            NinoSerializer.Serialize(values, buffer);
+            CollectionAssert.AreEqual(Elements(values, values.Length), buffer.WrittenSpan.ToArray());
+            var output = NinoDeserializer.Deserialize<WideRoot[]>(buffer.WrittenSpan);
+            Assert.AreEqual(-10, output[0].Value);
+            Assert.AreEqual(42, ((WideExtra)output[0]).Extra);
+            var gap = (WideGap)output[1];
+            Assert.AreEqual(7, gap.Value);
+            Assert.AreEqual(-19, gap.First);
+            Assert.AreEqual(53, gap.Last);
+            Assert.AreEqual(0, gap.Unserialized);
+            Assert.IsNull(output[2]);
+            Assert.AreEqual(int.MinValue, output[3].Value);
+        }
+
+        [TestMethod]
+        public void WideCopyRunPreservesNullsAndTheOddTail()
+        {
+            var subtypes = string.Join("\n", Enumerable.Range(0, 2).Select(static i =>
+                $"[NinoType] public sealed class PairCase{i} : PairRoot {{ }}"));
+            var compiled = CornerCompiler.Compile("""
+                using System;
+                using System.Collections.Generic;
+                using Nino.Core;
+                [NinoType] public abstract class PairRoot { public int Value; }
+                public static class PairProbe
+                {
+                    public static bool RoundTrip()
+                    {
+                        PairRoot[] input =
+                        {
+                            new PairCase0 { Value = -33 }, new PairCase1 { Value = int.MaxValue },
+                            null, new PairCase0 { Value = 0 }, new PairCase1 { Value = int.MinValue }
+                        };
+                        var expected = new List<byte>(BitConverter.GetBytes(input.Length));
+                        foreach (var value in input) expected.AddRange(NinoSerializer.Serialize(value));
+                        using var buffer = new NinoArrayBufferWriter(1);
+                        NinoSerializer.Serialize(input, buffer);
+                        if (!buffer.WrittenSpan.SequenceEqual(expected.ToArray())) return false;
+                        var output = NinoDeserializer.Deserialize<PairRoot[]>(buffer.WrittenSpan);
+                        return output[0] is PairCase0 { Value: -33 } && output[1] is PairCase1 { Value: int.MaxValue } &&
+                            output[2] is null && output[3] is PairCase0 { Value: 0 } &&
+                            output[4] is PairCase1 { Value: int.MinValue };
+                    }
+                }
+                """ + subtypes);
+            Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteMappedRun");
+            Assert.IsTrue((bool)compiled.Assembly.GetType("PairProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
 
         [TestMethod]

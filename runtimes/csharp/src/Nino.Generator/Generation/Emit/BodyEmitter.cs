@@ -412,6 +412,8 @@ internal sealed partial class BodyEmitter
         _w.Line($"{Signature.WriteBody(T)} => WriteRawBody(value, ref writer.Reserve(BodySize), 0);");
         if (_m.RawBodyFields && _m.Flat == null)
             FlatEmitter.EmitStandaloneRawBlock(_w, _m, _names);
+        if (_m.HasDispatchCopyPlan)
+            FlatEmitter.EmitDispatchCopyPlan(_w, _m);
         if (!_m.Inheritance.EmitMembers)
             return;
         _w.Line();

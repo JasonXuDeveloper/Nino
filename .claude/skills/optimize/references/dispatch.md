@@ -266,7 +266,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   there: one call an element) was not landed: the budget it freed went elsewhere and the `ActiveBuff[]` member after
   it then called `WritesOnLocal`, `IsEmpty`, `GetReference` and `Serialize` per element, the whole on par (1.011,
   local Xeon, six alternated rounds). Revisit only with every member's loop out of the outer body.
-- Keep the write dispatch a chain of exact type checks through 20 known cases. For heterogeneous bodies, a jump table
+- Keep the write dispatch a chain of exact type checks through 20 known cases when their bodies cannot share the
+  paired int writer. For heterogeneous bodies, a jump table
   through a hash of the type handle (header load, multiply, shift, exact compare, then a `switch`) lost at 20 cases. The
   chain's conditional branches predict well even in a random order of subtypes, while the table's indirect jump
   mispredicts once the case bodies are real, and the chain's compares are not where the time goes. Evidence (#305,
@@ -284,12 +285,41 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   the same list, bytes identical, the chain took 4.93 us in a fixed order and 4.84 shuffled, the virtual calls 5.15
   and 6.95 (LuminPack 4.40): the indirect call mispredicts once the order is mixed and the writer leaves registers
   across it (local x64, 13b9a7b3). LuminPack's lead is not its dispatch.
-- Map exact types to body ordinals above 20 known cases and share the fixed write when cases name the same
+- Map exact types to body ordinals and share the fixed write when cases name the same
   fields on their declaring class. The 65-case benchmark writes one inherited int, so the lookup supplies the
   wire id and every case uses one body. The local Arm64 write beat the registry fallback and a
   `Dictionary<Type, (int, int)>` lookup with the same shared body, in both tiering modes and both input orders.
   The tiered benchmark also beat LuminPack. Lowering the threshold to eight slowed both orders of the existing
   20-case benchmark on Arm64. Verify the crossover on native x64 before changing the threshold.
+- Try a bounded search for a collision-free method-table multiplier at map construction. Keep the same exact
+  handle comparison and an outlined linear probe for tables that cannot use a collision-free multiplier.
+  Take the table and handle-selection policy once per dense run, and join an int payload and id in one native
+  store when that is the whole body. Local Arm64 Tiering=0 checks showed the 65-case loop kept the table,
+  multiplier, shift and mask in registers and used one load and exact compare for the occupied slot. Grow once
+  and retry before falling back to probing. Group any two proved copy plans in a dense write, reserve their
+  exact total width once, and send a null, miss or managed body through its existing writer in input order.
+  Decide the copy kernel from measured plan widths. A uniform four-byte plan can still pack the id and
+  payload in one store, including when the fields come from unrelated declarations. The first general loop
+  lost that specialization on Arm64. With the cached uniform plan, the lower observed integrated
+  single-word write still took 3.22 ns per element against 1.83 for the inherited-int kernel.
+  Four-wide groups and last-size prediction did not reliably help the
+  integrated Arm64 runs. Keep scalar lookups: the Haswell AVX2 gather probe took 2.5 ns per element
+  against 2.0 for four scalar lookups. The overlapping vector copies are for the payload only.
+- Keep the old chain through 64 cases for a plan with over 20 distinct bodies and fewer than two candidate
+  copy plans. For contiguous raw bodies, prove every field's position and canonical size on an uninitialized
+  instance and encode the verified start and width in the exact-type map. Keep the body ordinal when the
+  proof fails. For widths of eight through sixteen bytes, two overlapping words stay within the verified
+  field range. The local mixed-fixed run beat the same map with all bodies routed through its switch.
+- Use an exact id table for large refills of proved contiguous bodies. Check the slot's exact header and the
+  remaining bytes before copying. Hold one stride for a uniform table. Fall back to the generated read for
+  misses, layout failures and different existing types. The Arm64 short-run probe kept the cyclic switch
+  advantage at two and five types and was near parity at eight and twenty, while the table pulled ahead
+  on long random inputs. Keep short predictable refills on the switch.
+- Retype a new scalar mirror only when the generator proves trivial construction and the loaded constructor
+  chain still contains only base forwarding. Check the exact allocation size, GC-pointer and finalizer flags
+  on CoreCLR, exclude collectible types, and preserve the regular allocation path when a proof fails.
+  Never allocate an uninitialized layout probe for a type with a finalizer. Even an uninitialized instance
+  registers its finalizer, which would run user code after a pure layout probe.
 - Switch directly on the sparse type ids in both single-value and run reads, at every hierarchy size. Runner A/B
   48732424952 (efa1ba59 against 16a88e11) rejected the perfect-hash jump table. On 9V45 / 7763 / Xeon / N2, the
   ratios of sparse time to hash time were 1.07 / 0.58 / 1.04 / 0.97 for `PolymorphicFooArray`, 0.75 / 0.56 /

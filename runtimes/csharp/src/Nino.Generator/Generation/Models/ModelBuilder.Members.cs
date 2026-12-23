@@ -170,9 +170,6 @@ internal static partial class ModelBuilder
             PlainStore: implementation is IFieldSymbol ||
                         implementation is IPropertySymbol property && IsAutoProperty(property))
         {
-            DispatchFieldOwner = symbol is IFieldSymbol && raw is { IsConstant: true } &&
-                access is MemberAccess.Direct or MemberAccess.Cast && !declaring.IsValueType
-                ? Global(declaring) : "",
             NullableFixedWire = custom == null && !formatter.Open && formatter.Name == Core + "NullableFormatter" &&
                 memberType is INamedTypeSymbol { TypeArguments.Length: 1 } nullable &&
                 (facts.IsBlockItem(nullable.TypeArguments[0]) ||

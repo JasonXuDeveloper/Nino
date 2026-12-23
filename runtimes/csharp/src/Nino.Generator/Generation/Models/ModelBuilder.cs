@@ -119,7 +119,38 @@ internal static partial class ModelBuilder
             Flat: diagnostics == null
                 ? FlatRules.Build(type, kind, rawStruct, shape.Format, generic, trackReferences, collection != null, pooled,
                     shape.HasCallbacks, construction, members, built.Symbols, facts)
-                : null);
+                : null,
+            RetypeConstruction: diagnostics == null && kind == FormatterKind.SealedClass && !generic &&
+                !trackReferences && !pooled && !construction.Recreate && construction.Factory.Length == 0 &&
+                members.Count != 0 && members.All(static member => member.Raw is { IsConstant: true, Read: RawRead.Plain }) &&
+                HasTrivialAllocation(type, ct));
+    }
+
+    private static bool HasTrivialAllocation(INamedTypeSymbol type, CancellationToken ct)
+    {
+        if (!ConstructsDefaults(type, ct))
+            return false;
+        for (var current = type; current != null && current.SpecialType != SpecialType.System_Object;
+             current = current.BaseType)
+        {
+            if (current.DeclaringSyntaxReferences.Length == 0 || current.IsRecord || current.IsGenericType ||
+                current.StaticConstructors.Length != 0)
+                return false;
+
+            foreach (var member in current.GetMembers())
+            {
+                if (member is IMethodSymbol { MethodKind: MethodKind.Destructor })
+                    return false;
+                if (member is IFieldSymbol { IsStatic: false } field &&
+                    (field.IsImplicitlyDeclared || field.IsReadOnly || field.IsRequired ||
+                     !field.Type.IsUnmanagedType || !StartsDefault(field, ct)))
+                    return false;
+                if (member is IPropertySymbol { IsStatic: false } property &&
+                    (property.IsRequired || property.SetMethod?.IsInitOnly == true))
+                    return false;
+            }
+        }
+        return true;
     }
 
     private static EquatableArray<UnionCase> BuildUnionCases(INamedTypeSymbol type, TypeFacts facts,
