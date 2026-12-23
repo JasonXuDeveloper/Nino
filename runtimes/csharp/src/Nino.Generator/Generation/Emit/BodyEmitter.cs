@@ -298,9 +298,15 @@ internal sealed partial class BodyEmitter
             return;
         }
 
+        bool bounded = !_mode.Shallow && HasBoundedDispatch(_m);
         _w.Open(signature);
-        EmitWriteBodyContents();
+        if (bounded)
+            EmitBoundedBodyCall();
+        else
+            EmitWriteBodyContents();
         _w.Close();
+        if (bounded)
+            EmitBoundedDispatch();
 
         if (_m.Inheritance.EmitMembers && !_mode.Shallow)
         {

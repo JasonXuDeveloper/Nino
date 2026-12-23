@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
@@ -1206,6 +1208,57 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoRawItem<T> : INinoItem
     {
+        /// <summary>A raw sequence captured once for both the bound and the subsequent copy.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly ref struct Sequence
+        {
+            private readonly ReadOnlySpan<T> _values;
+            private readonly int _count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Sequence(T[] value)
+            {
+                _values = value;
+                _count = value == null ? NinoWire.NullLength : _values.Length;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Sequence(List<T> value)
+            {
+                // Use the span's length, even if the list changes after capturing its backing storage.
+                _values = value == null ? default : ListAccess.AsSpan(value);
+                _count = value == null ? NinoWire.NullLength : _values.Length;
+            }
+
+            public long MaxSize
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get
+                {
+                    if (_values.IsEmpty)
+                        return NinoWire.LengthSize;
+                    if (!NinoLayout<T>.IsCanonical)
+                        return (long)int.MaxValue + 1;
+                    return NinoWire.LengthSize + (long)_values.Length * Unsafe.SizeOf<T>();
+                }
+            }
+
+            /// <summary>Writes into the space proved by the bounded run.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int WriteAt(scoped ref byte destination)
+            {
+                if (_count <= 0)
+                {
+                    NinoUnsafe.Write(ref destination, _count);
+                    return NinoWire.LengthSize;
+                }
+
+                NinoLayout<T>.WriteLengthPrefixed(ref destination,
+                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(_values)), _count);
+                return NinoWire.LengthSize + _count * Unsafe.SizeOf<T>();
+            }
+        }
+
         public bool SupportsCursorWrite
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
