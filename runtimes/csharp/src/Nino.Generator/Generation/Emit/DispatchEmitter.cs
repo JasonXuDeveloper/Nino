@@ -124,7 +124,7 @@ internal static class DispatchEmitter
                 if (via == null)
                     EmitBase(w, e.TypeName, own, services, closedForm: false, e, runLoop: false, writeTargets);
                 else
-                    EmitForward(w, e.TypeName, via, services);
+                    EmitForward(w, e, via, services);
                 w.Close();
                 w.Line();
                 continue;
@@ -345,13 +345,21 @@ internal static class DispatchEmitter
     /// The dispatch of a class below a root through the dispatch of <paramref name="via"/>, a base of it: writing
     /// needs nothing more (its checks are exact); reading checks that the type the data named is one of this class.
     /// </summary>
-    private static void EmitForward(CodeWriter w, string t, DispatchEntry via, string services)
+    private static void EmitForward(CodeWriter w, DispatchEntry entry, DispatchEntry via, string services)
     {
+        string t = entry.TypeName;
         w.Line($"{WriteSubtype(t)} => {via.Self}.__WriteSubtype(value, ref writer);");
         w.Line($"internal const int __MaxDispatchPrefix = {via.Self}.__MaxDispatchPrefix;");
         w.Line();
         w.Line(GeneratedCode.Inline);
         w.Open(ReadSubtype(t));
+        if (entry.IsTarget && entry.Flat)
+        {
+            w.Open($"if (id == {entry.TypeId.ToString(CultureInfo.InvariantCulture)} && !{services}NinoObject.IsDeep(ref reader))");
+            EmitReadCase(w, entry, t, services);
+            w.Line("return;");
+            w.Close();
+        }
         w.Line($"{via.Self}.__ReadSubtype(id, ref reader, ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value), prefixChecked);");
         w.Line($"{services}NinoObject.EnsureSubtype<{t}>(ref value);");
         w.Close();
@@ -609,13 +617,19 @@ internal static class DispatchEmitter
                 w.Line($"__ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked);");
             else
                 EmitReadCase(w, subtype, t, services);
-        });
+        }, $"{services}NinoSubtypes<{t}>.Deserialize(0, ref reader, ref value);");
     }
 
     private static void EmitReadSwitch(CodeWriter w, IReadOnlyList<DispatchEntry> cases, string exit,
-        Action<DispatchEntry, int> emitBody)
+        Action<DispatchEntry, int> emitBody, string? readNull = null)
     {
         w.Open("switch (id)");
+        if (readNull != null)
+        {
+            w.Line("case 0:");
+            w.IndentedLine(readNull);
+            w.IndentedLine(exit);
+        }
         for (int i = 0; i < cases.Count; i++)
         {
             var subtype = cases[i];
@@ -785,7 +799,7 @@ internal static class DispatchEmitter
         {
             w.Line($"{{ ref byte __block = ref writer.Reserve(sizeof(int) + default({s.FormatterName}).BodySize); {services}NinoUnsafe.Write(ref __block, {id}); default({s.FormatterName}).WriteRawBody({services}NinoObject.SameType<{s.TypeName}>(value), ref __block, sizeof(int)); {exit} }}");
         }
-        else if (cursor && s.FlatWrite && !s.RawBody)
+        else if (cursor && (s.FlatWrite || s.BoundedWrite) && !s.RawBody)
         {
             w.Line($"{{ {s.FormatterName}.__WriteDispatchBody(value, {id}, ref cursor, ref writer); {exit} }}");
         }
@@ -883,8 +897,8 @@ internal static class DispatchEmitter
     // A small dense dispatch with no cursor-native case can keep its run on the writer throughout.
     private static bool WritesDenseBodies(DispatchEntry root, List<DispatchEntry> subtypes) =>
         subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop &&
-        (!root.IsTarget || !root.RawBody && !root.FlatWrite) &&
-        subtypes.All(static s => !s.RawBody && !s.FlatWrite);
+        (!root.IsTarget || !root.RawBody && !root.FlatWrite && !root.BoundedWrite) &&
+        subtypes.All(static s => !s.RawBody && !s.FlatWrite && !s.BoundedWrite);
 
     /// <summary>
     /// The rest of a run loop's method after the depth check: an array's or a list's run, which has no free entries and

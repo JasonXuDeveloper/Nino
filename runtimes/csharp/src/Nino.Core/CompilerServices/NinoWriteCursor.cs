@@ -56,6 +56,14 @@ namespace Nino.Core.CompilerServices
 #endif
         }
 
+        /// <summary>The current window for a generated bounded write.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Peek(out int available)
+        {
+            available = _avail;
+            return ref Cur;
+        }
+
         /// <summary>Gives the cursor back to <paramref name="writer"/>, the writer it was taken from.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Back(ref Writer writer) => writer.UnsafeSetCursor(ref Cur, _avail);
@@ -96,7 +104,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Moves the cursor past <paramref name="size"/> bytes written at it (<see cref="Room"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void Advance(int size)
+        public void Advance(int size)
         {
 #if NET8_0_OR_GREATER
             _cur = ref Unsafe.Add(ref _cur, (nuint)(uint)size);

@@ -613,3 +613,18 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   and the on-wire id before any store, then fall back to the generated reader on a miss. Fixed ordered and
   shuffled refill took 101.04 / 304.78 µs on local Arm64 versus 277.85 / 349.15 µs for round four. Constant
   word copies also improved after specializing the width. Fresh objects use the normal constructor path.
+
+
+### Bounded collection bodies
+
+- Dispatch a complete, bounded sequence body at the held cursor with the tag in its bound. On local Arm64,
+  adding raw sequences to non-dispatch member runs alone took the ordered mixed write from 5.40 to 5.30 µs.
+  Giving the tag to the same bounded body took it to 4.09 µs in the first comparison. The shuffled gain
+  was smaller, where the cost of selecting the generated case remains.
+- Reuse the proved 8–16-byte overlapping copy for refill when every plan has a width in that interval.
+  Keep the exact slot type, id and byte-count checks. The general size dispatcher branches on widths
+  already ruled out at table construction.
+- Handle null as a generated read case through the same recycler. A middle class can read its own known
+  flat id through its typed slot, with the depth guard. Keep the root dispatch and assignability check
+  for other ids. The keyed-loop prefix specialization and fresh-slot guard removal trial showed no
+  repeatable gain for PolymorphicClass or WideMixedShuffled on local Arm64, so the existing paths stayed.

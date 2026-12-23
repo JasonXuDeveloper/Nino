@@ -465,6 +465,67 @@ namespace Nino.UnitTests
             Assert.IsTrue((bool)compiled.Assembly.GetType("PairProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
 
+        [NinoType] public abstract class BoundedSequenceBase { public int Number; }
+
+        [NinoType]
+        public sealed class BoundedSequenceArray : BoundedSequenceBase
+        {
+            public string Text;
+            public NinoNullable<int>[] Samples;
+        }
+
+        [NinoType]
+        public sealed class BoundedSequenceList : BoundedSequenceBase
+        {
+            public List<NinoNullable<int>> Samples;
+            public string Text;
+        }
+
+        [NinoType] public abstract class ArrayOnlyBase { }
+
+        [NinoType]
+        public sealed class ArrayOnlyBody : ArrayOnlyBase
+        {
+            public int[] Values;
+        }
+
+        [TestMethod]
+        public void BoundedSequenceBodiesPreserveBytesWithAndWithoutGrowth()
+        {
+            var samples = Enumerable.Range(0, 4096).Select(i => i % 2 == 0 ? new NinoNullable<int>(i) : default).ToArray();
+            BoundedSequenceBase[] values =
+            {
+                new BoundedSequenceArray { Number = 3, Text = new string('λ', 1536), Samples = samples },
+                new BoundedSequenceList { Number = -5, Text = "short", Samples = samples.ToList() },
+                new BoundedSequenceArray { Number = 7, Text = "null array" },
+                new BoundedSequenceList { Number = 9, Samples = new List<NinoNullable<int>>() },
+                new BoundedSequenceList { Number = 11, Text = "null list" }
+            };
+            var expected = new List<byte>(BitConverter.GetBytes(values.Length));
+            foreach (var value in values)
+                expected.AddRange(NinoSerializer.Serialize(value));
+
+            using var growing = new NinoArrayBufferWriter(1);
+            using var ready = new NinoArrayBufferWriter(expected.Count + 64);
+            NinoSerializer.Serialize(values, growing);
+            NinoSerializer.Serialize(values, ready);
+            CollectionAssert.AreEqual(expected.ToArray(), growing.WrittenSpan.ToArray());
+            CollectionAssert.AreEqual(expected.ToArray(), ready.WrittenSpan.ToArray());
+
+            var restored = NinoDeserializer.Deserialize<BoundedSequenceBase[]>(ready.WrittenSpan);
+            CollectionAssert.AreEqual(samples, ((BoundedSequenceArray)restored[0]).Samples);
+            CollectionAssert.AreEqual(samples, ((BoundedSequenceList)restored[1]).Samples);
+            Assert.IsNull(((BoundedSequenceArray)restored[2]).Samples);
+            Assert.AreEqual(0, ((BoundedSequenceList)restored[3]).Samples.Count);
+            Assert.IsNull(((BoundedSequenceList)restored[4]).Samples);
+
+            ArrayOnlyBase[] only = { new ArrayOnlyBody { Values = new[] { 17, 29, -5 } } };
+            ready.ResetWrittenCount();
+            NinoSerializer.Serialize(only, ready);
+            var onlyRestored = NinoDeserializer.Deserialize<ArrayOnlyBase[]>(ready.WrittenSpan);
+            CollectionAssert.AreEqual(((ArrayOnlyBody)only[0]).Values, ((ArrayOnlyBody)onlyRestored[0]).Values);
+        }
+
         [TestMethod]
         public void ClosedGenericBaseUsesWideDispatch()
         {

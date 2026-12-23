@@ -712,15 +712,17 @@ namespace Nino.Core.CompilerServices
                 return false;
 
             if (BodyLength(map.Lookup.UniformPlan) == sizeof(int))
-                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: true);
+                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: true, overlap: false);
+            else if (NinoUnsafe.Is64Bit && map.Lookup.OverlappingWords)
+                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false, overlap: true);
             else
-                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false);
+                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false, overlap: false);
             return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadMappedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Reader reader,
-            bool word)
+            bool word, bool overlap)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -748,7 +750,13 @@ namespace Nino.Core.CompilerServices
                             Unsafe.WriteUnaligned(ref Unsafe.Add(ref NinoObject.DataAnchor(existing), offset),
                                 Unsafe.ReadUnaligned<int>(ref source));
                         else
-                            ReadCopy(existing, hit.Body, ref source, width);
+                        {
+                            ref byte target = ref CopySource(existing, hit.Body);
+                            if (overlap)
+                                NinoUnsafe.Copy8To16(ref target, ref source, (uint)width);
+                            else
+                                NinoUnsafe.Copy(ref target, ref source, (uint)width);
+                        }
                         cursor = ref Unsafe.Add(ref cursor, consumed);
                         available -= consumed;
                         continue;
@@ -762,11 +770,6 @@ namespace Nino.Core.CompilerServices
             }
             reader.UnsafeAdvance(reader.Remaining - available);
         }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadCopy(object value, int plan, ref byte source, int width) =>
-            NinoUnsafe.Copy(ref Unsafe.Add(ref NinoObject.DataAnchor(value), (plan >> 16) & 0x7FFF),
-                ref source, (uint)width);
 
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

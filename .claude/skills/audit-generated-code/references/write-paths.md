@@ -59,6 +59,17 @@ claim still needs runner numbers (`benchmark`).
   in 55 with one each (main 56.5; local x64 Haswell, bisected to bd13b6b59); `MediaContent`, `StackOverflowPage`,
   `NullableObjects`, `Players`, `OrderBooks` and `IdleSave` stayed within 1 % (best of three rounds).
 
+- **Capture a raw sequence's storage and count once when sizing a member run.** Use the same span for the
+  count, the bound, and the copy, with the normal raw layout kernel so padding and nullable slots retain their
+  wire representation. An unsupported layout or a bound beyond the current writer window uses the ordinary
+  formatter. Keep at most one string and one raw sequence in a run. On the local Arm64 ordering probe,
+  a string beside 8,192 or 65,536 ints was within 2% in either order. The unrestricted three-sequence
+  Meshes candidate measured 9.33 µs versus 9.13 µs on the branch base. The shorter run limits the live
+  snapshots and keeps separate reservations for the remaining arrays.
+- **Include the type id in the same bounded write as a dispatch target's entire positional body.** Share the
+  bounded body with its concrete writer. The cursor stays local on the fitting path and the cold path
+  keeps ordinary growth. Leave a partial bounded body on the regular member path.
+
 ## The presence byte
 
 - **Select the top-level presence byte once and share its write; preserve the generated equality operator (the null
