@@ -87,6 +87,7 @@ namespace Nino.Benchmark;
 [BenchCase("FlatEntriesManagedMap", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ManagedSlotsList", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("ManagedSlotsMap", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NullableManagedStructDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ManagedSlotsArrayRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ManagedSlotsListRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
 [BenchCase("ManagedSlotsMapRefill", Builds = "v4", Libraries = "Nino", Export = false, InPlace = true)]
@@ -167,6 +168,8 @@ public partial class CollectionsTest
     private static readonly List<ManagedStruct?> ManagedSlotsList = new(ManagedSlotsArrayRefill);
     private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMap =
         Enumerable.Range(0, N).ToDictionary(i => i, i => ManagedSlotsArrayRefill[i]);
+    private static readonly Dictionary<int, ManagedStruct?> NullableManagedStructDictionary =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => i % 3 == 0 ? (ManagedStruct?)null : CreateManagedEntry(i));
     private static readonly List<ManagedStruct?> ManagedSlotsListRefill = ManagedSlotsList;
     private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMapRefill = ManagedSlotsMap;
     private static readonly HashSet<ManagedStruct> ManagedSlotsSetRefill = FlatEntriesManagedSet;

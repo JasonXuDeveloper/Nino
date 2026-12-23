@@ -193,6 +193,9 @@ partial class CollectionsTest
     private static readonly byte[] NinoFlatEntriesManagedMapBytes;
     private static readonly byte[] NinoManagedSlotsListBytes;
     private static readonly byte[] NinoManagedSlotsMapBytes;
+    private static readonly byte[] NinoNullableManagedStructDictionaryBytes;
+    private static readonly byte[] MemoryPackNullableManagedStructDictionaryBytes;
+    private static readonly byte[] LuminPackNullableManagedStructDictionaryBytes;
     private static readonly byte[] NinoManagedSlotsArrayRefillBytes;
     private static readonly byte[] NinoManagedSlotsListRefillBytes;
     private static readonly byte[] NinoManagedSlotsMapRefillBytes;
@@ -476,6 +479,10 @@ partial class CollectionsTest
 
         NinoManagedSlotsMapBytes = NinoSerializer.Serialize(ManagedSlotsMap);
 
+        NinoNullableManagedStructDictionaryBytes = NinoSerializer.Serialize(NullableManagedStructDictionary);
+        MemoryPackNullableManagedStructDictionaryBytes = MemoryPackSerializer.Serialize(NullableManagedStructDictionary);
+        LuminPackNullableManagedStructDictionaryBytes = LuminPackBuffers.Bytes(NullableManagedStructDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoManagedSlotsArrayRefillBytes = NinoSerializer.Serialize(ManagedSlotsArrayRefill);
 
         NinoManagedSlotsListRefillBytes = NinoSerializer.Serialize(ManagedSlotsListRefill);
@@ -652,6 +659,7 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFlatEntriesManagedMap), NinoFlatEntriesManagedMapBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsList), NinoManagedSlotsListBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsMap), NinoManagedSlotsMapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNullableManagedStructDictionary), NinoNullableManagedStructDictionaryBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsArrayRefill), NinoManagedSlotsArrayRefillBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsListRefill), NinoManagedSlotsListRefillBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeManagedSlotsMapRefill), NinoManagedSlotsMapRefillBytes.Length);
@@ -703,6 +711,7 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSortedDictionary), MemoryPackSortedDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSortedList), MemoryPackSortedListBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeConcurrentDictionary), MemoryPackConcurrentDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNullableManagedStructDictionary), MemoryPackNullableManagedStructDictionaryBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSelfTree), MemoryPackSelfTreeBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeJaggedInts), MemoryPackJaggedIntsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNestedLists), MemoryPackNestedListsBytes.Length);
@@ -830,6 +839,7 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentDictionary), LuminPackConcurrentDictionaryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentQueue), LuminPackConcurrentQueueBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeConcurrentBag), LuminPackConcurrentBagBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableManagedStructDictionary), LuminPackNullableManagedStructDictionaryBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeJaggedInts), LuminPackJaggedIntsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNestedLists), LuminPackNestedListsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNestedStringLists), LuminPackNestedStringListsBytes.Length);
@@ -2780,6 +2790,50 @@ partial class CollectionsTest
     public Dictionary<int, ManagedStruct?> NinoDeserializeManagedSlotsMap()
     {
         return NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct?>>(NinoManagedSlotsMapBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NullableManagedStructDictionarySerialize")]
+    public int NinoSerializeNullableManagedStructDictionary()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NullableManagedStructDictionary, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructDictionarySerialize")]
+    public int MemoryPackSerializeNullableManagedStructDictionary()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NullableManagedStructDictionary);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructDictionarySerialize")]
+    public int LuminPackSerializeNullableManagedStructDictionary()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NullableManagedStructDictionary, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NullableManagedStructDictionaryDeserialize")]
+    public Dictionary<int, ManagedStruct?> NinoDeserializeNullableManagedStructDictionary()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, ManagedStruct?>>(NinoNullableManagedStructDictionaryBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructDictionaryDeserialize")]
+    public Dictionary<int, ManagedStruct?> MemoryPackDeserializeNullableManagedStructDictionary()
+    {
+        return MemoryPackSerializer.Deserialize<Dictionary<int, ManagedStruct?>>(MemoryPackNullableManagedStructDictionaryBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructDictionaryDeserialize")]
+    public Dictionary<int, ManagedStruct?> LuminPackDeserializeNullableManagedStructDictionary()
+    {
+        Dictionary<int, ManagedStruct?> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNullableManagedStructDictionaryBytes, ref result);
+        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("ManagedSlotsArrayRefillSerialize")]
