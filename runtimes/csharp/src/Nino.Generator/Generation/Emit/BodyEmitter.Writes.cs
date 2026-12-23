@@ -187,7 +187,7 @@ internal sealed partial class BodyEmitter
     private bool TryBoundedRun(ref MemberGroups groups, out MemberRange run)
     {
         var remaining = groups.Remaining;
-        int count = 0;
+        int count = 0, texts = 0;
         bool variable = false;
         while (count < remaining.Count)
         {
@@ -198,6 +198,10 @@ internal sealed partial class BodyEmitter
             if (member.IsProperty || member.Access is not (MemberAccess.Direct or MemberAccess.Cast) ||
                 member.Raw is { IsConstant: false } ||
                 (member.Raw == null && !IsBoundedString(member) && SlotBound(member) == 0))
+                break;
+            // One string a run: a second one's length would be read before the first is copied, which slows the
+            // copy of a long text (Articles: 63 to 55 us on x64) and gains nothing for short ones.
+            if (IsBoundedString(member) && ++texts > 1)
                 break;
             variable |= member.Raw == null;
             count++;
