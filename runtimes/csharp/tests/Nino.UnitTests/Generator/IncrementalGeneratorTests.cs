@@ -59,7 +59,8 @@ public class IncrementalGeneratorTests
         string text = Output(driver, "Mixed");
         StringAssert.Contains(text, "ref writer.UnsafeCursor(out int __run0Available)");
         StringAssert.Contains(text, "string __run0String2 = value.First;");
-        StringAssert.Contains(text, "string __run0String3 = value.Second;");
+        // One string a run: its length alone is read ahead.
+        StringAssert.Contains(text, "writer.Write(value.Second);");
         StringAssert.Contains(text, "writer.UnsafeSetCursor(");
         StringAssert.Contains(text, "writer.Write(value.Property);");
         Assert.IsFalse(text.Contains("String4 = value.Property"));
