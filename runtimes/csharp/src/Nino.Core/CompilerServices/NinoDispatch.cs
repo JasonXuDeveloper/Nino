@@ -421,6 +421,9 @@ namespace Nino.Core.CompilerServices
         private readonly struct OrdinalDirect { }
         private readonly struct OrdinalAhead { }
 
+        // Out of line, each form on its own: inlined together they share one inlining budget, and the bodies of a wide
+        // hierarchy then stay calls.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteOrdinalRun<TBase, TCases, TResolve>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
