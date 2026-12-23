@@ -5,6 +5,8 @@
 #   runtimes/csharp/benchmarks/asm/loop.sh <base> <head> <Class.Method>...
 #
 # ROUNDS=3 (0: no timing), PERF=1 (0: no sampling), WORK=/tmp/nino-loop (worktrees and samples, kept between runs).
+# PADS="0 8 16 24 32 40 48 56": time each side with its fixtures moved by that many bytes, to tell the data's place in
+# a cache line from the code (default 0).
 # Prints best and median per run, then each side's methods by share. Both sides build head's benchmark project.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -36,7 +38,9 @@ run() { # side class method seconds
 for name in "$@"; do
   class=${name%%.*} method=${name#*.}; echo "##### $name"
   for ((i = 0; i < ${ROUNDS:-3}; i++)); do
-    for side in base head; do echo "$side $(run $side "$class" "$method" 6 | tail -1)"; done
+    for pad in ${PADS:-0}; do
+      for side in base head; do echo "$side $(PAD=$pad run $side "$class" "$method" 6 | tail -1)${PADS:+ pad $pad}"; done
+    done
   done
   [ "${PERF:-1}" = 1 ] || continue
   for side in base head; do
