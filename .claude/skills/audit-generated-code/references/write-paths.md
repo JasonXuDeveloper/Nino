@@ -53,6 +53,11 @@ claim still needs runner numbers (`benchmark`).
 - **Pack a keyed member's constant key and byte length into one unaligned header store on write; keep symbolic
   lengths on the existing path.** The real unit test project emitted 2,329 fewer source bytes. For `KeyedStruct`, the
   x64 listing changed four header stores to two and the Arm64 listing stayed the same size.
+- **Let a run of members that shares one capacity check hold at most one string** (`TryBoundedRun`). Why: sizing the
+  run reads every string's length before the first is copied, which slowed the copy of a long text after it.
+  Evidence: `Articles` (title, author, a body of some 1,800 characters, summary) wrote in 63 us with its four strings in one run and
+  in 55 with one each (main 56.5; local x64 Haswell, bisected to bd13b6b59); `MediaContent`, `StackOverflowPage`,
+  `NullableObjects`, `Players`, `OrderBooks` and `IdleSave` stayed within 1 % (best of three rounds).
 
 ## The presence byte
 
