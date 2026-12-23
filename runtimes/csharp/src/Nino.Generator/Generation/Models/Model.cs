@@ -286,8 +286,7 @@ internal sealed record TypeModel(
     CallbackModel? Callbacks = null,
     EquatableArray<UnionCase> Cases = default,
     // The items of a flat body (FlatRules), or null: the chain serves runs, eligible single writes, or nesting only.
-    FlatModel? Flat = null,
-    bool RetypeConstruction = false)
+    FlatModel? Flat = null)
 {
     public bool IsGeneric => TypeParameters.Length != 0;
 
@@ -683,7 +682,7 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
     int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
-    int BoundedRead = -1, bool CopyPlan = false, bool RetypeConstruction = false)
+    int BoundedRead = -1, bool CopyPlan = false)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);

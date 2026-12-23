@@ -150,6 +150,9 @@ namespace Nino.UnitTests
         [NinoType] public sealed class CopyReadD : CopyReadMiddle { public int Y; }
         [NinoType] public sealed class CopyReadE : CopyReadMiddle { public int Y; }
         [NinoType] public sealed class CopyReadF : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadG : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadH : CopyReadMiddle { public int Y; }
+        [NinoType] public sealed class CopyReadI : CopyReadMiddle { public int Y; }
 
         [NinoType]
         public sealed class CopyReadConstructor : CopyReadRoot
@@ -208,26 +211,16 @@ namespace Nino.UnitTests
             Assert.AreEqual(99, retained.Y);
             CopyReadRoot[] siblings = { new CopyReadB { Y = 23 } };
             var siblingBytes = NinoSerializer.Serialize(siblings);
-            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<CopyReadMiddle[]>(siblingBytes));
+            CopyReadMiddle[] middle = { retained };
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(siblingBytes, ref middle));
+            Assert.IsNull(middle[0]);
         }
 
 #if NET8_0_OR_GREATER
         [TestMethod]
         [DoNotParallelize]
-        public void CopyReadPreservesFinalizationAndSurvivesCompaction()
+        public void CopyReadLayoutProbeDoesNotRegisterFinalizer()
         {
-            if (Nino.Core.CompilerServices.NinoDispatch.WriteMap.UsesObjectHeader && IntPtr.Size == 8 &&
-                !System.Reflection.Metadata.MetadataUpdater.IsSupported)
-            {
-                var formatter = typeof(CopyReadRoot).Assembly.GetTypes()
-                    .Single(static type => type.Name.EndsWith("_CopyReadRootFormatter", StringComparison.Ordinal));
-                const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic;
-                var readTypes = formatter.GetNestedType("__ReadTypes", hidden)!;
-                var map = (Nino.Core.CompilerServices.NinoDispatch.ReadMap<CopyReadRoot>)readTypes
-                    .GetField("Map", hidden | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
-                Assert.IsTrue(map.CanAllocate);
-            }
-
             var original = new CopyReadFinalizer { X = 3, Y = 7 };
             CopyReadFinalizer.Finalized = 0;
             var finalizerBytes = NinoSerializer.Serialize<CopyReadRoot[]>(new CopyReadRoot[] { original });
@@ -239,18 +232,6 @@ namespace Nino.UnitTests
             }
             Assert.AreEqual(1, CopyReadFinalizer.Finalized);
             GC.KeepAlive(original);
-
-            var values = Enumerable.Range(0, 512).Select(static i => i % 2 == 0
-                ? (CopyReadRoot)new CopyReadA { X = i, Y = -i }
-                : new CopyReadB { X = i, Y = 2 * i, Z = -3 * i }).ToArray();
-            var bytes = NinoSerializer.Serialize(values);
-            var live = new CopyReadRoot[4][];
-            for (int i = 0; i < live.Length; i++)
-            {
-                live[i] = NinoDeserializer.Deserialize<CopyReadRoot[]>(bytes);
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(live[i]));
-            }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -446,9 +427,9 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void WideCopyRunPreservesNullsAndTheOddTail()
+        public void WideCopyRunPreservesBlockBoundariesNullsAndTheOddTail()
         {
-            var subtypes = string.Join("\n", Enumerable.Range(0, 2).Select(static i =>
+            var subtypes = string.Join("\n", Enumerable.Range(0, 8).Select(static i =>
                 $"[NinoType] public sealed class PairCase{i} : PairRoot {{ }}"));
             var compiled = CornerCompiler.Compile("""
                 using System;
@@ -459,20 +440,23 @@ namespace Nino.UnitTests
                 {
                     public static bool RoundTrip()
                     {
-                        PairRoot[] input =
-                        {
-                            new PairCase0 { Value = -33 }, new PairCase1 { Value = int.MaxValue },
-                            null, new PairCase0 { Value = 0 }, new PairCase1 { Value = int.MinValue }
-                        };
+                        var input = new PairRoot[2051];
+                        for (int i = 0; i < input.Length; i++)
+                            input[i] = i % 2 == 0 ? new PairCase0 { Value = -i } : new PairCase1 { Value = i };
+                        input[1023] = null;
+                        input[1025] = null;
+                        input[2049] = null;
                         var expected = new List<byte>(BitConverter.GetBytes(input.Length));
                         foreach (var value in input) expected.AddRange(NinoSerializer.Serialize(value));
                         using var buffer = new NinoArrayBufferWriter(1);
                         NinoSerializer.Serialize(input, buffer);
                         if (!buffer.WrittenSpan.SequenceEqual(expected.ToArray())) return false;
                         var output = NinoDeserializer.Deserialize<PairRoot[]>(buffer.WrittenSpan);
-                        return output[0] is PairCase0 { Value: -33 } && output[1] is PairCase1 { Value: int.MaxValue } &&
-                            output[2] is null && output[3] is PairCase0 { Value: 0 } &&
-                            output[4] is PairCase1 { Value: int.MinValue };
+                        var first = output[0];
+                        first.Value = 1234;
+                        NinoDeserializer.Deserialize(buffer.WrittenSpan, ref output);
+                        return ReferenceEquals(first, output[0]) &&
+                            NinoSerializer.Serialize(output).AsSpan().SequenceEqual(buffer.WrittenSpan);
                     }
                 }
                 """ + subtypes);

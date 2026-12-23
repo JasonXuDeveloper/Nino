@@ -30,11 +30,11 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   18.83–19.14 µs, and a `Dictionary<Type, int>` lookup followed by an ordinal switch in large runs took
   40.12–40.31 µs. All three candidates were discarded. The benchmark's inner twenty-case list cycles through
   distinct types, so a last-type cache would miss on adjacent elements in that run.
-- Keep the per-element depth guard in the generated read run. Moving it to the run entry and outlining the deep
-  loop gave 92.22–93.79 µs for `PolymorphicClassArray` on local Arm64, against 93.19–93.58 µs at 30e65ac55 and
-  88.39–89.48 µs for LuminPack 2.0.0-rc.3. The candidate was dropped. The inner 20-case loop already switches
-  directly on wire IDs without a registry lookup for known cases. Both libraries read and allocate the concrete
-  subtype in each case. Nino checks the existing slot's exact type before reading its body.
+- Check the generated read-run depth at entry. A successful body restores its entry depth, so the shallow
+  loop needs no second test and the deep loop sends each id to the registry. The first attempt at 30e65ac55
+  was on par on local Arm64 (92.22–93.79 µs for PolymorphicClassArray versus 93.19–93.58 µs). The #587 split
+  moved the nullable polymorphic list from 5.75 to 5.38 µs on local Arm64. Keep body depth and deferred-work
+  checks for open hierarchies, and keep the middle slot's assignability check.
 - Keep the signed type-id switch and the current run cases. At a29e8dcf5 on local Arm64, an unsigned switch kept
   `PolymorphicClassArray` at 93.27 µs against 93.30 µs on the base. Routing flat-case type mismatches to the run's
   shared fallback took 101.16 µs against 93.98 µs on its base. LuminPack 2.0.0-rc.3 took 88.42–89.03 µs in those
@@ -594,3 +594,22 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   shared code's lookups are not the read's cost; LuminPack reads 5-10 % faster from about 4 pairs on (100 int pairs
   2,015 against 2,163-2,200) by filling the entries of a new dictionary in the loop and building its buckets after it
   in one pass.
+
+
+### Wide dispatch follow-up (#587)
+
+- Take the room check out of the uniform word copy loop. Reserve room for a bounded block, commit only the
+  written prefix, and return to the ordinary writer at the first null or exact-type miss. Load the table
+  base, multiplier, shift and mask once. On local Arm64 FullOpts the two-element inner loop has no spill,
+  grow or bounds check. WideArray write went from 1.53 to 0.61 µs and WideShuffled from 90.33 to 41.93 µs
+  against round four. The source of the Haswell probe already supplies a fixed destination and has a
+  constant shift. The generated run still has a variable shift, stride and verified field offset.
+- In a mixed run, resolve one element and enter its generated body switch directly. A delegate per ordinal
+  cost 17.86 / 640.16 µs on the cyclic / shuffled mixed runs versus 5.39 / 510.87 µs for the inlined switch
+  on local Arm64. Keep the paired-copy kernel when the first eight values of a long run all have plans.
+  The one-at-a-time loop alone raised the fixed shuffled write from about 200 to 361 µs.
+- For fixed refill, look up the destination object's exact type before examining the source bytes. The width
+  then depends on the next slot and can be computed independently of the input cursor. Check remaining bytes
+  and the on-wire id before any store, then fall back to the generated reader on a miss. Fixed ordered and
+  shuffled refill took 101.04 / 304.78 µs on local Arm64 versus 277.85 / 349.15 µs for round four. Constant
+  word copies also improved after specializing the width. Fresh objects use the normal constructor path.

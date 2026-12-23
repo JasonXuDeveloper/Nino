@@ -48,7 +48,7 @@ namespace Nino.Core.CompilerServices
 #if NET8_0_OR_GREATER && !ENABLE_IL2CPP
             /// <summary>Whether the validated CoreCLR header can stand in for a runtime type handle.</summary>
             public static readonly bool UsesObjectHeader = ObjectTypes.CanProbeCoreClr(8) &&
-                NinoObject.Header(new object()) == typeof(object).TypeHandle.Value;
+                CheckedHeader(new object()) == typeof(object).TypeHandle.Value;
 #else
             /// <summary>Whether the validated CoreCLR header can stand in for a runtime type handle.</summary>
             public static readonly bool UsesObjectHeader;
@@ -73,11 +73,12 @@ namespace Nino.Core.CompilerServices
                 var entries = new (nint Handle, int Body, int Id)[capacity];
                 var known = new (nint Handle, int Body, int Id)[cases.Length];
                 int uniformPlan = cases.Length != 0 && cases[0].Body < 0 ? cases[0].Body : 0;
-                bool overlap = false, otherWidth = false;
+                bool overlap = false, otherWidth = false, hasBodies = false;
                 for (int i = 0; i < cases.Length; i++)
                 {
                     known[i] = (cases[i].Type.TypeHandle.Value, cases[i].Body, cases[i].Id);
                     int width = BodyLength(cases[i].Body);
+                    hasBodies |= cases[i].Body >= 0;
                     if (cases[i].Body != uniformPlan)
                         uniformPlan = 0;
                     if (cases[i].Body < 0 && width is >= 8 and <= 16)
@@ -97,7 +98,7 @@ namespace Nino.Core.CompilerServices
                         {
                             if (TryPlace(entries, known, multiplier, shift))
                             {
-                                Lookup = new Table(entries, multiplier, shift, probes: false, uniformPlan, overlap && !otherWidth);
+                                Lookup = new Table(entries, multiplier, shift, probes: false, uniformPlan, overlap && !otherWidth, hasBodies);
                                 return;
                             }
                             Array.Clear(entries, 0, entries.Length);
@@ -120,7 +121,7 @@ namespace Nino.Core.CompilerServices
                         slot = (slot + 1) & mask;
                     entries[slot] = entry;
                 }
-                Lookup = new Table(entries, FirstMultiplier, shift, probes: true, uniformPlan: 0, overlap && !otherWidth);
+                Lookup = new Table(entries, FirstMultiplier, shift, probes: true, uniformPlan: 0, overlap && !otherWidth, hasBodies);
             }
 
             private static bool TryPlace((nint Handle, int Body, int Id)[] entries,
@@ -155,9 +156,10 @@ namespace Nino.Core.CompilerServices
                 private readonly bool _probes;
                 internal readonly int UniformPlan;
                 internal readonly bool OverlappingWords;
+                internal readonly bool HasBodies;
 
                 internal Table((nint Handle, int Body, int Id)[] entries, ulong multiplier, int shift, bool probes,
-                    int uniformPlan, bool overlappingWords)
+                    int uniformPlan, bool overlappingWords, bool hasBodies)
                 {
                     _entries = entries;
                     _multiplier = multiplier;
@@ -166,6 +168,7 @@ namespace Nino.Core.CompilerServices
                     _probes = probes;
                     UniformPlan = uniformPlan;
                     OverlappingWords = overlappingWords;
+                    HasBodies = hasBodies;
                 }
 
                 /// <summary>Returns the body and id of a non-null value, or zeroes on an exact-type miss.</summary>
@@ -177,7 +180,7 @@ namespace Nino.Core.CompilerServices
                 public (int Body, int Id) Find(object value, bool useObjectHeader)
                 {
 #if NET8_0_OR_GREATER && !ENABLE_IL2CPP
-                    nint handle = useObjectHeader ? NinoObject.Header(value) : value.GetType().TypeHandle.Value;
+                    nint handle = useObjectHeader ? CheckedHeader(value) : value.GetType().TypeHandle.Value;
 #else
                     nint handle = value.GetType().TypeHandle.Value;
 #endif
@@ -195,29 +198,31 @@ namespace Nino.Core.CompilerServices
                     return _probes && entry.Handle != 0 ? Probe(ref first, handle, slot, _mask) : default;
                 }
 
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                internal bool MatchPair(ref (nint Handle, int Body, int Id) first, object left, object right,
-                    out int a, out int b)
+                // Only the cursor's outer loop handles growth and misses. The two ids stay in registers.
+                internal int WriteWordBlock(ref byte item, nint stride, int count, ref byte destination, int offset)
                 {
-                    nint lhs = NinoObject.Header(left), rhs = NinoObject.Header(right);
-                    ref var x = ref Unsafe.Add(ref first, (nint)(uint)(Hash(lhs, _multiplier, _shift) & _mask));
-                    ref var y = ref Unsafe.Add(ref first, (nint)(uint)(Hash(rhs, _multiplier, _shift) & _mask));
-                    a = x.Id;
-                    b = y.Id;
-                    nint xMismatch = x.Handle ^ lhs;
-                    nint yMismatch = y.Handle ^ rhs;
-                    return (xMismatch | yMismatch) == 0 || ClearPairMisses(xMismatch, yMismatch, ref a, ref b);
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static bool ClearPairMisses(nint aMismatch, nint bMismatch,
-                    ref int a, ref int b)
-                {
-                    if (aMismatch != 0)
-                        a = default;
-                    if (bMismatch != 0)
-                        b = default;
-                    return false;
+                    ref var first = ref First();
+                    ulong multiplier = _multiplier;
+                    int shift = _shift;
+                    int mask = _mask;
+                    int i = 0;
+                    for (; i + 1 < count; i += 2)
+                    {
+                        object left = NinoRun.Value<object>(ref item);
+                        object right = NinoRun.Value<object>(ref Unsafe.Add(ref item, stride));
+                        if (left == null || right == null)
+                            break;
+                        nint a = CheckedHeader(left), b = CheckedHeader(right);
+                        ref var x = ref Unsafe.Add(ref first, (nint)(uint)(Hash(a, multiplier, shift) & mask));
+                        ref var y = ref Unsafe.Add(ref first, (nint)(uint)(Hash(b, multiplier, shift) & mask));
+                        if (((x.Handle ^ a) | (y.Handle ^ b)) != 0)
+                            break;
+                        NinoUnsafe.Write(ref destination, PackFourBytes(left, x.Id, offset));
+                        NinoUnsafe.Write(ref destination, sizeof(ulong), PackFourBytes(right, y.Id, offset));
+                        destination = ref Unsafe.Add(ref destination, 2 * sizeof(ulong));
+                        item = ref Unsafe.Add(ref item, stride * 2);
+                    }
+                    return i;
                 }
 
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -246,6 +251,11 @@ namespace Nino.Core.CompilerServices
                 }
             }
         }
+
+        // Only used after UsesObjectHeader validates the position relative to the managed interior reference.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nint CheckedHeader(object value) =>
+            Unsafe.ReadUnaligned<nint>(ref Unsafe.Subtract(ref NinoObject.DataAnchor(value), IntPtr.Size));
 
         /// <summary>Encodes the measured start and size of a proven contiguous body, or returns zero.</summary>
         public static int EncodeCopyPlan<TField>(object value, in TField first, int size)
@@ -315,13 +325,59 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             if (WriteMap.UsesObjectHeader && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
-                WriteMappedRun<TBase, TCases, int>(table, run, ref writer, true);
+                WriteMappedWords<TBase, TCases>(in table, in run, ref writer);
+            else if (table.HasBodies && WriteMap.UsesObjectHeader &&
+                     (!table.OverlappingWords || !StartsWithCopyPlans(in table, in run)))
+                WriteMixedRun<TBase, TCases>(in table, in run, ref writer);
             else if (WriteMap.UsesObjectHeader && NinoUnsafe.Is64Bit && table.OverlappingWords)
                 WriteMappedRun<TBase, TCases, OverlappingWidth>(table, run, ref writer, true);
             else if (WriteMap.UsesObjectHeader)
                 WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, true);
             else
                 WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, false);
+        }
+
+        // A mixed hierarchy can still have long runs of fixed bodies. The sample changes only the loop shape:
+        // both loops check every exact type and handle misses through the same bodies.
+        private static bool StartsWithCopyPlans(in WriteMap.Table table, in NinoRun run)
+        {
+            const int sample = 8;
+            if (run.Count < 4 * sample)
+                return false;
+
+            ref var first = ref table.First();
+            ref byte item = ref run.First;
+            for (int i = 0; i < sample; i++, item = ref Unsafe.Add(ref item, run.Stride))
+            {
+                if (Resolve(in table, ref first, NinoRun.Value<object>(ref item), header: true).Body >= 0)
+                    return false;
+            }
+            return true;
+        }
+
+        private static void WriteMixedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            ref var first = ref table.First();
+            var cursor = new NinoWriteCursor(ref writer);
+            ref byte item = ref run.First;
+            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, run.Stride))
+            {
+                TBase value = NinoRun.Value<TBase>(ref item);
+                if (value == null)
+                {
+                    NinoWriteCursor.Null(ref cursor, ref writer);
+                    continue;
+                }
+                var known = table.Find(ref first, CheckedHeader(value));
+                if (known.Body < 0)
+                    WriteCopy(value, known.Id, known.Body, BodyLength(known.Body),
+                        ref NinoWriteCursor.Reserve(CopyWidth(known.Body), ref cursor, ref writer));
+                else if (known.Body == 0 || !default(TCases).TryWriteMappedBody(known.Body, value, ref cursor, ref writer))
+                    NinoWriteCursor.Other(value, ref cursor, ref writer, outline: true);
+            }
+            cursor.Back(ref writer);
         }
 
         private readonly struct VariableWidth { }
@@ -337,33 +393,11 @@ namespace Nino.Core.CompilerServices
             nint stride = run.Stride;
             int remaining = run.Count;
             var cursor = new NinoWriteCursor(ref writer);
-            int uniformPlan = table.UniformPlan;
-            int uniformOffset = (uniformPlan >> 16) & 0x7FFF;
             for (; remaining >= 2; remaining -= 2)
             {
                 TBase left = NinoRun.Value<TBase>(ref item);
                 TBase right = NinoRun.Value<TBase>(ref Unsafe.Add(ref item, stride));
                 item = ref Unsafe.Add(ref item, stride * 2);
-                if (typeof(TWidth) == typeof(int))
-                {
-                    if (left != null && right != null)
-                    {
-                        if (table.MatchPair(ref first, left, right, out var exactLeft, out var exactRight))
-                        {
-                            ref byte pair = ref NinoWriteCursor.Reserve(2 * (sizeof(int) + sizeof(int)), ref cursor, ref writer);
-                            NinoUnsafe.Write(ref pair, PackFourBytes(left, exactLeft, uniformOffset));
-                            NinoUnsafe.Write(ref pair, sizeof(ulong), PackFourBytes(right, exactRight, uniformOffset));
-                        }
-                        else
-                        {
-                            WriteMappedOne<TBase, TCases>(left, (exactLeft == 0 ? 0 : uniformPlan, exactLeft), ref cursor, ref writer);
-                            WriteMappedOne<TBase, TCases>(right, (exactRight == 0 ? 0 : uniformPlan, exactRight), ref cursor, ref writer);
-                        }
-                    }
-                    else
-                        WriteMappedPairSlow<TBase, TCases>(left, right, table, ref first, ref cursor, ref writer);
-                    continue;
-                }
                 var a = Resolve(table, ref first, left, header);
                 var b = Resolve(table, ref first, right, header);
                 if ((a.Body & b.Body) < 0)
@@ -395,20 +429,39 @@ namespace Nino.Core.CompilerServices
             cursor.Back(ref writer);
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteMappedPairSlow<TBase, TCases>(TBase left, TBase right, WriteMap.Table table,
-            ref (nint Handle, int Body, int Id) first, ref NinoWriteCursor cursor, ref Writer writer)
+        private static void WriteMappedWords<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            WriteMappedOne<TBase, TCases>(left, Resolve(table, ref first, left, true), ref cursor, ref writer);
-            WriteMappedOne<TBase, TCases>(right, Resolve(table, ref first, right, true), ref cursor, ref writer);
+            ref var first = ref table.First();
+            ref byte item = ref run.First;
+            int remaining = run.Count;
+            int offset = (table.UniformPlan >> 16) & 0x7FFF;
+            var cursor = new NinoWriteCursor(ref writer);
+            while (remaining > 0)
+            {
+                // Bound any extra space requested ahead of a null, registry case or a short final segment.
+                int count = Math.Min(remaining, 1024);
+                ref byte destination = ref cursor.Room(count * sizeof(ulong), ref writer);
+                int written = table.WriteWordBlock(ref item, run.Stride, count, ref destination, offset);
+                cursor.Advance(written * sizeof(ulong));
+                item = ref Unsafe.Add(ref item, run.Stride * written);
+                remaining -= written;
+                if (written != count)
+                {
+                    TBase value = NinoRun.Value<TBase>(ref item);
+                    WriteMappedOne<TBase, TCases>(value, Resolve(table, ref first, value, true), ref cursor, ref writer);
+                    item = ref Unsafe.Add(ref item, run.Stride);
+                    remaining--;
+                }
+            }
+            cursor.Back(ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static (int Body, int Id) Resolve(WriteMap.Table table, ref (nint Handle, int Body, int Id) first,
+        private static (int Body, int Id) Resolve(in WriteMap.Table table, ref (nint Handle, int Body, int Id) first,
             object value, bool header) =>
-            value == null ? default : table.Find(ref first, header ? NinoObject.Header(value) : value.GetType().TypeHandle.Value);
+            value == null ? default : table.Find(ref first, header ? CheckedHeader(value) : value.GetType().TypeHandle.Value);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteMappedOne<TBase, TCases>(TBase value, (int Body, int Id) known,
@@ -617,187 +670,91 @@ namespace Nino.Core.CompilerServices
             where TWalk : struct, INinoNodeWalk =>
             WriteNodes<TBase, TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
 
-        /// <summary>A table of exact ids whose contiguous bodies can be copied into this base's slots.</summary>
+        /// <summary>A table of exact types whose contiguous bodies can be copied into this base's slots.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public sealed class ReadMap<TBase> where TBase : class
         {
-            private static readonly (int Id, int Plan, nint Handle)[] Empty = new (int, int, nint)[1];
+            internal readonly WriteMap.Table Lookup;
 
-            private readonly (int Id, int Plan, nint Handle)[] _entries = Empty;
-            private readonly int _mask;
-            private readonly ulong _multiplier;
-            private readonly int _shift;
-
-            internal readonly int UniformWidth;
-            internal readonly int Count;
-            internal readonly bool CanAllocate;
-
-            /// <summary>Builds an exact id table from proved layouts. Failed proofs remain on the generated path.</summary>
-            public ReadMap((Type Type, int Id, int Copy, bool Retype)[] cases)
+            /// <summary>Builds an exact type table from proved layouts. Failed proofs remain on the generated path.</summary>
+            public ReadMap((Type Type, int Id, int Copy)[] cases)
             {
                 if (!WriteMap.UsesObjectHeader || !BitConverter.IsLittleEndian)
                     return;
 
-                var known = new (int Id, int Plan, nint Handle)[cases.Length];
+                var known = new (Type Type, int Body, int Id)[cases.Length];
                 int count = 0;
-                int uniform = -1;
-                bool canAllocate = false;
-                foreach (var (type, id, copy, retype) in cases)
+                foreach (var (type, id, copy) in cases)
                 {
-                    int offset = (copy >> 16) & 0x7FFF;
-                    int width = BodyLength(copy);
-                    if (id == 0 || copy >= 0 || width == 0 || offset > byte.MaxValue ||
-                        !type.IsSealed || !typeof(TBase).IsAssignableFrom(type))
-                        continue;
-
-                    int size = retype ? ObjectTypes.RetypeSize(type) : 0;
-                    if (offset + width > size - 2 * IntPtr.Size)
-                        size = 0;
-                    int plan = (size << 24) | (offset << 16) | width;
-                    known[count++] = (id, plan, type.TypeHandle.Value);
-                    uniform = uniform == -1 || uniform == width ? width : 0;
-                    canAllocate |= size != 0;
+                    if (id != 0 && copy < 0 && BodyLength(copy) != 0 && type.IsSealed &&
+                        typeof(TBase).IsAssignableFrom(type))
+                        known[count++] = (type, copy, id);
                 }
-                if (count == 0)
+                if (count < 8)
                     return;
 
-                int capacity = 2;
-                int shift = 63;
-                while (capacity / 2 < count)
-                {
-                    capacity = checked(capacity * 2);
-                    shift--;
-                }
-                ulong multiplier = 0x9E3779B97F4A7C15UL;
-                for (int growth = 0; growth < 2; growth++)
-                {
-                    var entries = new (int Id, int Plan, nint Handle)[capacity];
-                    int mask = capacity - 1;
-                    for (int attempt = 0; attempt < 64; attempt++)
-                    {
-                        int i = 0;
-                        for (; i < count; i++)
-                        {
-                            var entry = known[i];
-                            int slot = HashId(entry.Id, multiplier, shift) & mask;
-                            if (entries[slot].Id != 0)
-                                break;
-                            entries[slot] = entry;
-                        }
-                        if (i == count)
-                        {
-                            _entries = entries;
-                            _mask = mask;
-                            _multiplier = multiplier;
-                            _shift = shift;
-                            UniformWidth = uniform;
-                            Count = count;
-                            CanAllocate = canAllocate;
-                            return;
-                        }
-                        Array.Clear(entries, 0, entries.Length);
-                        multiplier = unchecked(multiplier + 0xD1B54A32D192ED02UL);
-                    }
-                    capacity = checked(capacity * 2);
-                    shift--;
-                }
+                Array.Resize(ref known, count);
+                Lookup = new WriteMap(known).Lookup;
+                Enabled = true;
             }
 
-            /// <summary>Whether any cases have a proved layout and an exact id table.</summary>
-            public bool Enabled => _mask != 0;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static int HashId(int id, ulong multiplier, int shift) =>
-                (int)(unchecked((uint)id * multiplier) >> shift);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal ref (int Id, int Plan, nint Handle) First() =>
-#if NET8_0_OR_GREATER
-                ref MemoryMarshal.GetArrayDataReference(_entries);
-#else
-                ref MemoryMarshal.GetReference(_entries.AsSpan());
-#endif
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal ref (int Id, int Plan, nint Handle) Find(ref (int Id, int Plan, nint Handle) first, int id) =>
-                ref Unsafe.Add(ref first, (nint)(uint)(HashId(id, _multiplier, _shift) & _mask));
+            /// <summary>Whether enough cases have proved layouts for the table to be worth using.</summary>
+            public bool Enabled { get; }
         }
 
-        /// <summary>Tries the exact read table for a dense run. The caller keeps its normal path for keyed or deep runs.</summary>
+        /// <summary>Tries the exact read table for a dense refill. Fresh, keyed and deep runs use the normal path.</summary>
         public static bool TryReadMappedRun<TBase, TCases>(ReadMap<TBase> map, in NinoRun run, ref Reader reader)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            if (!map.Enabled || run.Count == 0 || run.Key != NinoRun.NoKey || NinoObject.IsDeep(ref reader))
+            if (!map.Enabled || run.Count == 0 || run.Key != NinoRun.NoKey || NinoObject.IsDeep(ref reader) ||
+                NinoRun.Value<TBase>(ref run.First) == null)
                 return false;
 
-            // Preserve the switch when a short refill is predictable or this fresh run has no allocators.
-            // In a mixed run this only chooses which exact implementation to try first.
-            if (NinoRun.Value<TBase>(ref run.First) == null ? !map.CanAllocate : map.Count < 8)
-                return false;
-
-            if (map.UniformWidth != 0)
-                ReadMappedRun<TBase, TCases>(map, in run, ref reader, fixedStride: true);
+            if (BodyLength(map.Lookup.UniformPlan) == sizeof(int))
+                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: true);
             else
-                ReadMappedRun<TBase, TCases>(map, in run, ref reader, fixedStride: false);
+                ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false);
             return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadMappedRun<TBase, TCases>(ReadMap<TBase> map, in NinoRun run, ref Reader reader,
-            bool fixedStride)
+        private static void ReadMappedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Reader reader,
+            bool word)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            ref var first = ref map.First();
+            ref var first = ref table.First();
             ref byte slot = ref run.First;
             nint stride = run.Stride;
             ref byte cursor = ref reader.Peek();
             int available = reader.Remaining;
-            int fixedWidth = map.UniformWidth;
+            int offset = (table.UniformPlan >> 16) & 0x7FFF;
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
             {
                 ref TBase value = ref NinoRun.Slot<TBase>(ref slot);
-                if (available >= sizeof(int))
+                TBase existing = value;
+                if (existing != null)
                 {
-                    int id = Unsafe.ReadUnaligned<int>(ref cursor);
-                    ref var hit = ref map.Find(ref first, id);
-                    if (id != 0 && hit.Id == id)
+                    // The slot's type determines the candidate width independently of the input cursor.
+                    // Compare the wire id before mutating the slot, even on a proved layout.
+                    var hit = table.Find(ref first, CheckedHeader(existing));
+                    int width = word ? sizeof(int) : BodyLength(hit.Body);
+                    int consumed = sizeof(int) + width;
+                    if (hit.Body < 0 && available >= consumed && Unsafe.ReadUnaligned<int>(ref cursor) == hit.Id)
                     {
-                        int plan = hit.Plan;
-                        int width = fixedStride ? fixedWidth : BodyLength(plan);
-                        if (available - sizeof(int) >= width)
-                        {
-                            TBase existing = value;
-                            if (existing == null)
-                            {
-                                int size = (int)((uint)plan >> 24);
-                                if (size != 0)
-                                {
-                                    var made = ObjectTypes.CreateRetyped(hit.Handle, size);
-                                    ReadCopy(made, plan, ref Unsafe.Add(ref cursor, sizeof(int)), width);
-                                    value = Unsafe.As<TBase>(made);
-                                    goto Advance;
-                                }
-                            }
-                            else if (NinoObject.Header(existing) == hit.Handle)
-                            {
-                                ReadCopy(existing, plan, ref Unsafe.Add(ref cursor, sizeof(int)), width);
-                                goto Advance;
-                            }
-
-                            goto Fallback;
-
-                        Advance:
-                            int consumed = sizeof(int) + width;
-                            cursor = ref Unsafe.Add(ref cursor, consumed);
-                            available -= consumed;
-                            continue;
-                        }
+                        ref byte source = ref Unsafe.Add(ref cursor, sizeof(int));
+                        if (word)
+                            Unsafe.WriteUnaligned(ref Unsafe.Add(ref NinoObject.DataAnchor(existing), offset),
+                                Unsafe.ReadUnaligned<int>(ref source));
+                        else
+                            ReadCopy(existing, hit.Body, ref source, width);
+                        cursor = ref Unsafe.Add(ref cursor, consumed);
+                        available -= consumed;
+                        continue;
                     }
                 }
 
-            Fallback:
                 reader.UnsafeAdvance(reader.Remaining - available);
                 ReadRawFallback<TBase, TCases>(ref reader, ref value);
                 cursor = ref reader.Peek();
@@ -808,7 +765,7 @@ namespace Nino.Core.CompilerServices
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadCopy(object value, int plan, ref byte source, int width) =>
-            NinoUnsafe.Copy(ref Unsafe.Add(ref NinoObject.DataAnchor(value), (plan >> 16) & byte.MaxValue),
+            NinoUnsafe.Copy(ref Unsafe.Add(ref NinoObject.DataAnchor(value), (plan >> 16) & 0x7FFF),
                 ref source, (uint)width);
 
         /// <summary>Reads a dense run of polymorphic values, reusing each slot in place.</summary>
@@ -820,7 +777,7 @@ namespace Nino.Core.CompilerServices
             if (run.Key != NinoRun.NoKey)
                 ReadKeyedRun<TBase, TCases>(in run, ref reader, prefixSize);
             else
-                ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
+                ReadBodyRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
         }
 
         /// <summary>Reads a raw run with the cursor local for the duration of its fixed bodies.</summary>
@@ -839,18 +796,28 @@ namespace Nino.Core.CompilerServices
         private static void ReadKeyedRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase> =>
-            ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: true);
+            ReadBodyRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed, bool raw = false)
+        private static void ReadBodyRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            // Each successful body restores its entry depth. Deep runs need the registry from the first slot.
+            if (!NinoObject.IsDeep(ref reader))
+                ReadRun<TBase, TCases>(in run, ref reader, prefixSize, keyed);
+            else
+                ReadRun<TBase, TCases>(in run, ref reader, 0, keyed, shallow: false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadRun<TBase, TCases>(in NinoRun run, ref Reader reader, int prefixSize, bool keyed, bool raw = false, bool shallow = true)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             ref byte entry = ref run.First;
             nint stride = run.Stride;
             int key = run.Key;
-            // A successful subtype body returns at the depth at which it was entered.
-            bool shallow = raw || !NinoObject.IsDeep(ref reader);
             ref byte cursor = ref (raw ? ref reader.Peek() : ref Unsafe.NullRef<byte>());
             int available = raw ? reader.Remaining : 0;
             for (int left = run.Count; left > 0; left--)

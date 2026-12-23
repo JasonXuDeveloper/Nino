@@ -487,10 +487,10 @@ internal static class DispatchEmitter
         w.Close();
         w.Open("private static class __ReadTypes");
         w.Line($"internal static readonly {services}NinoDispatch.ReadMap<{t}> Map = new {services}NinoDispatch.ReadMap<{t}>(");
-        w.Open("new (global::System.Type, int, int, bool)[]");
+        w.Open("new (global::System.Type, int, int)[]");
         foreach (var entry in mapped)
             w.Line($"(typeof({entry.TypeName}), {entry.TypeId.ToString(CultureInfo.InvariantCulture)}, " +
-                   $"{entry.FormatterName}.__DispatchCopyPlan(0), {(entry.RetypeConstruction ? "true" : "false")}),");
+                   $"{entry.FormatterName}.__DispatchCopyPlan(0)),");
         w.Close(");");
         w.Close();
     }
@@ -751,7 +751,7 @@ internal static class DispatchEmitter
         }
         w.Close(");");
         w.Close();
-        w.Line(GeneratedCode.NoInline);
+        w.Line(GeneratedCode.Inline);
         w.Open($"private static bool __WriteMappedBody(int body, {t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)");
         w.Open("switch (body)");
         for (int i = 0; i < cases.Length; i++)
