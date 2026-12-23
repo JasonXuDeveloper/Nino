@@ -193,9 +193,23 @@ namespace Nino.Core.CompilerServices
                 get => default(TBody).SupportsCursorWrite;
             }
 
+            public int MaxCursorSize
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TBody).MaxCursorSize is var size && size == 0 ? 0 : size + 1;
+            }
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
             {
+                int size = MaxCursorSize;
+                if (size != 0)
+                {
+                    ref byte destination = ref cursor.Room(size, ref writer);
+                    cursor.Advance(WriteAt(ref destination, size, ref item));
+                    return;
+                }
+
                 object value = Unsafe.As<byte, object>(ref item);
                 cursor.Room(1, ref writer) = value == null ? NinoWire.Null : NinoWire.NotNull;
                 cursor.Advance(1);

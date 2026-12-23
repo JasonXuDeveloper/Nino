@@ -37,8 +37,11 @@ namespace Nino.Core.CompilerServices
         /// <summary>Whether the whole item can write incrementally, with no fallback after its first byte.</summary>
         bool SupportsCursorWrite => false;
 
-        /// <summary>The complete size of a fixed cursor item, or zero for a variable item.</summary>
-        int FixedCursorSize => 0;
+        /// <summary>
+        /// The space that holds any value of the item, or zero where no constant bounds it (strings). A chain of
+        /// bounded items reserves once for all of them, and the cursor advances by what they wrote.
+        /// </summary>
+        int MaxCursorSize => 0;
 
         /// <summary>Writes a supported item, growing the cursor where a member needs space.</summary>
         void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer) =>
@@ -171,16 +174,16 @@ namespace Nino.Core.CompilerServices
             get => default(TItem).SupportsCursorWrite;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TItem).FixedCursorSize;
+            get => default(TItem).MaxCursorSize;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
         {
-            int size = FixedCursorSize;
+            int size = MaxCursorSize;
             if (size != 0)
             {
                 ref byte destination = ref cursor.Room(size, ref writer);
@@ -403,13 +406,13 @@ namespace Nino.Core.CompilerServices
             get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                int s1 = default(T1).FixedCursorSize;
-                int s2 = default(T2).FixedCursorSize;
+                int s1 = default(T1).MaxCursorSize;
+                int s2 = default(T2).MaxCursorSize;
                 return s1 == 0 || s2 == 0 ? 0 : s1 + s2;
             }
         }
@@ -417,7 +420,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
         {
-            int size = FixedCursorSize;
+            int size = MaxCursorSize;
             if (size != 0)
             {
                 ref byte destination = ref cursor.Room(size, ref writer);
@@ -482,14 +485,14 @@ namespace Nino.Core.CompilerServices
             get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                int s1 = default(T1).FixedCursorSize;
-                int s2 = default(T2).FixedCursorSize;
-                int s3 = default(T3).FixedCursorSize;
+                int s1 = default(T1).MaxCursorSize;
+                int s2 = default(T2).MaxCursorSize;
+                int s3 = default(T3).MaxCursorSize;
                 return s1 == 0 || s2 == 0 || s3 == 0 ? 0 : s1 + s2 + s3;
             }
         }
@@ -497,7 +500,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
         {
-            int size = FixedCursorSize;
+            int size = MaxCursorSize;
             if (size != 0)
             {
                 ref byte destination = ref cursor.Room(size, ref writer);
@@ -571,15 +574,15 @@ namespace Nino.Core.CompilerServices
             get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite && default(T4).SupportsCursorWrite;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                int s1 = default(T1).FixedCursorSize;
-                int s2 = default(T2).FixedCursorSize;
-                int s3 = default(T3).FixedCursorSize;
-                int s4 = default(T4).FixedCursorSize;
+                int s1 = default(T1).MaxCursorSize;
+                int s2 = default(T2).MaxCursorSize;
+                int s3 = default(T3).MaxCursorSize;
+                int s4 = default(T4).MaxCursorSize;
                 return s1 == 0 || s2 == 0 || s3 == 0 || s4 == 0 ? 0 : s1 + s2 + s3 + s4;
             }
         }
@@ -587,7 +590,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
         {
-            int size = FixedCursorSize;
+            int size = MaxCursorSize;
             if (size != 0)
             {
                 ref byte destination = ref cursor.Room(size, ref writer);
@@ -744,7 +747,7 @@ namespace Nino.Core.CompilerServices
             get => true;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => RequiredWriteSpace;
@@ -1206,7 +1209,7 @@ namespace Nino.Core.CompilerServices
             get => true;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => RequiredWriteSpace;
@@ -1354,7 +1357,7 @@ namespace Nino.Core.CompilerServices
             get => true;
         }
 
-        public int FixedCursorSize
+        public int MaxCursorSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => RequiredWriteSpace;
@@ -1639,6 +1642,13 @@ namespace Nino.Core.CompilerServices
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => true;
+        }
+
+        /// <inheritdoc/>
+        int INinoItem.MaxCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RequiredWriteSpace;
         }
 
         /// <inheritdoc/>
