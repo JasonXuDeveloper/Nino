@@ -692,6 +692,9 @@ namespace Nino.Core.CompilerServices
         {
             try
             {
+                // Allocating even an uninitialized instance registers its finalizer.
+                if (ObjectTypes.HasFinalizer(typeof(T)))
+                    return null;
                 return RuntimeHelpers.GetUninitializedObject(typeof(T)) as T;
             }
             catch (Exception)

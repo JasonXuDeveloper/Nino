@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using System.Runtime.CompilerServices;
@@ -83,6 +85,15 @@ namespace Nino.Core.Internal
             RuntimeFeature.IsDynamicCodeSupported && Environment.Version.Major >= firstVersion &&
             Type.GetType("Mono.RuntimeStructs") == null;
 #endif
+
+#if NET8_0_OR_GREATER
+        [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Missing finalizer metadata declines the probe.")]
+#endif
+        internal static bool HasFinalizer(Type type)
+        {
+            return type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic,
+                null, Type.EmptyTypes, null)?.DeclaringType != typeof(object);
+        }
 
         public static string[] ProbeNames(string prefix, int first, int count, bool invariant = false)
         {

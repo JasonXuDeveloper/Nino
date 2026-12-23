@@ -411,6 +411,11 @@ internal sealed record TypeModel(
     public bool RawBodyFields => RawBody && Members.All(static x =>
         !x.IsProperty && (x.Access != MemberAccess.Partial || !x.ConstructionOnly));
 
+    /// <summary>Whether an exact dispatch can try to prove the whole raw body contiguous.</summary>
+    public bool HasDispatchCopyPlan => IsDispatchTarget && !IsGeneric && RawBodyFields &&
+        Members.All(static member => member.Access is MemberAccess.Direct or MemberAccess.Cast &&
+            member.Raw is { IsConstant: true, Read: RawRead.Plain });
+
     /// <summary>
     /// Whether the body can run with a local reader: it opens no class body, has no keyed or reference
     /// tracking state, and has no out-of-line struct member. Struct bodies use this test for their local copy.
@@ -676,7 +681,8 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
-    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false)
+    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
+    int BoundedRead = -1, bool CopyPlan = false)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);

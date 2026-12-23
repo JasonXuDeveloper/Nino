@@ -92,12 +92,7 @@ namespace Nino.Core.CompilerServices
         private static void CopyUpTo15(ref byte destination, ref byte source, uint size)
         {
             if (size >= 8)
-            {
-                ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
-                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)size - 8));
-                Unsafe.WriteUnaligned(ref destination, head);
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)size - 8), tail);
-            }
+                Copy8To16(ref destination, ref source, size);
             else if (size >= 4)
             {
                 uint head = Unsafe.ReadUnaligned<uint>(ref source);
@@ -114,6 +109,17 @@ namespace Nino.Core.CompilerServices
             }
             else if (size != 0)
                 destination = source;
+        }
+
+        // Both loads and stores stay inside the requested range, even when the words overlap.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Copy8To16(ref byte destination, ref byte source, uint size)
+        {
+            nint tailOffset = (nint)size - 8;
+            ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
+            ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, tailOffset));
+            Unsafe.WriteUnaligned(ref destination, head);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, tailOffset), tail);
         }
 
         /// <summary>

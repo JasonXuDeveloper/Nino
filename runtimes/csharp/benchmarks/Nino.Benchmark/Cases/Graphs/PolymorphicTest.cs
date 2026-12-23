@@ -39,7 +39,15 @@ namespace Nino.Benchmark;
 [BenchCase("PolymorphicFooLinkedList", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
 [BenchCase("PolymorphicFooLinkedListSmall", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
 [BenchCase("PolymorphicFooHashSet", Libraries = "Nino", Builds = "v4", Returns = "object", Export = false)]
-[BenchCase("PolymorphicWideArray", Libraries = "Nino LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideArray", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideShuffled", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideMixedArray", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideMixedShuffled", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideFixedShuffled", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
+[BenchCase("PolymorphicWideOrderedRefill", Value = "PolymorphicWideOrdered", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("PolymorphicWideShuffledRefill", Value = "PolymorphicWideShuffled", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("PolymorphicWideFixedOrderedRefill", Value = "PolymorphicWideFixedOrdered", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("PolymorphicWideFixedShuffledRefill", Value = "PolymorphicWideFixedShuffled", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false, InPlace = true, DeserializeOnly = true)]
 [NinoJob]
 public partial class PolymorphicTest
 {
@@ -54,6 +62,18 @@ public partial class PolymorphicTest
     private static readonly List<PolymorphicFooBase> PolymorphicFooNullableList = new(PolymorphicFooNullableArray);
     private static readonly WidePolymorphicBase[] PolymorphicWideArray =
         Enumerable.Range(0, 1000).Select(WidePolymorphicBase.Create).ToArray();
+    // Each library sees the same long, seeded order. Repeating a shuffled 1,000-element array can train the
+    // branch predictor on that sequence. Mixed payloads use a smaller run to stay inside the pre-sized buffer.
+    private static readonly WidePolymorphicBase[] PolymorphicWideOrdered =
+        Enumerable.Range(0, 50_000).Select(WidePolymorphicBase.Create).ToArray();
+    private static readonly WidePolymorphicBase[] PolymorphicWideShuffled = ShuffledCopy(PolymorphicWideOrdered);
+    private static readonly MixedWidePolymorphicBase[] PolymorphicWideMixedArray =
+        Enumerable.Range(0, 1000).Select(MixedWidePolymorphicBase.Create).ToArray();
+    private static readonly MixedWidePolymorphicBase[] PolymorphicWideMixedShuffled =
+        ShuffledCopy(Enumerable.Range(0, 32_768).Select(MixedWidePolymorphicBase.Create).ToArray());
+    private static readonly MixedWidePolymorphicBase[] PolymorphicWideFixedOrdered =
+        Enumerable.Range(0, 50_000).Select(MixedWidePolymorphicBase.CreateFixed).ToArray();
+    private static readonly MixedWidePolymorphicBase[] PolymorphicWideFixedShuffled = ShuffledCopy(PolymorphicWideFixedOrdered);
     private static readonly UnionValue[] UnionArray = CreateUnionArray();
     private static readonly UnionTagged[] TaggedUnionArray = CreateTaggedUnionArray();
     private static readonly ImmutableList<PolymorphicFooBase> PolymorphicFooImmutableList =
@@ -88,9 +108,11 @@ public partial class PolymorphicTest
         return array;
     }
 
-    private static PolymorphicFooBase[] CreateShuffledFooArray()
+    private static PolymorphicFooBase[] CreateShuffledFooArray() => ShuffledCopy(PolymorphicFooArray);
+
+    private static T[] ShuffledCopy<T>(T[] values)
     {
-        var array = (PolymorphicFooBase[])PolymorphicFooArray.Clone();
+        var array = (T[])values.Clone();
         BenchmarkRandom.Create().Shuffle(array);
         return array;
     }

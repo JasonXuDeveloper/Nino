@@ -84,6 +84,48 @@ namespace Unloadable
         [TestMethod]
         public void CollectibleContextUnloadsAfterRemove() => AssertUnloads(removeFirst: true);
 
+        [TestMethod]
+        public void WideWriteDispatchLeavesCollectibleSubtypesToTheRegistry()
+        {
+            var compiled = CornerCompiler.Compile(@"
+using Nino.Core;
+[NinoType]
+public sealed class PluginSubtype : Nino.UnitTests.DispatchTests.WideRoot
+{
+    public int Extra;
+}", false, false, null, typeof(DispatchTests).Assembly);
+            Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+
+            var context = RoundTripWidePluginAndUnload(compiled.Image);
+            Collect(context);
+            Assert.IsFalse(context.IsAlive, "Writing a plugin subtype retained its load context.");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference RoundTripWidePluginAndUnload(byte[] image)
+        {
+            var context = new AssemblyLoadContext("nino-wide-plugin", isCollectible: true);
+            using var stream = new MemoryStream(image);
+            var assembly = context.LoadFromStream(stream);
+            var type = assembly.GetType("PluginSubtype", throwOnError: true)!;
+            var plugin = (DispatchTests.WideRoot)Activator.CreateInstance(type)!;
+            plugin.Value = 17;
+            type.GetField("Extra")!.SetValue(plugin, 42);
+            NinoRegistry.EnsureAllInitialized();
+
+            DispatchTests.WideRoot[] input = { new DispatchTests.WideU { Value = 11 }, plugin, null };
+            var output = NinoDeserializer.Deserialize<DispatchTests.WideRoot[]>(NinoSerializer.Serialize(input));
+            Assert.AreEqual(11, output[0].Value);
+            Assert.AreEqual(type, output[1].GetType());
+            Assert.AreEqual(17, output[1].Value);
+            Assert.AreEqual(42, type.GetField("Extra")!.GetValue(output[1]));
+            Assert.IsNull(output[2]);
+
+            NinoRegistry.Remove(assembly);
+            context.Unload();
+            return new WeakReference(context);
+        }
+
         /// <summary>
         /// A removed assembly stays in AppDomain.GetAssemblies until it is collected: a scan of every assembly in
         /// between (a read of an unknown type id) must not register it again, which would pin it.

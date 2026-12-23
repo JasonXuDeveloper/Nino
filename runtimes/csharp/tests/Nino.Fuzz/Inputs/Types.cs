@@ -115,11 +115,24 @@ namespace Nino.Fuzz
         DateTime IFlag.At { get; set; }
     }
 
+    [NinoType] public abstract class CopyShape { public int X; }
+    [NinoType] public abstract class CopyMiddleShape : CopyShape { }
+    [NinoType] public sealed class CopyShapeA : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeB : CopyMiddleShape { public int Y; public int Z; }
+    [NinoType] public sealed class CopyShapeC : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeD : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeE : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeF : CopyShape { public int Y; }
+    [NinoType] public sealed class CopyShapeG : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeH : CopyMiddleShape { public int Y; }
+    [NinoType] public sealed class CopyShapeText : CopyShape { public string Text; }
+
     [NinoType]
     public class Holder
     {
         public object O; public TNode T; public TOther TO; public Shape S; public IAnimal A; public List<object> Objs;
         public ITagged Tagged; public Flag F; public Flag[] Flags; public List<Bird> Birds;
+        public CopyShape[] FixedCases; public CopyMiddleShape[] NarrowCases;
     }
 
     // Classes whose generated body is flat (#355): raw members, bools, raw T?s and strings read by Nino.Core's flat kernels in

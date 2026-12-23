@@ -16,6 +16,16 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static unsafe nint Header(object instance) => *(nint*)Unsafe.As<object, nint>(ref instance);
 
+        private sealed class ObjectData
+        {
+#pragma warning disable CS0649 // Used as an anchor for offsets measured on the actual object.
+            public byte Anchor;
+#pragma warning restore CS0649
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref byte DataAnchor(object instance) => ref Unsafe.As<ObjectData>(instance).Anchor;
+
         /// <summary>
         /// Generated subtype dispatch: whether a body opened now is too deep to write in place
         /// (<see cref="NinoDepth.Inline"/> bodies are open). The dispatch checks it once, then writes its subtypes
@@ -150,6 +160,25 @@ namespace Nino.Core.CompilerServices
             reader.Depth = depth + 1;
             default(TFormatter).ReadBody(ref reader, ref slot);
             reader.ExitBody(depth);
+        }
+
+        /// <summary>Reads a known exact subtype with a generator-proven bound on its nested bodies.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadExactShallow<TBase, TSub, TFormatter, TShallow>(
+            ref Reader reader, ref TBase value, int bound)
+            where TBase : class
+            where TSub : class, TBase
+            where TFormatter : struct, INinoBodyFormatter<TSub>
+            where TShallow : struct, INinoBodyFormatter<TSub>
+        {
+            if (reader.Depth >= NinoDepth.Inline - bound)
+            {
+                ReadExactShallow<TBase, TSub, TFormatter>(ref reader, ref value);
+                return;
+            }
+
+            if (!ReadOtherIfDifferent<TBase, TSub>(default(TFormatter).TypeId, ref reader, ref value))
+                default(TShallow).ReadBody(ref reader, ref SameTypeSlot<TBase, TSub>(ref value));
         }
 
         /// <summary>Handles a reused slot containing a different subtype through the registry.</summary>
