@@ -130,10 +130,12 @@ namespace Nino.Core.CompilerServices
                     overlap || otherWidth, hasBodies, preferOrdinals ? BuildOrdinals(entries, known, FirstMultiplier, shift) : null);
             }
 
-            private static int[] BuildOrdinals((nint Handle, int Body, int Id)[] entries,
+            // The same slots with the ordinal of the generated body in place of the plan, so a run that takes one jump
+            // an element reads one entry for the check and the jump.
+            private static (nint Handle, int Body, int Id)[] BuildOrdinals((nint Handle, int Body, int Id)[] entries,
                 (nint Handle, int Body, int Id)[] known, ulong multiplier, int shift)
             {
-                var ordinals = new int[entries.Length];
+                var ordinals = ((nint Handle, int Body, int Id)[])entries.Clone();
                 int mask = entries.Length - 1;
                 for (int i = 0; i < known.Length; i++)
                 {
@@ -141,7 +143,7 @@ namespace Nino.Core.CompilerServices
                     int slot = Hash(handle, multiplier, shift) & mask;
                     while (entries[slot].Handle != handle)
                         slot = (slot + 1) & mask;
-                    ordinals[slot] = i + 1;
+                    ordinals[slot].Body = i + 1;
                 }
                 return ordinals;
             }
@@ -180,10 +182,11 @@ namespace Nino.Core.CompilerServices
                 internal readonly bool OverlappingWords;
                 internal readonly bool HasCopyPlans;
                 internal readonly bool HasBodies;
-                internal readonly int[] Ordinals;
+                internal readonly (nint Handle, int Body, int Id)[] Ordinals;
 
                 internal Table((nint Handle, int Body, int Id)[] entries, ulong multiplier, int shift, bool probes,
-                    int uniformPlan, bool overlappingWords, bool hasCopyPlans, bool hasBodies, int[] ordinals)
+                    int uniformPlan, bool overlappingWords, bool hasCopyPlans, bool hasBodies,
+                    (nint Handle, int Body, int Id)[] ordinals)
                 {
                     _entries = entries;
                     _multiplier = multiplier;
@@ -422,8 +425,7 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            ref var first = ref table.First();
-            ref int ordinals = ref NinoUnsafe.GetArrayDataReference(table.Ordinals);
+            ref var first = ref NinoUnsafe.GetArrayDataReference(table.Ordinals);
             table.GetHash(out ulong multiplier, out int shift, out int mask, out bool probes);
             ref byte item = ref run.First;
             int count = run.Count;
@@ -449,10 +451,11 @@ namespace Nino.Core.CompilerServices
 
                     nint handle = CheckedHeader(value);
                     int slot = ahead ? Unsafe.Add(ref indices, i) : WriteMap.Table.Index(handle, multiplier, shift, mask);
-                    if (Unsafe.Add(ref first, slot).Handle != handle)
-                        slot = ResolveOrdinalMiss(ref first, handle, multiplier, shift, mask, probes);
-
-                    if (slot < 0 || !default(TCases).TryWriteMappedBody(Unsafe.Add(ref ordinals, slot), value, ref cursor, ref writer))
+                    ref var entry = ref Unsafe.Add(ref first, (nint)(uint)slot);
+                    int body = entry.Handle == handle
+                        ? entry.Body
+                        : ResolveOrdinalMiss(ref first, handle, multiplier, shift, mask, probes);
+                    if (body == 0 || !default(TCases).TryWriteMappedBody(body, value, ref cursor, ref writer))
                         NinoWriteCursor.Other(value, ref cursor, ref writer, outline: true);
                 }
                 count -= block;
@@ -466,10 +469,13 @@ namespace Nino.Core.CompilerServices
         {
             // In a staged run a callback or another thread may have replaced the slot. Resolve the reloaded value.
             int slot = WriteMap.Table.Index(handle, multiplier, shift, mask);
-            nint stored = Unsafe.Add(ref first, slot).Handle;
-            if (stored == handle)
-                return slot;
-            return probes && stored != 0 ? WriteMap.Table.ProbeIndex(ref first, handle, slot, mask) : -1;
+            ref var entry = ref Unsafe.Add(ref first, (nint)(uint)slot);
+            if (entry.Handle == handle)
+                return entry.Body;
+            if (!probes || entry.Handle == 0)
+                return 0;
+            slot = WriteMap.Table.ProbeIndex(ref first, handle, slot, mask);
+            return slot < 0 ? 0 : Unsafe.Add(ref first, (nint)(uint)slot).Body;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
