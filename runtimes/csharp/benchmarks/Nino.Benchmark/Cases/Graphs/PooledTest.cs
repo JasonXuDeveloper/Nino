@@ -5,6 +5,7 @@ using MemoryPack;
 using MessagePack;
 #if !NINO_BENCH_V3
 using Nino.Core;
+using LuminPack;
 #endif
 using ProtoBuf;
 
@@ -22,6 +23,7 @@ public class PooledTest
 #endif
     private static readonly byte[] MemoryPackData = MemoryPackSerializer.Serialize(Value);
 #if !NINO_BENCH_V3
+    private static readonly byte[] LuminPackData = LuminPackBuffers.Bytes(Value, (value, writer) => LuminPackSerializer.Serialize(value, writer));
     private static readonly byte[] MessagePackData = MessagePackSerializer.Serialize(Value);
     private static readonly byte[] ProtobufData = ProtobufModel.Serialize(Value);
 #endif
@@ -70,5 +72,8 @@ public class PooledTest
     [Benchmark(sourceCodeLineNumber: 5), BenchmarkCategory("PooledDeserialize")]
     public PooledSimpleClass ProtobufDeserializeNew() =>
         Serializer.Deserialize<PooledSimpleClass>(new ReadOnlySpan<byte>(ProtobufData));
+
+    [Benchmark(sourceCodeLineNumber: 7), BenchmarkCategory("PooledDeserialize")]
+    public PooledSimpleClass LuminPackDeserializeNew() => LuminPackSerializer.Deserialize<PooledSimpleClass>(LuminPackData);
 #endif
 }

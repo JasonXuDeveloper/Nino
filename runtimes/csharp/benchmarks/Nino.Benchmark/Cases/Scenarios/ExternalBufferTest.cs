@@ -5,6 +5,8 @@ using BenchmarkDotNet.Attributes;
 using MemoryPack;
 using MessagePack;
 #if !NINO_BENCH_V3
+using LuminPack;
+using LuminPack.Option;
 using Nino.Core;
 #endif
 using ProtoBuf;
@@ -35,6 +37,7 @@ public class ExternalBufferTest
 #if !NINO_BENCH_V3
     private static readonly ReadOnlySequence<byte> MessagePackSegmentedInts;
     private static readonly ReadOnlySequence<byte> ProtobufSegmentedInts;
+    private static readonly ReadOnlySequence<byte> LuminPackSegmentedInts;
 #endif
 
     // Large enough for every case, so no write grows it once warmed.
@@ -65,6 +68,16 @@ public class ExternalBufferTest
 #else
         MessagePackSegmentedInts = Split(MessagePackSerializer.Serialize(Ints));
         ProtobufSegmentedInts = Split(ProtobufModel.Serialize(Ints));
+        var lumin = new ArrayBufferWriter<byte>(1 << 20);
+        LuminPackSerializer.Serialize<int[], LuminPackDeclaredOptions>(Ints, lumin);
+        LuminPackSegmentedInts = Split(lumin.WrittenSpan.ToArray());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeExternalInts), lumin.WrittenCount);
+        lumin.ResetWrittenCount();
+        LuminPackSerializer.Serialize<Memory<int>, LuminPackDeclaredOptions>(MemoryValue, lumin);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeExternalMemory), lumin.WrittenCount);
+        lumin.ResetWrittenCount();
+        LuminPackSerializer.Serialize<SimpleClass[], LuminPackDeclaredOptions>(SimpleClasses, lumin);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeExternalClasses), lumin.WrittenCount);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalInts), NinoSerializer.Serialize(Ints).Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalMemory), NinoSerializer.Serialize(MemoryValue).Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeExternalClasses), NinoSerializer.Serialize(SimpleClasses).Length);
@@ -228,5 +241,32 @@ public class ExternalBufferTest
 
     [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
     public int[] ProtobufDeserializeSegmentedInts() => Serializer.Deserialize<int[]>(ProtobufSegmentedInts);
+
+    [Benchmark, BenchmarkCategory("ExternalIntsSerialize")]
+    public int LuminPackSerializeExternalInts()
+    {
+        _buffer.ResetWrittenCount();
+        LuminPackSerializer.Serialize<int[], LuminPackDeclaredOptions>(Ints, _buffer);
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ExternalMemorySerialize")]
+    public int LuminPackSerializeExternalMemory()
+    {
+        _buffer.ResetWrittenCount();
+        LuminPackSerializer.Serialize<Memory<int>, LuminPackDeclaredOptions>(MemoryValue, _buffer);
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ExternalClassesSerialize")]
+    public int LuminPackSerializeExternalClasses()
+    {
+        _buffer.ResetWrittenCount();
+        LuminPackSerializer.Serialize<SimpleClass[], LuminPackDeclaredOptions>(SimpleClasses, _buffer);
+        return _buffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SegmentedIntsDeserialize")]
+    public int[] LuminPackDeserializeSegmentedInts() => LuminPackSerializer.Deserialize<int[]>(in LuminPackSegmentedInts);
 #endif
 }

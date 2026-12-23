@@ -312,11 +312,13 @@ def numbers(v4_path, v3_paths, tag=None):
 # charts alike (nino.docs src/lib/benchmarks.ts). (id, title, Chinese title, classes); CollectionsTest's nullable
 # collections are in "nullable", a case of a class no group names in "others".
 GROUPS = [("workloads", "Real workloads", "真实场景", ["WorkloadTest"]),
-          ("basic", "Basic types and structs", "基础类型与结构体", ["SimpleTest", "FixedSizeTest"]),
+          ("basic", "Basic types and structs", "基础类型与结构体",
+           ["SimpleTest", "FixedSizeTest", "CoverageTopLevelTest", "CoverageModelsTest"]),
           ("polymorphism", "Polymorphism", "多态", ["PolymorphicTest", "GenericPolymorphicTest"]),
-          ("nullable", "Nullable values", "可空值", ["NullableTest"]),
+          ("nullable", "Nullable values", "可空值", ["NullableTest", "CoverageNullablesTest"]),
           ("collections", "Collections and common types", "集合与常用类型",
-           ["CollectionsTest", "CommonTypesTest", "BclTypesTest", "StringsTest", "RawArraysTest"]),
+           ["CollectionsTest", "CommonTypesTest", "BclTypesTest", "StringsTest", "RawArraysTest",
+            "CoverageValuesTest", "CoverageMapsTest", "CoverageCollectionsTest"]),
           ("reuse", "Reuse and pooling", "复用与对象池", ["PooledTest", "PooledGraphTest"]),
           ("tracking", "Reference tracking and version tolerance", "引用跟踪与版本容错",
            ["ReferenceTest", "VersionTolerantTest"]),

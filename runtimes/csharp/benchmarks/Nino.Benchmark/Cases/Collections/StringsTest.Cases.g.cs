@@ -42,7 +42,6 @@ partial class StringsTest
     private static readonly byte[] MemoryPackUtf8MixedStringsBytes;
     private static readonly byte[] MessagePackUtf8MixedStringsBytes;
     private static readonly byte[] ProtobufUtf8MixedStringsBytes;
-    private static readonly byte[] LuminPackUtf8MixedStringsBytes;
     private static readonly byte[] NinoAsciiString32Bytes;
     private static readonly byte[] MemoryPackAsciiString32Bytes;
     private static readonly byte[] MessagePackAsciiString32Bytes;
@@ -77,22 +76,18 @@ partial class StringsTest
     private static readonly byte[] MemoryPackUtf8AsciiString32Bytes;
     private static readonly byte[] MessagePackUtf8AsciiString32Bytes;
     private static readonly byte[] ProtobufUtf8AsciiString32Bytes;
-    private static readonly byte[] LuminPackUtf8AsciiString32Bytes;
     private static readonly byte[] NinoUtf8AsciiString1000Bytes;
     private static readonly byte[] MemoryPackUtf8AsciiString1000Bytes;
     private static readonly byte[] MessagePackUtf8AsciiString1000Bytes;
     private static readonly byte[] ProtobufUtf8AsciiString1000Bytes;
-    private static readonly byte[] LuminPackUtf8AsciiString1000Bytes;
     private static readonly byte[] NinoUtf8AsciiString100000Bytes;
     private static readonly byte[] MemoryPackUtf8AsciiString100000Bytes;
     private static readonly byte[] MessagePackUtf8AsciiString100000Bytes;
     private static readonly byte[] ProtobufUtf8AsciiString100000Bytes;
-    private static readonly byte[] LuminPackUtf8AsciiString100000Bytes;
     private static readonly byte[] NinoUtf8CjkString1000Bytes;
     private static readonly byte[] MemoryPackUtf8CjkString1000Bytes;
     private static readonly byte[] MessagePackUtf8CjkString1000Bytes;
     private static readonly byte[] ProtobufUtf8CjkString1000Bytes;
-    private static readonly byte[] LuminPackUtf8CjkString1000Bytes;
     private static readonly byte[] NinoAsciiWordsBytes;
     private static readonly byte[] MemoryPackAsciiWordsBytes;
     private static readonly byte[] MessagePackAsciiWordsBytes;
@@ -117,7 +112,6 @@ partial class StringsTest
         MemoryPackUtf8MixedStringsBytes = MemoryPackSerializer.Serialize(Utf8MixedStrings);
         MessagePackUtf8MixedStringsBytes = MessagePackSerializer.Serialize(Utf8MixedStrings);
         ProtobufUtf8MixedStringsBytes = ProtobufModel.Serialize(Utf8MixedStrings);
-        LuminPackUtf8MixedStringsBytes = LuminPackBuffers.Bytes(Utf8MixedStrings, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoAsciiString32Bytes = NinoSerializer.Serialize(AsciiString32);
         MemoryPackAsciiString32Bytes = MemoryPackSerializer.Serialize(AsciiString32);
@@ -159,25 +153,21 @@ partial class StringsTest
         MemoryPackUtf8AsciiString32Bytes = MemoryPackSerializer.Serialize(Utf8AsciiString32);
         MessagePackUtf8AsciiString32Bytes = MessagePackSerializer.Serialize(Utf8AsciiString32);
         ProtobufUtf8AsciiString32Bytes = ProtobufModel.Serialize(Utf8AsciiString32);
-        LuminPackUtf8AsciiString32Bytes = LuminPackBuffers.Bytes(Utf8AsciiString32, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoUtf8AsciiString1000Bytes = NinoSerializer.Serialize(Utf8AsciiString1000);
         MemoryPackUtf8AsciiString1000Bytes = MemoryPackSerializer.Serialize(Utf8AsciiString1000);
         MessagePackUtf8AsciiString1000Bytes = MessagePackSerializer.Serialize(Utf8AsciiString1000);
         ProtobufUtf8AsciiString1000Bytes = ProtobufModel.Serialize(Utf8AsciiString1000);
-        LuminPackUtf8AsciiString1000Bytes = LuminPackBuffers.Bytes(Utf8AsciiString1000, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoUtf8AsciiString100000Bytes = NinoSerializer.Serialize(Utf8AsciiString100000);
         MemoryPackUtf8AsciiString100000Bytes = MemoryPackSerializer.Serialize(Utf8AsciiString100000);
         MessagePackUtf8AsciiString100000Bytes = MessagePackSerializer.Serialize(Utf8AsciiString100000);
         ProtobufUtf8AsciiString100000Bytes = ProtobufModel.Serialize(Utf8AsciiString100000);
-        LuminPackUtf8AsciiString100000Bytes = LuminPackBuffers.Bytes(Utf8AsciiString100000, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoUtf8CjkString1000Bytes = NinoSerializer.Serialize(Utf8CjkString1000);
         MemoryPackUtf8CjkString1000Bytes = MemoryPackSerializer.Serialize(Utf8CjkString1000);
         MessagePackUtf8CjkString1000Bytes = MessagePackSerializer.Serialize(Utf8CjkString1000);
         ProtobufUtf8CjkString1000Bytes = ProtobufModel.Serialize(Utf8CjkString1000);
-        LuminPackUtf8CjkString1000Bytes = LuminPackBuffers.Bytes(Utf8CjkString1000, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoAsciiWordsBytes = NinoSerializer.Serialize(AsciiWords);
         MemoryPackAsciiWordsBytes = MemoryPackSerializer.Serialize(AsciiWords);
@@ -247,17 +237,12 @@ partial class StringsTest
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeAsciiStrings), LuminPackAsciiStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeMixedStrings), LuminPackMixedStringsBytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUtf8MixedStrings), LuminPackUtf8MixedStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeAsciiString32), LuminPackAsciiString32Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeAsciiString1000), LuminPackAsciiString1000Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeAsciiString100000), LuminPackAsciiString100000Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCjkString32), LuminPackCjkString32Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCjkString1000), LuminPackCjkString1000Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCjkString100000), LuminPackCjkString100000Bytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUtf8AsciiString32), LuminPackUtf8AsciiString32Bytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUtf8AsciiString1000), LuminPackUtf8AsciiString1000Bytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUtf8AsciiString100000), LuminPackUtf8AsciiString100000Bytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUtf8CjkString1000), LuminPackUtf8CjkString1000Bytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeAsciiWords), LuminPackAsciiWordsBytes);
     }
 
@@ -451,14 +436,6 @@ partial class StringsTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark, BenchmarkCategory("Utf8MixedStringsSerialize")]
-    public int LuminPackSerializeUtf8MixedStrings()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(Utf8MixedStrings, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8MixedStringsDeserialize")]
     public Utf8Strings NinoDeserializeUtf8MixedStrings()
     {
@@ -481,14 +458,6 @@ partial class StringsTest
     public Utf8Strings ProtobufDeserializeUtf8MixedStrings()
     {
         return Serializer.Deserialize<Utf8Strings>(new ReadOnlySpan<byte>(ProtobufUtf8MixedStringsBytes));
-    }
-
-    [Benchmark, BenchmarkCategory("Utf8MixedStringsDeserialize")]
-    public Utf8Strings LuminPackDeserializeUtf8MixedStrings()
-    {
-        Utf8Strings result = default;
-        LuminPackSerializer.Deserialize(LuminPackUtf8MixedStringsBytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("AsciiString32Serialize")]
@@ -955,14 +924,6 @@ partial class StringsTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark, BenchmarkCategory("Utf8AsciiString32Serialize")]
-    public int LuminPackSerializeUtf8AsciiString32()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(Utf8AsciiString32, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8AsciiString32Deserialize")]
     public Utf8Text NinoDeserializeUtf8AsciiString32()
     {
@@ -985,14 +946,6 @@ partial class StringsTest
     public Utf8Text ProtobufDeserializeUtf8AsciiString32()
     {
         return Serializer.Deserialize<Utf8Text>(new ReadOnlySpan<byte>(ProtobufUtf8AsciiString32Bytes));
-    }
-
-    [Benchmark, BenchmarkCategory("Utf8AsciiString32Deserialize")]
-    public Utf8Text LuminPackDeserializeUtf8AsciiString32()
-    {
-        Utf8Text result = default;
-        LuminPackSerializer.Deserialize(LuminPackUtf8AsciiString32Bytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8AsciiString1000Serialize")]
@@ -1027,14 +980,6 @@ partial class StringsTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark, BenchmarkCategory("Utf8AsciiString1000Serialize")]
-    public int LuminPackSerializeUtf8AsciiString1000()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(Utf8AsciiString1000, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8AsciiString1000Deserialize")]
     public Utf8Text NinoDeserializeUtf8AsciiString1000()
     {
@@ -1057,14 +1002,6 @@ partial class StringsTest
     public Utf8Text ProtobufDeserializeUtf8AsciiString1000()
     {
         return Serializer.Deserialize<Utf8Text>(new ReadOnlySpan<byte>(ProtobufUtf8AsciiString1000Bytes));
-    }
-
-    [Benchmark, BenchmarkCategory("Utf8AsciiString1000Deserialize")]
-    public Utf8Text LuminPackDeserializeUtf8AsciiString1000()
-    {
-        Utf8Text result = default;
-        LuminPackSerializer.Deserialize(LuminPackUtf8AsciiString1000Bytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8AsciiString100000Serialize")]
@@ -1099,14 +1036,6 @@ partial class StringsTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark, BenchmarkCategory("Utf8AsciiString100000Serialize")]
-    public int LuminPackSerializeUtf8AsciiString100000()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(Utf8AsciiString100000, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8AsciiString100000Deserialize")]
     public Utf8Text NinoDeserializeUtf8AsciiString100000()
     {
@@ -1129,14 +1058,6 @@ partial class StringsTest
     public Utf8Text ProtobufDeserializeUtf8AsciiString100000()
     {
         return Serializer.Deserialize<Utf8Text>(new ReadOnlySpan<byte>(ProtobufUtf8AsciiString100000Bytes));
-    }
-
-    [Benchmark, BenchmarkCategory("Utf8AsciiString100000Deserialize")]
-    public Utf8Text LuminPackDeserializeUtf8AsciiString100000()
-    {
-        Utf8Text result = default;
-        LuminPackSerializer.Deserialize(LuminPackUtf8AsciiString100000Bytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8CjkString1000Serialize")]
@@ -1171,14 +1092,6 @@ partial class StringsTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark, BenchmarkCategory("Utf8CjkString1000Serialize")]
-    public int LuminPackSerializeUtf8CjkString1000()
-    {
-        _luminPackBuffer.ResetForReuse();
-        LuminPackSerializer.Serialize(Utf8CjkString1000, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("Utf8CjkString1000Deserialize")]
     public Utf8Text NinoDeserializeUtf8CjkString1000()
     {
@@ -1201,14 +1114,6 @@ partial class StringsTest
     public Utf8Text ProtobufDeserializeUtf8CjkString1000()
     {
         return Serializer.Deserialize<Utf8Text>(new ReadOnlySpan<byte>(ProtobufUtf8CjkString1000Bytes));
-    }
-
-    [Benchmark, BenchmarkCategory("Utf8CjkString1000Deserialize")]
-    public Utf8Text LuminPackDeserializeUtf8CjkString1000()
-    {
-        Utf8Text result = default;
-        LuminPackSerializer.Deserialize(LuminPackUtf8CjkString1000Bytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("AsciiWordsSerialize")]
