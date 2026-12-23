@@ -266,8 +266,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   there: one call an element) was not landed: the budget it freed went elsewhere and the `ActiveBuff[]` member after
   it then called `WritesOnLocal`, `IsEmpty`, `GetReference` and `Serialize` per element, the whole on par (1.011,
   local Xeon, six alternated rounds). Revisit only with every member's loop out of the outer body.
-- Keep the write dispatch a chain of exact type checks; never replace it with a jump table through a hash of the type
-  handle (the method table pointer read from the object, a multiply, a shift, one compare, then a `switch`). Why: the
+- Keep the write dispatch a chain of exact type checks through 20 known cases. For heterogeneous bodies, a jump table
+  through a hash of the type handle (header load, multiply, shift, exact compare, then a `switch`) lost at 20 cases. The
   chain's conditional branches predict well even in a random order of subtypes, while the table's indirect jump
   mispredicts once the case bodies are real, and the chain's compares are not where the time goes. Evidence (#305,
   1,000 values of LuminPack's 20-subtype `IFoo` list, local x64): a standalone probe with tiny bodies showed the table
@@ -284,6 +284,12 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   the same list, bytes identical, the chain took 4.93 us in a fixed order and 4.84 shuffled, the virtual calls 5.15
   and 6.95 (LuminPack 4.40): the indirect call mispredicts once the order is mixed and the writer leaves registers
   across it (local x64, 13b9a7b3). LuminPack's lead is not its dispatch.
+- Map exact types to body ordinals above 20 known cases and share the fixed write when cases name the same
+  fields on their declaring class. The 65-case benchmark writes one inherited int, so the lookup supplies the
+  wire id and every case uses one body. The local Arm64 write beat the registry fallback and a
+  `Dictionary<Type, (int, int)>` lookup with the same shared body, in both tiering modes and both input orders.
+  The tiered benchmark also beat LuminPack. Lowering the threshold to eight slowed both orders of the existing
+  20-case benchmark on Arm64. Verify the crossover on native x64 before changing the threshold.
 - Switch directly on the sparse type ids in both single-value and run reads, at every hierarchy size. Runner A/B
   48732424952 (efa1ba59 against 16a88e11) rejected the perfect-hash jump table. On 9V45 / 7763 / Xeon / N2, the
   ratios of sparse time to hash time were 1.07 / 0.58 / 1.04 / 0.97 for `PolymorphicFooArray`, 0.75 / 0.56 /
@@ -457,7 +463,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   1.14-1.22x as long with three subtypes and 1.04-1.06x with twelve; forwarded to the root's loop, 1.10-1.12x. The
   listing: the loop's writer is a local whose address reaches the inlined registry fallback (262 stack accesses
   against the value-by-value loop's 78, which works through the caller's writer by reference and folds a row's
-  stride, key and in-use tests). Keep the dispatch form the compare chain (the next bullets): a cached last type needs
+  stride, key and in-use tests). For the small compare chain, a cached last type needs
   a jump table to reach the cached branch, the indirect jump #305 measured mispredicting (16.0 against 6.5 us in a
   random order), and the chain's position costs nothing measurable (#305: the first against the nineteenth subtype
   differed by its body). Against LuminPack in the same local runs, Nino wrote `PolymorphicFooArray` in 4.1-4.6 us
@@ -558,4 +564,3 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   shared code's lookups are not the read's cost; LuminPack reads 5-10 % faster from about 4 pairs on (100 int pairs
   2,015 against 2,163-2,200) by filling the entries of a new dictionary in the loop and building its buckets after it
   in one pass.
-

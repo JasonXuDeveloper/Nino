@@ -9,8 +9,8 @@ namespace Nino.Generator.Generation.Emit;
 
 /// <summary>
 /// Emits, for each base formatter that dispatches subtypes, the dispatch to the subtypes declared in this assembly:
-/// on write a chain of exact runtime type checks (one method table compare each), in <c>__WriteSubtype</c> and in the
-/// run cases; on read a switch on the type id whose cases read a subtype's body. The run loops live in Nino.Core,
+/// on write exact runtime type checks or a lookup by exact type for larger hierarchies, in <c>__WriteSubtype</c>
+/// and in the run cases; on read a switch on the type id whose cases read a subtype's body. The run loops live in Nino.Core,
 /// with generated entry points preserving the call boundaries. The deep path, a slot holding another type, null, and anything the
 /// dispatch does not know (subtypes in other assemblies, unobserved generic instantiations, tracked types), all through
 /// <c>NinoSubtypes&lt;T&gt;</c>. A generic base dispatches each of its closed instances that subtypes here derive from
@@ -18,7 +18,10 @@ namespace Nino.Generator.Generation.Emit;
 /// </summary>
 internal static class DispatchEmitter
 {
-    /// <summary>Above this many subtypes, writes go through the registry rather than a chain of type checks.</summary>
+    /// <summary>Above this many subtypes, generate an exact-type lookup.</summary>
+    private const int MaxExactTests = 20;
+
+    // C# union structs have a separate case model and retain their existing threshold.
     internal const int MaxWriteChain = 64;
 
     /// <summary>The most types a run loop tests that is marked to inline into the collection's write.</summary>
@@ -40,6 +43,35 @@ internal static class DispatchEmitter
     private const int MaxDirectBucket = 4;
 
     private const string CompactServices = GeneratedCode.CompilerServicesPrefix;
+
+    public static EquatableArray<DispatchField> SharedFields(TypeModel model) =>
+        model.RawBody && model.Members.All(static m => m.DispatchFieldOwner.Length != 0)
+            ? new EquatableArray<DispatchField>(model.Members.Select(static m =>
+                new DispatchField(m.DispatchFieldOwner, Identifier(m.SourceName), m.Raw!.Bytes)))
+            : EquatableArray<DispatchField>.Empty;
+
+    private sealed class WritePlan
+    {
+        public readonly List<List<DispatchEntry>> Bodies = new();
+
+        public WritePlan(DispatchEntry[] cases)
+        {
+            var shared = new Dictionary<EquatableArray<DispatchField>, List<DispatchEntry>>();
+            foreach (var entry in cases)
+            {
+                if (entry.SharedFields.Length > 0 && shared.TryGetValue(entry.SharedFields, out var group))
+                {
+                    group.Add(entry);
+                    continue;
+                }
+
+                group = new List<DispatchEntry> { entry };
+                Bodies.Add(group);
+                if (entry.SharedFields.Length > 0)
+                    shared.Add(entry.SharedFields, group);
+            }
+        }
+    }
 
     public static string Emit(EquatableArray<DispatchEntry> entries, EquatableArray<DispatchEntry> closedTargets,
         bool fileScoped)
@@ -376,10 +408,16 @@ internal static class DispatchEmitter
         int firstSubtype = hasOwnCase ? 1 : 0;
         var cases = hasOwnCase ? (subtypes ?? Enumerable.Empty<DispatchEntry>()).Prepend(root!).ToArray()
             : subtypes?.ToArray() ?? Array.Empty<DispatchEntry>();
-        if (subtypes is { Count: > 0 and <= MaxWriteChain })
+        WritePlan? plan = cases.Length > MaxExactTests ? new WritePlan(cases) : null;
+        if (subtypes is { Count: > 0 })
         {
-            writeTargets.UnionWith(subtypes);
-            EmitHeaderCache(w, subtypes);
+            if (plan == null)
+            {
+                writeTargets.UnionWith(subtypes);
+                EmitHeaderCache(w, subtypes);
+            }
+            else
+                EmitWriteMap(w, plan, services);
             w.Line("#if ENABLE_IL2CPP");
             w.Line(GeneratedCode.NoInline);
             if (closedForm)
@@ -395,11 +433,16 @@ internal static class DispatchEmitter
             w.Line("return;");
             w.Close();
             w.Line();
-            w.Line("#if ENABLE_IL2CPP");
-            EmitCompactWriteCases(w, subtypes, services);
-            w.Line("#else");
-            EmitWriteCases(w, cases, firstSubtype, services, "return;");
-            w.Line("#endif");
+            if (plan == null)
+            {
+                w.Line("#if ENABLE_IL2CPP");
+                EmitCompactWriteCases(w, subtypes, services);
+                w.Line("#else");
+                EmitWriteCases(w, cases, firstSubtype, services, "return;");
+                w.Line("#endif");
+            }
+            else
+                EmitMappedWrite(w, plan, services, "return;");
             w.Line(WriteOtherCase(services, "ref writer"));
             w.Close();
             if (runLoop)
@@ -432,8 +475,8 @@ internal static class DispatchEmitter
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
         if (closedForm || runLoop)
-            EmitRunCases(w, t, cases, firstSubtype, runLoop && subtypes.Count <= MaxWriteChain,
-                runLoop && WritesDenseBodies(root!, subtypes), services);
+            EmitRunCases(w, t, cases, firstSubtype, runLoop,
+                runLoop && WritesDenseBodies(root!, subtypes), services, plan);
     }
 
     private static int MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
@@ -458,7 +501,7 @@ internal static class DispatchEmitter
     }
 
     private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype, bool writeCases,
-        bool writeBodies, string services)
+        bool writeBodies, string services, WritePlan? plan)
     {
         w.Line();
         w.Open($"private readonly struct __Cases : {services}INinoSubtypeCases<{t}>");
@@ -470,7 +513,10 @@ internal static class DispatchEmitter
             w.Line("#else");
             w.Line(GeneratedCode.Inline);
             w.Open(write);
-            EmitWriteCases(w, subtypes, 0, services, "return true;", cursor: true);
+            if (plan == null)
+                EmitWriteCases(w, subtypes, 0, services, "return true;", cursor: true);
+            else
+                EmitMappedWrite(w, plan, services, "return true;", cursor: true);
             w.Line("return false;");
             w.Close();
             w.Line("#endif");
@@ -481,7 +527,7 @@ internal static class DispatchEmitter
             w.Line($"{write} => false;");
         }
 
-        if (writeCases && subtypes.All(static subtype => subtype.RawBody))
+        if (writeCases && plan == null && subtypes.All(static subtype => subtype.RawBody))
         {
             w.Line();
             w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
@@ -678,6 +724,62 @@ internal static class DispatchEmitter
             WriteCase(w, cases[i], services, exit, cursor);
     }
 
+    private static void EmitWriteMap(CodeWriter w, WritePlan plan, string services)
+    {
+        w.Open("private static class __WriteTypes");
+        w.Line($"internal static readonly {services}NinoDispatch.WriteMap Map = new {services}NinoDispatch.WriteMap(");
+        w.Open("new (global::System.Type, int, int)[]");
+        for (int i = 0; i < plan.Bodies.Count; i++)
+            foreach (var entry in plan.Bodies[i])
+                w.Line($"(typeof({entry.TypeName}), {i + 1}, {entry.TypeId.ToString(CultureInfo.InvariantCulture)}),");
+        w.Close(");");
+        w.Close();
+
+        for (int i = 0; i < plan.Bodies.Count; i++)
+        {
+            var group = plan.Bodies[i];
+            if (group.Count == 1)
+                continue;
+
+            var fields = group[0].SharedFields;
+            w.Line(GeneratedCode.Inline);
+            w.Open($"private static void __WriteShared{i + 1}(object value, int id, ref byte block)");
+            w.Line($"{services}NinoUnsafe.Write(ref block, id);");
+            int offset = sizeof(int);
+            foreach (var field in fields)
+            {
+                // Every exact type in this group has this same field on the named declaring class.
+                w.Line($"{services}NinoUnsafe.Write(ref block, {offset}, {services}NinoObject.SameType<{field.DeclaringType}>(value).{field.Name});");
+                offset += field.Size;
+            }
+            w.Close();
+        }
+        w.Line();
+    }
+
+    private static void EmitMappedWrite(CodeWriter w, WritePlan plan, string services, string exit, bool cursor = false)
+    {
+        w.Line("var (body, id) = __WriteTypes.Map.Find(value);");
+        w.Open("switch (body)");
+        for (int i = 0; i < plan.Bodies.Count; i++)
+        {
+            w.Line($"case {i + 1}:");
+            using var indent = w.Indent();
+            var group = plan.Bodies[i];
+            if (group.Count == 1)
+                EmitWriteBody(w, group[0], services, exit, cursor);
+            else
+            {
+                int size = sizeof(int) + group[0].SharedFields.Sum(static field => field.Size);
+                string reserve = cursor ? $"{services}NinoWriteCursor.Reserve({size}, ref cursor, ref writer)"
+                    : $"writer.Reserve({size})";
+                w.Line($"__WriteShared{i + 1}(value, id, ref {reserve});");
+                w.Line(exit);
+            }
+        }
+        w.Close();
+    }
+
     /// <summary>
     /// The write of <paramref name="s"/> when the value is exactly that subtype and its body is not too deep, ending in
     /// <paramref name="exit"/>. In a cursor run the cursor owns the reservation. In a single-value raw case emit
@@ -687,7 +789,11 @@ internal static class DispatchEmitter
     private static void WriteCase(CodeWriter w, DispatchEntry s, string services, string exit, bool cursor)
     {
         w.Line($"if (value.GetType() == typeof({s.TypeName}))");
+        EmitWriteBody(w, s, services, exit, cursor);
+    }
 
+    private static void EmitWriteBody(CodeWriter w, DispatchEntry s, string services, string exit, bool cursor)
+    {
         string id = s.TypeId.ToString(CultureInfo.InvariantCulture);
         if (s.RawBody && !cursor)
         {

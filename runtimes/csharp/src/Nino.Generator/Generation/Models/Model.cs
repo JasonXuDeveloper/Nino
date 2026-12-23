@@ -137,6 +137,9 @@ internal sealed record MemberModel(
     // wrote (an auto-property). Reads into an existing instance then store no string that is unchanged.
     bool PlainStore)
 {
+    /// <summary>The declaring class of a directly accessible, fixed-width field.</summary>
+    public string DispatchFieldOwner { get; init; } = "";
+
     /// <summary>A nullable whose element formatter advertises a context-free fixed wire size.</summary>
     public bool NullableFixedWire { get; init; }
 
@@ -676,7 +679,8 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     bool IsBase, bool IsTarget, EquatableArray<string> BaseClasses, EquatableArray<string> Interfaces,
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
-    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false)
+    int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
+    EquatableArray<DispatchField> SharedFields = default)
 {
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);
@@ -684,6 +688,9 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     // The exact value parameter distinguishes the overloads for closed generic cases.
     public string SharedWriteName => ClosedGeneric ? "Write" : "Write_" + Self;
 }
+
+// A fixed-width field that can be named through its real declaring class, shared across exact subtypes.
+internal sealed record DispatchField(string DeclaringType, string Name, int Size);
 
 // A closed generic [NinoType] ancestor (global name) and its definition (global name, as the definition's TypeModel
 // names it).

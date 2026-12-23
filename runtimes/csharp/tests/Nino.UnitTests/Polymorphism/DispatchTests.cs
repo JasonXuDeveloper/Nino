@@ -119,7 +119,65 @@ namespace Nino.UnitTests
         [NinoType] public sealed class WideG : WideRoot { }
         [NinoType] public sealed class WideH : WideRoot { }
         [NinoType] public sealed class WideI : WideRoot { }
+        [NinoType] public sealed class WideJ : WideRoot { }
+        [NinoType] public sealed class WideK : WideRoot { }
+        [NinoType] public sealed class WideL : WideRoot { }
+        [NinoType] public sealed class WideM : WideRoot { }
+        [NinoType] public sealed class WideN : WideRoot { }
+        [NinoType] public sealed class WideO : WideRoot { }
+        [NinoType] public sealed class WideP : WideRoot { }
+        [NinoType] public sealed class WideQ : WideRoot { }
+        [NinoType] public sealed class WideR : WideRoot { }
+        [NinoType] public sealed class WideS : WideRoot { }
+        [NinoType] public sealed class WideT : WideRoot { }
+        [NinoType] public sealed class WideU : WideRoot { }
+        [NinoType] public sealed class WideExtra : WideRoot { public int Extra; }
         [NinoType] public sealed class WideGeneric<T> : WideB { public T Item; }
+        [NinoType] public sealed class WideHolder { public WideRoot Value; }
+
+        [TestMethod]
+        public void WideDispatchWritesExactIdsAndBodiesAcrossSlots()
+        {
+            WideRoot[] values =
+            {
+                new WideA { Value = 1 }, new WideU { Value = 2 }, new WideC { Value = 3 }, null,
+                new WideExtra { Value = 4, Extra = 42 }, new WideGeneric<int> { Value = 5, Item = 43 },
+            };
+
+            byte[] expected = Elements(values, values.Length);
+            using var buffer = new NinoArrayBufferWriter(1);
+            NinoSerializer.Serialize(values, buffer);
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values.ToList()));
+            PairsMatch(values, static i => i);
+            var keys = values.Where(static v => v != null).Select((value, i) => (value, i))
+                .ToDictionary(static entry => entry.value, static entry => entry.i);
+            CollectionAssert.AreEqual(Pairs(keys), NinoSerializer.Serialize(keys));
+            foreach (var value in values)
+            {
+                var holder = new WideHolder { Value = value };
+                Assert.AreEqual(value?.GetType(), NinoDeserializer.Deserialize<WideHolder>(
+                    NinoSerializer.Serialize(holder)).Value?.GetType());
+            }
+
+            var roundTrip = NinoDeserializer.Deserialize<WideRoot[]>(expected);
+            Assert.AreEqual(42, ((WideExtra)roundTrip[4]).Extra);
+            Assert.AreEqual(43, ((WideGeneric<int>)roundTrip[5]).Item);
+        }
+
+#if NET8_0_OR_GREATER
+        [TestMethod]
+        public void WideDispatchRejectsAnUnregisteredRuntimeType()
+        {
+            var name = new System.Reflection.AssemblyName("UnregisteredWideSubtype");
+            var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(name,
+                System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+            var type = assembly.DefineDynamicModule(name.Name).DefineType("Unknown",
+                System.Reflection.TypeAttributes.Public, typeof(WideRoot)).CreateType();
+            var value = (WideRoot)Activator.CreateInstance(type);
+            Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(value));
+        }
+#endif
 
         [TestMethod]
         public void WideDispatchReadsKnownGenericAndNullSlots()
@@ -158,6 +216,29 @@ namespace Nino.UnitTests
             BitConverter.GetBytes(0x5EED1200).CopyTo(bytes, sizeof(int));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot[]>(bytes));
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<WideRoot>(bytes.AsSpan(sizeof(int))));
+        }
+
+        [TestMethod]
+        public void ClosedGenericBaseUsesWideDispatch()
+        {
+            var subtypes = string.Join("\n", Enumerable.Range(0, 22).Select(static i =>
+                $"[NinoType] public sealed class Case{i} : Wide<int> {{ }}"));
+            var compiled = CornerCompiler.Compile("""
+                using Nino.Core;
+                [NinoType] public abstract class Wide<T> { public int Value; }
+                public static class Probe
+                {
+                    public static bool RoundTrip()
+                    {
+                        Wide<int>[] input = { new Case0 { Value = 17 }, null, new Case21 { Value = 42 } };
+                        var output = NinoDeserializer.Deserialize<Wide<int>[]>(NinoSerializer.Serialize(input));
+                        return output[0] is Case0 { Value: 17 } && output[1] is null && output[2] is Case21 { Value: 42 };
+                    }
+                }
+                """ + subtypes);
+            Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteMap");
+            Assert.IsTrue((bool)compiled.Assembly.GetType("Probe").GetMethod("RoundTrip").Invoke(null, null));
         }
 
         [TestMethod]

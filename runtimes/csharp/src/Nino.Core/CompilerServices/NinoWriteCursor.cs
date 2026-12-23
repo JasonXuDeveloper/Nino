@@ -85,6 +85,15 @@ namespace Nino.Core.CompilerServices
             return ref Cur;
         }
 
+        /// <summary>Reserves one fixed-width generated write at the run cursor.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte Reserve(int size, ref NinoWriteCursor cursor, ref Writer writer)
+        {
+            ref byte block = ref cursor.Room(size, ref writer);
+            cursor.Advance(size);
+            return ref block;
+        }
+
         /// <summary>Moves the cursor past <paramref name="size"/> bytes written at it (<see cref="Room"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Advance(int size)

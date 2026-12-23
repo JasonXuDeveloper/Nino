@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
@@ -33,6 +34,65 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static class NinoDispatch
     {
+        /// <summary>Immutable exact-type lookup for the write cases known to a generated dispatcher.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public sealed class WriteMap
+        {
+            // Only the generated owner's own types go here. A miss never adds a type or pins a plugin.
+            private readonly (nint Handle, int Body, int Id)[] _entries;
+
+#if NET8_0_OR_GREATER && !ENABLE_IL2CPP
+            private static readonly bool UseHeader = ObjectTypes.CanProbeCoreClr(8) &&
+                NinoObject.Header(new object()) == typeof(object).TypeHandle.Value;
+#endif
+
+            /// <summary>Builds the map on the first write that needs it.</summary>
+            public WriteMap((Type Type, int Body, int Id)[] cases)
+            {
+                int capacity = 4;
+                while (capacity / 4 < cases.Length)
+                    capacity = checked(capacity * 2);
+                var entries = new (nint Handle, int Body, int Id)[capacity];
+                int mask = capacity - 1;
+                foreach (var (type, body, id) in cases)
+                {
+                    nint handle = type.TypeHandle.Value;
+                    int slot = Hash(handle) & mask;
+                    while (entries[slot].Handle != 0)
+                        slot = (slot + 1) & mask;
+                    entries[slot] = (handle, body, id);
+                }
+                _entries = entries;
+            }
+
+            /// <summary>Returns the body ordinal and wire id, or body zero for an unknown exact type.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public (int Body, int Id) Find(object value)
+            {
+#if NET8_0_OR_GREATER && !ENABLE_IL2CPP
+                nint handle = UseHeader ? NinoObject.Header(value) : value.GetType().TypeHandle.Value;
+#else
+                nint handle = value.GetType().TypeHandle.Value;
+#endif
+                var entries = _entries;
+                int mask = entries.Length - 1;
+                int slot = Hash(handle) & mask;
+                while (true)
+                {
+                    ref var entry = ref entries[slot];
+                    if (entry.Handle == handle)
+                        return (entry.Body, entry.Id);
+                    if (entry.Handle == 0)
+                        return default;
+                    slot = (slot + 1) & mask;
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int Hash(nint handle) =>
+                (int)(((ulong)(nuint)handle * 0x9E3779B97F4A7C15UL) >> 32);
+        }
+
         /// <summary>Writes a shallow run, optionally testing entries and outlining the unknown-subtype lookup.</summary>
         // The generated call supplies constants, keeping the key and in-use test out of the dense loop.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
