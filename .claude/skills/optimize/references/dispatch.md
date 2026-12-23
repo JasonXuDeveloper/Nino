@@ -315,9 +315,9 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   misses, layout failures and different existing types. The Arm64 short-run probe kept the cyclic switch
   advantage at two and five types and was near parity at eight and twenty, while the table pulled ahead
   on long random inputs. Keep short predictable refills on the switch.
-- Retype a new scalar mirror only when the generator proves trivial construction and the loaded constructor
-  chain still contains only base forwarding. Check the exact allocation size, GC-pointer and finalizer flags
-  on CoreCLR, exclude collectible types, and preserve the regular allocation path when a proof fails.
+- Do not allocate new subtype objects by retyping a blank of the same size (tried in #587 and removed): no benchmark
+  case gained, since types with a static constructor or an initializer cannot take it, and proving the rest read
+  constructor IL and `MethodTable` flags.
   Never allocate an uninitialized layout probe for a type with a finalizer. Even an uninitialized instance
   registers its finalizer, which would run user code after a pure layout probe.
 - Switch directly on the sparse type ids in both single-value and run reads, at every hierarchy size. Runner A/B
@@ -636,14 +636,18 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   and the body target together explained the gap in the shuffled mixed run. The outlined and
   `delegate*` candidates lost, 1,383 → 1,439 µs for the shuffled case with the outlined bodies.
   The function pointer still crossed a method-entry thunk, which accounted for 6% of the owner's
-  samples. The loop's stride and table values still benefit from being loaded once.
+  samples. In a loop that inlines dozens of bodies, read `run.Stride` once before it (the JIT leaves the property a
+  call, 3 % of the samples), but leave the table's multiplier, shift and mask where they are: five more values
+  held across the bodies cost the cyclic run 11.4 to 13.3 µs (local x64 Haswell).
+- Give such a loop one call site and let it inline into the generated `WriteRun`; a second call site made it a
+  shared generic method of its own (12.5 against 11.6 µs, same machine).
 - Prefer a dense ordinal switch when at least two cases need generated bodies and fewer than half
   can copy. This path has one subtype jump even when the selected case could copy. Retain the copy
   loop for the other hierarchies and for long fixed runs drawn from a mixed hierarchy. The
   all-ordinal experiment raised local Arm64 shuffled writes for 40 fixed plus 3 other cases from
   3.71 to 14.00 ns per element. It also raised the fixed-only sample of the mixed base from 193 to
-  688 µs per call. Keep the short copy-plan sample for this latter run. The ordinal array uses the
-  same exact-type hash slots; it avoids testing the copy plan and its size class in the mixed loop.
+  688 µs per call. Keep the short copy-plan sample for this latter run. The ordinals lie in
+  a copy of the table's entries, in the plan's place; in an array of their own they cost a second load an element.
 - For long, scattered ordinal runs, compute the candidate slots for 32 elements before writing.
   Keep only indices on the stack. Reload each object and recheck its exact header before using the
   candidate. Retry the lookup on a mismatch. Use the direct loop below 4,096 or for nearby allocations.
