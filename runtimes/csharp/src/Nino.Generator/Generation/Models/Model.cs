@@ -286,7 +286,8 @@ internal sealed record TypeModel(
     CallbackModel? Callbacks = null,
     EquatableArray<UnionCase> Cases = default,
     // The items of a flat body (FlatRules), or null: the chain serves runs, eligible single writes, or nesting only.
-    FlatModel? Flat = null)
+    FlatModel? Flat = null,
+    EquatableArray<FlatItem> WritePrefixBlocks = default)
 {
     public bool IsGeneric => TypeParameters.Length != 0;
 
@@ -488,6 +489,9 @@ internal enum FlatItemKind
     /// <summary>One primitive or enum (NinoRawItem).</summary>
     Value,
 
+    /// <summary>A native integer whose wire width is eight bytes on every runtime.</summary>
+    NativeWord,
+
     /// <summary>A raw struct (NinoStructItem: padding cleared, Untrusted mode's checks) that no block takes: a property,
     /// a struct's or a region's member, or a struct with padding.</summary>
     Struct,
@@ -557,10 +561,11 @@ internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool P
 /// <param name="ValueTypeArgumentsOnly">Every generic parameter, including a containing type's, requires a value type.</param>
 /// <param name="ReadSingle">A framed class with ordinary fields and auto-accessors whose items preserve reader context.</param>
 /// <param name="GenericBlock">A positional sealed class whose fields may form one block in a closed instantiation.</param>
+/// <param name="HasNativeWords">The body or a nested body contains a native integer and uses bounded write fields.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
     int Locals = 0, bool StableGetters = false, bool ValueTypeArgumentsOnly = false, bool ReadSingle = false,
-    bool GenericBlock = false)
+    bool GenericBlock = false, bool HasNativeWords = false)
 {
     // A raw field body tests its entire layout at startup, even when the predicted offsets disagree.
     // Both its own formatter and any outer chain select the same block or the same field order.

@@ -14,6 +14,40 @@ namespace Nino.UnitTests
     public partial class FlatTests
     {
         [TestMethod]
+        public void BoundedStringItemChecksTheCapturedValueBeforeWriting()
+        {
+            string text = new string('界', 16);
+            byte[] buffer = new byte[64];
+            Array.Fill(buffer, (byte)0xA5);
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                default(NinoUtf16Item.Bounded).WriteAt(ref buffer[0], 8, ref Unsafe.As<string, byte>(ref text)));
+            for (int i = 0; i < buffer.Length; i++)
+                Assert.AreEqual((byte)0xA5, buffer[i]);
+        }
+
+        [TestMethod]
+        public void ShortRecordRunPreservesBytesAcrossGrowthAndLongStrings()
+        {
+            string wide = new string('界', 1024);
+            var values = new[]
+            {
+                new FlatShortTexts { Id = 37, First = "small", Second = "界short" },
+                new FlatShortTexts { Id = 38, First = null, Second = "" },
+                null,
+                new FlatShortTexts { Id = 39, First = wide, Second = "tail" },
+                new FlatShortTexts { Id = 40, First = "head", Second = wide },
+                new FlatShortTexts { Id = 41, First = "after", Second = "growth" },
+            };
+            byte[] expected = Each(values);
+            using var buffer = new NinoArrayBufferWriter(8);
+            NinoSerializer.Serialize(values, buffer);
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<FlatShortTexts>(values)));
+            CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(
+                NinoDeserializer.Deserialize<FlatShortTexts[]>(expected)));
+        }
+
+        [TestMethod]
         [DataRow(-1L)]
         [DataRow((long)int.MaxValue - sizeof(int) + 1)]
         public void PolymorphicFlatRunFallsBackWhenSizingCannotIncludeTheTypeId(long firstSize)

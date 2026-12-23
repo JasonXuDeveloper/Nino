@@ -16,6 +16,39 @@ namespace Nino.UnitTests
     /// </summary>
     public partial class FlatTests
     {
+        [TestMethod]
+        public void NativeWordsAndShortFieldsKeepTheirWireOrder()
+        {
+            var value = new FlatNativeWords
+            {
+                Flag = true, First = 37, Second = 242, Small = -212, Other = 50000,
+                Signed = new IntPtr(-1234567), Unsigned = new UIntPtr(0xFEDCBA98u), Text = "界",
+            };
+            Assert.IsTrue(HasFlat(Formatter<FlatNativeWords>()));
+            using var expected = new NinoArrayBufferWriter(1);
+            var writer = new Writer(expected);
+            writer.WriteLength(2);
+            writer.UnsafeWrite((byte)1);
+            writer.UnsafeWrite((byte)1);
+            writer.UnsafeWrite(value.First);
+            writer.UnsafeWrite(value.Second);
+            writer.UnsafeWrite(value.Small);
+            writer.UnsafeWrite(value.Other);
+            writer.UnsafeWrite(value.Signed.ToInt64());
+            writer.UnsafeWrite(value.Unsigned.ToUInt64());
+            writer.Write(value.Text);
+            writer.UnsafeWrite((byte)0);
+            writer.Flush();
+            byte[] bytes = NinoSerializer.Serialize(new[] { value, null });
+            CollectionAssert.AreEqual(expected.WrittenSpan.ToArray(), bytes);
+            var decoded = NinoDeserializer.Deserialize<FlatNativeWords[]>(bytes);
+            Assert.AreEqual(value.Signed, decoded[0].Signed);
+            Assert.AreEqual(value.Unsigned, decoded[0].Unsigned);
+            Assert.IsNull(decoded[1]);
+            bytes[5] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatNativeWords[]>(bytes));
+        }
+
         private static FlatBlocks[] Blocks(int count, int seed = 21)
         {
             var random = new Random(seed);

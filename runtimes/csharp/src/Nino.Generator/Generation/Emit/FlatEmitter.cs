@@ -66,6 +66,8 @@ internal static class FlatEmitter
         w.Line($"public int TypeId => {FormatterEmitter.TypeIdValue(m)};"); // a generic class's from its formatter
         if (flat.HasGenericRawRunBody)
             w.Line($"public bool HasFixedRunBody => default({m.Self}).HasFlat;");
+        if (CanWriteShortRecord(m))
+            EmitShortRecord(w, m, names);
         w.Close();
         w.Line();
         string element = m.Kind == FormatterKind.SealedClass ? "Sealed" : "Typed";
@@ -104,6 +106,46 @@ internal static class FlatEmitter
             return;
         w.Line();
         EmitBodies(w, m, names);
+    }
+
+    private static bool CanWriteShortRecord(TypeModel m) =>
+        HasSealedRunItem(m) && !m.Flat!.Checks &&
+        m.Members.All(static member => !member.IsProperty &&
+            (member.Raw is { IsConstant: true } || member.Formatter.Name == Core + "StringFormatter")) &&
+        m.Members.Count(static member => member.Formatter.Name == Core + "StringFormatter") is >= 2 and <= 4;
+
+    private static void EmitShortRecord(CodeWriter w, TypeModel m, FormatterNames names)
+    {
+        w.Line($"public bool HasShortRecord {{ {names.Inline} get => true; }}");
+        w.Line(names.Inline);
+        w.Open("public int TryWriteShortRecord(object instance, ref byte destination, int available)");
+        w.Line($"var value = {Services}NinoObject.SameType<{m.TypeName}>(instance);");
+        int fixedBytes = 1 + m.Members.Sum(static member => member.Raw?.Bytes ?? 0);
+        int texts = m.Members.Count(static member => member.Raw == null);
+        w.Line($"if (available < {fixedBytes} + {texts} * {Services}NinoUtf16Item.Snapshot.ShortMaxSize) return 0;");
+        for (int i = 0; i < m.Members.Length; i++)
+        {
+            var member = m.Members[i];
+            if (member.Raw != null)
+                continue;
+            w.Line($"var text{i} = new {Services}NinoUtf16Item.Snapshot({MemberCode.Get(m, member, "value")});");
+            w.Line($"if (!text{i}.IsShort) return 0;");
+        }
+        w.Line($"destination = {NinoWire.NotNull};");
+        w.Line("int written = 1;");
+        for (int i = 0; i < m.Members.Length; i++)
+        {
+            var member = m.Members[i];
+            if (member.Raw is { } raw)
+            {
+                w.Line(MemberCode.RawWrite(m, member, "destination", "written"));
+                w.Line($"written += {raw.Expression};");
+            }
+            else
+                w.Line($"written += text{i}.WriteShortAt(ref {CompilerServices}Unsafe.Add(ref destination, written));");
+        }
+        w.Line("return written;");
+        w.Close();
     }
 
     /// <summary>Emits the same block and proof for raw bodies that cannot be nested in a flat chain.</summary>
@@ -359,7 +401,7 @@ internal static class FlatEmitter
         // The block checks its bools in place. A checked struct needs the field path when its bytes require validation.
         var read = blocks.SelectMany(i => Enumerable.Range(i.Member, i.Count))
             .Select(i => m.Members[i])
-            .Where(static member => member.Raw?.Read is null or RawRead.Checked)
+            .Where(static member => !FlatRules.IsNativeWord(member) && member.Raw?.Read is null or RawRead.Checked)
             .Select(member =>
             {
                 string copies = $"{Services}NinoBlockCheck.ReadsAsIs<{member.TypeName}>()";
@@ -396,7 +438,7 @@ internal static class FlatEmitter
         w.Close();
     }
 
-    private static void EmitBlockProof(CodeWriter w, TypeModel m, FlatItem item, string suffix = "")
+    internal static void EmitBlockProof(CodeWriter w, TypeModel m, FlatItem item, string suffix = "")
     {
         string first = MemberCode.Ref(m, m.Members[item.Member], "value")!;
         for (int i = item.Member; i < item.Member + item.Count; i++)
@@ -420,7 +462,9 @@ internal static class FlatEmitter
         for (int i = item.Member; i < item.Member + index; i++)
         {
             var member = m.Members[i];
-            if (member.Raw is { IsConstant: true } raw)
+            if (FlatRules.IsNativeWord(member))
+                constant += sizeof(long);
+            else if (member.Raw is { IsConstant: true } raw)
                 constant += raw.Bytes;
             else
                 symbolic = RawBlock.AppendSymbolic(symbolic, FieldSize(member));
@@ -430,7 +474,7 @@ internal static class FlatEmitter
     }
 
     private static string FieldSize(MemberModel member) =>
-        member.Raw?.Expression ?? $"{Services}NinoUnsafe.SizeOf<{member.TypeName}>()";
+        FlatRules.IsNativeWord(member) ? "8" : member.Raw?.Expression ?? $"{Services}NinoUnsafe.SizeOf<{member.TypeName}>()";
 
     /// <summary>
     /// A block's check of its bytes before a read copies them (<c>INinoBlockCheck</c>, NinoBlockAt's TCheck): its bools'
@@ -451,7 +495,8 @@ internal static class FlatEmitter
                $"public void Check(ref byte source) => {Services}NinoBlockCheck.Bools({string.Join(" | ", flags)}); }}");
     }
 
-    private static bool MayBeBool(MemberModel member) => member.Raw?.Read is null or RawRead.Bool;
+    private static bool MayBeBool(MemberModel member) =>
+        !FlatRules.IsNativeWord(member) && member.Raw?.Read is null or RawRead.Bool;
 
     private static bool HasBlockBools(TypeModel m, FlatItem item) =>
         Enumerable.Range(item.Member, item.Count).Any(i => MayBeBool(m.Members[i]));
@@ -492,14 +537,16 @@ internal static class FlatEmitter
                 var member = m.Members[i];
                 // A block's members one by one: each by its own kind.
                 var kind = item.Kind != FlatItemKind.Block ? item.Kind
+                    : FlatRules.IsNativeWord(member) ? FlatItemKind.NativeWord
                     : member.Raw!.Read == RawRead.Bool ? FlatItemKind.Bool
                     : member.Raw.IsConstant && member.Raw.Read == RawRead.Plain ? FlatItemKind.Value
                     : FlatItemKind.Struct;
                 string bottom = kind switch
                 {
-                    FlatItemKind.String => Services + "NinoUtf16Item",
+                    FlatItemKind.String => Services + (flat.HasNativeWords ? "NinoUtf16Item.Bounded" : "NinoUtf16Item"),
                     FlatItemKind.Utf8 => Services + "NinoUtf8Item",
                     FlatItemKind.Bool => Services + "NinoBoolItem",
+                    FlatItemKind.NativeWord => $"{Services}NinoNativeWordItem<{member.TypeName}>",
                     FlatItemKind.Struct => $"{Services}NinoStructItem<{member.TypeName}>",
                     FlatItemKind.GenericRaw => $"{Services}NinoRawFormatterItem<{member.TypeName}>",
                     FlatItemKind.Slot => $"{Services}NinoSlotItem<{member.TypeName}, {member.Formatter}, " +

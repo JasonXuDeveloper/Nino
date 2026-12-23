@@ -77,11 +77,11 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int WriteNonNull(ref byte destination, string value, int length) =>
+        internal static int WriteNonNull(ref byte destination, string value, int length, bool shortText = false) =>
 #if NET8_0_OR_GREATER
-            WriteChars(ref destination, ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+            WriteChars(ref destination, ref Unsafe.AsRef(in value.GetPinnableReference()), length, shortText);
 #else
-            WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), length);
+            WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), length, shortText);
 #endif
 
         /// <summary>
@@ -90,7 +90,11 @@ namespace Nino.Core.Internal
         /// stores 16 bytes after the header whatever the length). Returns the bytes written.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int WriteChars(ref byte destination, ref char chars, int length)
+        public static int WriteChars(ref byte destination, ref char chars, int length) =>
+            WriteChars(ref destination, ref chars, length, shortText: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteChars(ref byte destination, ref char chars, int length, bool shortText)
         {
             // Up to 16 chars (7 without vectors: most names, ids and keys) inline, with a one-byte header; longer
             // text (a one-byte header up to 63 chars) out of line. The tests are the ones the narrowing took before
@@ -103,7 +107,7 @@ namespace Nino.Core.Internal
             // code instead of 2,619 (vectors-strings.md, "Narrowing (writes)").
             if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported)
             {
-                if (n <= 16)
+                if (shortText || n <= 16)
                 {
                     var v = LoadMasked16(ref chars, n);
                     if ((v & Vector256.Create((ushort)0xFF00)) == Vector256<ushort>.Zero)
@@ -122,7 +126,7 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated && n >= 8)
             {
-                if (n > 16)
+                if (!shortText && n > 16)
                 {
                     if (HasArm64 && BitConverter.IsLittleEndian && (uint)(length - 64) < 32768 - 64)
                         return WriteLatin1Header16Arm64(ref destination, ref chars, length);

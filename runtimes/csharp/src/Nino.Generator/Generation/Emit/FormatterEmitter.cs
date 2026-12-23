@@ -206,6 +206,8 @@ internal static class FormatterEmitter
         }
 
         EmitRawRun(w, m, names);
+        if (m.WritePrefixBlocks.Length != 0)
+            body.EmitWritePrefix();
 
         if (m.HasTop)
         {

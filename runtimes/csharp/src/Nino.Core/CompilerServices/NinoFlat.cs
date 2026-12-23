@@ -35,6 +35,12 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Whether the closed layout's flat chain writes a fixed number of bytes per body.</summary>
         bool HasFixedRunBody => false;
+
+        /// <summary>Whether this layout supplies a bounded write of a short record.</summary>
+        bool HasShortRecord => false;
+
+        /// <summary>Writes a non-null short record and its presence byte, or returns zero without writing.</summary>
+        int TryWriteShortRecord(object value, ref byte destination, int available) => 0;
     }
 
     /// <summary>
@@ -211,6 +217,16 @@ namespace Nino.Core.CompilerServices
                 }
 
                 object value = Unsafe.As<byte, object>(ref item);
+                if (default(TLayout).HasShortRecord && value != null)
+                {
+                    ref byte destination = ref cursor.Peek(out int available);
+                    int written = default(TLayout).TryWriteShortRecord(value, ref destination, available);
+                    if (written != 0)
+                    {
+                        cursor.Advance(written);
+                        return;
+                    }
+                }
                 cursor.Room(1, ref writer) = value == null ? NinoWire.Null : NinoWire.NotNull;
                 cursor.Advance(1);
                 if (value != null)
