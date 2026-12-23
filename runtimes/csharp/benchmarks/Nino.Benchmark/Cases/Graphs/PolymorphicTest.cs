@@ -29,6 +29,8 @@ namespace Nino.Benchmark;
 [BenchCase("PolymorphicClass", Value = "PolymorphicInstance", Proto = "PolymorphicClassBase", Json = "PolymorphicClassBase")]
 [BenchCase("PolymorphicFooArray", Proto = "PolymorphicFooList", Json = "PolymorphicFooBaseArray")]
 [BenchCase("PolymorphicFooShuffled", Proto = "PolymorphicFooList", Json = "PolymorphicFooBaseArray")]
+[BenchCase("PolymorphicFooNullableArray", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("PolymorphicFooNullableList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("PolymorphicClassArray", Quick = true, Proto = "PolymorphicClassList", Json = "PolymorphicClassBaseArray")]
 [BenchCase("UnionArray", Libraries = "Nino", Builds = "v4")]
 [BenchCase("TaggedUnionArray", Libraries = "Nino", Builds = "v4")]
@@ -47,6 +49,9 @@ public partial class PolymorphicTest
     private static readonly PolymorphicFooBase[] PolymorphicFooShuffled = CreateShuffledFooArray();
     private static readonly PolymorphicClassBase[] PolymorphicClassArray = CreateClassArray();
 #if !NINO_BENCH_V3
+    private static readonly PolymorphicFooBase[] PolymorphicFooNullableArray =
+        PolymorphicFooArray.Select((item, i) => i % 3 == 0 ? null : item).ToArray();
+    private static readonly List<PolymorphicFooBase> PolymorphicFooNullableList = new(PolymorphicFooNullableArray);
     private static readonly WidePolymorphicBase[] PolymorphicWideArray =
         Enumerable.Range(0, 1000).Select(WidePolymorphicBase.Create).ToArray();
     private static readonly UnionValue[] UnionArray = CreateUnionArray();
