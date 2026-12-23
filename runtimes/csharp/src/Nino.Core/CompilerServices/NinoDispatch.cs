@@ -385,9 +385,9 @@ namespace Nino.Core.CompilerServices
             {
                 if (run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
                     NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
-                    WriteOrdinalRun<TBase, TCases, OrdinalAhead>(in table, in run, ref writer);
+                    WriteOrdinalRun<TBase, TCases>(in table, in run, ref writer);
                 else
-                    WriteOrdinalRun<TBase, TCases, OrdinalDirect>(in table, in run, ref writer);
+                    WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
             }
             else if (WriteMap.UsesObjectHeader && table.Ordinals == null && table.HasBodies &&
                      (!table.OverlappingWords || !StartsWithCopyPlans(in table, in run)))
@@ -418,13 +418,11 @@ namespace Nino.Core.CompilerServices
 
         private const int OrdinalBlockSize = 32;
         private const int OrdinalAheadThreshold = 4096;
-        private readonly struct OrdinalDirect { }
-        private readonly struct OrdinalAhead { }
 
-        // Out of line, each form on its own: inlined together they share one inlining budget, and the bodies of a wide
-        // hierarchy then stay calls.
+        // Finds the entries of a block of elements before it writes them: scattered objects' cache misses overlap, and
+        // each jump's target is known early. The buffer holds slots of the table, never references.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteOrdinalRun<TBase, TCases, TResolve>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
+        private static void WriteOrdinalRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
@@ -433,15 +431,13 @@ namespace Nino.Core.CompilerServices
             ref byte item = ref run.First;
             int count = run.Count;
             nint stride = run.Stride;
-            bool ahead = typeof(TResolve) == typeof(OrdinalAhead);
-            Span<int> slots = ahead ? stackalloc int[OrdinalBlockSize] : default;
+            Span<int> slots = stackalloc int[OrdinalBlockSize];
             ref int indices = ref MemoryMarshal.GetReference(slots);
             var cursor = new NinoWriteCursor(ref writer);
             while (count > 0)
             {
-                int block = ahead ? Math.Min(count, OrdinalBlockSize) : count;
-                if (ahead)
-                    ResolveOrdinalBlock(ref item, stride, block, multiplier, shift, mask, ref indices);
+                int block = Math.Min(count, OrdinalBlockSize);
+                ResolveOrdinalBlock(ref item, stride, block, multiplier, shift, mask, ref indices);
 
                 for (int i = 0; i < block; i++, item = ref Unsafe.Add(ref item, stride))
                 {
@@ -453,8 +449,7 @@ namespace Nino.Core.CompilerServices
                     }
 
                     nint handle = CheckedHeader(value);
-                    int slot = ahead ? Unsafe.Add(ref indices, i) : WriteMap.Table.Index(handle, multiplier, shift, mask);
-                    ref var entry = ref Unsafe.Add(ref first, (nint)(uint)slot);
+                    ref var entry = ref Unsafe.Add(ref first, (nint)(uint)Unsafe.Add(ref indices, i));
                     int body = entry.Handle == handle
                         ? entry.Body
                         : ResolveOrdinalMiss(ref first, handle, multiplier, shift, mask, probes);
@@ -497,12 +492,13 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            ref var first = ref table.First();
+            // Mixed bases keep the ordinals in their entries: no plan, so one jump an element.
+            ref var first = ref (table.Ordinals != null
+                ? ref NinoUnsafe.GetArrayDataReference(table.Ordinals)
+                : ref table.First());
             var cursor = new NinoWriteCursor(ref writer);
             ref byte item = ref run.First;
-            nint stride = run.Stride;
-            int count = run.Count;
-            for (int left = count; left > 0; left--, item = ref Unsafe.Add(ref item, stride))
+            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, run.Stride))
             {
                 TBase value = NinoRun.Value<TBase>(ref item);
                 if (value == null)
