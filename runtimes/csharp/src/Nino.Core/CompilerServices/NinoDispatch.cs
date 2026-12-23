@@ -380,18 +380,15 @@ namespace Nino.Core.CompilerServices
         {
             if (WriteMap.UsesObjectHeader && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
                 WriteMappedWords<TBase, TCases>(in table, in run, ref writer);
-            else if (WriteMap.UsesObjectHeader && table.Ordinals != null &&
-                     (!table.HasCopyPlans || !StartsWithCopyPlans(in table, in run)))
+            else if (WriteMap.UsesObjectHeader && table.HasBodies && !WritesCopies(in table, in run))
             {
-                if (run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
+                // One call of the direct loop, so that the JIT inlines it, and with it the generated bodies, here.
+                if (table.Ordinals != null && run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
                     NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
                     WriteOrdinalRun<TBase, TCases>(in table, in run, ref writer);
                 else
                     WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
             }
-            else if (WriteMap.UsesObjectHeader && table.Ordinals == null && table.HasBodies &&
-                     (!table.OverlappingWords || !StartsWithCopyPlans(in table, in run)))
-                WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
             else if (WriteMap.UsesObjectHeader && NinoUnsafe.Is64Bit && table.OverlappingWords)
                 WriteMappedRun<TBase, TCases, OverlappingWidth>(table, run, ref writer, true);
             else if (WriteMap.UsesObjectHeader)
@@ -399,6 +396,11 @@ namespace Nino.Core.CompilerServices
             else
                 WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, false);
         }
+
+        // Whether a mixed base's run goes to the grouped copies.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool WritesCopies(in WriteMap.Table table, in NinoRun run) =>
+            (table.Ordinals != null ? table.HasCopyPlans : table.OverlappingWords) && StartsWithCopyPlans(in table, in run);
 
         // Mixed bases can contain long runs of their fixed cases. Keep grouped copies for those runs.
         private static bool StartsWithCopyPlans(in WriteMap.Table table, in NinoRun run)
@@ -488,6 +490,7 @@ namespace Nino.Core.CompilerServices
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WritePlannedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
