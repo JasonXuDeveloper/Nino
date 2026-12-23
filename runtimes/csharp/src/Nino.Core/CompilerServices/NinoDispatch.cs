@@ -58,8 +58,12 @@ namespace Nino.Core.CompilerServices
             public Table Lookup { get; }
 
             /// <summary>Builds the map on the first write that needs it.</summary>
-            public WriteMap((Type Type, int Body, int Id)[] cases)
+            public WriteMap((Type Type, int Body, int Id)[] cases) : this(cases, preferOrdinals: false) { }
+
+            /// <summary>Builds a map with a dense ordinal lookup for runs that mix generated bodies.</summary>
+            public WriteMap((Type Type, int Body, int Id)[] cases, bool preferOrdinals)
             {
+                preferOrdinals = preferOrdinals && UsesObjectHeader;
                 int capacity = 4;
                 int shift = 62;
                 while (capacity / 2 < cases.Length)
@@ -98,7 +102,8 @@ namespace Nino.Core.CompilerServices
                         {
                             if (TryPlace(entries, known, multiplier, shift))
                             {
-                                Lookup = new Table(entries, multiplier, shift, probes: false, uniformPlan, overlap && !otherWidth, hasBodies);
+                                Lookup = new Table(entries, multiplier, shift, probes: false, uniformPlan, overlap && !otherWidth,
+                                    overlap || otherWidth, hasBodies, preferOrdinals ? BuildOrdinals(entries, known, multiplier, shift) : null);
                                 return;
                             }
                             Array.Clear(entries, 0, entries.Length);
@@ -121,7 +126,24 @@ namespace Nino.Core.CompilerServices
                         slot = (slot + 1) & mask;
                     entries[slot] = entry;
                 }
-                Lookup = new Table(entries, FirstMultiplier, shift, probes: true, uniformPlan: 0, overlap && !otherWidth, hasBodies);
+                Lookup = new Table(entries, FirstMultiplier, shift, probes: true, uniformPlan: 0, overlap && !otherWidth,
+                    overlap || otherWidth, hasBodies, preferOrdinals ? BuildOrdinals(entries, known, FirstMultiplier, shift) : null);
+            }
+
+            private static int[] BuildOrdinals((nint Handle, int Body, int Id)[] entries,
+                (nint Handle, int Body, int Id)[] known, ulong multiplier, int shift)
+            {
+                var ordinals = new int[entries.Length];
+                int mask = entries.Length - 1;
+                for (int i = 0; i < known.Length; i++)
+                {
+                    nint handle = known[i].Handle;
+                    int slot = Hash(handle, multiplier, shift) & mask;
+                    while (entries[slot].Handle != handle)
+                        slot = (slot + 1) & mask;
+                    ordinals[slot] = i + 1;
+                }
+                return ordinals;
             }
 
             private static bool TryPlace((nint Handle, int Body, int Id)[] entries,
@@ -156,10 +178,12 @@ namespace Nino.Core.CompilerServices
                 private readonly bool _probes;
                 internal readonly int UniformPlan;
                 internal readonly bool OverlappingWords;
+                internal readonly bool HasCopyPlans;
                 internal readonly bool HasBodies;
+                internal readonly int[] Ordinals;
 
                 internal Table((nint Handle, int Body, int Id)[] entries, ulong multiplier, int shift, bool probes,
-                    int uniformPlan, bool overlappingWords, bool hasBodies)
+                    int uniformPlan, bool overlappingWords, bool hasCopyPlans, bool hasBodies, int[] ordinals)
                 {
                     _entries = entries;
                     _multiplier = multiplier;
@@ -168,7 +192,9 @@ namespace Nino.Core.CompilerServices
                     _probes = probes;
                     UniformPlan = uniformPlan;
                     OverlappingWords = overlappingWords;
+                    HasCopyPlans = hasCopyPlans;
                     HasBodies = hasBodies;
+                    Ordinals = ordinals;
                 }
 
                 /// <summary>Returns the body and id of a non-null value, or zeroes on an exact-type miss.</summary>
@@ -190,12 +216,26 @@ namespace Nino.Core.CompilerServices
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 internal (int Body, int Id) Find(ref (nint Handle, int Body, int Id) first, nint handle)
                 {
-                    // The mask is from this immutable power-of-two array.
-                    int slot = Hash(handle, _multiplier, _shift) & _mask;
+                    int slot = Index(handle, _multiplier, _shift, _mask);
                     ref var entry = ref Unsafe.Add(ref first, (nint)(uint)slot);
                     if (entry.Handle == handle)
                         return (entry.Body, entry.Id);
-                    return _probes && entry.Handle != 0 ? Probe(ref first, handle, slot, _mask) : default;
+                    if (_probes && entry.Handle != 0)
+                        return FindProbed(ref first, handle, slot, _mask);
+                    return default;
+                }
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                internal static int Index(nint handle, ulong multiplier, int shift, int mask) =>
+                    Hash(handle, multiplier, shift) & mask;
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                internal void GetHash(out ulong multiplier, out int shift, out int mask, out bool probes)
+                {
+                    multiplier = _multiplier;
+                    shift = _shift;
+                    mask = _mask;
+                    probes = _probes;
                 }
 
                 // Only the cursor's outer loop handles growth and misses. The two ids stay in registers.
@@ -236,7 +276,18 @@ namespace Nino.Core.CompilerServices
                 }
 
                 [MethodImpl(MethodImplOptions.NoInlining)]
-                private static (int Body, int Id) Probe(ref (nint Handle, int Body, int Id) first,
+                private static (int Body, int Id) FindProbed(ref (nint Handle, int Body, int Id) first,
+                    nint handle, int slot, int mask)
+                {
+                    int match = ProbeIndex(ref first, handle, slot, mask);
+                    if (match < 0)
+                        return default;
+                    ref var entry = ref Unsafe.Add(ref first, match);
+                    return (entry.Body, entry.Id);
+                }
+
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                internal static int ProbeIndex(ref (nint Handle, int Body, int Id) first,
                     nint handle, int slot, int mask)
                 {
                     while (true)
@@ -244,9 +295,9 @@ namespace Nino.Core.CompilerServices
                         slot = (slot + 1) & mask;
                         ref var entry = ref Unsafe.Add(ref first, (nint)(uint)slot);
                         if (entry.Handle == handle)
-                            return (entry.Body, entry.Id);
+                            return slot;
                         if (entry.Handle == 0)
-                            return default;
+                            return -1;
                     }
                 }
             }
@@ -326,9 +377,18 @@ namespace Nino.Core.CompilerServices
         {
             if (WriteMap.UsesObjectHeader && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
                 WriteMappedWords<TBase, TCases>(in table, in run, ref writer);
-            else if (table.HasBodies && WriteMap.UsesObjectHeader &&
+            else if (WriteMap.UsesObjectHeader && table.Ordinals != null &&
+                     (!table.HasCopyPlans || !StartsWithCopyPlans(in table, in run)))
+            {
+                if (run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
+                    NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
+                    WriteOrdinalRun<TBase, TCases, OrdinalAhead>(in table, in run, ref writer);
+                else
+                    WriteOrdinalRun<TBase, TCases, OrdinalDirect>(in table, in run, ref writer);
+            }
+            else if (WriteMap.UsesObjectHeader && table.Ordinals == null && table.HasBodies &&
                      (!table.OverlappingWords || !StartsWithCopyPlans(in table, in run)))
-                WriteMixedRun<TBase, TCases>(in table, in run, ref writer);
+                WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
             else if (WriteMap.UsesObjectHeader && NinoUnsafe.Is64Bit && table.OverlappingWords)
                 WriteMappedRun<TBase, TCases, OverlappingWidth>(table, run, ref writer, true);
             else if (WriteMap.UsesObjectHeader)
@@ -337,8 +397,7 @@ namespace Nino.Core.CompilerServices
                 WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, false);
         }
 
-        // A mixed hierarchy can still have long runs of fixed bodies. The sample changes only the loop shape:
-        // both loops check every exact type and handle misses through the same bodies.
+        // Mixed bases can contain long runs of their fixed cases. Keep grouped copies for those runs.
         private static bool StartsWithCopyPlans(in WriteMap.Table table, in NinoRun run)
         {
             const int sample = 8;
@@ -347,22 +406,94 @@ namespace Nino.Core.CompilerServices
 
             ref var first = ref table.First();
             ref byte item = ref run.First;
-            for (int i = 0; i < sample; i++, item = ref Unsafe.Add(ref item, run.Stride))
-            {
+            nint stride = run.Stride;
+            for (int i = 0; i < sample; i++, item = ref Unsafe.Add(ref item, stride))
                 if (Resolve(in table, ref first, NinoRun.Value<object>(ref item), header: true).Body >= 0)
                     return false;
-            }
             return true;
         }
 
-        private static void WriteMixedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
+        private const int OrdinalBlockSize = 32;
+        private const int OrdinalAheadThreshold = 4096;
+        private readonly struct OrdinalDirect { }
+        private readonly struct OrdinalAhead { }
+
+        private static void WriteOrdinalRun<TBase, TCases, TResolve>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            ref var first = ref table.First();
+            ref int ordinals = ref NinoUnsafe.GetArrayDataReference(table.Ordinals);
+            table.GetHash(out ulong multiplier, out int shift, out int mask, out bool probes);
+            ref byte item = ref run.First;
+            int count = run.Count;
+            nint stride = run.Stride;
+            bool ahead = typeof(TResolve) == typeof(OrdinalAhead);
+            Span<int> slots = ahead ? stackalloc int[OrdinalBlockSize] : default;
+            ref int indices = ref MemoryMarshal.GetReference(slots);
+            var cursor = new NinoWriteCursor(ref writer);
+            while (count > 0)
+            {
+                int block = ahead ? Math.Min(count, OrdinalBlockSize) : count;
+                if (ahead)
+                    ResolveOrdinalBlock(ref item, stride, block, multiplier, shift, mask, ref indices);
+
+                for (int i = 0; i < block; i++, item = ref Unsafe.Add(ref item, stride))
+                {
+                    TBase value = NinoRun.Value<TBase>(ref item);
+                    if (value == null)
+                    {
+                        NinoWriteCursor.Null(ref cursor, ref writer);
+                        continue;
+                    }
+
+                    nint handle = CheckedHeader(value);
+                    int slot = ahead ? Unsafe.Add(ref indices, i) : WriteMap.Table.Index(handle, multiplier, shift, mask);
+                    if (Unsafe.Add(ref first, slot).Handle != handle)
+                        slot = ResolveOrdinalMiss(ref first, handle, multiplier, shift, mask, probes);
+
+                    if (slot < 0 || !default(TCases).TryWriteMappedBody(Unsafe.Add(ref ordinals, slot), value, ref cursor, ref writer))
+                        NinoWriteCursor.Other(value, ref cursor, ref writer, outline: true);
+                }
+                count -= block;
+            }
+            cursor.Back(ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ResolveOrdinalMiss(ref (nint Handle, int Body, int Id) first, nint handle,
+            ulong multiplier, int shift, int mask, bool probes)
+        {
+            // In a staged run a callback or another thread may have replaced the slot. Resolve the reloaded value.
+            int slot = WriteMap.Table.Index(handle, multiplier, shift, mask);
+            nint stored = Unsafe.Add(ref first, slot).Handle;
+            if (stored == handle)
+                return slot;
+            return probes && stored != 0 ? WriteMap.Table.ProbeIndex(ref first, handle, slot, mask) : -1;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ResolveOrdinalBlock(ref byte item, nint stride, int count, ulong multiplier,
+            int shift, int mask, ref int indices)
+        {
+            for (int i = 0; i < count; i++, item = ref Unsafe.Add(ref item, stride))
+            {
+                object value = NinoRun.Value<object>(ref item);
+                nint handle = value == null ? 0 : CheckedHeader(value);
+                Unsafe.Add(ref indices, i) = WriteMap.Table.Index(handle, multiplier, shift, mask);
+            }
+        }
+
+        private static void WritePlannedRun<TBase, TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             ref var first = ref table.First();
             var cursor = new NinoWriteCursor(ref writer);
             ref byte item = ref run.First;
-            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, run.Stride))
+            nint stride = run.Stride;
+            int count = run.Count;
+            for (int left = count; left > 0; left--, item = ref Unsafe.Add(ref item, stride))
             {
                 TBase value = NinoRun.Value<TBase>(ref item);
                 if (value == null)

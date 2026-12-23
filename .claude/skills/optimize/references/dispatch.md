@@ -628,3 +628,27 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   flat id through its typed slot, with the depth guard. Keep the root dispatch and assignability check
   for other ids. The keyed-loop prefix specialization and fresh-slot guard removal trial showed no
   repeatable gain for PolymorphicClass or WideMixedShuffled on local Arm64, so the existing paths stayed.
+
+
+### Branches in mixed write runs
+
+- Count unpredictable decisions per element. On Haswell the copy-plan test, the copy size class,
+  and the body target together explained the gap in the shuffled mixed run. The outlined and
+  `delegate*` candidates lost, 1,383 → 1,439 µs for the shuffled case with the outlined bodies.
+  The function pointer still crossed a method-entry thunk, which accounted for 6% of the owner's
+  samples. The loop's stride and table values still benefit from being loaded once.
+- Prefer a dense ordinal switch when at least two cases need generated bodies and fewer than half
+  can copy. This path has one subtype jump even when the selected case could copy. Retain the copy
+  loop for the other hierarchies and for long fixed runs drawn from a mixed hierarchy. The
+  all-ordinal experiment raised local Arm64 shuffled writes for 40 fixed plus 3 other cases from
+  3.71 to 14.00 ns per element. It also raised the fixed-only sample of the mixed base from 193 to
+  688 µs per call. Keep the short copy-plan sample for this latter run. The ordinal array uses the
+  same exact-type hash slots; it avoids testing the copy plan and its size class in the mixed loop.
+- For long, scattered ordinal runs, compute the candidate slots for 32 elements before writing.
+  Keep only indices on the stack. Reload each object and recheck its exact header before using the
+  candidate. Retry the lookup on a mismatch. Use the direct loop below 4,096 or for nearby allocations.
+  On local Arm64 the 50,000-element shuffled probe took 793 µs directly and 758 / 720 / 758 µs
+  with 16 / 32 / 64 ahead. Unconditional staging made the 1,000-element cyclic run slower
+  (3.70 → 4.97 µs at 32). The mixed-refill experiment lost at both lengths. Header warming for the
+  20-case chain helped the 50,000-element shuffled write (316 → 254 µs) and cost the ordered and
+  1,000-element runs. Keep those reader and short-chain kernels until their own guarded forms are proved.

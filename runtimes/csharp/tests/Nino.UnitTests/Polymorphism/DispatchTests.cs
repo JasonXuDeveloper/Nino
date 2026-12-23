@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -481,6 +482,8 @@ namespace Nino.UnitTests
             public string Text;
         }
 
+        [NinoType] public sealed class BoundedSequenceFixed : BoundedSequenceBase { public int Extra; }
+
         [NinoType] public abstract class ArrayOnlyBase { }
 
         [NinoType]
@@ -524,6 +527,50 @@ namespace Nino.UnitTests
             NinoSerializer.Serialize(only, ready);
             var onlyRestored = NinoDeserializer.Deserialize<ArrayOnlyBase[]>(ready.WrittenSpan);
             CollectionAssert.AreEqual(((ArrayOnlyBody)only[0]).Values, ((ArrayOnlyBody)onlyRestored[0]).Values);
+        }
+
+        [TestMethod]
+        public void OrdinalRunReloadsSlotsAfterBufferGrowth()
+        {
+            string text = new string('a', 1024);
+            var random = new Random(277);
+            BoundedSequenceBase[] values = Enumerable.Range(0, 4096)
+                .Select(i => (BoundedSequenceBase)new BoundedSequenceArray { Number = i, Text = text })
+                .OrderBy(_ => random.Next())
+                .ToArray();
+            var pool = new OnRentPool();
+            using var growing = new NinoArrayBufferWriter(sizeof(int), pool);
+            // Leave the first pair alone: the portable loop can load both slots before growing.
+            pool.OnNextRent = () =>
+            {
+                values[2] = new BoundedSequenceList { Number = -5, Samples = new List<NinoNullable<int>> { 23 } };
+                values[3] = null;
+                values[4] = new BoundedSequenceFixed { Number = -13, Extra = 47 };
+            };
+
+            NinoSerializer.Serialize(values, growing);
+            Assert.IsNull(pool.OnNextRent);
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(values), growing.WrittenSpan.ToArray());
+
+            var restored = NinoDeserializer.Deserialize<BoundedSequenceBase[]>(growing.WrittenSpan);
+            Assert.AreEqual(-5, ((BoundedSequenceList)restored[2]).Number);
+            Assert.IsNull(restored[3]);
+            Assert.AreEqual(47, ((BoundedSequenceFixed)restored[4]).Extra);
+        }
+
+        private sealed class OnRentPool : ArrayPool<byte>
+        {
+            public Action OnNextRent;
+
+            public override byte[] Rent(int minimumLength)
+            {
+                Action callback = OnNextRent;
+                OnNextRent = null;
+                callback?.Invoke();
+                return new byte[minimumLength];
+            }
+
+            public override void Return(byte[] array, bool clearArray = false) { }
         }
 
         [TestMethod]

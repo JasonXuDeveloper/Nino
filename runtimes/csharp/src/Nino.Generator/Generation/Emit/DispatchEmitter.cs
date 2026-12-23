@@ -752,6 +752,10 @@ internal static class DispatchEmitter
 
     private static void EmitWriteMap(CodeWriter w, string t, DispatchEntry[] cases, string services)
     {
+        // Favor the copy loop when most cases have a plan. For the other mixed bases the dense loop
+        // uses ordinals, with copy plans still available for a run of fixed values.
+        int copies = cases.Count(static entry => entry.CopyPlan);
+        bool preferOrdinals = cases.Length - copies >= 2 && copies < cases.Length - copies;
         w.Open("private static class __WriteTypes");
         w.Line($"internal static readonly {services}NinoDispatch.WriteMap Map = new {services}NinoDispatch.WriteMap(");
         w.Open("new (global::System.Type, int, int)[]");
@@ -763,7 +767,7 @@ internal static class DispatchEmitter
                 body = $"{entry.FormatterName}.__DispatchCopyPlan({body})";
             w.Line($"(typeof({entry.TypeName}), {body}, {entry.TypeId.ToString(CultureInfo.InvariantCulture)}),");
         }
-        w.Close(");");
+        w.Close(preferOrdinals ? ", preferOrdinals: true);" : ");");
         w.Close();
         w.Line(GeneratedCode.Inline);
         w.Open($"private static bool __WriteMappedBody(int body, {t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)");
