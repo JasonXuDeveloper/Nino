@@ -47,6 +47,22 @@ each to the writer it writes fastest, all reused (`ExternalBufferTest` writes al
 The runtime tables in [docs/v4-benchmarks.md](../../../docs/v4-benchmarks.md) come from the newest release's report (see
 below); the release notes of each release carry its numbers.
 
+The v4-only `Coverage*Test` classes time ordinary .NET values with Nino, MemoryPack and LuminPack
+on the same logical input. Size suffixes identify array and collection lengths. Report and A/B
+shards group the 32-element and top-level rows separately so more small cases can run together.
+The coverage fixtures are .NET-only and are excluded from `--write-data`.
+
+`CanonicalNinoNullable*` and `CanonicalNullable*` use Nino's wrapper and canonical `T?[]` paths,
+respectively, against prebuilt MemoryPack `SafeNullable<T>[]`. LuminPack 2.0.0-rc.3 has no public
+`SafeNullable<T>` wrapper in the installed package. The `LibraryDefaultNullable*` rows give all
+three libraries ordinary `T?[]`; Nino still canonicalizes its slots and the formats can have
+different sizes. All conversions to wrappers happen before timing.
+
+MemoryPack's formatter provider does not supply a formatter for the concrete
+`ReadOnlyDictionary<TKey,TValue>`. The noncontiguous unordered-set and varying immutable-list rows
+read Nino array payloads through Nino's collection formatters, so they are Nino-only. The pinned
+LuminPack generator overflows its stack for `SelfTree`, a recursive subclass of `List<SelfTree>`.
+
 Every release runs the same protocol in CI: [`report.yml`](../../../.github/workflows/report.yml) runs the benchmark
 classes in parallel on twelve runners per architecture (SimpleTest split into its serialize and deserialize cases,
 BclTypesTest, CollectionsTest, CommonTypesTest and WorkloadTest by type), every serializer's run of a case always on one, every
@@ -459,9 +475,10 @@ breaks on is declared on the case with `Broken = "LuminPack <kind>: <reason>"` (
 upstream; retry each on an upgrade): `bench-cases.json` lists them, and the charts and tables show its bar or cell of
 such a case as error with the reason (`reports/readme.py`, #368).
 
-The scenario classes (`PooledTest`, `PooledGraphTest`, `ReferenceTest`, `UntrustedTest`, `ExternalBufferTest`,
-`ScatteredTest`) time each library's own way of doing one thing and have no LuminPack method: their charts show it n/a
-beside MemoryPack too.
+The scenario classes include LuminPack for fresh pooled-model reads, the untrusted workload with
+LuminPack's default settings, external buffers and scattered collections. Pool return and recall
+measure Nino's pool. The tracked graph case requires shared reference identities to survive a
+round trip.
 
 ## Member by Member
 

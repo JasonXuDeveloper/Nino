@@ -10,10 +10,11 @@ namespace Nino.Benchmark;
 /// on each member); both write each object once and read shared references and cycles back as one instance.
 /// </summary>
 [BenchClass(Buffer = "64 * 1024", Bytes = "{Library}{Case}Bytes")]
-[BenchCase("Graph", Libraries = "Nino MemoryPack", Builds = "v4", Export = false)]
+[BenchCase("Graph", Libraries = "Nino MemoryPack LuminPack", Broken = "LuminPack wrong-read: its tracked reader did not preserve the graph identities", Builds = "v4", Export = false)]
 [NinoJob]
 public partial class ReferenceTest
 {
     private static readonly RefGraph Graph = RefGraph.Create(200);
+
 }
 #endif

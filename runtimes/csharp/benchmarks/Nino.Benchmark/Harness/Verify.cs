@@ -83,7 +83,7 @@ public static class Verify
             }
 
             // Pooled cases return a member of a value already back in the pool.
-            if (method.ReturnType == typeof(int)) continue;
+            if (method.ReturnType == typeof(int) && (type == typeof(PooledTest) || type == typeof(PooledGraphTest))) continue;
             if (expectedFrom == null)
             {
                 (expected, expectedFrom) = (result, method.Name);
@@ -146,8 +146,7 @@ public static class Verify
 
         if (Grouping(type) is { } key && !Same(key.GetValue(a), Grouping(b.GetType())?.GetValue(b), seen)) return false;
         if (a is IDictionary da)
-            return b is IDictionary db && da.Count == db.Count &&
-                   da.Keys.Cast<object>().All(k => db.Contains(k) && Same(da[k], db[k], seen));
+            return b is IDictionary db && SameDictionary(da, db, seen);
         if (a is IEnumerable ea)
         {
             if (b is not IEnumerable eb) return false;
@@ -167,6 +166,28 @@ public static class Verify
                     return false;
         }
 
+        return true;
+    }
+
+    private static bool SameDictionary(IDictionary first, IDictionary second, HashSet<(object, object)> seen)
+    {
+        if (first.Count != second.Count) return false;
+        if (first.Keys.Cast<object>().All(second.Contains))
+            return first.Keys.Cast<object>().All(key => Same(first[key], second[key], seen));
+
+        // A read can recreate a key with reference equality. Match each serialized entry exactly once by value.
+        var remaining = new List<DictionaryEntry>(second.Count);
+        foreach (DictionaryEntry entry in second) remaining.Add(entry);
+        foreach (DictionaryEntry entry in first)
+        {
+            int match = remaining.FindIndex(other =>
+            {
+                var candidate = new HashSet<(object, object)>(seen);
+                return Same(entry.Key, other.Key, candidate) && Same(entry.Value, other.Value, candidate);
+            });
+            if (match < 0) return false;
+            remaining.RemoveAt(match);
+        }
         return true;
     }
 

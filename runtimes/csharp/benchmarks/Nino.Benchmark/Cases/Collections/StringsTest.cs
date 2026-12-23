@@ -19,19 +19,20 @@ namespace Nino.Benchmark;
 /// cases only in v4 (3.3.13 has no [NinoUtf8]). The timed methods are StringsTest.Cases.g.cs (Adapters/,
 /// runtimes/csharp/tools/BenchGen).
 /// </summary>
+// The default LuminPack adapter writes UTF-16. Omit it from the explicit UTF-8 cases.
 [BenchCase("AsciiStrings")]
 [BenchCase("MixedStrings", Quick = true)]
-[BenchCase("Utf8MixedStrings", Builds = "v4")]
+[BenchCase("Utf8MixedStrings", Builds = "v4", Without = "LuminPack")]
 [BenchCase("AsciiString32")]
 [BenchCase("AsciiString1000")]
 [BenchCase("AsciiString100000", Quick = true)]
 [BenchCase("CjkString32")]
 [BenchCase("CjkString1000", Quick = true)]
 [BenchCase("CjkString100000")]
-[BenchCase("Utf8AsciiString32", Builds = "v4")]
-[BenchCase("Utf8AsciiString1000", Builds = "v4")]
-[BenchCase("Utf8AsciiString100000", Builds = "v4")]
-[BenchCase("Utf8CjkString1000", Builds = "v4")]
+[BenchCase("Utf8AsciiString32", Builds = "v4", Without = "LuminPack")]
+[BenchCase("Utf8AsciiString1000", Builds = "v4", Without = "LuminPack")]
+[BenchCase("Utf8AsciiString100000", Builds = "v4", Without = "LuminPack")]
+[BenchCase("Utf8CjkString1000", Builds = "v4", Without = "LuminPack")]
 [BenchCase("AsciiWords")]
 [BenchClass(Buffer = "1 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
 [NinoJob]

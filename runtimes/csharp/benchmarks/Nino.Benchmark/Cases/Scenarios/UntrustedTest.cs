@@ -7,6 +7,7 @@ using BenchmarkDotNet.Attributes;
 using MemoryPack;
 #if !NINO_BENCH_V3
 using Nino.Core;
+using LuminPack;
 #endif
 
 #nullable disable
@@ -15,7 +16,7 @@ namespace Nino.Benchmark;
 /// <summary>
 /// On v4, reads in <c>NinoSettings.Untrusted</c> mode, which checks every value no constructor makes (a DateTime past
 /// its maximum, a bool other than 0 or 1) before copying raw values: a list of 1,000 raw structs with such fields,
-/// against MemoryPack, which copies them unchecked. The setting is process-wide and frozen on first use, so it is set
+/// against MemoryPack's unchecked copy and LuminPack's default read. The setting is process-wide and frozen on first use, so it is set
 /// in the static constructor, before this class touches Nino: BenchmarkDotNet runs each case in a process of its own
 /// (its host, which only lists the cases, may have frozen it before). Under --verify and asm.py (one process for
 /// every class) it is already frozen and the cases run in trusted mode.
@@ -27,6 +28,9 @@ public class UntrustedTest
     private static readonly List<CheckedSample> Samples;
     private static readonly byte[] NinoSamplesBytes;
     private static readonly byte[] MemoryPackSamplesBytes;
+#if !NINO_BENCH_V3
+    private static readonly byte[] LuminPackSamplesBytes;
+#endif
 
     static UntrustedTest()
     {
@@ -52,6 +56,9 @@ public class UntrustedTest
         NinoSamplesBytes = NinoSerializer.Serialize(Samples);
 #endif
         MemoryPackSamplesBytes = MemoryPackSerializer.Serialize(Samples);
+#if !NINO_BENCH_V3
+        LuminPackSamplesBytes = LuminPackBuffers.Bytes(Samples, (value, writer) => LuminPackSerializer.Serialize(value, writer));
+#endif
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("UntrustedListDeserialize")]
@@ -68,5 +75,11 @@ public class UntrustedTest
     [Benchmark, BenchmarkCategory("UntrustedListDeserialize")]
     public List<CheckedSample> MemoryPackDeserializeUntrustedList() =>
         MemoryPackSerializer.Deserialize<List<CheckedSample>>(MemoryPackSamplesBytes);
+#if !NINO_BENCH_V3
+    [Benchmark, BenchmarkCategory("UntrustedListDeserialize")]
+    public List<CheckedSample> LuminPackDeserializeUntrustedList() =>
+        LuminPackSerializer.Deserialize<List<CheckedSample>>(LuminPackSamplesBytes);
+#endif
+
 }
 #endif

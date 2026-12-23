@@ -21,7 +21,8 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              (SimpleTest, PolymorphicTest, NullableTest, GenericPolymorphicTest, PooledTest,
                              PooledGraphTest, ReferenceTest, VersionTolerantTest, FixedSizeTest, CommonTypesTest,
                              CollectionsTest, BclTypesTest, ScatteredTest, UntrustedTest, ExternalBufferTest,
-                             StringsTest, RawArraysTest, AppDataTest: the other platforms' cases), Workloads/ (WorkloadTest: 12 real-world
+                             StringsTest, RawArraysTest, AppDataTest: the other platforms' cases; Coverage*Test: .NET-only
+                             values, collections, models and nullable forms), Workloads/ (WorkloadTest: 12 real-world
                              payloads, the headline numbers, also against Google.Protobuf through
                              workloads.proto, which --write-proto generates, and System.Text.Json), CpuProbe (block copies against Memmove),
                              Adapters/ (one per library or form of one: the templates runtimes/csharp/tools/BenchGen expands, not
@@ -33,7 +34,7 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              config), PayloadColumn; Formats/ (v4 only): CaseFormats.cs (protobuf wrappers),
                              ProtobufModel.cs (protobuf-net's model, .proto generation and read-back), BenchmarkFormats.g.cs
                              (JSON contexts and protobuf contract lists written by BenchGen);
-                             Fixtures/DotNet/ holds the .NET-only ReferenceTest models.
+                             Fixtures/DotNet/ holds the .NET-only reference and coverage models.
                              Fixtures/ contains shared models and payloads (NullableBenchmarkData.cs: NullableTest's
                              models and MemoryPack's SafeNullable copies). NINO_BENCH_V3=true builds the same cases and
                              data with v3 3.3.13, with conditional call sites in Cases/ or in their generated files.

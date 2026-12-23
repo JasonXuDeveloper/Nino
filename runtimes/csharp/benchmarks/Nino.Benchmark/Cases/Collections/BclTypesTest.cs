@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
+using MemoryPack;
 #if !NINO_BENCH_V3
 using BenchmarkDotNet.Attributes;
 using LuminPack;
@@ -54,7 +55,8 @@ namespace Nino.Benchmark;
 /// conversion rather than v3), and ILookup&lt;int, int&gt;: naming the type makes v3's generator write code that does
 /// not compile (CS8377 on IGrouping&lt;int, int&gt; in its NinoSerializer.Collection.g.cs).
 /// </summary>
-[BenchCase("BigInteger", Without = "MemoryPack Protobuf", Builds = "v4")]
+[BenchCase("BigInteger", Without = "Protobuf", Builds = "v4",
+    Broken = "MemoryPack wrong-read: the large BigInteger changes after round-trip")]
 [BenchCase("Uri", Builds = "v4")]
 [BenchCase("Version", Without = "Protobuf", Builds = "v4",
     Broken = "LuminPack compile: its generated System.Version formatter calls its writer through the alias VersionWriter, which the class LuminPackSerializer.VersionWriter it writes for the write-only version-tolerant models (IdleSaveV1, ProfileV1) hides (CS1501)")]
@@ -65,15 +67,15 @@ namespace Nino.Benchmark;
 [BenchCase("Lazy", Without = "Protobuf", Builds = "v4")]
 [BenchCase("Memory", Without = "Protobuf")]
 [BenchCase("ReadOnlySequence", Without = "Protobuf")]
-[BenchCase("NonContiguousSequenceInts", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousSequenceStrings", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousStack", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousStackStrings", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousEnumerable", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousCollectionAtCap", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousCollectionOverCap", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousReadOnly", Builds = "v4", Libraries = "Nino", Export = false)]
-[BenchCase("NonContiguousImmutableList", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("NonContiguousSequenceInts", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousSequenceStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousStack", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousStackStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousEnumerable", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousCollectionAtCap", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousCollectionOverCap", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousReadOnly", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NonContiguousImmutableList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ReadOnlyCollection", Without = "Protobuf")]
 [BenchCase("InterfaceStrings", Without = "Protobuf")]
 [BenchCase("Lookup", Without = "Protobuf", Builds = "v4")]
@@ -180,7 +182,8 @@ public partial class BclTypesTest
     {
         private readonly byte[][] _nino = new byte[VaryingCount][];
         private readonly byte[][] _lumin = new byte[VaryingCount][];
-        private int _ninoAt, _luminAt;
+        private readonly byte[][] _memoryPack = new byte[VaryingCount][];
+        private int _ninoAt, _luminAt, _memoryPackAt;
 
         public static VaryingInputs Create<T>(Func<int, T> fixture, Func<T, byte[]> nino,
             LuminPackBuffers.Write<T> lumin)
@@ -190,6 +193,7 @@ public partial class BclTypesTest
             {
                 var value = fixture(i * N);
                 inputs._nino[i] = nino(value);
+                inputs._memoryPack[i] = MemoryPackSerializer.Serialize(value);
                 inputs._lumin[i] = LuminPackBuffers.Bytes(value, lumin);
             }
             return inputs;
@@ -197,6 +201,7 @@ public partial class BclTypesTest
 
         public byte[] NextNino() => _nino[_ninoAt++ & (VaryingCount - 1)];
         public byte[] NextLumin() => _lumin[_luminAt++ & (VaryingCount - 1)];
+        public byte[] NextMemoryPack() => _memoryPack[_memoryPackAt++ & (VaryingCount - 1)];
     }
 
     private VaryingInputs _varyingHashSet, _varyingSortedSet, _varyingDictionary, _varyingSortedDictionary;
@@ -241,6 +246,10 @@ public partial class BclTypesTest
         NinoDeserializer.Deserialize<ImmutableHashSet<int>>(_varyingHashSet.NextNino());
 
     [Benchmark, BenchmarkCategory("ImmutableHashSetVaryingDeserialize")]
+    public object MemoryPackDeserializeImmutableHashSetVarying() =>
+        MemoryPackSerializer.Deserialize<ImmutableHashSet<int>>(_varyingHashSet.NextMemoryPack());
+
+    [Benchmark, BenchmarkCategory("ImmutableHashSetVaryingDeserialize")]
     public object LuminPackDeserializeImmutableHashSetVarying()
     {
         ImmutableHashSet<int> result = null;
@@ -251,6 +260,10 @@ public partial class BclTypesTest
     [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetVaryingDeserialize")]
     public object NinoDeserializeImmutableSortedSetVarying() =>
         NinoDeserializer.Deserialize<ImmutableSortedSet<int>>(_varyingSortedSet.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableSortedSetVaryingDeserialize")]
+    public object MemoryPackDeserializeImmutableSortedSetVarying() =>
+        MemoryPackSerializer.Deserialize<ImmutableSortedSet<int>>(_varyingSortedSet.NextMemoryPack());
 
     [Benchmark, BenchmarkCategory("ImmutableSortedSetVaryingDeserialize")]
     public object LuminPackDeserializeImmutableSortedSetVarying()
@@ -265,6 +278,10 @@ public partial class BclTypesTest
         NinoDeserializer.Deserialize<ImmutableDictionary<int, int>>(_varyingDictionary.NextNino());
 
     [Benchmark, BenchmarkCategory("ImmutableDictionaryVaryingDeserialize")]
+    public object MemoryPackDeserializeImmutableDictionaryVarying() =>
+        MemoryPackSerializer.Deserialize<ImmutableDictionary<int, int>>(_varyingDictionary.NextMemoryPack());
+
+    [Benchmark, BenchmarkCategory("ImmutableDictionaryVaryingDeserialize")]
     public object LuminPackDeserializeImmutableDictionaryVarying()
     {
         ImmutableDictionary<int, int> result = null;
@@ -275,6 +292,10 @@ public partial class BclTypesTest
     [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryVaryingDeserialize")]
     public object NinoDeserializeImmutableSortedDictionaryVarying() =>
         NinoDeserializer.Deserialize<ImmutableSortedDictionary<int, int>>(_varyingSortedDictionary.NextNino());
+
+    [Benchmark, BenchmarkCategory("ImmutableSortedDictionaryVaryingDeserialize")]
+    public object MemoryPackDeserializeImmutableSortedDictionaryVarying() =>
+        MemoryPackSerializer.Deserialize<ImmutableSortedDictionary<int, int>>(_varyingSortedDictionary.NextMemoryPack());
 
     [Benchmark, BenchmarkCategory("ImmutableSortedDictionaryVaryingDeserialize")]
     public object LuminPackDeserializeImmutableSortedDictionaryVarying()

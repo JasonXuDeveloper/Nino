@@ -20,11 +20,11 @@ public static class LuminPackBuffers
     public delegate void Write<T>(T value, LuminBufferWriter writer);
 
     /// <summary>A writer of LuminPack's pool with room for <see cref="Capacity"/> bytes; the case's class keeps it.</summary>
-    public static LuminBufferWriter Rent()
+    public static LuminBufferWriter Rent(int capacity = Capacity)
     {
         var writer = LuminBufferWriterPool.Rent();
         // Its writer takes no size hint: loading that many bytes grows it, and ResetForReuse keeps the storage.
-        var room = new ReadOnlySequence<byte>(new byte[Capacity]);
+        var room = new ReadOnlySequence<byte>(new byte[capacity]);
         writer.LoadSequence(in room);
         writer.ResetForReuse();
         return writer;
@@ -34,9 +34,9 @@ public static class LuminPackBuffers
     /// The bytes <paramref name="write"/> writes of <paramref name="value"/> (<c>LuminPackSerializer.Serialize(v, w)</c>:
     /// a parameter, since a static readonly field cannot be passed by <c>in</c> from a lambda).
     /// </summary>
-    public static byte[] Bytes<T>(T value, Write<T> write)
+    public static byte[] Bytes<T>(T value, Write<T> write, int capacity = Capacity)
     {
-        var writer = Rent();
+        var writer = Rent(capacity);
         write(value, writer);
         byte[] bytes = writer.GetSpan().ToArray();
         LuminBufferWriterPool.Return(writer);

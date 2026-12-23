@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using MemoryPack;
+using LuminPack.Attribute;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
@@ -23,6 +24,7 @@ namespace Nino.Benchmark
     [MemoryPackable]
     [MessagePackObject]
     [ProtoContract]
+    [LuminPackable]
     public sealed partial class PooledLeaf
     {
         [Key(0)] [ProtoMember(1)] public int A;
@@ -46,6 +48,7 @@ namespace Nino.Benchmark
     [MemoryPackable]
     [MessagePackObject]
     [ProtoContract]
+    [LuminPackable]
     public sealed partial class PlainLeaf
     {
         [Key(0)] [ProtoMember(1)] public int A;
@@ -65,6 +68,7 @@ namespace Nino.Benchmark
     [MemoryPackable]
     [MessagePackObject]
     [ProtoContract]
+    [LuminPackable]
     public sealed partial class PooledNode
     {
         [Key(0)] [ProtoMember(1)] public int Id;
@@ -113,6 +117,7 @@ namespace Nino.Benchmark
     [MemoryPackable]
     [MessagePackObject]
     [ProtoContract]
+    [LuminPackable]
     public sealed partial class PooledSimpleClass
     {
         [Key(0)] [ProtoMember(1)] public int Id;

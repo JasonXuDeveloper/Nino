@@ -1,4 +1,7 @@
 using System;
+#if !NINO_BENCH_V3
+using LuminPack;
+#endif
 using System.Collections.Generic;
 using System.Linq;
 using MemoryPack;
@@ -43,6 +46,9 @@ public class PooledGraphTest
     private static readonly byte[] MemoryPackPlain = MemoryPackSerializer.Serialize(Plain);
     private static readonly byte[] MessagePackLeaves = MessagePackSerializer.Serialize(Leaves);
 #if !NINO_BENCH_V3
+    private static readonly byte[] LuminPackNode = LuminPackBuffers.Bytes(Node, (value, writer) => LuminPackSerializer.Serialize(value, writer));
+    private static readonly byte[] LuminPackLeaves = LuminPackBuffers.Bytes(Leaves, (value, writer) => LuminPackSerializer.Serialize(value, writer));
+    private static readonly byte[] LuminPackPlain = LuminPackBuffers.Bytes(Plain, (value, writer) => LuminPackSerializer.Serialize(value, writer));
     private static readonly byte[] MessagePackNode = MessagePackSerializer.Serialize(Node);
     private static readonly byte[] ProtobufNode = ProtobufModel.Serialize(Node);
     private static readonly byte[] ProtobufLeaves = ProtobufModel.Serialize(Leaves);
@@ -174,5 +180,14 @@ public class PooledGraphTest
     [Benchmark(sourceCodeLineNumber: 16), BenchmarkCategory("Leaves")]
     public List<PooledLeaf> ProtobufLeavesNew() =>
         Serializer.Deserialize<List<PooledLeaf>>(new ReadOnlySpan<byte>(ProtobufLeaves));
+
+    [Benchmark, BenchmarkCategory("Plain")]
+    public List<PlainLeaf> LuminPackPlainNew() => LuminPackSerializer.Deserialize<List<PlainLeaf>>(LuminPackPlain);
+
+    [Benchmark, BenchmarkCategory("Node")]
+    public PooledNode LuminPackNodeNew() => LuminPackSerializer.Deserialize<PooledNode>(LuminPackNode);
+
+    [Benchmark, BenchmarkCategory("Leaves")]
+    public List<PooledLeaf> LuminPackLeavesNew() => LuminPackSerializer.Deserialize<List<PooledLeaf>>(LuminPackLeaves);
 #endif
 }
