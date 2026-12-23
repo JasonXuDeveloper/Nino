@@ -501,7 +501,9 @@ namespace Nino.Core.CompilerServices
                 : ref table.First());
             var cursor = new NinoWriteCursor(ref writer);
             ref byte item = ref run.First;
-            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, run.Stride))
+            // Read once: in a loop this large the JIT leaves the property a call.
+            nint stride = run.Stride;
+            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, stride))
             {
                 TBase value = NinoRun.Value<TBase>(ref item);
                 if (value == null)
