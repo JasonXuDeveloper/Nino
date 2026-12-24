@@ -94,4 +94,8 @@ about to run or change: most of these cost a session before they were written do
   Write a value chosen by a generic `typeof` test as two statements (`if`/`else`), never `?:`: IL2CPP gives both arms
   of a conditional one C++ temporary, and with `T` a shared `KeyValuePair` their C++ types differ, so the player build
   fails with "no viable overloaded '='" while every .NET build passes (`LegacyItems.Fill`, #576: Unity 2022.3 and 6000).
-
+- Run the unit tests on `net8.0` with Nino.Core's own `net8.0` build, in Debug, when a vector path changes: the
+  netstandard2.1 line also runs on .NET 8 but has no vector paths, so it says nothing about them. .NET 8.0.18's Debug
+  code on Arm64 compiled `Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue)` to all ones (Release and .NET 10 are
+  right), and only CI's "net8.0 on Arm64" job saw the valid `DateTimeOffset`s it rejected (#594). Write such a mask as
+  `uint` elements.

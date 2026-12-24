@@ -488,6 +488,58 @@ namespace Nino.UnitTests
         }
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        [TestMethod, DoNotParallelize]
+        public void NullableWritesClearPaddingAndAbsenceAtTheGuardPage()
+        {
+            CheckGuardedWrites<int>(8);
+            CheckGuardedWrites<long>(16);
+            CheckGuardedWrites<Guid>(20);
+            CheckGuardedWrites<decimal>(24);
+        }
+
+        private static void CheckGuardedWrites<T>(int stride) where T : unmanaged
+        {
+            if (!NinoNullables<T>.Raw || NinoNullables<T>.Stride != stride)
+                return;
+
+            int size = Unsafe.SizeOf<T>();
+            var random = new Random(size);
+            foreach (int count in new[] { 1, 2, 3, 4, 5, 7, 8, 9, 31, 32, 33, 63, 64, 65 })
+            for (int pattern = 0; pattern < 16; pattern++)
+            {
+                var input = new byte[count * stride];
+                var expected = new byte[input.Length];
+                var output = new byte[input.Length + 2];
+                input.AsSpan().Fill(0xCD);
+                output[0] = output[^1] = 0xA5;
+                for (int i = 0; i < count; i++)
+                {
+                    int at = i * stride;
+                    byte present = (byte)((pattern >> ((i + i / 4) % 4)) & 1);
+                    input[at] = expected[at] = present;
+                    if (present != 0)
+                        Value<T>(random, expected.AsSpan(at + stride - size, size),
+                            input.AsSpan(at + stride - size, size));
+                }
+
+                var guarded = GuardedMemory.AtEnd(input);
+                if (guarded.IsEmpty)
+                    Assert.Inconclusive("Guard pages are unavailable.");
+
+                var slots = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T?>(ref guarded[0]), count);
+                NinoNullables<T>.WriteSlots(ref output[1], slots);
+                Assert.IsTrue(expected.AsSpan().SequenceEqual(output.AsSpan(1, expected.Length)));
+                Assert.AreEqual((byte)0xA5, output[0]);
+                Assert.AreEqual((byte)0xA5, output[^1]);
+
+                // The guard is shared, so move it to the output only after testing the input boundary.
+                var target = GuardedMemory.AtEnd(input);
+                slots = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T?>(ref input[0]), count);
+                NinoNullables<T>.WriteSlots(ref target[0], slots);
+                Assert.IsTrue(expected.AsSpan().SequenceEqual(target));
+            }
+        }
+
         [TestMethod]
         [DoNotParallelize]
         public void Lined24ByteKernelCoversEveryPhaseWithinThePayload()

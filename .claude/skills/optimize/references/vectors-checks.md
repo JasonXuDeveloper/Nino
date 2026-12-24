@@ -16,8 +16,9 @@ ranges](#value-ranges).
 
 - Check a block read's bools in the pass that moves the values on x64; Neoverse-N2 keeps the strided pass (runners).
 - Check bytes at a fixed stride eight at a time into four accumulators (runners).
-- Check a one-byte contiguous bool block directly; never reuse the strided flag kernel for contiguous bools; fuse
-  validation with the copy for fresh top-level bool arrays above 4 KiB (M4; native x64 unmeasured).
+- Check a contiguous bool run with its copy into fresh storage. For a two-vector window, read and check both
+  ends before storing, so the same form can reuse an existing array. Use the separate validator only for
+  longer reused runs and scalar lengths without a fused store.
 - Skip the bool prepass when the read plan only calls `ReadBlock`; reuse the validated bool byte; share the canonical
   validation with `Reader.ReadBool` (M4).
 - Check value ranges on x64 with subtract-and-OR under the cost rule, folding bools into a wider pass's lane
@@ -52,13 +53,19 @@ ranges](#value-ranges).
   256-byte gate improved warm 1,025-element reads at all three offsets but added about 0.8 ms to first reads of 1,025
   and 32,752 elements. The shared validator grew from 217 to 244 IL bytes. The x64 audit added 24 bytes at each vector
   width, with `AggressiveOptimization` omitted for cross compilation. Withdraw the long scan.
-- Fuse validation with copying for fresh top-level bool arrays above the measured 4 KiB gate. Reuse the nullable
-  copy's 128/256/512-bit kernel and supply the contiguous mask. Retry the exact-byte check before reporting invalid
-  input. Outlining the large fresh path kept short reuse within A/A variation; applying the gate to the shared ref
-  reader had slowed singleton reuse and first reads. In four isolated M4 comparisons, fresh 32,752 and 32,800 byte
-  payloads took 40–52% less time at equal allocations, with mixed 4,097-byte results. The Arm64 fresh entry grew from
-  432 to 488 B plus the 440 B outlined entry and 172 B copy loop. The AVX2 guest and 128-bit fallback matched bytes;
-  the 512-bit kernel passed software checks. Native x64 throughput remains unmeasured (`2b415f63`).
+- Use the checked raw-array entry for fresh bool arrays. Read the length and bound the payload before allocating,
+  and publish the new storage only after the checked copy returns. The plain list similarly fills private storage
+  before publication. For a reused list, check first so a rejected byte cannot change its contents or count.
+  Keep the general checked-layout gate at 4 KiB. Fresh bools can use the existing 128/256/512-bit mask copy from
+  16 bytes, with the width capped by the available bytes. A 16–32-byte window validates captured registers before
+  either store. For 32 bytes on AVX2, the window is one vector. Counts of one and four use scalar stores from a
+  validated load. The guarded-page tests exercise all three widths in software where hardware is unavailable.
+  On native Arm64, LuminPack rc.3's actual benchmark calls `LuminPackInputPolicy.CopyBooleans`, which also fuses
+  an OR reduction with the copy. The generic generated bool formatter's direct copy is a different entry point.
+  In three local Arm64 A/B rounds, the 1,000-element direct array read went from 58.62 to 38.30 ns, against
+  37.70 ns for allocation and copy alone. The benchmark entry went from 59.38 to 47.61 ns against LuminPack's
+  43.57 ns. At 32 elements the benchmark entry went from 12.05 to 5.78 ns against 6.51 ns. Allocation counts
+  stayed equal. Native x64 throughput was not measured in this round.
 
 ## Bools in block reads
 
@@ -96,6 +103,55 @@ ranges](#value-ranges).
     offsets 0, 1 and 7, and .NET 8 and 10 targeted tests passed (`95caf340`).
 
 ## Value ranges
+
+- Keep wire fields that must be validated in every mode on a checked lane plan. For a packed
+  `DateTimeOffset` run, the write map describes the UTC word and the narrow signed minutes.
+  Tuples, pairs and generated blocks merge the byte map and rebase each signed-field descriptor.
+  Solve the read windows from a copy of that map with the signed shorts moved to the high half
+  of their destination dwords. Check the ranges in registers and widen those dwords with a
+  variable arithmetic shift, using zero shifts for other fields. The standalone run kernel overlaps
+  the last in-bounds windows, checks the signed
+  field in its packed lane and expands it for the store. Ticks near either calendar boundary and
+  rejected lanes take the exact scalar UTC and local-time checks. Publish new storage only after the
+  read succeeds. Validate a refill with the same lane kernel without stores, then expand without
+  a second check. Snapshot aliased wire bytes before widening any values in caller storage.
+  On local Arm64, the original 1,000-element array benchmark went from
+  910 to 585 ns on read and 505 to 154 ns on write. The competitors' payloads use 16 bytes
+  per value while this map uses 10.
+  - Keep the proven private read separate from the refill overlap check. On local Arm64, allocating an
+    uninitialized 1,000-element array took about 138 ns, versus 349 ns for a zeroed array. The old code already
+    used the uninitialized allocation. At 32 elements, both allocation APIs took about 15 ns.
+    The fused shuffle and check took about 440 ns in both versions.
+    An independent branch-free scalar expansion and validation took 566–584 ns. Grouping two pairs per
+    vector loop eliminated the indexed minimum at the AVX2 tail, but did not move the long Arm64 fresh
+    read consistently. In the final local Arm64 A/B, 1,000-element array refill took 965 → 546 ns
+    and 1,000 tuples wrote in 479 → 197 ns. The single-element write took 4.81 → 4.24 ns with no
+    general lane setup. The 32-element benchmark write took 9.91 → 9.17 ns after skipping alignment
+    setup. Fresh reads of 32 and 1,000 stayed level in the benchmark.
+  - Compare both levels of an inlining change. The Haswell tuple regression (4,621 → 5,718 ns,
+    1,000 elements) moved the scalar tail into the array entry. The emulated AVX2 parent called
+    `ReadRejecting` and `ReadEach`, with the destination held in a register across the successful
+    field writes. The later loop spills and reloads that address per tuple between the checks and
+    the store. Both scalar loops clear the 24-byte slot per element and then write its fields.
+    The later entry also switches the large allocation from a zeroed array to an uninitialized
+    one, so the destination lines and the first stores can behave differently.
+  - For the normal 32-element array, reserve the exact counted size directly on a `NinoArrayBufferWriter`.
+    The fast path needs the array's stable length, a capacity check and an index commit after the
+    write. It bypasses the general writer, its final cursor flush and the reference-context path.
+    For a fresh block array, share the bounded count proof with the raw array path, then allocate
+    and fill it directly. The trusted path needs no reader state. Untrusted reads keep their normal
+    trailing-data and value checks. The emulated AVX2 wrappers for the DateTimeOffset write and read
+    went from 600 to 305 bytes and 475 to 340 bytes. Select the unmanaged-array entry during
+    generation when the referenced Core exposes it. The Unity netstandard build uses its existing
+    entry points. Testing the shared generic argument with `typeof(T).IsArray` emitted a
+    `TypeHandle.GetCorElementType` call and both writer paths in a 911-byte wrapper.
+  - Hoist Arm64's narrow validation masks before the group loop. The first composition read those
+    constants again for every output vector and was slower than the baseline in the local Arm64
+    probe. With the loads hoisted, the no-allocation tuple kernel took 1,699 → 1,346 ns. Two alternating
+    local Arm64 A/B pairs gave 3,544 → 2,810 ns for the 1,000-tuple fresh read, 116 → 88 ns for the
+    32-value fresh read, and 29.0 → 22.6 ns for the 32-value write. These are local results.
+    Composites whose read plan cannot prove the required alignment or whose other fields need
+    Untrusted scalar checks use the exact field reader.
 
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector
@@ -142,7 +198,7 @@ ranges](#value-ranges).
   comparisons and isolated reruns showed no repeatable throughput change on either side of 64 KiB. All 120 wire
   samples matched at 0 B steady allocation. The guarded tests and two 1,500-input fuzz runs passed (`de631c97`).
 - Fuse a single vector range pass with the copy into a fresh canonical unmanaged array. Keep the scalar diagnostic
-  path on rejection and publish only after success. Share the 4 KiB byte gate with the fresh bool read. The vector
+  path on rejection and publish only after success. Keep the general range checks under the 4 KiB byte gate. The vector
   loop's copy mode folds away for check-only calls, retaining the 192 B Arm64 and 207/208/240 B x64 ulong FullOpts
   loops. The copy loop is 204 B on Arm64 and 222/225/262 B offline x64 at 128/256/512 bits. Four focused M4 pairs
   improved fresh DateTime, DateOnly and a 12-byte mixed record at equal allocation. DateTime near 64 KiB took 9–29%
@@ -166,3 +222,16 @@ ranges](#value-ranges).
   two-baseline controls reproduced the long wins. The three-DateTime first read fell from about 3.0 to 1.9 ms, while
   the longer cold controls varied. All 72 wire outputs matched with 0 B steady allocation. The Arm64 dispatch and loop
   stayed at 240 and 272 bytes. x64 fused uint loops were 215/216/247 bytes at 128/256/512-bit ceilings.
+
+- Trace `DateOnly[]` writes through the padding policy in `NinoLayout<T>.CopyToWire`. The range check is on the
+  Untrusted read. On M4, the 1,000-element `DateOnly[]` and int-backed enum wrappers both compiled to 568 bytes
+  with the same call to `CopyOver64`. Crossgen2's x64 AVX2 listings also had matching 170-byte wrappers
+  and the same raw-array dispatch. LuminPack's corresponding x64 listing inlined its collection fast path.
+  Compare the shared copy and the writer's setup before inferring a `DateOnly`-specific path from a benchmark gap.
+  The native Haswell rerun measured Nino at 90 ns, level with the earlier LuminPack and MemoryPack results
+  (91 and 96 ns). Close the reported gap as run variation.
+- Keep a path of its own for a few element types out of the method that nests: `ListFormatter.Fill` with the
+  `DateTimeOffset` branch written into it took 480 KB of stack for `DeepNestingTests.DeepPolymorphicTree` on x64
+  instead of 433, since Debug code reserves the locals of every branch at every level, and the test's 512 KB ran out
+  on Windows (#594). As a method called from the branch it is back at 433, and Release code inlines it as before.
+  Measure such a change with the `stackSize` of `Rt.OnSmallStack`; `DOTNET_DefaultStackSize` does not reach those threads.

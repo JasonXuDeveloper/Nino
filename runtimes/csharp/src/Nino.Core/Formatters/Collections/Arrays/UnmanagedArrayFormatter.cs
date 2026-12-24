@@ -89,9 +89,9 @@ namespace Nino.Core
         Array INinoRawArrayFormatter.Read(ReadOnlySpan<byte> data, Array existing)
         {
             // A new array (NinoDeserializer.Deserialize<T[]>(data) passes null, a constant once inlined): no slot
-            // to reuse, so no local whose address reaches the recycler and stays in memory. Values Nino checks take
-            // the reader's checked copy (Deserialize), into a new array checked while copied.
-            if (existing == null && NinoLayout<T>.CopiesAsIs)
+            // to reuse, so no local whose address reaches the recycler and stays in memory. Contiguous bools can
+            // also use this entry: the payload kernel rejects invalid bytes before the array reaches the caller.
+            if (existing == null && (NinoLayout<T>.CopiesAsIs || NinoLayout<T>.HasCheckedBooleanBytes))
                 return ReadNew(data);
             var reader = new Reader(data);
             var value = Unsafe.As<T[]>(existing);
@@ -133,18 +133,9 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T[] ReadNew(ReadOnlySpan<byte> data)
         {
-            if (data.Length < NinoWire.LengthSize)
-                NinoThrow.EndOfData();
-            ref byte start = ref MemoryMarshal.GetReference(data);
-            int length = NinoUnsafe.Read<int>(ref start);
-            ulong bytes = (ulong)(uint)length * (uint)Unsafe.SizeOf<T>();
-            if (bytes > (uint)(data.Length - NinoWire.LengthSize) || TooLong(length))
-            {
-                if (length != NinoWire.NullLength)
-                    NinoThrow.InvalidLength(length);
+            if (!Reader.TryReadFixedCount(data, Unsafe.SizeOf<T>(), out int length))
                 return null;
-            }
-
+            ref byte start = ref MemoryMarshal.GetReference(data);
             var array = NinoUnsafe.NewArray<T>(length, uninitialized: true);
             ref byte target = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
             NinoPayload.ReadRaw<T>(ref target, ref Unsafe.Add(ref start, NinoWire.LengthSize), length, fresh: true,

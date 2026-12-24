@@ -661,7 +661,8 @@ namespace Nino.Core.Internal
                 ? ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized, plain: true)
                 : ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized));
             var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
-            payload.Read(span, ref reader, reused: value != null);
+            // A derived type can obtain its backing storage from an externally supplied factory.
+            payload.Read(span, ref reader, reused: value != null || typeof(TList) != typeof(List<T>));
             ListAccess.Close(list, length, buffer);
             value = list;
         }
@@ -687,7 +688,24 @@ namespace Nino.Core.Internal
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Read(Span<T?> destination, ref Reader reader, bool reused) =>
-                NinoNullables<T>.ReadPrechecked(destination, ref reader, reused);
+                NinoNullables<T>.ReadPrechecked(destination, ref reader,
+                    reused ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
+        }
+
+        internal readonly struct CheckedBlockListPayload<T, TFormatter> : IFixedListPayload<T>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            public bool Uninitialized => true;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(Span<T> destination, ref Reader reader, bool reused)
+            {
+                ref T first = ref MemoryMarshal.GetReference(destination);
+                if (reused)
+                    NinoBlockCollections.ReadValidated<T, TFormatter>(ref reader, ref first, destination.Length);
+                else
+                    NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, destination.Length);
+            }
         }
 
         /// <summary>Reads fixed nullable slots after the length check, preserving the array's publication policy.</summary>
@@ -698,7 +716,8 @@ namespace Nino.Core.Internal
             {
                 var current = value;
                 var array = NinoElements.NewOrSame(current, length);
-                NinoNullables<T>.ReadPrechecked(array, ref reader, array == current);
+                NinoNullables<T>.ReadPrechecked(array, ref reader,
+                    array == current ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
                 NinoElements.Publish(ref value, current, array);
                 return;
             }
@@ -819,7 +838,12 @@ namespace Nino.Core.Internal
         internal static void ReadRaw<T>(scoped ref byte destination, scoped ref byte source, int count, bool fresh,
             bool mayOverlap)
         {
-            if (NinoLayout<T>.CopiesAsIs)
+            if (typeof(T) == typeof(bool))
+            {
+                if (count != 0)
+                    NinoChecks.CopyBools(ref destination, ref source, count, fresh);
+            }
+            else if (NinoLayout<T>.CopiesAsIs)
                 NinoUnsafe.CopyElements(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>(), mayOverlap);
             else if (count != 0)
                 NinoChecks.CopyValues<T>(ref destination, ref source, count, fresh);

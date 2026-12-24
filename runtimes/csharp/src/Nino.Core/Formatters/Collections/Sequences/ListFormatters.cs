@@ -100,10 +100,42 @@ namespace Nino.Core
             reader.GiveCursor(ref cursor, bytesLeft);
         }
 
+        /// <summary>Reads elements whose block is checked as it is copied.</summary>
+        // A method of its own: unoptimized code reserves the locals of every branch, and Fill is on the stack once a
+        // level of nested lists (DeepNestingTests.DeepPolymorphicTree ran out of 512 KB on Windows).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void FillChecked(ref TList value, int length, ref Reader reader, bool plain)
+        {
+            if (value == null && typeof(TList) == typeof(List<T>) && CollectionViews.List)
+            {
+#if NET8_0_OR_GREATER
+                bool uninitialized = length > (NinoUnsafe.MinUninitializedArrayBytes - 1) / Unsafe.SizeOf<T>();
+#else
+                const bool uninitialized = false;
+#endif
+                var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized, plain: true);
+                ref T first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
+                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, length);
+                value = created;
+                return;
+            }
+
+            if (value != null || typeof(TList) != typeof(List<T>))
+                NinoBlockCollections.Validate<T, TFormatter>(ref reader.Peek(), length, NinoBlockPlan<T, TFormatter>.Size);
+            NinoRuns.ReadFixedList<TList, T, NinoRuns.CheckedBlockListPayload<T, TFormatter>>(
+                ref value, length, ref reader, plain);
+        }
+
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Fill(ref TList value, int length, ref Reader reader, bool plain, bool recursive)
         {
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoBlockPlan<T, TFormatter>.HasSignedFields)
+            {
+                FillChecked(ref value, length, ref reader, plain);
+                return;
+            }
+
 #if NET8_0_OR_GREATER
             if (!typeof(T).IsValueType && length != 0)
             {
@@ -267,6 +299,30 @@ namespace Nino.Core
         {
             if (!reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int length))
                 return;
+
+            if (NinoLayout<T>.HasCheckedBooleanBytes &&
+                typeof(TList) == typeof(List<T>) && CollectionViews.List)
+            {
+                ref byte source = ref reader.UnsafeAdvance(length);
+                if (value != null)
+                {
+                    // Validate before changing either the count or the contents of a published list.
+                    if (length != 0)
+                        NinoChecks.Bools(ref source, length);
+                    ref T reusedFirst = ref ListAccess.SetCountOverwritten(value, length);
+                    MemoryMarshal.CreateReadOnlySpan(ref source, length)
+                        .CopyTo(MemoryMarshal.CreateSpan(ref Unsafe.As<T, byte>(ref reusedFirst), length));
+                    return;
+                }
+
+                var list = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true, plain: true);
+                ref byte destination = ref Unsafe.As<T, byte>(
+                    ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(list)));
+                if (length != 0)
+                    NinoChecks.CopyBools(ref destination, ref source, length, fresh: true);
+                value = list;
+                return;
+            }
 
             // Bools too: ReadUnmanagedRaw checks them (NinoLayout<T>.CopiesAsIs).
             if (!ListAccess.Direct || !NinoLayout<T>.CopiesAsIs)

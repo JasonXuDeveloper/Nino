@@ -42,13 +42,19 @@ namespace Nino.Core.CompilerServices
             _wire = NinoBlocks.NextOffset(wire, NinoItemPlan<TItem, TFormatter>.FixedSize);
             if (_wire < 0)
                 return Fail();
-            if (_failed || memory < 0)
-                return Fail();
             if (RawFormatter.Is<TItem, TFormatter>())
-                return Raw<TItem>(memory, wire);
-            // A block whose own map says nothing (DateTimeOffset's) leaves the composite's bytes unmapped too.
-            if (NinoBlockPlan<TItem, TFormatter>.Description is not { _failed: false } inner ||
-                !NinoBlockPlan<TItem, TFormatter>.Mapped)
+                return _failed || memory < 0 ? Fail() : Raw<TItem>(memory, wire);
+
+            // Carry validation metadata even when this runtime cannot use the composite's byte map.
+            if (NinoBlockPlan<TItem, TFormatter>.Description is not { } inner)
+                return Fail();
+            HasSignedFields |= inner.HasSignedFields;
+#if NET8_0_OR_GREATER
+            if (inner.SignedFields != null)
+                foreach (var field in inner.SignedFields)
+                    (_signedFields ??= new List<NinoSignedField>()).Add(field.Rebase(memory));
+#endif
+            if (_failed || memory < 0 || !NinoBlockPlan<TItem, TFormatter>.Mapped)
                 return Fail();
             for (int i = 0; i < inner._runs.Count; i += 3)
                 Add(memory + inner._runs[i], wire + inner._runs[i + 1], inner._runs[i + 2]);
@@ -95,6 +101,17 @@ namespace Nino.Core.CompilerServices
         /// (<see cref="NinoLayout{T}.Checks"/>): values are then read one at a time there, each checked by its read.
         /// </summary>
         internal bool Checked { get; private set; }
+
+        internal bool HasSignedFields { get; set; }
+
+#if NET8_0_OR_GREATER
+        internal NinoSignedLanePlan SignedLanes { get; set; }
+        private List<NinoSignedField> _signedFields;
+        internal IReadOnlyList<NinoSignedField> SignedFields => _signedFields;
+
+        internal void AddSignedField(NinoSignedField field) =>
+            (_signedFields ??= new List<NinoSignedField>()).Add(field);
+#endif
 
         /// <summary>
         /// The (memory offset, block offset, size) triples, or null when the map failed or its items do not fill a

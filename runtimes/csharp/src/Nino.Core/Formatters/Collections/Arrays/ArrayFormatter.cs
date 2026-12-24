@@ -45,6 +45,22 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoBlockPlan<T, TFormatter>.HasSignedFields)
+            {
+                var current = value;
+                var array = NinoElements.NewOrSame(current, length);
+                ref T first = ref NinoUnsafe.GetArrayDataReference(array);
+                if (array == current)
+                {
+                    NinoBlockCollections.Validate<T, TFormatter>(ref reader.Peek(), length, NinoBlockPlan<T, TFormatter>.Size);
+                    NinoBlockCollections.ReadValidated<T, TFormatter>(ref reader, ref first, length);
+                }
+                else
+                    NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, length);
+                NinoElements.Publish(ref value, current, array);
+                return;
+            }
+
             if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
                 NinoRuns.ReadClassArray<T, TFormatter>(ref value, length, ref reader);

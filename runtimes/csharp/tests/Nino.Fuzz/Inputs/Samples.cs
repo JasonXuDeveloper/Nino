@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using Nino.Core;
 
 namespace Nino.Fuzz
 {
@@ -116,6 +117,9 @@ namespace Nino.Fuzz
             return queue;
         }
 
+        private static Guid? MaybeGuid(int i) =>
+            i % 3 == 0 ? null : new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+
         public static Colls Colls() => new()
         {
             LI = Enumerable.Range(0, 20).ToList(), LS = new() { "a", "bb", "ccc", null, "ünï", "日本" }, AI = Enumerable.Range(0, 40).ToArray(),
@@ -132,6 +136,8 @@ namespace Nino.Fuzz
             LLI = new(new[] { 1, 2, 3, 4 }), LLS = new(new[] { "p", "q" }), QI = new(new[] { 5, 6 }), StS = new(new[] { "s", "t" }),
             QS = new(new[] { "u" }), CD = new(new Dictionary<int, int> { [1] = 1, [2] = 2 }), CQ = new(new[] { 1, 2 }), CS = new(new[] { 3, 4 }),
             M2 = new int[2, 3] { { 1, 2, 3 }, { 4, 5, 6 } }, M3 = new string[1, 2, 2] { { { "a", "b" }, { "c", null } } },
+            AGuids = Enumerable.Range(0, 4).Select(MaybeGuid).ToArray(),
+            RawGuids = Enumerable.Range(0, 4).Select(i => (NinoNullable<Guid>)MaybeGuid(i)).ToArray(),
             LNI = new() { 1, null, 3 }, ANI = new int?[] { null, 2 }, AB = new[] { true, false }, LB = new() { true },
             AC = new[] { Color.Red, Color.Blue }, LLInt = new() { new() { 1 }, new() { 2, 3 } }, DNested = new() { [1] = new() { "a" } },
             Look = new[] { 1, 1, 2 }.ToLookup(i => i, i => i.ToString()), IL = new List<int> { 9, 8 }, IE = new[] { "e1", "e2" },
@@ -148,6 +154,13 @@ namespace Nino.Fuzz
             SLII = new(Enumerable.Range(0, 70).ToDictionary(i => i * 5 - 90, i => -i)), PQ = Queue(40),
             ANB = Enumerable.Range(0, 70).Select(i => i % 3 == 0 ? (bool?)null : i % 2 == 0).ToArray(),
             LNB = Enumerable.Range(0, 40).Select(i => i % 5 == 0 ? (bool?)null : i % 3 == 0).ToList(),
+            AGuids = Enumerable.Range(0, 65).Select(MaybeGuid).ToArray(),
+            RawGuids = Enumerable.Range(0, 129).Select(i => (NinoNullable<Guid>)MaybeGuid(i)).ToArray(),
+            AB = Enumerable.Range(0, 129).Select(i => i % 3 == 0).ToArray(),
+            LB = Enumerable.Range(0, 65).Select(i => i % 2 == 0).ToList(),
+            ADto = Enumerable.Range(0, 65).Select(i => DateTimeOffset.UnixEpoch.AddMinutes(i)).ToArray(),
+            LDto = Enumerable.Range(0, 33)
+                .Select(i => DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromMinutes(i - 16))).ToList(),
         };
 
         public static Imm Imm() => new()

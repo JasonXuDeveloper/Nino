@@ -1,8 +1,29 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Generic;
 
 namespace Nino.Core.Internal
 {
+    // Offsets are relative to the destination value. A composite rebases the same descriptors as its byte runs.
+    internal readonly struct NinoSignedField
+    {
+        public readonly int Word, Signed;
+        public readonly long Lower;
+        public readonly ulong Range;
+        public readonly int Limit;
+
+        public NinoSignedField(int word, int signed, long lower, ulong range, int limit)
+        {
+            Word = word;
+            Signed = signed;
+            Lower = lower;
+            Range = range;
+            Limit = limit;
+        }
+
+        public NinoSignedField Rebase(int offset) => new(Word + offset, Signed + offset, Lower, Range, Limit);
+    }
+
     /// <summary>
     /// The bytes of a value and of its block matched one to one, from a block map
     /// (<see cref="CompilerServices.NinoBlockMap"/>, from
@@ -35,6 +56,38 @@ namespace Nino.Core.Internal
                 _memoryOf[map[i + 1] + b] = map[i] + b;
                 _wireOf[map[i] + b] = map[i + 1] + b;
             }
+        }
+
+        private NinoBlockBytes(NinoBlockBytes original)
+        {
+            Size = original.Size;
+            MemorySize = original.MemorySize;
+            _memoryOf = original._memoryOf;
+            _wireOf = (int[])original._wireOf.Clone();
+        }
+
+        // The read shuffle puts the signed short into the high half of its int lane.
+        // Arithmetic right shift then widens it, and the enclosing ulong lane still has zero padding.
+        internal NinoBlockBytes ForSignedReads(IReadOnlyList<NinoSignedField> fields)
+        {
+            if (fields == null || MemorySize % 8 != 0)
+                return null;
+            var result = new NinoBlockBytes(this);
+            foreach (var field in fields)
+            {
+                int at = field.Signed;
+                if (((at | field.Word) & 7) != 0 || (uint)at > (uint)(MemorySize - 8) ||
+                    (uint)field.Word > (uint)(MemorySize - 8) ||
+                    _wireOf[at] < 0 || _wireOf[at + 1] < 0)
+                    return null;
+                for (int i = 2; i < 8; i++)
+                    if (_wireOf[at + i] >= 0)
+                        return null;
+                result._wireOf[at + 2] = _wireOf[at];
+                result._wireOf[at + 3] = _wireOf[at + 1];
+                result._wireOf[at] = result._wireOf[at + 1] = -1;
+            }
+            return result;
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
@@ -10,6 +11,246 @@ namespace Nino.Core.Internal
     // Groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, WebAssembly), as LanePlan describes.
     internal static partial class NinoBlockCollections
     {
+        /// <summary>
+        /// Reads a composite through the ordinary byte lanes, then checks and widens each signed field while its
+        /// lane is still in a register. A failed interior check sends the entire run to its exact scalar reader.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool TryMoveSigned<T, TFormatter, TMode>(ref byte source, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+            where TMode : struct
+        {
+            if (NinoBlockPlan<T, TFormatter>.ReadSize <= 0 ||
+                !NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Worth(count))
+                return false;
+
+            int start = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Start;
+            int last = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Last(count, size, Unsafe.SizeOf<T>());
+            if (start > last)
+                return false;
+            if (typeof(TMode) != typeof(NinoSignedLanePlan.UncheckedCopy) && NinoBlockPlan<T, TFormatter>.Bools != null)
+                CheckBools<T, TFormatter>(ref source, count);
+            var checks = SignedChecks<T, TFormatter>.Masks;
+            int end = Avx2.IsSupported
+                ? SignedGroups<T, TFormatter, TMode, Vector256<byte>, NinoVectors256>(
+                    ref source, ref first, start, last, size, checks)
+                : SignedGroups<T, TFormatter, TMode, Vector128<byte>, NinoVectors128>(
+                    ref source, ref first, start, last, size, checks);
+            if (end < 0)
+                return false;
+
+            // Only complete, in-bounds groups enter SIMD. The scalar ends also handle uncommon calendar edges.
+            if (typeof(TMode) == typeof(NinoSignedLanePlan.CheckOnly))
+            {
+                T scratch = default;
+                for (int i = 0; i < start; i++)
+                    default(TFormatter).ReadBlock(ref scratch, ref Unsafe.Add(ref source, i * size));
+                for (int i = end; i < count; i++)
+                    default(TFormatter).ReadBlock(ref scratch, ref Unsafe.Add(ref source, i * size));
+            }
+            else
+            {
+                ReadTail<T, TFormatter>(ref source, ref first, 0, start, size);
+                ReadTail<T, TFormatter>(ref source, ref first, end, count, size);
+            }
+
+            return true;
+        }
+
+        private readonly struct SignedMasks
+        {
+            public readonly Vector256<ulong> Lower, Range, Keep, Sign;
+
+            public SignedMasks(Vector256<ulong> lower, Vector256<ulong> range, Vector256<ulong> keep,
+                Vector256<ulong> sign)
+            {
+                Lower = lower;
+                Range = range;
+                Keep = keep;
+                Sign = sign;
+            }
+        }
+
+        // Arm64 has room to hold the narrow validation constants along with the source windows.
+        private readonly struct NarrowSignedMasks
+        {
+            public readonly Vector128<ulong> Lower, Range, Keep;
+            public readonly Vector128<int> Shift;
+
+            public NarrowSignedMasks(in SignedMasks source)
+            {
+                Lower = source.Lower.GetLower();
+                Range = source.Range.GetLower();
+                Keep = source.Keep.GetLower();
+                Shift = source.Sign.GetLower().AsInt32();
+            }
+        }
+
+        private static class SignedChecks<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
+        {
+            internal static readonly SignedMasks[] Masks = { Build(0), Build(1), Build(2), Build(3) };
+
+            private static SignedMasks Build(int vector)
+            {
+                int width = Avx2.IsSupported ? 32 : 16;
+                Span<ulong> lower = stackalloc ulong[4];
+                Span<ulong> range = stackalloc ulong[4];
+                Span<ulong> keep = stackalloc ulong[4];
+                Span<ulong> sign = stackalloc ulong[4];
+                lower.Clear();
+                range.Clear();
+                keep.Clear();
+                sign.Clear();
+                var fields = NinoBlockPlan<T, TFormatter>.Description.SignedFields;
+                int used = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Group * Unsafe.SizeOf<T>();
+                for (int lane = 0; lane < width / 8 && vector * width + lane * 8 < used; lane++)
+                {
+                    int memory = (vector * width + lane * 8) % Unsafe.SizeOf<T>();
+                    foreach (var field in fields)
+                    {
+                        if (memory == field.Word)
+                        {
+                            lower[lane] = (ulong)field.Lower;
+                            range[lane] = field.Range;
+                            keep[lane] = ulong.MaxValue;
+                            break;
+                        }
+                        if (memory == field.Signed)
+                        {
+                            lower[lane] = unchecked((ulong)(-(long)field.Limit << 16));
+                            range[lane] = (ulong)(2 * field.Limit) << 16;
+                            keep[lane] = uint.MaxValue;
+                            sign[lane] = Avx2.IsSupported ? 16u : AdvSimd.Arm64.IsSupported
+                                ? unchecked((uint)-16) : uint.MaxValue;
+                            break;
+                        }
+                    }
+                }
+                return new SignedMasks(Vector256.Create((ReadOnlySpan<ulong>)lower),
+                    Vector256.Create((ReadOnlySpan<ulong>)range), Vector256.Create((ReadOnlySpan<ulong>)keep),
+                    Vector256.Create((ReadOnlySpan<ulong>)sign));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static int SignedGroups<T, TFormatter, TMode, TVector, TOps>(ref byte source, ref T first, int i, int last, int size, SignedMasks[] checks)
+            where TFormatter : struct, INinoFormatter<T>
+            where TMode : struct
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            int width = Unsafe.SizeOf<TVector>();
+            var ops = default(TOps);
+            int group = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Group;
+            int vectors = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Vectors;
+            var masks = width == 32
+                ? (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks32
+                : (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks16;
+            ref byte input = ref Unsafe.Add(ref source, (nint)i * size);
+            ref byte output = ref typeof(TMode) == typeof(NinoSignedLanePlan.CheckOnly)
+                ? ref source : ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i));
+            ref readonly var a = ref checks[0];
+            ref readonly var b = ref checks[1];
+            ref readonly var c = ref checks[2];
+            ref readonly var d = ref checks[3];
+            var na = width == 16 ? new NarrowSignedMasks(in a) : default;
+            var nb = width == 16 ? new NarrowSignedMasks(in b) : default;
+            var nc = width == 16 ? new NarrowSignedMasks(in c) : default;
+            var nd = width == 16 ? new NarrowSignedMasks(in d) : default;
+            var a0 = masks[0];
+            var b0 = masks[1];
+            var a1 = masks[2];
+            var b1 = masks[3];
+            var a2 = masks[4];
+            var b2 = masks[5];
+            var a3 = masks[6];
+            var b3 = masks[7];
+            TVector bad = default;
+            do
+            {
+                // Load the group's windows before any store, so shared input loads can stay in registers.
+                var v0 = SignedWindow<T, TFormatter, TVector>(ref input, 0, a0, b0);
+                var v1 = vectors > 1 ? SignedWindow<T, TFormatter, TVector>(ref input, 1, a1, b1) : default;
+                var v2 = vectors > 2 ? SignedWindow<T, TFormatter, TVector>(ref input, 2, a2, b2) : default;
+                var v3 = vectors > 3 ? SignedWindow<T, TFormatter, TVector>(ref input, 3, a3, b3) : default;
+                bad = ops.Or(bad, MoveSigned<TMode, TVector>(v0, ref output, 0, in a, na));
+                if (vectors > 1)
+                    bad = ops.Or(bad, MoveSigned<TMode, TVector>(v1, ref output, (nuint)width, in b, nb));
+                if (vectors > 2)
+                    bad = ops.Or(bad, MoveSigned<TMode, TVector>(v2, ref output, (nuint)(2 * width), in c, nc));
+                if (vectors > 3)
+                    bad = ops.Or(bad, MoveSigned<TMode, TVector>(v3, ref output, (nuint)(3 * width), in d, nd));
+                input = ref Unsafe.Add(ref input, group * size);
+                if (typeof(TMode) != typeof(NinoSignedLanePlan.CheckOnly))
+                    output = ref Unsafe.Add(ref output, group * Unsafe.SizeOf<T>());
+                i += group;
+            } while (i <= last);
+            return ops.HasMaskedBits(bad, Vector128.Create(1UL << 63)) ? -1 : i;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TVector SignedWindow<T, TFormatter, TVector>(ref byte source, int vector, TVector a, TVector b)
+            where TFormatter : struct, INinoFormatter<T>
+            where TVector : struct
+        {
+            if (typeof(TVector) == typeof(Vector256<byte>))
+            {
+                var value = Lane32<T, TFormatter, NinoReads>(ref source, vector,
+                    Unsafe.As<TVector, Vector256<byte>>(ref a), Unsafe.As<TVector, Vector256<byte>>(ref b));
+                return Unsafe.As<Vector256<byte>, TVector>(ref value);
+            }
+
+            var narrow = Lane16<T, TFormatter, NinoReads>(ref source, vector,
+                Unsafe.As<TVector, Vector128<byte>>(ref a), Unsafe.As<TVector, Vector128<byte>>(ref b));
+            return Unsafe.As<Vector128<byte>, TVector>(ref narrow);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static TVector MoveSigned<TMode, TVector>(TVector raw, ref byte output, nuint offset,
+            in SignedMasks masks, NarrowSignedMasks narrowMasks)
+            where TMode : struct
+            where TVector : struct
+        {
+            if (typeof(TVector) == typeof(Vector256<byte>))
+            {
+                var bad = Signed32<TMode>(Unsafe.As<TVector, Vector256<byte>>(ref raw), ref output, offset, in masks);
+                return Unsafe.As<Vector256<ulong>, TVector>(ref bad);
+            }
+
+            var narrow = Signed16<TMode>(Unsafe.As<TVector, Vector128<byte>>(ref raw), ref output, offset, narrowMasks);
+            return Unsafe.As<Vector128<ulong>, TVector>(ref narrow);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<ulong> Signed32<TMode>(Vector256<byte> raw, ref byte output, nuint offset, in SignedMasks masks)
+            where TMode : struct
+        {
+            if (typeof(TMode) != typeof(NinoSignedLanePlan.CheckOnly))
+                Avx2.ShiftRightArithmeticVariable(raw.AsInt32(), masks.Sign.AsUInt32()).AsByte()
+                    .StoreUnsafe(ref output, offset);
+            if (typeof(TMode) == typeof(NinoSignedLanePlan.UncheckedCopy))
+                return default;
+            var distance = (raw.AsUInt64() - masks.Lower) & masks.Keep;
+            return distance | (masks.Range - distance);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ulong> Signed16<TMode>(Vector128<byte> raw, ref byte output, nuint offset,
+            NarrowSignedMasks masks)
+            where TMode : struct
+        {
+            if (typeof(TMode) != typeof(NinoSignedLanePlan.CheckOnly))
+            {
+                var shift = masks.Shift;
+                var widened = AdvSimd.Arm64.IsSupported ? AdvSimd.ShiftArithmetic(raw.AsInt32(), shift)
+                    : Vector128.ConditionalSelect(shift, raw.AsInt32() >> 16, raw.AsInt32());
+                widened.AsByte().StoreUnsafe(ref output, offset);
+            }
+            if (typeof(TMode) == typeof(NinoSignedLanePlan.UncheckedCopy))
+                return default;
+            return NinoSignedLanePlan.Check128(raw, masks.Lower, masks.Range, masks.Keep);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         private static void ReadPairedShuffles<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
@@ -117,7 +358,9 @@ namespace Nino.Core.Internal
             // aligned one, and those after the last group, by one more group each, unaligned (as WriteGroups; the
             // stores of a group are its values, and at most part of the next value's, which is moved after it).
             int start = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Start;
-            int skip = FirstAligned((nuint)Unsafe.AsPointer(ref destination), to, start, group, (nuint)(width - 1));
+            int skip = writes && NinoBlockPlan<T, TFormatter>.SignedLanes != null && count <= 32
+                ? start
+                : FirstAligned((nuint)Unsafe.AsPointer(ref destination), to, start, group, (nuint)(width - 1));
             int i = 0;
             for (; i < start; i++)
                 Move<T, TFormatter, TDirection>(ref source, ref destination, i, size);

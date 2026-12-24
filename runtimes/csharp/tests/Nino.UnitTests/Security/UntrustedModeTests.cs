@@ -275,16 +275,22 @@ public static partial class SettingsProbes
             var longs = new long?[count];
             var triples = new Aligned<int, Aligned<int, int>>?[count];
             var decimals = new decimal?[count];
+            var guids = new Guid?[count];
+            var rawGuids = new NinoNullable<Guid>[count];
             for (int i = 1; i < count; i += 3)
             {
                 longs[i] = -1;
                 triples[i] = new Aligned<int, Aligned<int, int>> { A = -1, B = new() { A = -2, B = -3 } };
                 decimals[i] = 1.25m;
+                guids[i] = new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+                rawGuids[i] = guids[i];
             }
 
             Slots(longs, 4, 16, 8, count);
             Slots(triples, 4, 16, 4, count);
             Slots(decimals, 4, 24, 8, count);
+            Slots(guids, 4, 20, 4, count);
+            Slots(rawGuids, 4, 32, 16, count);
         }
 
         Slots(new List<int?> { 7, null }, 4, 8, 4, 2);
