@@ -106,6 +106,8 @@ namespace Nino.Core
         {
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.Check == NinoReadCheck.Fused)
             {
+                // A method of its own: unoptimized code reserves the locals of every branch, and Fill is on the stack
+                // once a level of nested lists (DeepNestingTests.DeepPolymorphicTree ran out of 512 KB on Windows).
                 NinoRuns.ReadCheckedList<TList, T, TFormatter>(ref value, length, ref reader, plain);
                 return;
             }

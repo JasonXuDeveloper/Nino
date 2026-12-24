@@ -238,3 +238,8 @@ ranges](#value-ranges).
   Compare the shared copy and the writer's setup before inferring a `DateOnly`-specific path from a benchmark gap.
   The native Haswell rerun measured Nino at 90 ns, level with the earlier LuminPack and MemoryPack results
   (91 and 96 ns). Close the reported gap as run variation.
+- Keep a path of its own for a few element types out of the method that nests: `ListFormatter.Fill` with the
+  `DateTimeOffset` branch written into it took 480 KB of stack for `DeepNestingTests.DeepPolymorphicTree` on x64
+  instead of 433, since Debug code reserves the locals of every branch at every level, and the test's 512 KB ran out
+  on Windows (#594). As a method called from the branch it is back at 433, and Release code inlines it as before.
+  Measure such a change with the `stackSize` of `Rt.OnSmallStack`; `DOTNET_DefaultStackSize` does not reach those threads.

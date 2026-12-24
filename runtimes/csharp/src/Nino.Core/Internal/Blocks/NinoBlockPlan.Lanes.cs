@@ -44,8 +44,10 @@ namespace Nino.Core.Internal
             _lower = wordFirst ? Vector128.Create((ulong)field.Lower, signed) : Vector128.Create(signed, (ulong)field.Lower);
             var signedRange = (ulong)(2 * field.Limit) << 16;
             _range = wordFirst ? Vector128.Create(field.Range, signedRange) : Vector128.Create(signedRange, field.Range);
-            _keep = wordFirst ? Vector128.Create(ulong.MaxValue, uint.MaxValue) :
-                Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue);
+            // As uints: .NET 8's unoptimized Arm64 code makes both halves of the ulong constant
+            // (uint.MaxValue, ulong.MaxValue) all ones, and every valid offset below zero would be rejected.
+            _keep = (wordFirst ? Vector128.Create(uint.MaxValue, uint.MaxValue, uint.MaxValue, 0U) :
+                Vector128.Create(uint.MaxValue, 0U, uint.MaxValue, uint.MaxValue)).AsUInt64();
         }
 
         internal readonly struct CheckedCopy;
