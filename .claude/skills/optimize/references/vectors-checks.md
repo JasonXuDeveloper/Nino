@@ -104,6 +104,18 @@ ranges](#value-ranges).
 
 ## Value ranges
 
+- Keep wire fields that must be validated in every mode on a checked lane plan. For a packed
+  `DateTimeOffset` run, the write map describes the UTC word and the narrow signed minutes.
+  This map is unavailable to composites whose read would treat it as a plain byte shuffle.
+  The read overlaps the last in-bounds windows, expands the signed field in registers, and
+  accumulates the unsigned range failures. Ticks near either calendar boundary and rejected
+  lanes take the exact scalar UTC and local-time checks. Source and destination must be
+  disjoint so a fallback reads the original bytes. Return the checked fast path before the
+  exception cleanup wrapper. Fill private backing storage before publishing it, and validate before
+  changing reused storage. On local Arm64, a 1,000-element array benchmark went from
+  910 to 585 ns on read and 505 to 154 ns on write. The competitors' payloads use 16 bytes
+  per value while this map uses 10.
+
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector
   width), each vector ORs `bound - (v & mask)` into an accumulator (bytes: `v & 0xFE`) and only its sign bits are

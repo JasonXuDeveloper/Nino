@@ -105,6 +105,24 @@ namespace Nino.Core
         private static void Fill(ref TList value, int length, ref Reader reader, bool plain, bool recursive)
         {
 #if NET8_0_OR_GREATER
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoBlockPlan<T, TFormatter>.SignedLanes != null)
+            {
+                if (value == null && typeof(TList) == typeof(List<T>) && CollectionViews.List)
+                {
+                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true, plain: true);
+                    ref T first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
+                    NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, length);
+                    value = created;
+                    return;
+                }
+
+                if (value != null || typeof(TList) != typeof(List<T>))
+                    NinoBlockCollections.Validate<T, TFormatter>(ref reader.Peek(), length, NinoBlockPlan<T, TFormatter>.Size);
+                NinoRuns.ReadFixedList<TList, T, NinoRuns.CheckedBlockListPayload<T, TFormatter>>(
+                    ref value, length, ref reader, plain);
+                return;
+            }
+
             if (!typeof(T).IsValueType && length != 0)
             {
                 FillReferences(ref value, length, plain, recursive, ref reader);
@@ -268,7 +286,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int length))
                 return;
 
-            if (typeof(T) == typeof(bool) && NinoLayout<T>.IsCanonical &&
+            if (NinoLayout<T>.HasCheckedBooleanBytes &&
                 typeof(TList) == typeof(List<T>) && CollectionViews.List)
             {
                 ref byte source = ref reader.UnsafeAdvance(length);

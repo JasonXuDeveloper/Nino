@@ -250,6 +250,12 @@ namespace Nino.Core.Internal
         public static void ReadAll<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
+#if NET8_0_OR_GREATER
+            // A rejected lane goes through the scalar reader under ReadRejecting, which clears any partial output.
+            if (NinoBlockPlan<T, TFormatter>.SignedLanes is { } lanes && count >= 2 &&
+                lanes.TryRead(ref source, ref Unsafe.As<T, byte>(ref first), count, size))
+                return;
+#endif
             if (NinoBlockPlan<T, TFormatter>.Rejects)
             {
                 ReadRejecting<T, TFormatter>(ref source, ref first, count, size);
@@ -265,6 +271,12 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
 #if NET8_0_OR_GREATER
+            if (NinoBlockPlan<T, TFormatter>.SignedLanes != null)
+            {
+                ReadTail<T, TFormatter>(ref source, ref first, 0, count, size);
+                return;
+            }
+
             if (NinoBlockPlan<T, TFormatter>.PairedBoolShuffle && count >= 8)
             {
                 ReadPairedShuffles<T, TFormatter>(ref source, ref first, count, size);
@@ -603,6 +615,13 @@ namespace Nino.Core.Internal
                     ref source, ref first, count))
                 return;
 #endif
+            ReadTail<T, TFormatter>(ref source, ref first, i, count, size);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadTail<T, TFormatter>(ref byte source, ref T first, int i, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
             for (; i < count; i++)
                 ReadOne<T, TFormatter>(ref Unsafe.Add(ref source, (nint)i * size), ref Unsafe.Add(ref first, i));
         }
@@ -646,6 +665,31 @@ namespace Nino.Core.Internal
 #endif
 
 #if NET8_0_OR_GREATER
+        /// <summary>Fills a checked run whose storage is private and whose length has been validated.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadPrivate<T, TFormatter>(ref Reader reader, ref T first, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (count == 0)
+                return;
+
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            ref byte source = ref reader.UnsafeAdvance(count * size);
+            if (count < 2 || !NinoBlockPlan<T, TFormatter>.SignedLanes.TryRead(
+                    ref source, ref Unsafe.As<T, byte>(ref first), count, size))
+                ReadTail<T, TFormatter>(ref source, ref first, 0, count, size);
+        }
+
+        /// <summary>Checks a complete block run before a read can change caller-owned storage.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Validate<T, TFormatter>(ref byte source, int count, int stride)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            T value = default;
+            for (int i = 0; i < count; i++)
+                default(TFormatter).ReadBlock(ref value, ref Unsafe.Add(ref source, (nint)i * stride));
+        }
+
         /// <summary>
         /// The first of the <paramref name="count"/> values from <paramref name="from"/>, <paramref name="stride"/>
         /// bytes apart from <paramref name="at"/>, that starts on a boundary of <paramref name="mask"/> + 1 bytes;

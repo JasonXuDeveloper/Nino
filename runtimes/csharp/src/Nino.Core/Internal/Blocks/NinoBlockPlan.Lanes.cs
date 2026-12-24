@@ -10,6 +10,184 @@ using System.Runtime.Intrinsics.X86;
 
 namespace Nino.Core.Internal
 {
+    /// <summary>
+    /// Expands a packed unsigned word and a signed 16-bit field into two memory lanes. A failed
+    /// range check asks the scalar reader to handle the edges and report invalid input.
+    /// </summary>
+    internal sealed class NinoSignedLanePlan
+    {
+        private readonly Vector128<byte> _first, _last;
+        private readonly Vector512<byte> _wide;
+        private readonly Vector128<int> _sign;
+        private readonly Vector128<ulong> _lower, _range, _keep;
+
+        public NinoSignedLanePlan(int wordAt, int wireWord, int wireSigned, int stride,
+            long lower, ulong range, int maxSigned)
+        {
+            _first = ShuffleMask(wordAt, wireWord, wireSigned, 0);
+            _last = ShuffleMask(wordAt, wireWord, wireSigned, 16 - stride);
+            _wide = WideShuffleMask(wordAt, wireWord, wireSigned, stride);
+            bool wordFirst = wordAt == 0;
+            _sign = (wordFirst ? Vector128.Create(0UL, (ulong)uint.MaxValue) :
+                Vector128.Create((ulong)uint.MaxValue, 0UL)).AsInt32();
+            ulong signed = unchecked((ulong)-maxSigned);
+            _lower = wordFirst ? Vector128.Create((ulong)lower, signed) : Vector128.Create(signed, (ulong)lower);
+            var signedRange = (ulong)(2 * maxSigned);
+            _range = wordFirst ? Vector128.Create(range, signedRange) : Vector128.Create(signedRange, range);
+            _keep = wordFirst ? Vector128.Create(ulong.MaxValue, uint.MaxValue) :
+                Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue);
+        }
+
+        private static Vector128<byte> ShuffleMask(int wordAt, int wireWord, int wireSigned, int at)
+        {
+            Span<byte> mask = stackalloc byte[16];
+            mask.Fill(0xFF);
+            for (int i = 0; i < 8; i++)
+                mask[wordAt + i] = (byte)(at + wireWord + i);
+            mask[10 - wordAt] = (byte)(at + wireSigned);
+            mask[11 - wordAt] = (byte)(at + wireSigned + 1);
+            return Vector128.LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(mask));
+        }
+
+        private static Vector512<byte> WideShuffleMask(int wordAt, int wireWord, int wireSigned, int stride)
+        {
+            Span<byte> mask = stackalloc byte[64];
+            mask.Fill(0xFF);
+            int second = 4 * stride - 32;
+            byte Index(int at) => (byte)(at < 32 ? at : at + 32 - second);
+            for (int lane = 0; lane < 4; lane++)
+            {
+                int at = lane * stride, to = lane * 16;
+                for (int i = 0; i < 8; i++)
+                    mask[to + wordAt + i] = Index(at + wireWord + i);
+                mask[to + 10 - wordAt] = Index(at + wireSigned);
+                mask[to + 11 - wordAt] = Index(at + wireSigned + 1);
+            }
+            return Vector512.LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(mask));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        public bool TryRead(ref byte source, ref byte target, int count, int stride)
+        {
+            nint distance = Unsafe.ByteOffset(ref source, ref target);
+            if ((nuint)distance < (nuint)count * (uint)stride || (nuint)(-distance) < (nuint)count * 16)
+                return false;
+
+            if (Avx512Vbmi.IsSupported && NinoSimd.Prefer512 && count >= 4)
+                return Read512(ref source, ref target, count, stride);
+            if (Avx2.IsSupported)
+                return Read256(ref source, ref target, count, stride);
+            if (!(AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
+                return false;
+            return Read128(ref source, ref target, count, stride);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Read128(ref byte source, ref byte target, int count, int stride)
+        {
+            var first = _first;
+            var last = _last;
+            var sign = _sign;
+            var lower = _lower;
+            var range = _range;
+            var keep = _keep;
+            var bad = Vector128<ulong>.Zero;
+            int step = 2 * stride;
+            for (int left = count; left > 2; left -= 2)
+            {
+                bad |= MovePair128(ref source, ref target, stride, first, last, sign, lower, range, keep);
+                source = ref Unsafe.Add(ref source, step);
+                target = ref Unsafe.Add(ref target, 32);
+            }
+            // Revisit the preceding slot only when the final group would otherwise cross the end.
+            int overlap = count & 1;
+            bad |= MovePair128(ref Unsafe.Add(ref source, -overlap * stride), ref Unsafe.Add(ref target, -overlap * 16),
+                stride, first, last, sign, lower, range, keep);
+            return (bad & Vector128.Create(1UL << 63)) == Vector128<ulong>.Zero;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ulong> MovePair128(ref byte input, ref byte output, int stride, Vector128<byte> first,
+            Vector128<byte> last, Vector128<int> sign, Vector128<ulong> lower, Vector128<ulong> range, Vector128<ulong> keep)
+        {
+            var a = Move128(Vector128.LoadUnsafe(ref input), first, sign);
+            var b = Move128(Vector128.LoadUnsafe(ref input, (nuint)(2 * stride - 16)), last, sign);
+            a.StoreUnsafe(ref output);
+            b.StoreUnsafe(ref output, 16);
+            return Check128(a, lower, range, keep) | Check128(b, lower, range, keep);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Move128(Vector128<byte> input, Vector128<byte> mask, Vector128<int> sign)
+        {
+            var raw = AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.VectorTableLookup(input, mask)
+                : Ssse3.IsSupported ? Ssse3.Shuffle(input, mask) : Vector128.Shuffle(input, mask);
+            return Vector128.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ulong> Check128(Vector128<byte> value, Vector128<ulong> lower,
+            Vector128<ulong> range, Vector128<ulong> keep)
+        {
+            var distance = (value.AsUInt64() - lower) & keep;
+            return AdvSimd.Arm64.IsSupported
+                ? Vector128.GreaterThan(distance, range)
+                : distance | (range - distance);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Read256(ref byte source, ref byte target, int count, int stride)
+        {
+            var mask = Vector256.Create(_first, _last);
+            var sign = Vector256.Create(_sign, _sign);
+            var lower = Vector256.Create(_lower, _lower);
+            var range = Vector256.Create(_range, _range);
+            var keep = Vector256.Create(_keep, _keep);
+            var bad = Vector256<ulong>.Zero;
+            int end = count - 2;
+            for (int i = 0;; i = Math.Min(i + 2, end))
+            {
+                ref byte input = ref Unsafe.Add(ref source, i * stride);
+                var a = Vector128.LoadUnsafe(ref input);
+                var b = Vector128.LoadUnsafe(ref input, (nuint)(2 * stride - 16));
+                var raw = Avx2.IsSupported ? Avx2.Shuffle(Vector256.Create(a, b), mask)
+                    : Vector256.Create(Vector128.Shuffle(a, mask.GetLower()), Vector128.Shuffle(b, mask.GetUpper()));
+                var value = Vector256.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
+                var distance = (value.AsUInt64() - lower) & keep;
+                bad |= distance | (range - distance);
+                value.StoreUnsafe(ref target, (nuint)i * 16);
+                if (i == end)
+                    break;
+            }
+            return (bad & Vector256.Create(1UL << 63)) == Vector256<ulong>.Zero;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Read512(ref byte source, ref byte target, int count, int stride)
+        {
+            var mask = _wide;
+            var sign = NinoSimd.Broadcast128To512(_sign.AsUInt64()).AsInt32();
+            var lower = NinoSimd.Broadcast128To512(_lower);
+            var range = NinoSimd.Broadcast128To512(_range);
+            var keep = NinoSimd.Broadcast128To512(_keep);
+            var bad = Vector512<ulong>.Zero;
+            int end = count - 4;
+            for (int i = 0;; i = Math.Min(i + 4, end))
+            {
+                ref byte input = ref Unsafe.Add(ref source, i * stride);
+                var raw = Vector512.Shuffle(Vector512.Create(Vector256.LoadUnsafe(ref input),
+                    Vector256.LoadUnsafe(ref input, (nuint)(4 * stride - 32))), mask);
+                var value = Vector512.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
+                var distance = (value.AsUInt64() - lower) & keep;
+                bad |= distance | (range - distance);
+                value.StoreUnsafe(ref target, (nuint)i * 16);
+                if (i == end)
+                    break;
+            }
+            return (bad & Vector512.Create(1UL << 63)) == Vector512<ulong>.Zero;
+        }
+    }
+
     // The lane plan; the plan's static fields stay in NinoBlockPlan.cs, in initialization order.
     internal static partial class NinoBlockPlan<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
     {

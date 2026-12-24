@@ -77,7 +77,20 @@ namespace Nino.Core
         void INinoFormatter<DateTimeOffset>.WriteFixed(in DateTimeOffset value, ref byte destination) =>
             Write(ref destination, ref Unsafe.AsRef(in value));
 
-        NinoBlockMap INinoFormatter<DateTimeOffset>.BlockMap() => new();
+        NinoBlockMap INinoFormatter<DateTimeOffset>.BlockMap()
+        {
+            var map = new NinoBlockMap();
+#if NET8_0_OR_GREATER
+            int ticks = ValueViews.DateTimeOffsetTicks;
+            if (BitConverter.IsLittleEndian && ticks >= 0)
+            {
+                map.Bytes(ticks, 0, sizeof(long)).Bytes(8 - ticks, NinoWire.DateTimeOffsetMinutesPosition, sizeof(short));
+                map.SignedLanes = new NinoSignedLanePlan(ticks, 0, NinoWire.DateTimeOffsetMinutesPosition,
+                    NinoWire.DateTimeOffsetSize, MaxOffsetTicks, MaxTicks - 2 * MaxOffsetTicks, MaxOffsetMinutes);
+            }
+#endif
+            return map;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<DateTimeOffset>.ReadBlock(ref DateTimeOffset value, ref byte source) =>

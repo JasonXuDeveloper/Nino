@@ -692,6 +692,18 @@ namespace Nino.Core.Internal
                 NinoNullables<T>.ReadPrechecked(destination, ref reader, reused);
         }
 
+#if NET8_0_OR_GREATER
+        internal readonly struct CheckedBlockListPayload<T, TFormatter> : IFixedListPayload<T>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            public bool Uninitialized => true;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(Span<T> destination, ref Reader reader, bool reused) =>
+                NinoRuns.Read<T, TFormatter>(destination, ref reader, prechecked: true);
+        }
+#endif
+
         /// <summary>Reads fixed nullable slots after the length check, preserving the array's publication policy.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadNullableArray<T>(ref T?[] value, int length, ref Reader reader) where T : unmanaged

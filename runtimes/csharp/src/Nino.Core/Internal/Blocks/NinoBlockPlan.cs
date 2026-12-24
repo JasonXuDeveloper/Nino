@@ -35,12 +35,19 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly int Size = Description != null ? default(TFormatter).FixedSize : -1;
 
+#if NET8_0_OR_GREATER
+        internal static readonly NinoSignedLanePlan SignedLanes = Description?.SignedLanes;
+#endif
+
         /// <summary>
         /// <see cref="NinoBlockCollections.ReadSize{T, TFormatter}"/>: -1 in <see cref="NinoSettings.Untrusted"/> mode
         /// for values with fields to check, by their layout (<see cref="NinoLayout{T}.Checks"/>) or their items'
-        /// (<see cref="NinoBlockMap.Checked"/>).
+        /// (<see cref="NinoBlockMap.Checked"/>), unless their block read checks the wire itself.
         /// </summary>
         public static readonly int ReadSize =
+#if NET8_0_OR_GREATER
+            SignedLanes != null ? Size :
+#endif
             Size > 0 && NinoLimits.Untrusted && (NinoLayout<T>.Checks != null || Description?.Checked == true)
                 ? -1
                 : Size;
@@ -68,7 +75,11 @@ namespace Nino.Core.Internal
         /// <c>bool</c> (0 or 1), or one whose map failed (values read one at a time, their bools not all known).
         /// Such reads clear the values when they do (<see cref="NinoBlockCollections"/>.ReadRejecting).
         /// </summary>
-        public static readonly bool Rejects = Size > 0 && (Map == null || Description.Bools != null);
+        public static readonly bool Rejects = Size > 0 && (Map == null || Description.Bools != null
+#if NET8_0_OR_GREATER
+            || SignedLanes != null
+#endif
+        );
 
         /// <summary>Whether a value's memory is its block: a collection of them is one copy.</summary>
         public static readonly bool IsMemory = ComputeIsMemory();

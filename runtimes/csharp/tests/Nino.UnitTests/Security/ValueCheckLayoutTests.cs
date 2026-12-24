@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -31,6 +32,98 @@ public class ValueCheckLayoutTests
 
     private static readonly FieldInfo PlanField =
         typeof(NinoValueChecks).GetField("_plan", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    [TestMethod, DoNotParallelize]
+    public void DateTimeOffsetLanesCheckEveryPositionAndPreserveOffsets()
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 5, 31, 32, 33, 65, 1000 })
+        {
+            var values = new DateTimeOffset[count];
+            for (int i = 0; i < count; i++)
+                values[i] = DateTimeOffset.UnixEpoch.AddSeconds(i)
+                    .ToOffset(TimeSpan.FromMinutes((i % 3 - 1) * 840));
+            byte[] bytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(new List<DateTimeOffset>(values)));
+            var guarded = GuardedMemory.AtEnd(bytes);
+            if (guarded.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+
+            var array = NinoDeserializer.Deserialize<DateTimeOffset[]>(guarded);
+            var list = NinoDeserializer.Deserialize<List<DateTimeOffset>>(guarded);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.IsTrue(array[i].EqualsExact(values[i]));
+                Assert.IsTrue(list[i].EqualsExact(values[i]));
+                var item = guarded.Slice(4 + 10 * i, 10);
+                for (int kind = 0; kind < 3; kind++)
+                {
+                    var ticks = kind == 0 ? -1L : kind == 1 ? values[i].UtcTicks : 0;
+                    var minutes = kind == 0 ? (short)0 : kind == 1 ? (short)841 : (short)-1;
+                    BinaryPrimitives.WriteInt64LittleEndian(item, ticks);
+                    BinaryPrimitives.WriteInt16LittleEndian(item[8..], minutes);
+                    RejectDateTimeOffset<DateTimeOffset[]>(guarded);
+                    RejectDateTimeOffset<List<DateTimeOffset>>(guarded);
+                }
+                bytes.AsSpan(4 + 10 * i, 10).CopyTo(item);
+            }
+
+#if !NINO_CORE_NETSTANDARD
+            if (BitConverter.IsLittleEndian && ValueViews.DateTimeOffsetTicks >= 0)
+            {
+                // A rejected tail must not publish a fresh container or change a caller-owned one.
+                guarded[^1] = 0x7F;
+                DateTimeOffset[] emptyArray = null;
+                List<DateTimeOffset> emptyList = null;
+                AssertRejectsDateTimeOffset(guarded, ref emptyArray);
+                AssertRejectsDateTimeOffset(guarded, ref emptyList);
+                Assert.IsNull(emptyArray);
+                Assert.IsNull(emptyList);
+
+                Array.Fill(array, DateTimeOffset.MinValue);
+                list.Clear();
+                list.Add(DateTimeOffset.MaxValue);
+                AssertRejectsDateTimeOffset(guarded, ref array);
+                AssertRejectsDateTimeOffset(guarded, ref list);
+                foreach (var value in array)
+                    Assert.IsTrue(value.EqualsExact(DateTimeOffset.MinValue));
+                CollectionAssert.AreEqual(new[] { DateTimeOffset.MaxValue }, list);
+            }
+#endif
+        }
+
+        DateTimeOffset[] edges = { DateTimeOffset.MinValue, DateTimeOffset.MaxValue, DateTimeOffset.UnixEpoch };
+        var decoded = NinoDeserializer.Deserialize<DateTimeOffset[]>(NinoSerializer.Serialize(edges));
+        for (int i = 0; i < edges.Length; i++)
+            Assert.IsTrue(decoded[i].EqualsExact(edges[i]));
+    }
+
+    private static void RejectDateTimeOffset<T>(ReadOnlySpan<byte> data)
+    {
+        try
+        {
+            _ = NinoDeserializer.Deserialize<T>(data);
+            Assert.Fail("Accepted an out-of-range DateTimeOffset.");
+        }
+        catch (NinoDataException ex)
+        {
+            Assert.AreEqual(typeof(NinoDataException), ex.GetType());
+        }
+    }
+
+#if !NINO_CORE_NETSTANDARD
+    private static void AssertRejectsDateTimeOffset<T>(ReadOnlySpan<byte> data, ref T value)
+    {
+        try
+        {
+            NinoDeserializer.Deserialize(data, ref value);
+            Assert.Fail("Accepted an out-of-range DateTimeOffset.");
+        }
+        catch (NinoDataException ex)
+        {
+            Assert.AreEqual(typeof(NinoDataException), ex.GetType());
+        }
+    }
+#endif
 
     [TestMethod, DoNotParallelize]
     public void BooleanCopiesCheckEveryByteUpToTheGuardPage()
@@ -68,6 +161,53 @@ public class ValueCheckLayoutTests
     }
 
 #if !NINO_CORE_NETSTANDARD // This direct kernel test needs the .NET 8+ Nino.Core vector implementations.
+    private delegate bool ReadSignedLanes(ref byte source, ref byte target, int count, int stride);
+
+    [TestMethod, DoNotParallelize]
+    public void DateTimeOffsetFusedChecksCoverEveryLaneAtEachWidth()
+    {
+        foreach (int wordAt in new[] { 0, 8 })
+        {
+            var plan = new NinoSignedLanePlan(wordAt, 0, 8, 10, 504_000_000_000L,
+                (ulong)DateTime.MaxValue.Ticks - 1_008_000_000_000UL, 840);
+            CheckSignedLanes(plan.Read128, 2, wordAt);
+            CheckSignedLanes(plan.Read256, 2, wordAt);
+            CheckSignedLanes(plan.Read512, 4, wordAt);
+        }
+    }
+
+    private static void CheckSignedLanes(ReadSignedLanes read, int width, int wordAt)
+    {
+        foreach (int count in new[] { width, width + 1, 2 * width - 1, 2 * width + 1 })
+        {
+            var bytes = new byte[10 * count];
+            var target = new byte[16 * count + 1];
+            target[^1] = 0xA5;
+            for (int i = 0; i < count; i++)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(i * 10), DateTime.UnixEpoch.Ticks + i);
+                BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(i * 10 + 8), (short)(i - 840));
+            }
+            var guarded = GuardedMemory.AtEnd(bytes);
+            if (guarded.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+            Assert.IsTrue(read(ref guarded[0], ref target[0], count, 10));
+            for (int i = 0; i < count; i++)
+            {
+                Assert.AreEqual(DateTime.UnixEpoch.Ticks + i,
+                    BinaryPrimitives.ReadInt64LittleEndian(target.AsSpan(i * 16 + wordAt)));
+                Assert.AreEqual(i - 840, BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(i * 16 + 8 - wordAt)));
+                BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], 841);
+                Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], (short)(i - 840));
+                BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], -1);
+                Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], DateTime.UnixEpoch.Ticks + i);
+            }
+            Assert.AreEqual((byte)0xA5, target[^1]);
+        }
+    }
+
     [TestMethod, DoNotParallelize]
     public void BooleanVectorCopiesCheckEachWidthAndTail()
     {

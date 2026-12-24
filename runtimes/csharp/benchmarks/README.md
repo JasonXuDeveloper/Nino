@@ -52,6 +52,11 @@ on the same logical input. Size suffixes identify array and collection lengths. 
 shards group the 32-element and top-level rows separately so more small cases can run together.
 The coverage fixtures are .NET-only and are excluded from `--write-data`.
 
+For `DateTimeOffset[]`, the local .NET 11 benchmark payloads from MemoryPack and LuminPack both use
+16 bytes per element (4 bytes of offset minutes, 4 bytes of padding and 8 bytes of UTC ticks).
+Nino uses 10 bytes per element (8 bytes of UTC ticks and 2 bytes of offset minutes).
+All three arrays have a four-byte count. The 32-element payloads are 516, 516 and 324 bytes, respectively.
+
 `CanonicalNinoNullable*` and `CanonicalNullable*` use Nino's wrapper and canonical `T?[]` paths,
 respectively, against prebuilt MemoryPack `SafeNullable<T>[]`. LuminPack 2.0.0-rc.3 has no public
 `SafeNullable<T>` wrapper in the installed package. The `LibraryDefaultNullable*` rows give all

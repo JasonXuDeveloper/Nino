@@ -91,7 +91,7 @@ namespace Nino.Core
             // A new array (NinoDeserializer.Deserialize<T[]>(data) passes null, a constant once inlined): no slot
             // to reuse, so no local whose address reaches the recycler and stays in memory. Contiguous bools can
             // also use this entry: the payload kernel rejects invalid bytes before the array reaches the caller.
-            if (existing == null && (NinoLayout<T>.CopiesAsIs || typeof(T) == typeof(bool) && NinoLayout<T>.IsCanonical))
+            if (existing == null && (NinoLayout<T>.CopiesAsIs || NinoLayout<T>.HasCheckedBooleanBytes))
                 return ReadNew(data);
             var reader = new Reader(data);
             var value = Unsafe.As<T[]>(existing);
