@@ -422,9 +422,6 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
             .Where(static x => x.Right)
             .Select(static (x, _) => x.Left!);
 
-    /// <summary>Accepted for compatibility. The runtime selects prefetching per run.</summary>
-    public const string PrefetchProperty = "NinoPrefetchLargeCollections";
-
     /// <summary><paramref name="select"/> of every model of every stream, collected.</summary>
     private static IncrementalValueProvider<ImmutableArray<T>> CollectAll<T>(
         IncrementalValuesProvider<TypeModel>[] streams, Func<TypeModel, T> select)

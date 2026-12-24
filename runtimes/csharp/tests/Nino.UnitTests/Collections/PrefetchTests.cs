@@ -360,23 +360,6 @@ public class PrefetchTests
         return type.IsByRef ? type.GetElementType() : type;
     }
 
-    /// <summary>The build properties the generator reads, as MSBuild hands them over (CompilerVisibleProperty).</summary>
-    private sealed class BuildProperties : AnalyzerConfigOptionsProvider
-    {
-        private sealed class Options : AnalyzerConfigOptions
-        {
-            private readonly Dictionary<string, string> _values;
-            public Options(Dictionary<string, string> values) => _values = values;
-            public override bool TryGetValue(string key, out string value) => _values.TryGetValue(key, out value);
-        }
-
-        private static readonly AnalyzerConfigOptions None = new Options(new Dictionary<string, string>());
-        public BuildProperties(Dictionary<string, string> values) => GlobalOptions = new Options(values);
-        public override AnalyzerConfigOptions GlobalOptions { get; }
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => None;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => None;
-    }
-
     [TestMethod]
     public void OnlyNonGenericClassesOfVaryingSizePrefetch()
     {
@@ -402,21 +385,8 @@ public class PrefetchTests
             """;
         var compilation = TestCompilation.Create("Pf" + Guid.NewGuid().ToString("N"),
             new[] { CSharpSyntaxTree.ParseText(source, TestCompilation.Parse) });
-        IEnumerable<GeneratedSourceResult> Run(string property)
-        {
-            var properties = new Dictionary<string, string>();
-            if (property != null)
-                properties["build_property.NinoPrefetchLargeCollections"] = property;
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(
-                new[] { new Generator.Generation.NinoGenerator().AsSourceGenerator() },
-                optionsProvider: new BuildProperties(properties));
-            return driver.RunGenerators(compilation).GetRunResult().Results[0].GeneratedSources;
-        }
-
-        var sources = Run("true");
-        foreach (string off in new[] { null, "false" })
-            CollectionAssert.AreEqual(sources.Select(s => s.SourceText.ToString()).ToArray(),
-                Run(off).Select(s => s.SourceText.ToString()).ToArray(), off ?? "unset");
+        var sources = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
+            .RunGenerators(compilation).GetRunResult().Results[0].GeneratedSources;
         string Output(string type) =>
             sources.Single(s => s.HintName == $"NinoGen.Pf_{type}Formatter.g.cs").SourceText.ToString()
                 .Replace("__CS.", "global::Nino.Core.CompilerServices.");

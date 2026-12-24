@@ -18,8 +18,7 @@ Generator.Build.props        what the three builds share (set NinoRoslynVersion 
                              sources the newer builds link, the Nino.Core files compiled in (NINO_GENERATOR)
 Roslyn.Build.props           what every Roslyn component shares (generator builds and code fixes): netstandard2.0,
                              analyzer rules, the AnalyzerReleases files
-build/Nino.Generator.props   adds NinoGen to InterceptorsNamespaces / InterceptorsPreviewNamespaces in consumers; makes
-                             the NinoPrefetchLargeCollections property visible to the generator
+build/Nino.Generator.props   adds NinoGen to InterceptorsNamespaces / InterceptorsPreviewNamespaces in consumers
 AnalyzerReleases.Shipped.md  diagnostics of released versions (Roslyn release tracking)
 AnalyzerReleases.Unshipped.md  diagnostics added since the last release
 Properties/launchSettings.json  debug profile: runs the generator on runtimes/csharp/tests/Nino.UnitTests
@@ -139,9 +138,7 @@ WireEncoding.cs              a member's encoding as the published layout shows i
 ```
 DiagnosticSink.cs            receives diagnostics while a model is built (the analyzer passes one; the generator none)
 EmittedFormatters.cs         emitted SourceTexts reused by model value
-Interceptors.cs              interceptors of top-level NinoSerializer / NinoDeserializer calls (Roslyn 4.8+ builds;
-                             arrays and lists of prefetching classes call NinoDirect's ...Prefetched methods, in a
-                             project built with NinoPrefetchLargeCollections)
+Interceptors.cs              interceptors of top-level NinoSerializer / NinoDeserializer calls (Roslyn 4.8+ builds)
 ModelCache.cs                reuses TypeModels across compilations while nothing they depend on changed
 NinoGenerator.cs             the IIncrementalGenerator: one formatter file per [NinoType], NinoGen.Registry.g.cs,
                              NinoGen.Usages.g.cs, NinoGen.Dispatch.g.cs, NinoGen.Interceptors.g.cs,

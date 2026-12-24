@@ -39,11 +39,6 @@
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
     </PropertyGroup>
 
-    <!-- Exercise projects that still set this property. PrefetchTests also compares the generated sources. -->
-    <PropertyGroup>
-      <NinoPrefetchLargeCollections>true</NinoPrefetchLargeCollections>
-    </PropertyGroup>
-
     <!-- The netstandard2.1 build of Nino.Core has no PriorityQueue formatter (netstandard has no PriorityQueue). -->
     <PropertyGroup Condition="'$(NinoCoreTfm)' != ''">
       <DefineConstants>$(DefineConstants);NINO_CORE_NETSTANDARD</DefineConstants>

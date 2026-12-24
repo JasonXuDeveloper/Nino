@@ -7,9 +7,4 @@
         <InterceptorsNamespaces>$(InterceptorsNamespaces);NinoGen</InterceptorsNamespaces>
         <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);NinoGen</InterceptorsPreviewNamespaces>
     </PropertyGroup>
-
-    <!-- Accepted for compatibility. The runtime selects prefetching per run. -->
-    <ItemGroup>
-        <CompilerVisibleProperty Include="NinoPrefetchLargeCollections"/>
-    </ItemGroup>
 </Project>
