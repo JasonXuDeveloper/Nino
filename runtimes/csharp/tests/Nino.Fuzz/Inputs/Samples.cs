@@ -148,6 +148,11 @@ namespace Nino.Fuzz
             SLII = new(Enumerable.Range(0, 70).ToDictionary(i => i * 5 - 90, i => -i)), PQ = Queue(40),
             ANB = Enumerable.Range(0, 70).Select(i => i % 3 == 0 ? (bool?)null : i % 2 == 0).ToArray(),
             LNB = Enumerable.Range(0, 40).Select(i => i % 5 == 0 ? (bool?)null : i % 3 == 0).ToList(),
+            AB = Enumerable.Range(0, 129).Select(i => i % 3 == 0).ToArray(),
+            LB = Enumerable.Range(0, 65).Select(i => i % 2 == 0).ToList(),
+            ADto = Enumerable.Range(0, 65).Select(i => DateTimeOffset.UnixEpoch.AddMinutes(i)).ToArray(),
+            LDto = Enumerable.Range(0, 33)
+                .Select(i => DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromMinutes(i - 16))).ToList(),
         };
 
         public static Imm Imm() => new()

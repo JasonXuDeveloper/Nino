@@ -661,7 +661,9 @@ namespace Nino.Core.Internal
                 ? ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized, plain: true)
                 : ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized));
             var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
-            payload.Read(span, ref reader, reused: value != null);
+            // A derived type can obtain its backing storage from an externally supplied factory.
+            payload.Read(span, ref reader, reused: value != null ||
+                typeof(T) == typeof(bool) && typeof(TList) != typeof(List<T>));
             ListAccess.Close(list, length, buffer);
             value = list;
         }
@@ -819,7 +821,12 @@ namespace Nino.Core.Internal
         internal static void ReadRaw<T>(scoped ref byte destination, scoped ref byte source, int count, bool fresh,
             bool mayOverlap)
         {
-            if (NinoLayout<T>.CopiesAsIs)
+            if (typeof(T) == typeof(bool))
+            {
+                if (count != 0)
+                    NinoChecks.CopyBools(ref destination, ref source, count, fresh);
+            }
+            else if (NinoLayout<T>.CopiesAsIs)
                 NinoUnsafe.CopyElements(ref destination, ref source, (uint)count * (uint)Unsafe.SizeOf<T>(), mayOverlap);
             else if (count != 0)
                 NinoChecks.CopyValues<T>(ref destination, ref source, count, fresh);

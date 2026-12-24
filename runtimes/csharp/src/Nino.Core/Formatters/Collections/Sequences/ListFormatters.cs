@@ -268,6 +268,30 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoLayout<T>.Size, out int length))
                 return;
 
+            if (typeof(T) == typeof(bool) && NinoLayout<T>.IsCanonical &&
+                typeof(TList) == typeof(List<T>) && CollectionViews.List)
+            {
+                ref byte source = ref reader.UnsafeAdvance(length);
+                if (value != null)
+                {
+                    // Validate before changing either the count or the contents of a published list.
+                    if (length != 0)
+                        NinoChecks.Bools(ref source, length);
+                    ref T reusedFirst = ref ListAccess.SetCountOverwritten(value, length);
+                    MemoryMarshal.CreateReadOnlySpan(ref source, length)
+                        .CopyTo(MemoryMarshal.CreateSpan(ref Unsafe.As<T, byte>(ref reusedFirst), length));
+                    return;
+                }
+
+                var list = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true, plain: true);
+                ref byte destination = ref Unsafe.As<T, byte>(
+                    ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(list)));
+                if (length != 0)
+                    NinoChecks.CopyBools(ref destination, ref source, length, fresh: true);
+                value = list;
+                return;
+            }
+
             // Bools too: ReadUnmanagedRaw checks them (NinoLayout<T>.CopiesAsIs).
             if (!ListAccess.Direct || !NinoLayout<T>.CopiesAsIs)
             {

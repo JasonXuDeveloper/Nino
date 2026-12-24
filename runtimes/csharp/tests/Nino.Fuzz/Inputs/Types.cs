@@ -234,6 +234,7 @@ namespace Nino.Fuzz
         public Color[] AC; public List<List<int>> LLInt; public Dictionary<int, List<string>> DNested;
         public System.Linq.ILookup<int, string> Look; public IList<int> IL; public IEnumerable<string> IE; public IReadOnlyDictionary<int, int> IRD;
         public Memory<int> Mem; public ArraySegment<int> Seg;
+        public List<DateTimeOffset> LDto;
     }
 
     [NinoType]

@@ -89,9 +89,9 @@ namespace Nino.Core
         Array INinoRawArrayFormatter.Read(ReadOnlySpan<byte> data, Array existing)
         {
             // A new array (NinoDeserializer.Deserialize<T[]>(data) passes null, a constant once inlined): no slot
-            // to reuse, so no local whose address reaches the recycler and stays in memory. Values Nino checks take
-            // the reader's checked copy (Deserialize), into a new array checked while copied.
-            if (existing == null && NinoLayout<T>.CopiesAsIs)
+            // to reuse, so no local whose address reaches the recycler and stays in memory. Contiguous bools can
+            // also use this entry: the payload kernel rejects invalid bytes before the array reaches the caller.
+            if (existing == null && (NinoLayout<T>.CopiesAsIs || typeof(T) == typeof(bool) && NinoLayout<T>.IsCanonical))
                 return ReadNew(data);
             var reader = new Reader(data);
             var value = Unsafe.As<T[]>(existing);

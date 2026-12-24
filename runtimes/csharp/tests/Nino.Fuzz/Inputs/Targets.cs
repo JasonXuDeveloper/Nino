@@ -56,6 +56,8 @@ namespace Nino.Fuzz
                 Samples.RawUntrusted)),
             Make("Colls", "List, arrays, multi-dimensional arrays, HashSet, Dictionary, Sorted*, LinkedList, Queue, Stack, Concurrent*, ILookup, interfaces, Memory, ArraySegment",
                 Samples.Colls, Samples.CollsLarge),
+            Untrusted(Make("CollsUntrusted", "checked collection payloads, including bool, DateTimeOffset and nullable arrays and lists",
+                Samples.Colls, Samples.CollsLarge)),
             Make("Imm", "Nino.Immutable: ImmutableArray, List, HashSet, Dictionary, SortedSet, SortedDictionary, Queue, Stack",
                 Samples.Imm, Samples.ImmLarge),
             Make("Holder", "polymorphism (abstract class, interface, object) mixed with reference tracking; explicit implementations of interface members (a class, a raw struct)", Samples.Holder),

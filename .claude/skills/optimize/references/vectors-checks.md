@@ -16,8 +16,9 @@ ranges](#value-ranges).
 
 - Check a block read's bools in the pass that moves the values on x64; Neoverse-N2 keeps the strided pass (runners).
 - Check bytes at a fixed stride eight at a time into four accumulators (runners).
-- Check a one-byte contiguous bool block directly; never reuse the strided flag kernel for contiguous bools; fuse
-  validation with the copy for fresh top-level bool arrays above 4 KiB (M4; native x64 unmeasured).
+- Check a contiguous bool run with its copy into fresh storage. For a two-vector window, read and check both
+  ends before storing, so the same form can reuse an existing array. Use the separate validator only for
+  longer reused runs and scalar lengths without a fused store.
 - Skip the bool prepass when the read plan only calls `ReadBlock`; reuse the validated bool byte; share the canonical
   validation with `Reader.ReadBool` (M4).
 - Check value ranges on x64 with subtract-and-OR under the cost rule, folding bools into a wider pass's lane
@@ -52,13 +53,19 @@ ranges](#value-ranges).
   256-byte gate improved warm 1,025-element reads at all three offsets but added about 0.8 ms to first reads of 1,025
   and 32,752 elements. The shared validator grew from 217 to 244 IL bytes. The x64 audit added 24 bytes at each vector
   width, with `AggressiveOptimization` omitted for cross compilation. Withdraw the long scan.
-- Fuse validation with copying for fresh top-level bool arrays above the measured 4 KiB gate. Reuse the nullable
-  copy's 128/256/512-bit kernel and supply the contiguous mask. Retry the exact-byte check before reporting invalid
-  input. Outlining the large fresh path kept short reuse within A/A variation; applying the gate to the shared ref
-  reader had slowed singleton reuse and first reads. In four isolated M4 comparisons, fresh 32,752 and 32,800 byte
-  payloads took 40–52% less time at equal allocations, with mixed 4,097-byte results. The Arm64 fresh entry grew from
-  432 to 488 B plus the 440 B outlined entry and 172 B copy loop. The AVX2 guest and 128-bit fallback matched bytes;
-  the 512-bit kernel passed software checks. Native x64 throughput remains unmeasured (`2b415f63`).
+- Use the checked raw-array entry for fresh bool arrays. Read the length and bound the payload before allocating,
+  and publish the new storage only after the checked copy returns. The plain list similarly fills private storage
+  before publication. For a reused list, check first so a rejected byte cannot change its contents or count.
+  Keep the general checked-layout gate at 4 KiB. Fresh bools can use the existing 128/256/512-bit mask copy from
+  16 bytes, with the width capped by the available bytes. A 16–32-byte window validates captured registers before
+  either store. For 32 bytes on AVX2, the window is one vector. Counts of one and four use scalar stores from a
+  validated load. The guarded-page tests exercise all three widths in software where hardware is unavailable.
+  On native Arm64, LuminPack rc.3's actual benchmark calls `LuminPackInputPolicy.CopyBooleans`, which also fuses
+  an OR reduction with the copy. The generic generated bool formatter's direct copy is a different entry point.
+  In three local Arm64 A/B rounds, the 1,000-element direct array read went from 58.62 to 38.30 ns, against
+  37.70 ns for allocation and copy alone. The benchmark entry went from 59.38 to 47.61 ns against LuminPack's
+  43.57 ns. At 32 elements the benchmark entry went from 12.05 to 5.78 ns against 6.51 ns. Allocation counts
+  stayed equal. Native x64 throughput was not measured in this round.
 
 ## Bools in block reads
 
@@ -142,7 +149,7 @@ ranges](#value-ranges).
   comparisons and isolated reruns showed no repeatable throughput change on either side of 64 KiB. All 120 wire
   samples matched at 0 B steady allocation. The guarded tests and two 1,500-input fuzz runs passed (`de631c97`).
 - Fuse a single vector range pass with the copy into a fresh canonical unmanaged array. Keep the scalar diagnostic
-  path on rejection and publish only after success. Share the 4 KiB byte gate with the fresh bool read. The vector
+  path on rejection and publish only after success. Keep the general range checks under the 4 KiB byte gate. The vector
   loop's copy mode folds away for check-only calls, retaining the 192 B Arm64 and 207/208/240 B x64 ulong FullOpts
   loops. The copy loop is 204 B on Arm64 and 222/225/262 B offline x64 at 128/256/512 bits. Four focused M4 pairs
   improved fresh DateTime, DateOnly and a 12-byte mixed record at equal allocation. DateTime near 64 KiB took 9–29%

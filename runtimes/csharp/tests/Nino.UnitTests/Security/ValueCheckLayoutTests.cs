@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -30,6 +31,95 @@ public class ValueCheckLayoutTests
 
     private static readonly FieldInfo PlanField =
         typeof(NinoValueChecks).GetField("_plan", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    [TestMethod, DoNotParallelize]
+    public void BooleanCopiesCheckEveryByteUpToTheGuardPage()
+    {
+        foreach (int count in new[] { 1, 4, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1000 })
+        {
+            var expected = new bool[count];
+            for (int i = 0; i < count; i++)
+                expected[i] = i % 3 == 0;
+            byte[] encoded = NinoSerializer.Serialize(expected);
+            var data = GuardedMemory.AtEnd(encoded);
+            if (data.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+
+            CollectionAssert.AreEqual(expected, NinoDeserializer.Deserialize<bool[]>(data));
+            CollectionAssert.AreEqual(expected, NinoDeserializer.Deserialize<List<bool>>(data));
+            var existing = new bool[count];
+            var list = new List<bool> { true };
+            for (int i = 0; i < count; i++)
+            {
+                int at = sizeof(int) + i;
+                byte valid = data[at];
+                data[at] = i % 2 == 0 ? (byte)2 : (byte)128;
+                AssertRejectsBoolean(data, ref existing, existing);
+                AssertRejectsBoolean(data, ref list, list);
+                bool[] freshArray = null;
+                List<bool> freshList = null;
+                AssertRejectsBoolean(data, ref freshArray, null);
+                AssertRejectsBoolean(data, ref freshList, null);
+                data[at] = valid;
+            }
+            CollectionAssert.AreEqual(new bool[count], existing);
+            CollectionAssert.AreEqual(new[] { true }, list);
+        }
+    }
+
+#if !NINO_CORE_NETSTANDARD // This direct kernel test needs the .NET 8+ Nino.Core vector implementations.
+    [TestMethod, DoNotParallelize]
+    public void BooleanVectorCopiesCheckEachWidthAndTail()
+    {
+        CheckBooleanCopies<Vector128<byte>, NinoVectors128>();
+        CheckBooleanCopies<Vector256<byte>, NinoVectors256>();
+        CheckBooleanCopies<Vector512<byte>, NinoVectors512>();
+    }
+
+    private static void CheckBooleanCopies<TVector, TOps>()
+        where TVector : struct
+        where TOps : struct, INinoVectors<TVector>
+    {
+        var mask = Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL);
+        int width = Unsafe.SizeOf<TVector>();
+        foreach (int count in new[] { width, width + 1, 2 * width - 1, 4 * width, 4 * width + 3 })
+        {
+            byte[] source = new byte[count];
+            byte[] target = new byte[count + 1];
+            target[count] = 0xA5;
+            for (int i = 0; i < count; i++)
+                source[i] = (byte)(i % 2);
+            var data = GuardedMemory.AtEnd(source);
+            if (data.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+
+            Assert.IsTrue(NinoChecks.CopyFlags<TVector, TOps>(ref target[0], ref data[0], count, mask));
+            Assert.IsTrue(target.AsSpan(0, count).SequenceEqual(source));
+            for (int bad = 0; bad < count; bad++)
+            {
+                data[bad] = 0x80;
+                Assert.IsFalse(NinoChecks.CopyFlags<TVector, TOps>(ref target[0], ref data[0], count, mask),
+                    $"Width {width}, count {count}, byte {bad}");
+                data[bad] = source[bad];
+            }
+            Assert.AreEqual((byte)0xA5, target[count]);
+        }
+    }
+#endif
+
+    private static void AssertRejectsBoolean<T>(ReadOnlySpan<byte> data, ref T value, T original)
+    {
+        try
+        {
+            NinoDeserializer.Deserialize(data, ref value);
+            Assert.Fail("Accepted a Boolean byte other than zero or one.");
+        }
+        catch (NinoDataException error)
+        {
+            Assert.AreEqual(typeof(NinoDataException), error.GetType());
+            Assert.AreSame(original, value);
+        }
+    }
 
     [TestMethod]
     public void ChecksFailExactlyOnInvalidFields()
