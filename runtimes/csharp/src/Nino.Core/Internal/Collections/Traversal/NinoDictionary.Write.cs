@@ -130,7 +130,9 @@ namespace Nino.Core
             else
             {
                 writer.WriteLength(count);
-                if (!typeof(TValue).IsValueType && ValueOffset >= 0 && count > NinoKind<TValueFormatter>.PrefetchThreshold &&
+                // Keyed dispatch decides at its generated entry, including whether any case can benefit.
+                if (!typeof(TValue).IsValueType && !NinoKind<TValueFormatter>.KeyedRuns &&
+                    ValueOffset >= 0 && count > NinoKind<TValueFormatter>.PrefetchThreshold &&
                     NinoPrefetch.Start<TValueFormatter>(run.Items(ValueOffset), read: false))
                 {
                     // Prefetch the values, but pass complete entries to the existing key and value writers.

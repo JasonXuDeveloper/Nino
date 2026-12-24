@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 #nullable disable
@@ -391,6 +392,12 @@ public class PrefetchTests
             [NinoType] public sealed class Fixed { public int A; public long B; }
             [NinoType] public struct Value { public int A; public string S; }
             [NinoType] public class Box<T> { public T Item; }
+            [NinoType] public abstract class RawBase { public int Id; }
+            [NinoType] public sealed class RawA : RawBase { public int A; }
+            [NinoType] public sealed class RawB : RawBase { public long B; }
+            [NinoType] public abstract class MixedBase { public int Id; }
+            [NinoType] public sealed class MixedA : MixedBase { public int A; }
+            [NinoType] public sealed class MixedB : MixedBase { public string B; }
             }
             """;
         var compilation = TestCompilation.Create("Pf" + Guid.NewGuid().ToString("N"),
@@ -413,6 +420,12 @@ public class PrefetchTests
         string Output(string type) =>
             sources.Single(s => s.HintName == $"NinoGen.Pf_{type}Formatter.g.cs").SourceText.ToString()
                 .Replace("__CS.", "global::Nino.Core.CompilerServices.");
+
+        string dispatch = sources.Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
+        Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.RawBase,"));
+        Assert.AreEqual(typeof(NinoPrefetched).GetMethod("TryWrite") != null,
+            dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
+        StringAssert.Contains(dispatch, "public bool HasRawPair => true;");
 
         // Two reference members at most, fields and auto-properties only, read directly.
         string item = Output("Item");

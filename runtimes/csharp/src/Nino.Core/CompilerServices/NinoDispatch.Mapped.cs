@@ -83,9 +83,6 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             bool header = WriteMap.UsesObjectHeader;
-            if (run.Count >= NinoPrefetch.LongRun && table.Ordinals == null &&
-                NinoPrefetch.TryWriteCases<TBase, TCases>(in run, ref writer, table, mapped: true))
-                return;
             if (header && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
                 WriteMappedWords<TBase, TCases>(in table, in run, ref writer);
             else if (header && table.HasBodies && !WritesCopies(in table, in run))

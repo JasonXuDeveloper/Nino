@@ -192,7 +192,8 @@ namespace Nino.Core.Internal
             bool inPlace = InPlace<T, TFormatter>();
             // A gathered chunk is short even when the collection is long. Use the source's
             // count for the cache budget and the actual number filled for all lookahead.
-            bool prefetch = !fromNodes && !typeof(T).IsValueType && count > NinoKind<TFormatter>.PrefetchThreshold;
+            bool prefetch = !fromNodes && !typeof(T).IsValueType && !NinoKind<TFormatter>.Runs &&
+                count > NinoKind<TFormatter>.PrefetchThreshold;
             long limit = count >= 0 ? count : int.MaxValue;
             long total = 0;
             int size = Unsafe.SizeOf<T>();

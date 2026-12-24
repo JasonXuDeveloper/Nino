@@ -27,12 +27,6 @@ namespace Nino.Core
                 count -= grouped;
             }
 
-            if (HeaderAndPayload)
-            {
-                CopyHeaderAndPayload(ref destination, ref source, count);
-                return;
-            }
-
             // Read each slot from source: an earlier store can overlap the next destination slot.
             // Only earlier stores may overlap, and the final store ends within its slot.
             ref byte keep = ref MemoryMarshal.GetArrayDataReference(PieceKeeps);
@@ -105,31 +99,6 @@ namespace Nino.Core
                 vectors.Store(Kept128(d, GroupFlags(c, d, f3, 0x32, 8)), ref destination, at + 48);
                 vectors.Store(Kept128(e, GroupFlags(d, f4)), ref destination, at + 64);
             }
-        }
-
-        // An isolated slot has a four-byte header and a full 16-byte payload. Load a pair before either is stored.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void CopyHeaderAndPayload(ref byte destination, ref byte source, int count)
-        {
-            for (; count >= 2; count -= 2)
-            {
-                uint a = source, b = Unsafe.Add(ref source, 20);
-                var first = Vector128.LoadUnsafe(ref source, 4);
-                var second = Vector128.LoadUnsafe(ref source, 24);
-                StorePayload(ref destination, a, first);
-                StorePayload(ref Unsafe.Add(ref destination, 20), b, second);
-                source = ref Unsafe.Add(ref source, 40);
-                destination = ref Unsafe.Add(ref destination, 40);
-            }
-            if (count != 0)
-                StorePayload(ref destination, source, Vector128.LoadUnsafe(ref source, 4));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void StorePayload(ref byte destination, uint flag, Vector128<byte> payload)
-        {
-            Unsafe.WriteUnaligned(ref destination, flag);
-            (payload & Vector128.Create(0U - flag).AsByte()).StoreUnsafe(ref destination, 4);
         }
 
         /// <summary>

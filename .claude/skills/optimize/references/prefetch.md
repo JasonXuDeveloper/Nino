@@ -91,6 +91,21 @@ prefetch again anywhere.
   checking each element flipped with assembly load order. The isolated ABBA rerun showed about 1–2%
   median improvement, within noise. Keep the batching variants in the experiment worktree.
 
+- Exclude fixed bodies from write lookahead when generating the dispatch. Use the exact
+  cases, including a concrete root, and emit no guard in the raw pair or direct loops.
+  Keep the read estimate independent. On native Haswell (best of two, e5f9075eb against
+  feat/storage-layer), prefetch took shuffled shape writes from 29.6 to 40.7 ms, set writes
+  from 30.9 to 44.0 ms and map writes from 41.8 to 49.3 ms. Exact type tests and constant
+  widths let the loads overlap already. Shape reuse reads went from 33.8 to 30.8 ms.
+  The same build took scattered item writes from 326 to 89.6 ms and reuse reads from
+  83.4 to 57.5 ms. Keep the two-stage lookahead for eligible objects.
+- Compare nested bodies as well as the top-level method. On the same x64 run,
+  `LockstepFrames` went from 1,097 to 2,074 ns without taking the prefetch path.
+  The four command types have raw bodies. Keep the inline exact tests and leave the
+  containing frame and player loops inline. `PolymorphicClassArray` went from 58.2 to
+  61.3 µs. Its variable body qualifies, so put the length test in the outlined
+  `WriteDenseRun` entry. For keyed entries use the generated `__WriteEntries` instead
+  of sampling the same values in the dictionary. The other 13 cases stayed within 5 %.
 - Keep the ordinary nested loop for recursive dispatch. In the local Arm64 FullOpts listing,
   `TreeNodeFormatter.__WriteBody` gained a `WriteEach` call for every short child list. Two
   `asm/loop.sh` pairs went from 6.50 to 8.75 and 6.92 to 9.55 µs. Restoring the inline
@@ -116,7 +131,7 @@ prefetch again anywhere.
   The cache budget divided by the estimated bytes per element is cached per formatter. Past that
   threshold, sample 17 addresses. A null or eight forward deltas in (0, 1024] leave the ordinary
   loop in place. For Arm64 reuse reads of small object-only types, count reverse steps too.
-  Share the 16-element driver between flat classes, dispatch, existing-object reads and gathered
+  Share the 16-element driver between flat classes, eligible dispatch, existing-object reads and gathered
   chunks. Estimate a gathered source by its total count, then bound all loads by the filled prefix.
   For a dictionary or set, follow the entry stride from the value, preserving the original key
   writer. Leave sparse entries and linked and tree walks alone. The ordinal loop already stages

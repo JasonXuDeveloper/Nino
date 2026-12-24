@@ -100,6 +100,14 @@ namespace Nino.Core.Internal
             }
         }
 
+        // Construct the run only after the count test. Inlining this into WriteDenseRun
+        // zeroed a stack slot even for short arrays (PolymorphicClassArray, x64 FullOpts).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
+                NinoRun.NoKey, NinoRun.AllInUse)), ref writer);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryWrite<T, TFormatter>(scoped in NinoRun run, ref Writer writer, bool flat = false)
             where TFormatter : struct, INinoFormatter<T>
@@ -131,40 +139,6 @@ namespace Nino.Core.Internal
             var chunks = new Chunks<TFormatter>(in run);
             while (chunks.Next(out var chunk))
                 NinoRuns.ReadClassElements<T, TFormatter>(ref Unsafe.As<byte, T>(ref chunk.First), chunk.Count, ref reader);
-            return true;
-        }
-
-        // A generated case set has no member accessor. The smallest reference object gives
-        // a conservative threshold for dispatch through such a base.
-        private readonly struct Dispatch : INinoFormatter
-        {
-            public int PrefetchBytes => 24;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryWriteCases<TBase, TCases>(scoped in NinoRun run, ref Writer writer,
-            NinoDispatch.WriteMap.Table table = default, bool mapped = false, bool bodies = false)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
-        {
-            if (!Long<Dispatch>(run.Count) || !Start<Dispatch>(in run, read: false))
-                return false;
-
-            var chunks = new Chunks<Dispatch>(in run);
-            while (chunks.Next(out var chunk))
-            {
-                if (bodies)
-                    NinoDispatch.WriteBodies<TBase, TCases>(ref chunk.First, chunk.Count, chunk.Stride, ref writer);
-                else if (mapped)
-                    NinoDispatch.WriteMappedRun<TBase, TCases>(table, NinoRun.Unscoped(chunk), ref writer);
-#if NET8_0_OR_GREATER
-                else if (run.Key != NinoRun.NoKey && default(TCases).HasRawPair)
-                    NinoDispatch.WriteRawBodyEntries<TBase, TCases>(NinoRun.Unscoped(chunk), ref writer);
-#endif
-                else
-                    NinoDispatch.WriteRun<TBase, TCases>(NinoRun.Unscoped(chunk), ref writer,
-                        entries: run.Key != NinoRun.NoKey, outlineUnknown: true);
-            }
             return true;
         }
 

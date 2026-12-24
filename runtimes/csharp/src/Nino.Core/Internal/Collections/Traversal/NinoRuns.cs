@@ -174,22 +174,18 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            if (row && (NinoKind<TFormatter>.Traits & NinoBodyTraits.CursorRow) != 0)
+            if (row && NinoKind<TFormatter>.OutlineRow)
             {
                 writer.UnsafeSetPosition(WriteCursorRow<T, TFormatter>(ref run.First, count,
-                    counted ? length : NoLength, writer.UnsafeBuffer, writer.Position));
+                    counted ? length : NoLength, ref writer));
                 return;
             }
 
             // Outline sparse writes, whose in-use test and stride need more live state.
             // A dense run keeps the caller's writer fields promotable through the common loop.
-            // Keep recursive dispatch inline. Outlining every child list in Tree added a
-            // call at every node. A generated subtype run has already taken its own path.
-            if ((!row && NinoElements.OutlineWriteEach<T, TFormatter>()) ||
-                (!typeof(T).IsValueType && (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0 &&
-                 NinoKind<TFormatter>.PrefetchThreshold != int.MaxValue))
+            if (!row && NinoElements.OutlineWriteEach<T, TFormatter>())
             {
-                WriteEach<T, TFormatter>(in run, counted ? length : NoLength, ref writer);
+                WriteEach<T, TFormatter>(in run, length, ref writer);
                 return;
             }
 
@@ -207,16 +203,22 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int WriteCursorRow<T, TFormatter>(scoped ref byte first, int count, int length,
-            NinoArrayBufferWriter buffer, int position)
+            ref Writer target)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
+            // Only cursor-native formatters may discard the calling writer's context.
+            if ((NinoKind<TFormatter>.Traits & NinoBodyTraits.CursorRow) == 0)
+            {
+                WriteEach<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse)), length, ref target);
+                return target.Position;
+            }
+            var writer = new Writer(target.UnsafeBuffer);
+            writer.UnsafeSetPosition(target.Position);
             if (length != NoLength)
                 writer.WriteLength(length);
             if (count > NinoKind<TFormatter>.PrefetchThreshold &&
-                NinoPrefetch.TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
-                    NinoRun.NoKey, NinoRun.AllInUse)), ref writer))
+                NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, ref writer))
                 return writer.Position;
 
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);

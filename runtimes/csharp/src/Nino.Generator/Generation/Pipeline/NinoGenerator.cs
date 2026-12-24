@@ -345,7 +345,8 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         RawCursorRead: BodyEmitter.CanReadRawDispatch(m),
                         BoundedRead: m.BoundedEntry ? m.Depth.Bound : -1,
                         CopyPlanBytes: m.HasDispatchCopyPlan ? m.Members.Sum(static member => member.Raw!.Bytes) : 0,
-                        BoundedWrite: BodyEmitter.HasBoundedDispatch(m))
+                        BoundedWrite: BodyEmitter.HasBoundedDispatch(m),
+                        PrefetchWrite: !m.RawBody && m.PrefetchWrite)
                     : null;
             })
             .Select(static (x, _) => new EquatableArray<DispatchEntry>(
@@ -354,11 +355,17 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         var closed = generics.Select(static (all, _) => new EquatableArray<DispatchEntry>(
                 all.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct()))
             .WithTrackingName("ClosedDispatch");
-        context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped), static (spc, x) =>
+        // A net8.0 project can reference the netstandard2.1 Core. Detect the actual
+        // compiler services instead of inferring their API from the consumer's TFM.
+        var prefetch = context.CompilationProvider.Select(static (c, _) =>
+            c.GetTypeByMetadataName("Nino.Core.CompilerServices.NinoPrefetched") is { } helpers &&
+            helpers.GetMembers("TryWrite").Length != 0 && helpers.GetMembers("TryWriteRow").Length != 0);
+        context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped)
+            .Combine(prefetch), static (spc, x) =>
         {
-            var (((entries, closedTargets), on), scoped) = x;
+            var ((((entries, closedTargets), on), scoped), canPrefetch) = x;
             if (on)
-                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped));
+                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped, canPrefetch));
         });
     }
 

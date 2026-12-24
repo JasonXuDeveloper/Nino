@@ -15,5 +15,23 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int At(object member) => NinoPrefetch.At(member);
+
+#if NET8_0_OR_GREATER
+        /// <summary>Only generated dispatch entries with eligible cases ask for lookahead.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWrite<T, TFormatter>(in NinoRun run, ref Writer writer)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T> =>
+            run.Count > NinoKind<TFormatter>.DispatchPrefetchThreshold &&
+            NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer);
+
+        /// <summary>The dense entry keeps its first reference and count separate for short runs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, ref Writer writer)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T> =>
+            count > NinoKind<TFormatter>.DispatchPrefetchThreshold &&
+            NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, ref writer);
+#endif
     }
 }

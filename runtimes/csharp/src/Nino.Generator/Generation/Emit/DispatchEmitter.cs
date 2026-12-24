@@ -64,7 +64,7 @@ internal static class DispatchEmitter
     private const string CompactServices = GeneratedCode.CompilerServicesPrefix;
 
     public static string Emit(EquatableArray<DispatchEntry> entries, EquatableArray<DispatchEntry> closedTargets,
-        bool fileScoped)
+        bool fileScoped, bool canPrefetch)
     {
         // Subtypes by base type name, in entry order.
         var subtypesOf = new Dictionary<string, List<DispatchEntry>>();
@@ -158,7 +158,7 @@ internal static class DispatchEmitter
                 if (own is { Count: > 0 })
                     w.Line("[global::System.CodeDom.Compiler.GeneratedCode(\"Nino.Generator.KeyedReadRun\", \"1\")]");
                 w.Open($"partial struct {e.Self}");
-                EmitBase(w, e.TypeName, own, services, closedForm: false, e, runLoop: true, writeTargets);
+                EmitBase(w, e.TypeName, own, services, closedForm: false, e, runLoop: true, writeTargets, canPrefetch);
                 w.Close();
                 w.Line();
                 continue;
@@ -387,7 +387,7 @@ internal static class DispatchEmitter
 
     /// <summary>The dispatch of the non-generic (or closed generic) base <paramref name="t"/> to <paramref name="subtypes"/>.</summary>
     private static void EmitBase(CodeWriter w, string t, List<DispatchEntry>? subtypes, string services, bool closedForm,
-        DispatchEntry? root, bool runLoop, HashSet<DispatchEntry> writeTargets)
+        DispatchEntry? root, bool runLoop, HashSet<DispatchEntry> writeTargets, bool canPrefetch = false)
     {
         // value.GetType() == typeof(X) compiles to one method table compare. WriteExactShallow is inlined where the
         // caller's inlining budget allows (the dispatch is inlined into its callers), else called as shared code. A
@@ -451,7 +451,7 @@ internal static class DispatchEmitter
             w.Line(WriteOtherCase(services, "ref writer"));
             w.Close();
             if (runLoop)
-                EmitWriteRun(w, t, root!, subtypes, services, strategy);
+                EmitWriteRun(w, t, root!, subtypes, services, strategy, canPrefetch);
         }
         else
         {
@@ -859,7 +859,7 @@ internal static class DispatchEmitter
     /// generated cases must inline into the Core loop. A concrete root tests its own type first.
     /// </summary>
     private static void EmitWriteRun(CodeWriter w, string t, DispatchEntry root, List<DispatchEntry> subtypes,
-        string services, WriteStrategy strategy)
+        string services, WriteStrategy strategy, bool canPrefetch)
     {
         string self = root.Self;
         string run = $"{services}NinoRun";
@@ -885,7 +885,13 @@ internal static class DispatchEmitter
         // and a collection of one to five values (StateSnapshot's components) paid a call and the run's copy. A large
         // one's stays out of line, as main's WriteElements did: left unmarked, the JIT inlined 20 subtypes' loop into
         // the bodies holding the collection (PolymorphicClass.__WriteBody: 25 to 116 stack accesses, #477).
-        w.Line(subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop ? GeneratedCode.Inline : GeneratedCode.NoInline);
+        // The exact-type loop must have the same IL for fixed bodies, even when the JIT
+        // would fold a guard. Only eligible hierarchies need an outlined selection point.
+        bool writeBodies = WritesDenseBodies(root, subtypes);
+        bool prefetch = canPrefetch &&
+            (root.IsTarget && root.PrefetchWrite || subtypes.Any(static s => s.PrefetchWrite));
+        bool inline = (!prefetch || writeBodies) && subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop;
+        w.Line(inline ? GeneratedCode.Inline : GeneratedCode.NoInline);
         w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer target)");
         w.Line($"if ({services}NinoObject.IsDeep(ref target))");
         w.Open();
@@ -894,7 +900,7 @@ internal static class DispatchEmitter
         w.Close();
         w.Line();
         bool rawBodies = (!root.IsTarget || root.RawBody) && subtypes.All(static subtype => subtype.RawBody);
-        EmitRunSplit(w, t, root, WritesDenseBodies(root, subtypes), rawBodies, services, strategy);
+        EmitRunSplit(w, t, root, writeBodies, rawBodies, prefetch, services, strategy);
         w.Line("#endif");
         w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
         w.Line($"bool {loops}.HasNodeWrite => true;");
@@ -903,13 +909,13 @@ internal static class DispatchEmitter
         w.Line($"return {services}NinoDispatch.WriteNodes<{t}, __Cases, __Walk>(walk, count, key, ref writer);");
         w.Close();
         w.Line("#endif");
-        if (WritesDenseBodies(root, subtypes))
-            EmitDenseWriteRun(w, root, services);
+        if (writeBodies)
+            EmitDenseWriteRun(w, root, services, prefetch);
         if (flat)
             EmitWriteFlat(w, root, services);
     }
 
-    private static void EmitDenseWriteRun(CodeWriter w, DispatchEntry root, string services)
+    private static void EmitDenseWriteRun(CodeWriter w, DispatchEntry root, string services, bool prefetch)
     {
         string t = root.TypeName;
         w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
@@ -920,6 +926,11 @@ internal static class DispatchEmitter
         w.Line($"{services}NinoRun.WriteDeepRow<{t}, {root.Self}>(ref first, count, ref writer);");
         w.Line("return;");
         w.Close();
+        if (prefetch)
+        {
+            w.Line($"if ({services}NinoPrefetched.TryWriteRow<{t}, {root.Self}>(ref first, count, ref writer))");
+            w.IndentedLine("return;");
+        }
         w.Line($"{services}NinoDispatch.WriteBodies<{t}, __Cases>(ref first, count, global::System.IntPtr.Size, ref writer);");
         w.Close();
         w.Line("#endif");
@@ -938,7 +949,7 @@ internal static class DispatchEmitter
     /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
     /// </summary>
     private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies, bool rawBodies,
-        string services, WriteStrategy strategy)
+        bool prefetch, string services, WriteStrategy strategy)
     {
         string run = $"{services}NinoRun";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
@@ -954,6 +965,13 @@ internal static class DispatchEmitter
             w.Line($"if (run.Count >= {FlatRunLength} && __WriteFlat(run, ref target))");
             w.Line("    return;");
             w.Line();
+        }
+
+        string tryWrite = $"{services}NinoPrefetched.TryWrite<{t}, {root.Self}>(in run, ref target)";
+        if (prefetch && !writeBodies)
+        {
+            w.Line($"if ({tryWrite})");
+            w.IndentedLine("return;");
         }
 
         string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
@@ -979,7 +997,16 @@ internal static class DispatchEmitter
         string entries = rawBodies
             ? $"{services}NinoDispatch.WriteRawBodyEntries<{t}, __Cases>(run, ref target)"
             : $"{writeRun}(run, ref target, entries: true, outlineUnknown: true)";
-        w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {entries};");
+        if (prefetch)
+        {
+            w.Open($"private static void __WriteEntries({run} run, ref {Core}Writer target)");
+            w.Line($"if ({tryWrite})");
+            w.IndentedLine("return;");
+            w.Line(entries + ";");
+            w.Close();
+        }
+        else
+            w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {entries};");
     }
 
     /// <summary>
