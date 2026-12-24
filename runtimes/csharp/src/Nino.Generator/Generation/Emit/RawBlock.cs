@@ -77,6 +77,8 @@ internal readonly struct RawBlock
     /// <summary>A contiguous slice of a model's immutable member array.</summary>
     internal readonly struct MemberRange(EquatableArray<MemberModel> members, int start, int count)
     {
+        public int Start => start;
+
         public int Count => count;
 
         public MemberModel this[int index] => members[start + index];

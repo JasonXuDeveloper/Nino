@@ -208,7 +208,9 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    and 0.51 to 0.92 (9V45) of main's speed in three A/B runs with the same kernel on both sides; with the dictionary's
    entries placed at each of the eight 8-byte offsets, both commits took 52 ns at offset 0 and 75 to 90 elsewhere on
    9V45, 106 and 107 to 160 on 9V74 (probe on `bench/ab`, 8ad569fa7). The sign to look for: the base itself has two
-   speeds when its process is started again.
+   speeds when its process is started again. `PADS="0 8 16 24 32 40 48 56" asm/loop.sh` sweeps the
+   place on a Linux machine: `IdleSave` writes read 0.81 of the base's speed in four runs with identical generated
+   code, and both builds took 355 to 437 ns over the sweep.
    On the test branch, `runtime-ab.yml` builds both sides of a Rust line with
    `RUSTFLAGS=-Cllvm-args=-align-all-functions=6` (every function at a 64-byte boundary): on Zen 5 identical code
    moved by 16 bytes changed timings by 10–50%. A side's env `NINO_AB_RUSTFLAGS=` builds without it. A side's env

@@ -89,4 +89,24 @@ internal static class MemberCode
         (member.Traits & FormatterTraits.String) != 0 ? $"writer.Write({value});"
         : (member.Traits & FormatterTraits.Utf8String) != 0 ? $"writer.WriteUtf8({value});"
         : null;
+
+    // Struct members may have padding, which WriteValue clears.
+    public static string RawWrite(TypeModel model, MemberModel member, string p, string offset)
+    {
+        string method = RawBlock.IsStruct(member) ? "WriteValue" : "Write";
+        return WriteFrom(model, member) is { } field
+            ? $"{CoreCompilerServices}NinoUnsafe.{method}In(ref {p}, {offset}, in {field});"
+            : $"{CoreCompilerServices}NinoUnsafe.{method}(ref {p}, {offset}, {Get(model, member, "value")});";
+    }
+
+    /// <summary>
+    /// The field to write a raw member from by reference (<c>NinoUnsafe.WriteIn</c>), or null to pass it by value:
+    /// fields wider than 8 bytes (Guid, decimal, structs), which by value the JIT copies to the stack and loads
+    /// again. Narrower values are better by value, where the load folds the field offset.
+    /// </summary>
+    public static string? WriteFrom(TypeModel model, MemberModel member) =>
+        !member.IsProperty && member.Access is MemberAccess.Direct or MemberAccess.Cast &&
+        (RawBlock.IsStruct(member) || member.Raw!.Bytes > 8)
+            ? Ref(model, member, "value")
+            : null;
 }

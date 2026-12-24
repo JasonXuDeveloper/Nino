@@ -411,7 +411,7 @@ internal sealed partial class BodyEmitter
         }
 
         for (int i = 0; i < _m.Members.Length; i++)
-            _w.Line(RawWrite(_m.Members[i], "destination", block.Offsets[i] == "0" ? "offset" : "offset + " + block.Offsets[i]));
+            _w.Line(RawWrite(_m, _m.Members[i], "destination", block.Offsets[i] == "0" ? "offset" : "offset + " + block.Offsets[i]));
         _w.Close();
         _w.Line();
         _w.Line(_names.Inline);
@@ -516,7 +516,7 @@ internal sealed partial class BodyEmitter
             string offset = offsets[i];
             if (member.Raw != null)
             {
-                _w.Line(RawWrite(member, "destination", offset));
+                _w.Line(RawWrite(_m, member, "destination", offset));
                 continue;
             }
 

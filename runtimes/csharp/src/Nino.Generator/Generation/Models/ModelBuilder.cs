@@ -67,6 +67,11 @@ internal static partial class ModelBuilder
         bool instantiable = kind is FormatterKind.Class or FormatterKind.SealedClass;
         bool fixedSize = !rawStruct && facts.IsFixedSize(type);
         int prefetchBytes = diagnostics == null ? PrefetchRules.Bytes(type, kind, generic, fixedSize) : 0;
+        // The analyzer reads neither the item chains nor the bounded writer's prefix.
+        var flat = diagnostics == null
+            ? FlatRules.Build(type, kind, rawStruct, shape.Format, generic, trackReferences, collection != null, pooled,
+                shape.HasCallbacks, construction, members, built.Symbols, facts)
+            : null;
         string typeName = Global(type);
         return new TypeModel(
             TypeName: typeName,
@@ -115,11 +120,11 @@ internal static partial class ModelBuilder
             Callbacks: kind == FormatterKind.Union ? null :
                 Callbacks.Build(type, kind, rawStruct, construction, facts, diagnostics),
             Cases: cases,
-            // The analyzer reads nothing of it.
-            Flat: diagnostics == null
-                ? FlatRules.Build(type, kind, rawStruct, shape.Format, generic, trackReferences, collection != null, pooled,
-                    shape.HasCallbacks, construction, members, built.Symbols, facts)
-                : null);
+            Flat: flat,
+            WritePrefixBlocks: diagnostics == null && flat == null && kind == FormatterKind.SealedClass &&
+                               !generic && shape.Format == NinoFormat.Positional &&
+                               type.BaseType?.SpecialType == SpecialType.System_Object
+                ? FlatRules.WritePrefixBlocks(members, built.Symbols) : default);
     }
 
     private static EquatableArray<UnionCase> BuildUnionCases(INamedTypeSymbol type, TypeFacts facts,

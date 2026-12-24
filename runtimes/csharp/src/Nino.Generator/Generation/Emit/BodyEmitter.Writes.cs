@@ -47,9 +47,9 @@ internal sealed partial class BodyEmitter
         _w.Line("long __bound = __string.MaxSize(ref __textItem);");
         _w.Line("ref byte __start = ref writer.UnsafeCursor(out int __available);");
         _w.Open($"if (__bound + {fixedSize} <= __available)");
-        _w.Line(RawWrite(members[0], "__start", "0"));
+        _w.Line(RawWrite(_m, members[0], "__start", "0"));
         _w.Line($"int __after = {beforeSize} + __string.WriteAt(ref {CompilerServices}Unsafe.Add(ref __start, {beforeSize}), (int)__bound, ref __textItem);");
-        _w.Line(RawWrite(members[2], "__start", "__after"));
+        _w.Line(RawWrite(_m, members[2], "__start", "__after"));
         _w.Line($"int __written = __after + {afterSize};");
         _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref __start, __written), __available - __written);");
         _w.Line("return;");
@@ -123,7 +123,7 @@ internal sealed partial class BodyEmitter
                 }
             }
 
-            _w.Line(RawWrite(group[i], p, block.Offsets[i]));
+            _w.Line(RawWrite(_m, group[i], p, block.Offsets[i]));
         }
 
         return p;
@@ -176,9 +176,9 @@ internal sealed partial class BodyEmitter
 
             if (group.Count == 1)
             {
-                if (WriteFrom(first) != null)
+                if (WriteFrom(_m, first) != null)
                 {
-                    _w.Line(RawWrite(first, $"writer.Reserve({first.Raw!.Expression})", "0"));
+                    _w.Line(RawWrite(_m, first, $"writer.Reserve({first.Raw!.Expression})", "0"));
                     continue;
                 }
 
@@ -312,7 +312,17 @@ internal sealed partial class BodyEmitter
     private void EmitBoundedStores(MemberRange run, bool keyed, string id, string cursor, string written, string startOffset)
     {
         _w.Line($"int {written} = {startOffset};");
-        for (int i = 0; i < run.Count; i++)
+        int prefix = 0;
+        if (!keyed && run.Start == 0 && _m.WritePrefixBlocks.Length != 0)
+        {
+            prefix = WritePrefixCount();
+            int bytes = 0;
+            for (int i = 0; i < prefix; i++)
+                bytes += run[i].Raw!.Bytes;
+            _w.Line($"__WritePrefix(value, ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}));");
+            _w.Line($"{written} += {bytes};");
+        }
+        for (int i = prefix; i < run.Count; i++)
         {
             var member = run[i];
             string start = id + "Member" + i, size = id + "Size" + i;
@@ -324,7 +334,7 @@ internal sealed partial class BodyEmitter
             string offset = keyed ? start : written;
             if (member.Raw is { } raw)
             {
-                _w.Line(RawWrite(member, cursor, offset));
+                _w.Line(RawWrite(_m, member, cursor, offset));
                 _w.Line($"int {size} = {raw.Expression};");
             }
             else if (IsBoundedString(member) || RawSequenceElement(member) != null)
@@ -343,6 +353,62 @@ internal sealed partial class BodyEmitter
             if (keyed)
                 _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursor}, {written} + {NinoWire.KeySize}, {size});");
             _w.Line($"{written} = {offset} + {size};");
+        }
+    }
+
+    private int WritePrefixCount()
+    {
+        int count = 0;
+        while (_m.Members[count] is { Raw.IsConstant: true, IsProperty: false, Access: MemberAccess.Direct })
+            count++;
+        return count;
+    }
+
+    public void EmitWritePrefix()
+    {
+        var blocks = _m.WritePrefixBlocks;
+        _w.Line();
+        _w.Open("private static class __PrefixLayout");
+        _w.Line("internal static readonly bool CanCopy = Prove();");
+        _w.Open("private static bool Prove()");
+        _w.Line($"var value = {CoreCompilerServices}NinoBlockCheck.Probe<{T}>();");
+        _w.Line("return value != null");
+        for (int i = 0; i < blocks.Length; i++)
+            FlatEmitter.EmitBlockProof(_w, _m, blocks[i], i == blocks.Length - 1 ? ";" : "");
+        _w.Close();
+        _w.Close();
+
+        _w.Line(_names.Inline);
+        _w.Open($"private static void __WritePrefix({T} value, ref byte destination)");
+        _w.Open("if (__PrefixLayout.CanCopy)");
+        EmitWritePrefixStores(useBlocks: true);
+        _w.Line("return;");
+        _w.Close();
+        EmitWritePrefixStores(useBlocks: false);
+        _w.Close();
+    }
+
+    private void EmitWritePrefixStores(bool useBlocks)
+    {
+        int block = 0, offset = 0, count = WritePrefixCount();
+        for (int i = 0; i < count;)
+        {
+            var member = _m.Members[i];
+            string start = offset.ToString(CultureInfo.InvariantCulture);
+            if (useBlocks && block < _m.WritePrefixBlocks.Length && _m.WritePrefixBlocks[block].Member == i)
+            {
+                int end = i + _m.WritePrefixBlocks[block++].Count;
+                int bytes = 0;
+                for (; i < end; i++)
+                    bytes += _m.Members[i].Raw!.Bytes;
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.Copy(ref {CompilerServices}Unsafe.Add(ref destination, {start}), " +
+                        $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {MemberCode.Ref(_m, member, "value")}), {bytes});");
+                offset += bytes;
+                continue;
+            }
+            _w.Line(RawWrite(_m, member, "destination", start));
+            offset += member.Raw!.Bytes;
+            i++;
         }
     }
 
@@ -422,24 +488,4 @@ internal sealed partial class BodyEmitter
         string value = Get(_m, member, "value");
         _w.Line(DirectWrite(member, value) ?? $"default({Formatter(member)}).Serialize({value}, ref writer);");
     }
-
-    // Struct members may have padding, which WriteValue clears.
-    private string RawWrite(MemberModel member, string p, string offset)
-    {
-        string method = RawBlock.IsStruct(member) ? "WriteValue" : "Write";
-        return WriteFrom(member) is { } field
-            ? $"{CoreCompilerServices}NinoUnsafe.{method}In(ref {p}, {offset}, in {field});"
-            : $"{CoreCompilerServices}NinoUnsafe.{method}(ref {p}, {offset}, {Get(_m, member, "value")});";
-    }
-
-    /// <summary>
-    /// The field to write a raw member from by reference (<c>NinoUnsafe.WriteIn</c>), or null to pass it by value:
-    /// fields wider than 8 bytes (Guid, decimal, structs), which by value the JIT copies to the stack and loads
-    /// again. Narrower values are better by value, where the load folds the field offset.
-    /// </summary>
-    private string? WriteFrom(MemberModel member) =>
-        !member.IsProperty && member.Access is MemberAccess.Direct or MemberAccess.Cast &&
-        (RawBlock.IsStruct(member) || member.Raw!.Bytes > 8)
-            ? MemberCode.Ref(_m, member, "value")
-            : null;
 }

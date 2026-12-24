@@ -100,7 +100,7 @@ internal static class FlatRules
                 continue;
             }
 
-            if (member.Raw != null)
+            if (member.Raw != null || IsNativeWord(member))
                 continue;
             if ((nested[i] = Nested(member, symbols[i], facts)) is not { } inner)
                 return null;
@@ -157,7 +157,7 @@ internal static class FlatRules
                 continue;
             }
 
-            var raw = member.Raw!;
+            var raw = FieldRaw(member);
             // A positional class's field whose memory is its bytes on the wire (a primitive, a bool, a raw struct
             // without padding: #444) starts a block, which takes every next member that lies right after it in the
             // object; the startup check proves the offsets, a read checks the bools in the block's bytes (NinoBlockAt's
@@ -168,7 +168,8 @@ internal static class FlatRules
                 while (end < members.Count && nested[end] == null && Continues(members, offsets, joinable, sizes, end))
                     end++;
                 // A block of one: a struct copied as its bytes (proven at startup); a primitive's or a bool's own item.
-                var single = raw.Read == RawRead.Bool ? FlatItemKind.Bool
+                var single = IsNativeWord(member) ? FlatItemKind.NativeWord
+                    : raw.Read == RawRead.Bool ? FlatItemKind.Bool
                     : raw.IsConstant && raw.Read == RawRead.Plain ? FlatItemKind.Value
                     : FlatItemKind.Block;
                 items.Add(new FlatItem(end - i > 1 ? FlatItemKind.Block : single, i, end - i));
@@ -184,7 +185,8 @@ internal static class FlatRules
 
             // A struct with padding, or a value Untrusted mode checks (DateTime, decimal) where nothing proves its
             // memory (a property's, a struct's, a region's): its own item, padding cleared and values checked.
-            items.Add(new FlatItem(!raw.IsConstant || raw.Read != RawRead.Plain ? FlatItemKind.Struct : FlatItemKind.Value,
+            items.Add(new FlatItem(IsNativeWord(member) ? FlatItemKind.NativeWord
+                : !raw.IsConstant || raw.Read != RawRead.Plain ? FlatItemKind.Struct : FlatItemKind.Value,
                 i++, 1, property));
         }
 
@@ -219,7 +221,8 @@ internal static class FlatRules
             StableGetters: stableGetters,
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
-            ReadSingle: readSingle, GenericBlock: genericBlock);
+            ReadSingle: readSingle, GenericBlock: genericBlock,
+            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true));
     }
 
     // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,
@@ -376,8 +379,10 @@ internal static class FlatRules
     private static bool Joinable(MemberModel member, ISymbol symbol, out int bytes)
     {
         bytes = 0;
-        if (member.IsProperty || member.Raw is not { } raw || symbol is not IFieldSymbol field)
+        if (member.IsProperty || symbol is not IFieldSymbol field ||
+            (member.Raw == null && !IsNativeWord(member)))
             return false;
+        var raw = FieldRaw(member);
         if (raw.IsConstant && raw.Read != RawRead.Checked)
         {
             bytes = raw.Bytes;
@@ -386,6 +391,43 @@ internal static class FlatRules
 
         return RawLayout.Canonical(field.Type, out bytes, out _, out bool padded) && !padded && bytes > 0 &&
                (!raw.IsConstant || raw.Bytes == bytes);
+    }
+
+    // Only the built-in native integer formatters have the eight-byte scalar fallback.
+    internal static bool IsNativeWord(MemberModel member) =>
+        member.Formatter.Name is TypeNames.Core + "IntPtrFormatter" or TypeNames.Core + "UIntPtrFormatter";
+
+    internal static RawSize FieldRaw(MemberModel member) => member.Raw ?? RawSize.Constant(sizeof(long));
+
+    /// <summary>Contiguous raw blocks in a non-flat record's bounded fixed prefix.</summary>
+    public static EquatableArray<FlatItem> WritePrefixBlocks(IReadOnlyList<MemberModel> members,
+        IReadOnlyList<ISymbol> symbols)
+    {
+        int count = 0;
+        while (count < members.Count && members[count] is
+               { Raw.IsConstant: true, IsProperty: false, Access: MemberAccess.Direct })
+            count++;
+        // For a short header, the startup flag test costs more than it saves.
+        if (count < 8 || count == members.Count || members.Count != symbols.Count)
+            return default;
+
+        var offsets = PredictedOffsets(members, symbols);
+        var sizes = new int[count];
+        var joinable = new bool[count];
+        for (int i = 0; i < count; i++)
+            joinable[i] = Joinable(members[i], symbols[i], out sizes[i]);
+
+        var blocks = new List<FlatItem>();
+        for (int start = 0; start < count;)
+        {
+            int end = start + 1;
+            while (end < count && Continues(members, offsets, joinable, sizes, end))
+                end++;
+            if (end - start > 1)
+                blocks.Add(new FlatItem(FlatItemKind.Block, start, end - start));
+            start = end;
+        }
+        return blocks.Count >= 2 ? new EquatableArray<FlatItem>(blocks) : default;
     }
 
     /// <summary>
@@ -411,7 +453,7 @@ internal static class FlatRules
         for (int i = 0; i < members.Count; i++)
         {
             offsets[i] = -1;
-            if (members[i].Raw == null || symbols[i] is not IFieldSymbol field)
+            if ((members[i].Raw == null && !IsNativeWord(members[i])) || symbols[i] is not IFieldSymbol field)
                 continue;
             if (done.Add(field.ContainingType))
                 Place(field.ContainingType, placed);
@@ -477,7 +519,8 @@ internal static class FlatRules
             SpecialType.System_Boolean or SpecialType.System_Byte or SpecialType.System_SByte => 1,
             SpecialType.System_Char or SpecialType.System_Int16 or SpecialType.System_UInt16 => 2,
             SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => 4,
-            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => 8,
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr => 8,
             _ => -1,
         };
     }

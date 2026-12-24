@@ -12,6 +12,9 @@ AssemblyLoadContext.Default.Resolving += (context, name) =>
 };
 var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly).GetTypes().FirstOrDefault(t => t.Name == args[1])
     ?? throw new ArgumentException($"no benchmark class {args[1]}");
+// PAD=n moves everything the class allocates by n bytes: a difference between two builds that a sweep of 0 to 56 also
+// shows within one build is the data's place in a cache line, not the code.
+var pad = new byte[int.Parse(Environment.GetEnvironmentVariable("PAD") ?? "0")];
 object instance = Activator.CreateInstance(type)!;
 foreach (var setup in type.GetMethods().Where(m => m.GetCustomAttributes().Any(a => a.GetType().Name == "GlobalSetupAttribute")))
     setup.Invoke(instance, null);
@@ -54,3 +57,4 @@ for (long n = 1; clock.Elapsed.TotalSeconds < seconds;)
 GC.KeepAlive(last);
 times.Sort();
 Console.WriteLine($"{args[2]} best {times[0]:F0} ns median {times[times.Count / 2]:F0} ns");
+GC.KeepAlive(pad);

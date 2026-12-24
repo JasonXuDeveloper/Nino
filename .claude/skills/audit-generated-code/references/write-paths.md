@@ -58,6 +58,26 @@ claim still needs runner numbers (`benchmark`).
   Evidence: `Articles` (title, author, a body of some 1,800 characters, summary) wrote in 63 us with its four strings in one run and
   in 55 with one each (main 56.5; local x64 Haswell, bisected to bd13b6b59); `MediaContent`, `StackOverflowPage`,
   `NullableObjects`, `Players`, `OrderBooks` and `IdleSave` stayed within 1 % (best of three rounds).
+  - **Capture several short fields in a sealed record's flat cursor write.** Check a constant maximum for the record
+    and use the same snapshots for the stores. Stop taking snapshots at the first string above 16 characters and use
+    the ordinary cursor. The short encoder shares the charset decision with the regular encoder and omits its long
+    branches. The dictionary loop already sizes its complete entry. A short-record trial before that size walk
+    did not consistently help `GuidClassMap1000` on local Arm64.
+    The retained flat write measured 3.50 to 3.42 µs for `StringClassList1000` and 17.83 to 17.87 µs for `Articles`
+    in the final local Arm64 rounds (fastest round median).
+
+- **Keep wire order and prove each candidate block's field offsets at first use.** CoreCLR groups primitive fields
+  by their runtime widths. The `Primitives` fixture's 61-byte prefix spans several non-adjacent groups. `nint` and
+  `nuint` use eight-byte wire slots even on 32-bit and can join a proven block only where their storage fits.
+  The existing flat run copies the proven spans as constant-width blocks, with scalar native-word conversion and
+  Boolean checks on the field path. In a non-flat bounded record, check the fixed prefix layout once and use one
+  cached result to select the block stores inside the already reserved window. Rejecting the layout keeps the same
+  scalar stores in the same wire order.
+  Local `PrimitivesArray1000` fell from 6.85 to 3.36 µs. The faster baseline observed for `MixedArray1000` was
+  14.85 µs versus 10.02 µs after the proven prefix copies.
+  A bounded string field in a newly eligible native-word chain rechecks its captured value against the
+  reservation. Applying that check to all existing bounded string items moved `GuidClassMap1000` from
+  3.80 to 4.74 µs and `SimpleClasses` from 6.36 to 7.02 µs on local Arm64.
 
 - **Capture a raw sequence's storage and count once when sizing a member run.** Use the same span for the
   count, the bound, and the copy, with the normal raw layout kernel so padding and nullable slots retain their
