@@ -90,7 +90,7 @@ namespace Nino.Core.CompilerServices
             }
 
             if (bufferWriter is NinoArrayBufferWriter buffer &&
-                NinoSized.TryWriteArray<T[], ArrayFormatter<T, TFormatter>>(value, buffer))
+                NinoSized.TryWriteArray<T, TFormatter>(value, buffer))
                 return;
 
             WriteArrayFallback<T, TFormatter>(value, bufferWriter);
@@ -109,22 +109,14 @@ namespace Nino.Core.CompilerServices
             if (NinoLimits.Untrusted || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy))
                 return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
-            int size = NinoBlockPlan<T, TFormatter>.ReadSize;
-            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Block || size <= 0)
+            int size = NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw
+                ? Unsafe.SizeOf<T>() : NinoBlockPlan<T, TFormatter>.ReadSize;
+            if (size <= 0 || (NinoKind<T, TFormatter>.Kind != NinoElementKind.Block &&
+                NinoKind<T, TFormatter>.Kind != NinoElementKind.Raw))
                 return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
             if (!BitConverter.IsLittleEndian)
                 NinoThrow.BigEndianHost();
-            if (!Reader.TryReadFixedCount(data, size, out int count))
-                return null;
-
-            var value = NinoUnsafe.NewArray<T>(count, NinoBlockPlan<T, TFormatter>.Mapped);
-            ref byte source = ref Unsafe.Add(ref MemoryMarshal.GetReference(data), NinoWire.LengthSize);
-            ref T first = ref NinoUnsafe.GetArrayDataReference(value);
-            if (NinoBlockPlan<T, TFormatter>.HasSignedFields)
-                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref source, ref first, count, size);
-            else
-                NinoBlockCollections.ReadAll<T, TFormatter>(ref source, ref first, count, size);
-            return value;
+            return NinoRuns.ReadNewArray<T, TFormatter>(data, size);
         }
 
 #endif

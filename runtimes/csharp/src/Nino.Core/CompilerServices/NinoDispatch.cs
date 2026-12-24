@@ -337,9 +337,7 @@ namespace Nino.Core.CompilerServices
             ref byte source = ref CopySource(value, plan);
             if (width == sizeof(int))
             {
-                uint word = Unsafe.ReadUnaligned<uint>(ref source);
-                uint tag = unchecked((uint)id);
-                NinoUnsafe.Write(ref destination, BitConverter.IsLittleEndian ? tag | ((ulong)word << 32) : ((ulong)tag << 32) | word);
+                NinoUnsafe.Write(ref destination, PackFourBytes(ref source, id));
                 return;
             }
             NinoUnsafe.Write(ref destination, id);
@@ -354,9 +352,13 @@ namespace Nino.Core.CompilerServices
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong PackFourBytes(object value, int id, int offset)
+        private static ulong PackFourBytes(object value, int id, int offset) =>
+            PackFourBytes(ref Unsafe.Add(ref NinoObject.DataAnchor(value), offset), id);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong PackFourBytes(ref byte source, int id)
         {
-            uint payload = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref NinoObject.DataAnchor(value), offset));
+            uint payload = Unsafe.ReadUnaligned<uint>(ref source);
             uint tag = unchecked((uint)id);
             return BitConverter.IsLittleEndian ? tag | ((ulong)payload << 32) : ((ulong)tag << 32) | payload;
         }
@@ -378,9 +380,10 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            if (WriteMap.UsesObjectHeader && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
+            bool header = WriteMap.UsesObjectHeader;
+            if (header && table.UniformPlan < 0 && BodyLength(table.UniformPlan) == sizeof(int))
                 WriteMappedWords<TBase, TCases>(in table, in run, ref writer);
-            else if (WriteMap.UsesObjectHeader && table.HasBodies && !WritesCopies(in table, in run))
+            else if (header && table.HasBodies && !WritesCopies(in table, in run))
             {
                 // One call of the direct loop, so that the JIT inlines it, and with it the generated bodies, here.
                 if (table.Ordinals != null && run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
@@ -389,12 +392,10 @@ namespace Nino.Core.CompilerServices
                 else
                     WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
             }
-            else if (WriteMap.UsesObjectHeader && NinoUnsafe.Is64Bit && table.OverlappingWords)
+            else if (header && NinoUnsafe.Is64Bit && table.OverlappingWords)
                 WriteMappedRun<TBase, TCases, OverlappingWidth>(table, run, ref writer, true);
-            else if (WriteMap.UsesObjectHeader)
-                WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, true);
             else
-                WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, false);
+                WriteMappedRun<TBase, TCases, VariableWidth>(table, run, ref writer, header);
         }
 
         // Whether a mixed base's run goes to the grouped copies.
@@ -576,6 +577,7 @@ namespace Nino.Core.CompilerServices
         {
             ref var first = ref table.First();
             ref byte item = ref run.First;
+            nint stride = run.Stride;
             int remaining = run.Count;
             int offset = (table.UniformPlan >> 16) & 0x7FFF;
             var cursor = new NinoWriteCursor(ref writer);
@@ -584,15 +586,15 @@ namespace Nino.Core.CompilerServices
                 // Bound any extra space requested ahead of a null, registry case or a short final segment.
                 int count = Math.Min(remaining, 1024);
                 ref byte destination = ref cursor.Room(count * sizeof(ulong), ref writer);
-                int written = table.WriteWordBlock(ref item, run.Stride, count, ref destination, offset);
+                int written = table.WriteWordBlock(ref item, stride, count, ref destination, offset);
                 cursor.Advance(written * sizeof(ulong));
-                item = ref Unsafe.Add(ref item, run.Stride * written);
+                item = ref Unsafe.Add(ref item, stride * written);
                 remaining -= written;
                 if (written != count)
                 {
                     TBase value = NinoRun.Value<TBase>(ref item);
                     WriteMappedOne<TBase, TCases>(value, Resolve(table, ref first, value, true), ref cursor, ref writer);
-                    item = ref Unsafe.Add(ref item, run.Stride);
+                    item = ref Unsafe.Add(ref item, stride);
                     remaining--;
                 }
             }
@@ -710,17 +712,28 @@ namespace Nino.Core.CompilerServices
                     WriteWord<TKey>(ref key, ref cursor, ref writer);
                 }
 
-                if (value == null)
-                    NinoWriteCursor.Null(ref cursor, ref writer);
-                else if (
+                WriteCase<TBase, TCases>(value,
 #if NET8_0_OR_GREATER
-                    (typeof(TKey) != typeof(EncodedKey) && cases.HasRawPair) ||
+                    typeof(TKey) != typeof(EncodedKey) && cases.HasRawPair,
+#else
+                    false,
 #endif
-                    !cases.TryWrite(value, ref cursor, ref writer))
-                    NinoWriteCursor.Other(value, ref cursor, ref writer, outlineUnknown);
+                    ref cursor, ref writer, outlineUnknown);
             }
 
             cursor.Back(ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteCase<TBase, TCases>(TBase value, bool registryOnly, ref NinoWriteCursor cursor,
+            ref Writer writer, bool outlineUnknown)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
+            if (value == null)
+                NinoWriteCursor.Null(ref cursor, ref writer);
+            else if (registryOnly || !default(TCases).TryWrite(value, ref cursor, ref writer))
+                NinoWriteCursor.Other(value, ref cursor, ref writer, outlineUnknown);
         }
 
         private readonly struct NoWalkKey { }
@@ -784,10 +797,7 @@ namespace Nino.Core.CompilerServices
                 }
 
                 TBase value = NinoRun.Value<TBase>(ref slot);
-                if (value == null)
-                    NinoWriteCursor.Null(ref cursor, ref writer);
-                else if (typeof(TDepth) == typeof(DeepNodes) || !default(TCases).TryWrite(value, ref cursor, ref writer))
-                    NinoWriteCursor.Other(value, ref cursor, ref writer, outline: true);
+                WriteCase<TBase, TCases>(value, typeof(TDepth) == typeof(DeepNodes), ref cursor, ref writer, true);
             }
             cursor.Back(ref writer);
             if (count >= 0 ? left != 0 || !Unsafe.IsNullRef(ref walk.TakeValue())

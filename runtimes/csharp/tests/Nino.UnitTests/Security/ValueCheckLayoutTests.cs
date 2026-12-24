@@ -384,8 +384,10 @@ public class ValueCheckLayoutTests
     {
         foreach (int wordAt in new[] { 0, 8 })
         {
-            var plan = new NinoSignedLanePlan(wordAt, 0, 8, 10, 504_000_000_000L,
+            var bytes = new NinoBlockBytes(new[] { wordAt, 0, 8, 8 - wordAt, 8, 2 }, 10, 16);
+            var field = new NinoSignedField(wordAt, 8 - wordAt, 504_000_000_000L,
                 (ulong)DateTime.MaxValue.Ticks - 1_008_000_000_000UL, 840);
+            var plan = new NinoSignedLanePlan(bytes, new[] { field });
             CheckSignedLanes(plan.Move128<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
             CheckSignedLanes(plan.Move256<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
             CheckSignedLanes(plan.Move512<NinoSignedLanePlan.CheckedCopy>, 4, wordAt);
@@ -394,7 +396,7 @@ public class ValueCheckLayoutTests
 
     private static void CheckSignedLanes(ReadSignedLanes read, int width, int wordAt)
     {
-        foreach (int count in new[] { width, width + 1, 2 * width - 1, 2 * width + 1 })
+        foreach (int count in new[] { width, width + 1, 2 * width - 1, 2 * width, 2 * width + 1, 3 * width + 1 })
         {
             var bytes = new byte[10 * count];
             var target = new byte[16 * count + 1];

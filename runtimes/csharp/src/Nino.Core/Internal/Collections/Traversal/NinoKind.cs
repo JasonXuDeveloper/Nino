@@ -4,6 +4,10 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
+    // A fused read checks as it copies into private storage. Reuse needs a separate preflight
+    // before publishing any changes. Other checked layouts keep their existing validation path.
+    internal enum NinoReadCheck { None, Separate, Fused }
+
     /// <summary>
     /// How a collection moves the elements of a value type without references: one path per kind, the same in every
     /// collection, decided once by <see cref="NinoKind{T,TFormatter}"/> in the order the members are listed (#355).
@@ -175,6 +179,13 @@ namespace Nino.Core.Internal
     {
         /// <summary>The kind, in the order of <see cref="NinoElementKind"/>.</summary>
         public static readonly NinoElementKind Kind = Decide();
+
+        internal static readonly NinoReadCheck Check = Kind switch
+        {
+            NinoElementKind.Raw => NinoLayout<T>.Check,
+            NinoElementKind.Block => NinoBlockPlan<T, TFormatter>.Check,
+            _ => NinoReadCheck.Separate
+        };
 
         /// <summary><see cref="NinoKind.Stride{T,TFormatter}"/>.</summary>
         public static readonly int Stride = Kind switch
