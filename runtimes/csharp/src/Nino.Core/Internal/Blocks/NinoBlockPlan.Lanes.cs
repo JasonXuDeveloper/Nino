@@ -36,8 +36,10 @@ namespace Nino.Core.Internal
             _lower = wordFirst ? Vector128.Create((ulong)lower, signed) : Vector128.Create(signed, (ulong)lower);
             var signedRange = (ulong)(2 * maxSigned) << 16;
             _range = wordFirst ? Vector128.Create(range, signedRange) : Vector128.Create(signedRange, range);
-            _keep = wordFirst ? Vector128.Create(ulong.MaxValue, uint.MaxValue) :
-                Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue);
+            // As uints: .NET 8's unoptimized Arm64 code makes both halves of the ulong constant
+            // (uint.MaxValue, ulong.MaxValue) all ones, and every valid offset below zero would be rejected.
+            _keep = (wordFirst ? Vector128.Create(uint.MaxValue, uint.MaxValue, uint.MaxValue, 0U) :
+                Vector128.Create(uint.MaxValue, 0U, uint.MaxValue, uint.MaxValue)).AsUInt64();
         }
 
         private static Vector128<byte> ShuffleMask(int wordAt, int wireWord, int wireSigned, int at)
