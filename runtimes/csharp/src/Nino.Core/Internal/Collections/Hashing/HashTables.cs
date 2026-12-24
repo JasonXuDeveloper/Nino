@@ -102,10 +102,10 @@ namespace Nino.Core.Internal
             !RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
 #endif
 
-        private static readonly bool GuardedSetStrings = GuardsStringSets && SetReferenceChains &&
-            SetAt.Value.Comparer >= 0 && ObjectTypes.Passes(CheckGuardedSetStrings);
-        private static readonly bool GuardedMapStrings = GuardsStringMaps && MapReferences &&
-            MapAt.Value.Comparer >= 0 && ObjectTypes.Passes(CheckGuardedMapStrings);
+        internal static readonly IEqualityComparer<string> GuardedSetComparer = FindGuardedSetComparer();
+        // A fresh string dictionary normally casts its internal comparer on every construction.
+        // Reuse the verified instance, including the public default comparer it exposes.
+        internal static readonly IEqualityComparer<string> GuardedMapComparer = FindGuardedMapComparer();
 
         // Hashing 0 to 3: hash codes as they are or masked to 31 bits; a bucket holds its first entry's index + 1 or
         // its index.
@@ -241,14 +241,25 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool CanFillStringSet(HashSet<string> set, int count) =>
-            GuardedSetStrings && !NinoLimits.Untrusted &&
-            (count >= FillFrom || count - 1 > NinoLimits.MaxHashCollisions) && Empty(set, count);
+            GuardedSetComparer != null && !NinoLimits.Untrusted && count > 0 && Empty(set, count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool CanFillStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
-            GuardedMapStrings && !NinoLimits.Untrusted && count >= FillFrom && Empty(dictionary, count);
+        internal static bool CanFillNewStringMap(int count, int capacity) =>
+            GuardedMapComparer != null && !NinoLimits.Untrusted && count > 0 && capacity == count;
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CanFillStringMap<TValue>(Dictionary<string, TValue> map, int count) =>
+            GuardedMapComparer != null && !NinoLimits.Untrusted && count > 0 &&
+            ReferenceEquals(ObjectFields.At<IEqualityComparer<string>>(map, MapAt.Value.Comparer), GuardedMapComparer) &&
+            Empty(map, count, MapFields);
+
+        // A cleared destination must keep its own comparer and identity. Below the collision limit
+        // no bucket can need a randomized replay, even if every key lands in the same bucket.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CanRefillStringMap<TValue>(Dictionary<string, TValue> map, int count) =>
+            count <= 16 && count <= NinoLimits.MaxHashCollisions && CanFillStringMap(map, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool TryLinkStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
             Link<string, TValue, byte, UnmanagedFormatter<byte>>(dictionary, MapFields, false, count, MapMask, MapBias,
                 ref Unsafe.NullRef<byte>(), 0, 0, decode: false,

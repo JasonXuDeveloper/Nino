@@ -476,8 +476,8 @@ Rules in short:
   stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
   47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
   combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
-  Close the fresh, guarded default-string map over `Dictionary<string, string>`. Use the existing single-slot
-  cursor and guarded add. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
+  Close the fresh, guarded default-string map over the actual string key type. Keep the single-slot cursor
+  and guarded add for the fallback. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
   (0.624), and closing allocation too gave 89.12 µs (0.612), against `d1e5a66c` at 94.03 µs (0.646).
   The final alternating pair was 93.57 to 91.54 µs; MemoryPack moved from 145.57 to 155.18 µs, so use the
   direct times to qualify the size of the observed gain.
@@ -595,6 +595,24 @@ Rules in short:
 - Keep the staged cursor fill from four pairs on until the actual class read wins with a different cutoff. Moving
   runs from 4 to 15 pairs to guarded, one-pass insertion shortened a local 10-pair integer-key/string-value
   member probe, but the Arm64 Quick `SimpleClass` read took longer. The one-pass variant was withdrawn.
+
+- Fill a new default string map from one entry on when the startup probe verifies its internal comparer,
+  the public comparer and the layout, and the allocation reserved the full count. Pass that comparer into
+  the constructor. In #587 the Arm64 Tier1 listing of the two-entry map in Players at da211fc7c showed
+  CHKCASTANY in the BCL constructor's implicit comparer conversion. The closed string-key entry in
+  `NinoDictionary.ReadNewGuardedPairs` inlined the checked cursor read and link in 1,608 bytes, with no
+  cast on the hot path, no `ReadRemaining` and no per-pair guarded add. Keep the checked insertion for
+  unverified layouts, clamped capacity and Untrusted mode. On a collision retry replay the privately
+  staged pairs through Add. For a cleared map require the same comparer and enough capacity, and fit the
+  whole run under the collision bound so no replay can replace the caller's map. Existing values merge by
+  key as before. The native x64 samples for Players put roughly 30% of the time in the dictionary path.
+  Keep two string decoders in the outlined cursor loop for runs over 16. With the link in the same method
+  the Arm64 listing for the 1,000-pair StringDictionary spilled cursor state across allocations. Using the
+  closed entry offsets and the table's stored comparer at link time gave mixed local medians of 18.7 to 19.1,
+  20.5 to 19.3 and 19.3 to 21.4 µs. The separate decoder alone still took 13.9 µs against 13.0. The final
+  Players pairs were 74.1 to 69.0, 87.9 to 88.3 and 102.4 to 95.8 µs. Check the long case independently
+  on a quiet runner. For a string set, reuse the verified comparer and the exact-type proof for the new
+  destination. This removed both casts in the Arm64 listing, with local StringSet medians of 8.29 to 8.34 µs.
 
 ## Dictionary refill (reading into an existing dictionary)
 

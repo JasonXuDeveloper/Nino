@@ -155,7 +155,11 @@ namespace Nino.Core
             if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
                 !NinoLimits.Untrusted)
             {
-                set = value = (TSet)new HashSet<T>(Capacity(length, reader.Remaining));
+                int capacity = Capacity(length, reader.Remaining);
+                // The formatter proves T is string, and the exact-type test above proves the set type.
+                set = value = NinoKind<TFormatter>.Strings
+                    ? Unsafe.As<TSet>(new HashSet<string>(capacity, HashTables.GuardedSetComparer))
+                    : Unsafe.As<TSet>(new HashSet<T>(capacity));
                 if (length == 0)
                     return;
             }
@@ -229,7 +233,7 @@ namespace Nino.Core
         {
             // InterfaceSetFormatter reads into a plain HashSet<T>, which no generated code registers a creator for.
             var set = value ??= typeof(TSet) == typeof(HashSet<T>)
-                ? (TSet)(NinoLimits.Untrusted ? NinoSeededHash.NewSet<T>() : new HashSet<T>())
+                ? Unsafe.As<TSet>(NinoLimits.Untrusted ? NinoSeededHash.NewSet<T>() : new HashSet<T>())
                 : NinoActivator<TSet>.Create();
             if (NinoRecycler.DiscardAll<T, TFormatter>(set, set.Count))
                 set.Clear();

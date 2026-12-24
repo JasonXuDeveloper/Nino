@@ -357,6 +357,14 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void FillAndLinkEach(TTable table, int length, ref Reader reader)
         {
+            ReadRun(table, length, ref reader);
+            table.LinkEach(length);
+        }
+
+        // A guarded string map uses the same run, but must be able to replay it through Add on a flood.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadRun(TTable table, int length, ref Reader reader)
+        {
             var run = table.Run(length);
             if (NinoKind<TFormatter>.ReadRuns)
                 NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
@@ -364,7 +372,6 @@ namespace Nino.Core.Internal
                 NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: true);
             else
                 NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
-            table.LinkEach(length);
         }
     }
 

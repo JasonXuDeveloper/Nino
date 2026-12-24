@@ -55,8 +55,7 @@ Rules in short:
   116.4 ns to 113.9 ns and inlining it brought 108.6 ns, with MemoryPack at 167.5–168.0 ns. A separate
   short Latin-1-only entry took 107.7 ns after the list-loop change, against 106.4–106.7 ns for the shared
   decoder. Keep the checked decoder shared.
-  Restrict the separate empty-field store to a sealed class that opens nested bodies and shares one read
-  body between new and existing instances. In #587, testing the field once and assigning the empty arm's
+  Keep one string store in a shared read body. In #587, testing the field once and assigning the empty arm's
   decoded result directly removed
   the post-decode comparison on that arm of Players. The reuse arm still compares references before storing.
   Against a7b8e97b6 the body stayed at 2,952 bytes on Arm64 Tier1 and 3,097 on x64 Crossgen2. Local Arm64
@@ -67,6 +66,9 @@ Rules in short:
   matched byte for byte. With the narrower rule, the benchmark generator emitted the branch only in Player and
   BattlePlayer. Local Arm64 medians for Players were 224.7 to 225.0, 74.2 to 71.6 and 74.4 to 73.8 µs.
   Articles took 47.2 to 47.3 µs. The shared host's variation exceeds the observed difference.
+  Native x64 gave 267 to 252 µs for Players in one pair and 294 to 304 µs for OrderBooks. The separate
+  empty-field arm was withdrawn for lack of a steady gain. Samples of Players put about 30% of the time
+  in the two-entry dictionary path, including its guarded adds, decoder, cast and hashing.
 - Keep the fresh instance selection at the existing deferral boundary until a whole-body measurement
   supports moving it. Outlining creation with the deferred-body call gave MediaContent 107.2 ns (0.642),
   versus `d1e5a66c` at 106.4 ns (0.632) on the local Arm64 repeat. SimpleClasses reached 21.21 µs

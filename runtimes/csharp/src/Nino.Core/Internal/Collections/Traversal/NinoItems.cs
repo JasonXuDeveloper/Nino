@@ -116,6 +116,13 @@ namespace Nino.Core.Internal
                     ref destination, available);
         }
 
+        // The two string offsets are known in the closed entry layout. Keeping the long run
+        // in the cursor kernel also keeps the link's locals out of its decoder frame.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadStringEntries(scoped in NinoRun run, ref byte data, int end) =>
+            NinoStringRuns.Read(run, default(NinoItemAt<StringMapKey, StringFormatter,
+                NinoItemAt<StringMapValue, StringFormatter>>), ref data, end, default(NinoStringRuns.FreshEntries));
+
         private readonly struct StringMapKey : INinoMember
         {
             public int Size => IntPtr.Size;
@@ -174,8 +181,8 @@ namespace Nino.Core.Internal
         {
             var items = run.Items(a);
             var pairItems = From<TItemA, TItemB>(b - a);
-            return typeof(TStore) == typeof(NinoStringRuns.InPlace)
-                ? NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end)
+            return typeof(TStore) == typeof(NinoStringRuns.InPlace) || typeof(TStore) == typeof(NinoStringRuns.FreshEntries)
+                ? NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store)
                 : NinoStringRuns.Read(items, pairItems, ref data, end, store);
         }
 
@@ -367,6 +374,13 @@ namespace Nino.Core.Internal
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
             {
                 // Fresh pairs hold no object that a null value could leave for the recycler.
+                if (ownsReader && NinoKind<TFormatterA>.IsString)
+                {
+                    reader.UnsafeAdvance(ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
+                        in run, a, b, ref reader.Peek(), reader.Remaining, default));
+                    return;
+                }
+
                 var items = run.Items(a);
                 int read = NinoCursor.FormatterItem<TFormatterA>()
                     ? NinoStringRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),

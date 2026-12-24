@@ -253,9 +253,16 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadInPlace<TItem>(scoped in NinoRun run, scoped ref TItem item, ref byte data, int end)
+            where TItem : struct, INinoItem =>
+            ReadInPlace(run, ref item, ref data, end, default(InPlace));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadInPlace<TItem, TStore>(scoped in NinoRun run, scoped ref TItem item, ref byte data,
+            int end, TStore store)
             where TItem : struct, INinoItem
+            where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, false, out _, out int bytesLeft);
+            ReadCore(run, ref item, ref data, end, store, default(byte), 0, false, out _, out int bytesLeft);
             return end - bytesLeft;
         }
 
@@ -379,9 +386,17 @@ namespace Nino.Core.Internal
             internal SetCursor(bool utf8) => _utf8 = utf8;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(scoped in NinoRun run, ref byte data, int end) => _utf8
-                ? Read(run, default(Utf8StringFormatter), ref data, end, default(InPlace))
-                : Read(run, default(StringFormatter), ref data, end, default(InPlace));
+            public int Fill(scoped in NinoRun run, ref byte data, int end)
+            {
+                if (_utf8)
+                {
+                    Utf8StringFormatter item = default;
+                    return ReadInPlace(run, ref item, ref data, end, default(FreshEntries));
+                }
+
+                StringFormatter text = default;
+                return ReadInPlace(run, ref text, ref data, end, default(FreshEntries));
+            }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Add(SetTable<string> table, int length, ref byte data, int end, bool insert, bool walk)
