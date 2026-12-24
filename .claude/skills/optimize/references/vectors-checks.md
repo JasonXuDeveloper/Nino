@@ -202,3 +202,5 @@ ranges](#value-ranges).
   with the same call to `CopyOver64`. Crossgen2's x64 AVX2 listings also had matching 170-byte wrappers
   and the same raw-array dispatch. LuminPack's corresponding x64 listing inlined its collection fast path.
   Compare the shared copy and the writer's setup before inferring a `DateOnly`-specific path from a benchmark gap.
+  The native Haswell rerun measured Nino at 90 ns, level with the earlier LuminPack and MemoryPack results
+  (91 and 96 ns). Close the reported gap as run variation.

@@ -148,12 +148,7 @@ namespace Nino.Core
 #endif
 
 #if NET8_0_OR_GREATER
-        /// <summary>
-        /// Strides whose elements sit at fixed places in every vector of a period: 2, 4, 8 and 16 bytes (<c>byte?</c>
-        /// to <c>long?</c>, <c>double?</c>, <c>DateTime?</c>) tile a vector, so each element is a lane (or two 8-byte
-        /// lanes); 24 bytes (<c>decimal?</c>, a 16-byte struct with 8-byte alignment) repeats every three vectors of
-        /// any width, each element three 8-byte lanes with its flag in the first.
-        /// </summary>
+        // Strides through 16 tile the vector. A 24-byte stride repeats every three vectors.
         private static readonly bool Lanes = Vector128.IsHardwareAccelerated && !HoldsNullables &&
                                              (Stride == 2 || Stride == 4 || Stride == 8 || Stride == 16 ||
                                               Stride == 24);
@@ -174,24 +169,6 @@ namespace Nino.Core
 
 #if NET10_0_OR_GREATER
         /// <summary>
-        /// For a stride of 16 bytes, the shuffle (pshufb, within each 16-byte lane, so within each element) that gives
-        /// every byte a present element keeps its element's flag, and zero (an index with the top bit) to the padding:
-        /// what <see cref="Kept(Vector512{byte})"/> multiplies the element by.
-        /// </summary>
-        private static readonly Vector512<byte> FlagOfByte =
-            Stride is 2 or 4 or 8 or 16 ? FlagOfBytes() : default;
-
-        private static Vector512<byte> FlagOfBytes()
-        {
-            // The index of the element's flag within its 16-byte lane (strides of 2 to 8 have several elements a lane).
-            var keep = Keeps();
-            var bytes = new byte[64];
-            for (int i = 0; i < bytes.Length; i++)
-                bytes[i] = keep[i % Stride] != 0 ? (byte)(i % 16 - i % Stride) : (byte)0x80;
-            return Vector512.Create(bytes);
-        }
-
-        /// <summary>
         /// Whether a 16-byte element is cleared by a multiplication (GFNI): its bytes are kept whole or cleared whole
         /// (no byte keeps only some of its bits).
         /// </summary>
@@ -208,15 +185,13 @@ namespace Nino.Core
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector512<byte> Kept(Vector512<byte> value) =>
-            Gfni.V512.GaloisFieldMultiply(value, Avx512BW.Shuffle(value, FlagOfByte));
+            Gfni.V512.GaloisFieldMultiply(value, Avx512BW.Shuffle(value, SpreadFlags512));
 
-        /// <summary><see cref="Kept(Vector512{byte})"/> for 32-byte vectors.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector256<byte> Kept(Vector256<byte> value) =>
-            Gfni.V256.GaloisFieldMultiply(value, Avx2.Shuffle(value, FlagOfByte.GetLower()));
+            Gfni.V256.GaloisFieldMultiply(value, Avx2.Shuffle(value, SpreadFlags256));
 #endif
 
-        /// <summary>The bytes one step of <see cref="CopyLanes"/> covers with 16-byte vectors (one period).</summary>
         private static readonly int LaneStep = Stride == 24 ? NinoMask.Period(Stride, 16) : 16;
 
         /// <summary>
@@ -237,10 +212,6 @@ namespace Nino.Core
 
         private static readonly Vector512<byte> Keep2 = Repeat(Keeps(), 128);
 
-        /// <summary>
-        /// For 24 with AVX-512 VBMI, the vpermb / vpermt2b indices that give each byte of the three vectors of a period
-        /// its element's flag: from the first vector, then the first and second, then the second and third.
-        /// </summary>
         /// <summary>
         /// For a 24-byte stride, by where a 64-byte line of the destination starts in an element (0, 4, ... 20 bytes
         /// in, a sixth each): the dword permutation (vpermt2d) of the line before and the line that gives each dword
@@ -324,15 +295,7 @@ namespace Nino.Core
             return Vector512.Create(bytes);
         }
 
-        /// <summary>
-        /// Copies <paramref name="total"/> bytes of elements (<see cref="LaneStep"/> or more) as the wire holds them:
-        /// padding cleared, and the value of an element without one cleared with it, in one pass. Each element's
-        /// flag, compared with zero across its lanes, selects the bytes it keeps (on AVX-512 a mask register, so a
-        /// vector costs a test and a masked AND more than the masked copy). Steps start at whole elements; the last one
-        /// overlaps the one before it.
-        /// </summary>
-        // Out of line, as NinoMask.Copy: one call per collection. The widths as NinoMask's: 64-byte vectors where
-        // NinoSimd.Prefer512, 32-byte ones, else 16-byte ones (Arm64, Wasm, SSE).
+        // Clear the padding and absent bytes together, using the preferred width for this stride.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void CopyLanes(ref byte destination, ref byte source, int total)
         {
@@ -413,6 +376,11 @@ namespace Nino.Core
         /// and past the vector's whole elements.
         /// </summary>
         private static readonly Vector128<byte> SpreadFlags = Spread();
+        private static readonly Vector256<byte> SpreadFlags256 = Vector256.Create(SpreadFlags, SpreadFlags);
+#if NET10_0_OR_GREATER
+        private static readonly Vector512<byte> SpreadFlags512 = Vector512.Create(SpreadFlags256, SpreadFlags256);
+#endif
+
 
         private static Vector128<byte> Spread()
         {
@@ -566,15 +534,7 @@ namespace Nino.Core
         private static int CopySpreads(ref byte destination, ref byte source, int total) =>
             (int)CopySpread(ref destination, ref source, (nuint)total);
 
-        /// <summary>
-        /// A vector of elements as the wire holds them, in two operations: each byte multiplied by its element's
-        /// flag (times 1 it is kept, times 0 cleared; a flag is 0 or 1 in every <c>Nullable</c> the runtime makes),
-        /// the padding by 0. Arm64: tbl and a byte multiplication, where testing the flags (cmtst) and an AND were
-        /// three operations for the two vector pipes of a Neoverse core, which the store's data takes too (llvm-mca,
-        /// neoverse-n2, 32 bytes a step: 3.0 cycles against 4.0, a copy 1.0; neoverse-n1 3.0 against 4.0, neoverse-v2
-        /// 2.0 against 2.3, apple-m1 2.0 against 2.3; not timed on hardware). x64: pshufb, then the multiplication
-        /// in GF(2^8) with GFNI, else a compare and an AND NOT.
-        /// </summary>
+        // A byte shuffle supplies 0 or 1 for each byte, followed by mul, GFNI, or psignb.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Spread(Vector128<byte> value, Vector128<byte> spread)
         {
@@ -754,43 +714,19 @@ namespace Nino.Core
         private static Vector256<byte> FlagIndices24(Vector256<byte> keep, ulong a, ulong b, ulong c, ulong d) =>
             Vector256.ConditionalSelect(keep, Vector256.Create(a, b, c, d).AsByte(), Vector256.Create((byte)0x80));
 
-        /// <summary>
-        /// The vectors <see cref="CopyPieces"/> moves an element in: 64 bytes where <see cref="NinoSimd.Prefer512"/>
-        /// and the element holds one, 32 where 32-byte vectors copy (AVX2), 16 (SSE2, Arm64); 0 for a stride of 16
-        /// bytes or less, or no vectors.
-        /// </summary>
+        // Large slots take as many full pieces as fit. A short overlapping store is cheaper than several
+        // narrow ones where another slot follows. The last slot always ends at its own boundary.
         private static readonly int PieceWidth = !Vector128.IsHardwareAccelerated || Stride <= 16 ? 0
             : Stride >= 64 && NinoSimd.Prefer512 ? 64
             : Vector256.IsHardwareAccelerated ? 32 : 16;
-
-        /// <summary>
-        /// Whether a run of any other stride from 17 bytes (20, 28, 40, 72, ...: a <c>Guid?</c>, a struct of five
-        /// or nine words) is written by <see cref="CopyPieces"/>, an element at a time: where no vector clears it
-        /// across elements (<see cref="ClearedByVector"/>: it takes every flag that is at most 64 bytes before its
-        /// value's end).
-        /// </summary>
         private static readonly bool Pieces = PieceWidth != 0 && !Lanes && !HoldsNullables && WholeBytes &&
                                               !ClearedByVector;
-
-        /// <summary>The whole vectors of <see cref="PieceWidth"/> bytes in one element, and the bytes after them.</summary>
         private static readonly int PieceVectors = PieceWidth == 0 ? 0 : Stride / PieceWidth;
-
         private static readonly int PieceTail = PieceWidth == 0 ? 0 : Stride % PieceWidth;
-
-        /// <summary>
-        /// Whether the bytes after an element's whole vectors are one more vector that runs at most 12 bytes into the
-        /// next element (which writes them again), not narrower pieces that end with it: one store for up to four.
-        /// Further ahead it lost (local, AVX-512 Xeon with <c>DOTNET_EnableAVX512=0</c>, 1,000 elements): 40 bytes as
-        /// two 32-byte vectors, 24 past the element, 2,430 ns against 1,810 for a vector and a word; 48 bytes as two,
-        /// 16 past, 2,520 against 2,050; 72 bytes as three, 24 past, 3,620 against 2,500.
-        /// </summary>
         private static readonly bool PieceRunsAhead = PieceTail != 0 && PieceWidth - PieceTail <= 12;
+        private static readonly bool Grouped20 = Pieces && Stride == 20 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported);
+        private static readonly bool HeaderAndPayload = Grouped20 && Offset == 4 && !NinoLayout<T>.HasPadding;
 
-        /// <summary>
-        /// The bytes an element keeps over its whole vectors and the one after them (0xFF past the element: the
-        /// next one's bytes, which it writes again).
-        /// </summary>
-        // Built only where Pieces holds: a type that never takes the pieces allocates nothing for them.
         private static readonly byte[] PieceKeeps = Pieces ? PieceKeepTable() : null;
 
         private static byte[] PieceKeepTable()
@@ -801,7 +737,6 @@ namespace Nino.Core
             return bytes;
         }
 
-        /// <summary>The bytes an element keeps from 0, 1, 2 and 3 piece widths on (64 bytes each).</summary>
         private static readonly Vector512<byte> PieceKeep0 = PieceKeepRow(0), PieceKeep1 = PieceKeepRow(1),
             PieceKeep2 = PieceKeepRow(2), PieceKeep3 = PieceKeepRow(3);
 
@@ -816,31 +751,12 @@ namespace Nino.Core
             return Vector512.Create(bytes);
         }
 
-        /// <summary>Where the last byte an element clears ends: pieces from there on keep every byte.</summary>
         private static readonly int PieceKeepEnd = Pieces ? Array.LastIndexOf(Keeps(), (byte)0) + 1 : 0;
 
-        /// <summary>
-        /// Copies <paramref name="count"/> elements (one or more) as the wire holds them, each in vectors of
-        /// <see cref="PieceWidth"/> bytes, then either one more that runs into the next element
-        /// (<see cref="PieceRunsAhead"/>; never the last one, so nothing is written past the run) or narrower
-        /// pieces that end with it (a vector of 32 or 16 bytes, then a word of 8, 4, 2 and 1 bytes as its length
-        /// needs). A vector is multiplied by the element's flag spread from its first byte (vpbroadcastb, pshufb,
-        /// dup; a flag is 0 or 1 in every <c>Nullable</c> the runtime makes), ANDed with the bytes it keeps up to
-        /// the last one it clears: two operations, one past it; a word is ANDed with 0 - flag. Stores in address
-        /// order, each element read from the source, never from the destination (the store before may have run into
-        /// it).
-        /// </summary>
-        // Fully optimized from the first call (the class is initialized by then, so its fields are constants). The
-        // loop before it (wip/simd-coverage's pieces, 453b953c) spread the flag from a general register, looped over
-        // an element's vectors and tested at every piece whether it kept every byte, and AVX2 left strides of 17 to
-        // 31 bytes to the masked copy and a pass over the flags. Local, 1,000 elements, ns, before / this
-        // (DOTNET_EnableAVX512=0): 20 bytes 1,170-1,330 / 830-990, 28 bytes 1,470 / 1,100, 32 bytes 1,380 / 1,230,
-        // 48 bytes 2,030-2,190 / 1,680, 72 bytes 2,520-2,630 / 2,230-2,250; DOTNET_EnableAVX2=0: 20 bytes 1,610-1,740
-        // / 740-940, 28 bytes 2,930 / 1,020, 48 bytes 3,100 / 1,730, 72 bytes 4,240 / 3,240.
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         private static void CopyPieces(ref byte destination, ref byte source, int count)
         {
-            if (AdvSimd.Arm64.IsSupported && PieceWidth == 16 && Stride == 20 && count >= 4)
+            if (Grouped20 && count >= 4)
             {
                 int grouped = count & ~3;
                 CopyPieceGroups(ref destination, ref source, grouped * Stride);
@@ -849,6 +765,12 @@ namespace Nino.Core
                 source = ref Unsafe.Add(ref source, grouped * Stride);
                 destination = ref Unsafe.Add(ref destination, grouped * Stride);
                 count -= grouped;
+            }
+
+            if (HeaderAndPayload)
+            {
+                CopyHeaderAndPayload(ref destination, ref source, count);
+                return;
             }
 
             ref byte keep = ref MemoryMarshal.GetArrayDataReference(PieceKeeps);
@@ -863,46 +785,89 @@ namespace Nino.Core
             Piece(ref destination, ref source, ref keep, false);
         }
 
-        // Four slots at this stride span five vectors. Each byte takes its slot flag from its
-        // current vector or the one before it; 0xFF selects zero for padding.
+        // Four slots span five vectors. AVX2 blends the two flags at their own dword positions,
+        // SSSE3 shuffles them into dwords 0 and 2, and Arm64 indexes both vectors directly.
         private static readonly Vector128<byte> Group0 = PieceGroupMask(0), Group1 = PieceGroupMask(1),
             Group2 = PieceGroupMask(2), Group3 = PieceGroupMask(3), Group4 = PieceGroupMask(4);
 
         private static Vector128<byte> PieceGroupMask(int phase)
         {
-            if (!Pieces || !AdvSimd.Arm64.IsSupported || Stride != 20)
+            if (!Grouped20)
                 return default;
             Span<byte> mask = stackalloc byte[16];
             for (int i = 0; i < mask.Length; i++)
             {
-                int position = phase * 16 + i;
-                int within = position % Stride;
-                mask[i] = PieceKeeps[within] == 0 ? (byte)0xFF : (byte)(16 + i - within);
+                int within = (phase * 16 + i) % Stride;
+                int flag = 16 + i - within;
+                if (phase is 0 or 4 || Avx2.IsSupported)
+                    flag &= 15;
+                else if (!AdvSimd.Arm64.IsSupported)
+                    flag = flag < 16 ? 0 : 8;
+                mask[i] = PieceKeeps[within] == 0 ? (byte)0xFF : (byte)flag;
             }
             return Vector128.Create((ReadOnlySpan<byte>)mask);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> GroupFlags(Vector128<byte> previous, Vector128<byte> current, Vector128<byte> mask,
+            [System.Diagnostics.CodeAnalysis.ConstantExpected] byte shuffle,
+            [System.Diagnostics.CodeAnalysis.ConstantExpected] byte blend) =>
+            AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.VectorTableLookup((previous, current), mask)
+                : Ssse3.Shuffle(Avx2.IsSupported
+                    ? Avx2.Blend(previous.AsInt32(), current.AsInt32(), blend).AsByte()
+                    : Sse.Shuffle(previous.AsSingle(), current.AsSingle(), shuffle).AsByte(), mask);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> GroupFlags(Vector128<byte> source, Vector128<byte> mask) =>
+            AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.VectorTableLookup(source, mask) : Ssse3.Shuffle(source, mask);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void CopyPieceGroups(ref byte destination, ref byte source, int bytes)
         {
-            var keep0 = Group0 - Vector128.Create((byte)16);
-            var keep1 = Group1;
-            var keep2 = Group2;
-            var keep3 = Group3;
-            var keep4 = Group4;
+            var vectors = default(NinoVectors128);
+            var f0 = Group0;
+            var f1 = Group1;
+            var f2 = Group2;
+            var f3 = Group3;
+            var f4 = Group4;
             for (nuint at = 0; at < (nuint)bytes; at += 80)
             {
-                var a = Vector128.LoadUnsafe(ref source, at);
-                var b = Vector128.LoadUnsafe(ref source, at + 16);
-                var c = Vector128.LoadUnsafe(ref source, at + 32);
-                var d = Vector128.LoadUnsafe(ref source, at + 48);
-                var e = Vector128.LoadUnsafe(ref source, at + 64);
-                Kept128(a, AdvSimd.Arm64.VectorTableLookup(a, keep0)).StoreUnsafe(ref destination, at);
-                Kept128(b, AdvSimd.Arm64.VectorTableLookup((a, b), keep1)).StoreUnsafe(ref destination, at + 16);
-                Kept128(c, AdvSimd.Arm64.VectorTableLookup((b, c), keep2)).StoreUnsafe(ref destination, at + 32);
-                Kept128(d, AdvSimd.Arm64.VectorTableLookup((c, d), keep3)).StoreUnsafe(ref destination, at + 48);
-                Kept128(e, AdvSimd.Arm64.VectorTableLookup((d, e), keep4)).StoreUnsafe(ref destination, at + 64);
+                var a = vectors.Load(ref source, at);
+                var b = vectors.Load(ref source, at + 16);
+                var c = vectors.Load(ref source, at + 32);
+                var d = vectors.Load(ref source, at + 48);
+                var e = vectors.Load(ref source, at + 64);
+                vectors.Store(Kept128(a, GroupFlags(a, f0)), ref destination, at);
+                vectors.Store(Kept128(b, GroupFlags(a, b, f1, 0x10, 2)), ref destination, at + 16);
+                vectors.Store(Kept128(c, GroupFlags(b, c, f2, 0x21, 4)), ref destination, at + 32);
+                vectors.Store(Kept128(d, GroupFlags(c, d, f3, 0x32, 8)), ref destination, at + 48);
+                vectors.Store(Kept128(e, GroupFlags(d, f4)), ref destination, at + 64);
             }
+        }
+
+        // An isolated slot has a four-byte header and a full 16-byte payload. Load a pair before either is stored.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyHeaderAndPayload(ref byte destination, ref byte source, int count)
+        {
+            for (; count >= 2; count -= 2)
+            {
+                uint a = source, b = Unsafe.Add(ref source, 20);
+                var first = Vector128.LoadUnsafe(ref source, 4);
+                var second = Vector128.LoadUnsafe(ref source, 24);
+                StorePayload(ref destination, a, first);
+                StorePayload(ref Unsafe.Add(ref destination, 20), b, second);
+                source = ref Unsafe.Add(ref source, 40);
+                destination = ref Unsafe.Add(ref destination, 40);
+            }
+            if (count != 0)
+                StorePayload(ref destination, source, Vector128.LoadUnsafe(ref source, 4));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StorePayload(ref byte destination, uint flag, Vector128<byte> payload)
+        {
+            Unsafe.WriteUnaligned(ref destination, flag);
+            (payload & Vector128.Create(0U - flag).AsByte()).StoreUnsafe(ref destination, 4);
         }
 
         /// <summary>
@@ -981,12 +946,6 @@ namespace Nino.Core
                     (byte)(Unsafe.Add(ref source, at) & (uint)present & Unsafe.Add(ref keep, at));
         }
 
-        /// <summary>
-        /// The element's whole vectors of 64 bytes, and the one after them when <paramref name="ahead"/>, up to four
-        /// loaded before any is stored, each multiplied by the element's flag from the first vector,
-        /// ANDed up to the last byte the element clears with
-        /// the bytes it keeps; returns the flag spread.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector512<byte> Whole512(ref byte destination, ref byte source, ref byte keep,
             bool ahead)
@@ -1018,12 +977,6 @@ namespace Nino.Core
             return present;
         }
 
-        /// <summary>
-        /// The element's whole vectors of 32 bytes, and the one after them when <paramref name="ahead"/>, up to four
-        /// loaded before any is stored, each multiplied by the element's flag spread over it (from the first one
-        /// when there is one, else from <paramref name="head"/>), ANDed up to the last byte the element clears with
-        /// the bytes it keeps; returns the flag spread.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector256<byte> Whole256(ref byte destination, ref byte source, ref byte keep,
             Vector128<byte> head, bool ahead)
@@ -1061,12 +1014,6 @@ namespace Nino.Core
             return present;
         }
 
-        /// <summary>
-        /// The element's whole vectors of 16 bytes, and the one after them when <paramref name="ahead"/>, up to four
-        /// loaded before any is stored, each multiplied by the element's flag from the first vector,
-        /// ANDed up to the last byte the element clears with
-        /// the bytes it keeps; returns the flag spread.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Whole128(ref byte destination, ref byte source, ref byte keep,
             bool ahead)
@@ -1510,16 +1457,7 @@ namespace Nino.Core
                 Cleaned(d).StoreUnsafe(ref destination, offset + 96);
             }
 
-            /// <summary>
-            /// One vector of a stride that tiles it (2 to 16 bytes) as the wire holds it: multiplied by its flags with
-            /// GFNI (<see cref="Kept(Vector256{byte})"/>), else with AVX2 each
-            /// byte takes its element's flag (vpshufb, zero in the padding) and keeps its value by its sign (vpsignb:
-            /// kept where 1, cleared where 0; a flag is 0 or 1 in every <c>Nullable</c> the runtime makes), two
-            /// operations where the lane test took four, as fast as GFNI's multiplication: 16,000 bytes of a 16-byte
-            /// stride 297-309 ns against 332-342 with the destination 4 bytes past a line (186 against 277 on the
-            /// line), 1,000 <c>int?</c> serialized 174-179 against 193-196 (local Xeon, DOTNET_EnableAVX512=0
-            /// DOTNET_EnableGFNI=0; not timed on AMD).
-            /// </summary>
+            // Each byte takes its slot's 0/1 flag; a zero index result clears padding as well.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static Vector256<byte> Cleaned(Vector256<byte> a)
             {
@@ -1529,8 +1467,7 @@ namespace Nino.Core
 #endif
                 if (Avx2.IsSupported)
                 {
-                    var spread = SpreadFlags;
-                    return Avx2.Sign(a.AsSByte(), Avx2.Shuffle(a, Vector256.Create(spread, spread)).AsSByte()).AsByte();
+                    return Avx2.Sign(a.AsSByte(), Avx2.Shuffle(a, SpreadFlags256).AsSByte()).AsByte();
                 }
 
                 return Present(a, Tile(a), Keep.GetLower());
@@ -1665,7 +1602,8 @@ namespace Nino.Core
                 ref byte src = ref Unsafe.As<T?, byte>(ref item);
                 int count = values.Length;
 #if NET8_0_OR_GREATER
-                if (!Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && !HoldsNullables && Stride is 8 or 16 or 24)
+                if ((count == 1 || !Vector128.IsHardwareAccelerated) && BitConverter.IsLittleEndian &&
+                    !HoldsNullables && Stride is 8 or 16 or 24)
                 {
                     CopyWords(ref dst, ref src, (nuint)(count * Stride));
                     return;

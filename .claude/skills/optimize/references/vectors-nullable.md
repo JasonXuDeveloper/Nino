@@ -669,12 +669,36 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 
 ## Four-slot writes and short reads
 
-- Group four raw 20-byte slots into five Arm64 vectors. A table lookup spreads each slot's flag and selects zero
-  for padding. Multiply by that mask before storing, and leave fewer than four trailing slots to the existing
-  pieces kernel. This replaces per-slot writes for complete groups of any type with that layout. Alternating three
-  local Arm64 pairs with tiering disabled, `Guid?[]` benchmark writes took 13.1 → 10.3 ns (32) and 369 → 253 ns
-  (1,000). A pair of overlapping 16-byte stores per slot and a scalar header plus a vector payload
-  both lost at 1,000. Keep the existing x64 and scalar kernels pending native measurements.
+- Distinguish the earlier Arm64-only gain from native x64. The earlier group of four reduced local Arm64
+  `Guid?[]` writes from 13.1 to 10.3 ns (32) and 369 to 253 ns (1,000) with tiering disabled.
+  The subsequent native Haswell runs reported 46 → 46 and 1,509 → 1,528 ns, respectively.
+- Group four raw 20-byte slots into five 16-byte loads and stores. Arm64 uses a two-register table
+  lookup where flags come from different vectors. Use one `vpblendd` on AVX2 or `shufps` on SSSE3
+  to put both flags where one `pshufb` can reach them. A 16-byte `palignr` window cannot contain two
+  flags 20 bytes apart. Edge vectors use one shuffle. The tail with a four-byte header and full
+  payload uses a masked header and a 16-byte AND with the broadcast negated flag, loading two slots
+  before their stores. Other layouts keep the general pieces fallback.
+  - The old Haswell AVX2 loop loaded and stored 32 bytes per 20-byte slot and replayed 12 bytes in
+    the next store. It also had a separate byte probe, a broadcast, a padding AND, and a sign
+    instruction. The SSSE3 form used two 16-byte loads and stores, one flag shuffle, and two sign
+    instructions. Neither emitted software prefetch. With independent input and output buffers,
+    the overlap is between adjacent stores. A 32-byte access on a 20-byte stride crosses a 64-byte
+    line at seven or eight of its 16 phases, depending on the base address. Unaligned 16-byte
+    accesses on the group's 16-byte grid cross at one in four phases.
+  - On `llvm-mca`'s Haswell model, the extracted old AVX2 loop reports 3.5 cycles per slot. The
+    shared group reports 7.8 cycles per four slots with `vpblendd`, against 8 with the VEX
+    `shufps` candidate. With AVX disabled, the old SSSE3 loop reports 4.5 cycles per slot and
+    the group reports 13 per four slots. The AVX2 header and payload pair reports 6 per two slots.
+    The model omits cache splits and mispredictions and cannot account for the entire native
+    1.5 ns per slot.
+    The AVX2 and SSSE3 variants agreed byte for byte under emulated x64.
+- Reuse one flag-index map across the tiled widths. A single 8-, 16- or 24-byte slot uses the existing
+  word stores. Hoist the AVX2 shuffle mask out of the four-vector loop. Each `vpshufb` formerly
+  took the mask from memory. Keep `vpshufb` and `vpsignb` per vector. Replacing the sign with
+  subtract and AND costs an extra instruction and changed the
+  model from 1.3 to 1.5 cycles per vector in the isolated load/clear/store. Keep the sign form
+  pending native measurements.
+
 - Check short tiled runs with the same two-window copy as bools. Compare both loads before storing on reused
   storage. For up to four slots with a 16-byte payload, fuse the flag check into the copy only for unpublished
   storage. The Untrusted copy also accumulates invalid padding and nonzero absent values. It can take this path
