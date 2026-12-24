@@ -109,9 +109,12 @@ ranges](#value-ranges).
   Tuples, pairs and generated blocks merge the byte map and rebase each signed-field descriptor.
   Solve the read windows from a copy of that map with the signed shorts moved to the high half
   of their destination dwords. Check the ranges in registers and widen those dwords with a
-  variable arithmetic shift, using zero shifts for other fields. The standalone run kernel overlaps
-  the last in-bounds windows, checks the signed
-  field in its packed lane and expands it for the store. Ticks near either calendar boundary and
+  variable arithmetic shift, using zero shifts for other fields. Use one window loop for both
+  layouts. For one whole lane, the map supplies two overlapping loads, or a quartet with VBMI.
+  Other blocks use the solver's bounded window offsets. Never advance a destination in check-only
+  mode. The last overlapping window must fit both runs. Use the plan's read policy to distinguish
+  an unchecked copy, separate validation and a fused private copy. Preflight before changing
+  a reused list's count or any published slot. Ticks near either calendar boundary and
   rejected lanes take the exact scalar UTC and local-time checks. Publish new storage only after the
   read succeeds. Validate a refill with the same lane kernel without stores, then expand without
   a second check. Snapshot aliased wire bytes before widening any values in caller storage.
@@ -151,7 +154,17 @@ ranges](#value-ranges).
     local Arm64 A/B pairs gave 3,544 → 2,810 ns for the 1,000-tuple fresh read, 116 → 88 ns for the
     32-value fresh read, and 29.0 → 22.6 ns for the 32-value write. These are local results.
     Composites whose read plan cannot prove the required alignment or whose other fields need
-    Untrusted scalar checks use the exact field reader.
+    Untrusted scalar checks use the exact field reader. In the cleanup probe, the Arm64
+    whole-lane read compiled to 452 bytes against 456. Inline the mapped window constructor.
+    It otherwise materializes the masks on the stack before each run. With a reusable target,
+    32 tuples took 45.5 → 21.8 ns and 38.9 → 18.6 ns in opposite load orders, and 1,000
+    took 653 → 629 ns and 585 → 564 ns. The plain 32 and 1,000 checks stayed within 1%.
+    These are local Arm64 kernel timings. Confirm the full allocation path separately.
+  - Inline the whole-lane window constructors and cache the readable array stride once. With AVX2
+    under emulation the 32-value read wrapper went from 340 to 368 bytes after the fold, then back
+    to 340. The outlined Pair256 constructor cleared a 192-byte frame and reloaded five vectors.
+    Move256 went from 415 to 496 to 411 bytes, with no constructor call or stack frame in the last
+    listing. Recheck 32 and 1,000 values at each placement on native x64.
 
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector

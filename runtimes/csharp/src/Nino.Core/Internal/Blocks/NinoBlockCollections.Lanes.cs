@@ -12,11 +12,24 @@ namespace Nino.Core.Internal
     internal static partial class NinoBlockCollections
     {
         /// <summary>
-        /// Reads a composite through the ordinary byte lanes, then checks and widens each signed field while its
+        /// Reads the signed map through byte lanes, then checks and widens each signed field while its
         /// lane is still in a register. A failed interior check sends the entire run to its exact scalar reader.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool TryMoveSigned<T, TFormatter, TMode>(ref byte source, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+            where TMode : struct
+        {
+            var plan = NinoBlockPlan<T, TFormatter>.SignedLanes;
+            if (plan == null)
+                return false;
+            if (NinoBlockPlan<T, TFormatter>.WholeSignedLane)
+                return plan.Read<TMode>(ref source, ref Unsafe.As<T, byte>(ref first), count, size);
+            return MoveMapped<T, TFormatter, TMode>(ref source, ref first, count, size);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool MoveMapped<T, TFormatter, TMode>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
             where TMode : struct
         {
@@ -139,53 +152,64 @@ namespace Nino.Core.Internal
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
         {
-            int width = Unsafe.SizeOf<TVector>();
-            var ops = default(TOps);
             int group = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Group;
-            int vectors = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Vectors;
-            var masks = width == 32
-                ? (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks32
-                : (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks16;
+            int count = ((last - i) / group + 1) * group;
             ref byte input = ref Unsafe.Add(ref source, (nint)i * size);
             ref byte output = ref typeof(TMode) == typeof(NinoSignedLanePlan.CheckOnly)
                 ? ref source : ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i));
-            ref readonly var a = ref checks[0];
-            ref readonly var b = ref checks[1];
-            ref readonly var c = ref checks[2];
-            ref readonly var d = ref checks[3];
-            var na = width == 16 ? new NarrowSignedMasks(in a) : default;
-            var nb = width == 16 ? new NarrowSignedMasks(in b) : default;
-            var nc = width == 16 ? new NarrowSignedMasks(in c) : default;
-            var nd = width == 16 ? new NarrowSignedMasks(in d) : default;
-            var a0 = masks[0];
-            var b0 = masks[1];
-            var a1 = masks[2];
-            var b1 = masks[3];
-            var a2 = masks[4];
-            var b2 = masks[5];
-            var a3 = masks[6];
-            var b3 = masks[7];
-            TVector bad = default;
-            do
+            int memory = typeof(TMode) == typeof(NinoSignedLanePlan.CheckOnly) ? 0 : Unsafe.SizeOf<T>();
+            return NinoSignedLanePlan.Move<MappedWindow<T, TFormatter, TMode, TVector, TOps>, TVector, TOps>(
+                new(checks), ref input, ref output, count, group, size, memory) ? i + count : -1;
+        }
+
+        private readonly struct MappedWindow<T, TFormatter, TMode, TVector, TOps> : NinoSignedLanePlan.IWindow<TVector>
+            where TFormatter : struct, INinoFormatter<T>
+            where TMode : struct
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            private readonly SignedMasks a, b, c, d;
+            private readonly NarrowSignedMasks na, nb, nc, nd;
+            private readonly TVector a0, b0, a1, b1, a2, b2, a3, b3;
+
+            // Keep the masks in registers. An outlined constructor materializes the entire
+            // window on the stack even for a single narrow group.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public MappedWindow(SignedMasks[] checks)
             {
+                int width = Unsafe.SizeOf<TVector>();
+                var masks = width == 32
+                    ? (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks32
+                    : (TVector[])(object)NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Masks16;
+                a = checks[0]; b = checks[1]; c = checks[2]; d = checks[3];
+                na = width == 16 ? new NarrowSignedMasks(in a) : default;
+                nb = width == 16 ? new NarrowSignedMasks(in b) : default;
+                nc = width == 16 ? new NarrowSignedMasks(in c) : default;
+                nd = width == 16 ? new NarrowSignedMasks(in d) : default;
+                a0 = masks[0]; b0 = masks[1]; a1 = masks[2]; b1 = masks[3];
+                a2 = masks[4]; b2 = masks[5]; a3 = masks[6]; b3 = masks[7];
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TVector Read(ref byte input, ref byte output)
+            {
+                int width = Unsafe.SizeOf<TVector>();
+                int vectors = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Vectors;
+                var ops = default(TOps);
                 // Load the group's windows before any store, so shared input loads can stay in registers.
                 var v0 = SignedWindow<T, TFormatter, TVector>(ref input, 0, a0, b0);
                 var v1 = vectors > 1 ? SignedWindow<T, TFormatter, TVector>(ref input, 1, a1, b1) : default;
                 var v2 = vectors > 2 ? SignedWindow<T, TFormatter, TVector>(ref input, 2, a2, b2) : default;
                 var v3 = vectors > 3 ? SignedWindow<T, TFormatter, TVector>(ref input, 3, a3, b3) : default;
-                bad = ops.Or(bad, MoveSigned<TMode, TVector>(v0, ref output, 0, in a, na));
+                var bad = MoveSigned<TMode, TVector>(v0, ref output, 0, in a, na);
                 if (vectors > 1)
                     bad = ops.Or(bad, MoveSigned<TMode, TVector>(v1, ref output, (nuint)width, in b, nb));
                 if (vectors > 2)
                     bad = ops.Or(bad, MoveSigned<TMode, TVector>(v2, ref output, (nuint)(2 * width), in c, nc));
                 if (vectors > 3)
                     bad = ops.Or(bad, MoveSigned<TMode, TVector>(v3, ref output, (nuint)(3 * width), in d, nd));
-                input = ref Unsafe.Add(ref input, group * size);
-                if (typeof(TMode) != typeof(NinoSignedLanePlan.CheckOnly))
-                    output = ref Unsafe.Add(ref output, group * Unsafe.SizeOf<T>());
-                i += group;
-            } while (i <= last);
-            return ops.HasMaskedBits(bad, Vector128.Create(1UL << 63)) ? -1 : i;
+                return bad;
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -358,7 +382,7 @@ namespace Nino.Core.Internal
             // aligned one, and those after the last group, by one more group each, unaligned (as WriteGroups; the
             // stores of a group are its values, and at most part of the next value's, which is moved after it).
             int start = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Start;
-            int skip = writes && NinoBlockPlan<T, TFormatter>.SignedLanes != null && count <= 32
+            int skip = writes && NinoBlockPlan<T, TFormatter>.WholeSignedLane && count <= 32
                 ? start
                 : FirstAligned((nuint)Unsafe.AsPointer(ref destination), to, start, group, (nuint)(width - 1));
             int i = 0;

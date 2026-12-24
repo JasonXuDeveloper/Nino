@@ -66,8 +66,17 @@ FormatterInterfaces.cs       INinoBodyFormatter<T> (+ NinoBodyTraits), INinoRawB
 NinoPrefetched.cs            NinoPrefetched.At: the prefetch generated INinoFormatter.PrefetchMembers calls
 NinoObject.cs                header handling of generated class formatters: presence byte / type id / reference header,
                              then the body; the ...Raw forms write header and raw body into one reservation
+NinoDispatch.Mapped.cs       exact header lookup, copy plans and staged ordinal writes
+NinoDispatch.Runs.cs         dense, keyed and node traversal with registry fallback
+NinoDispatch.Read.cs         id tables, checked prefixes and existing-slot reads
 NinoDispatch.cs              INinoSubtypeCases<TBase>: a generated base's exact writes and type-id reads for runs;
                              NinoDispatch: dense or keyed/free-entry loops over those cases
+NinoItemChain.Groups.cs      balanced groups of two to four items
+NinoItemChain.Blocks.cs      fixed blocks, validation and offset-based access
+NinoItemChain.Properties.cs  property access and references in shared code
+NinoItemChain.Regions.cs     version regions, key entries and tolerant reads
+NinoItemChain.Values.cs      raw, struct, bool, formatter and nullable items
+NinoItemChain.Text.cs        UTF-16 and UTF-8 string items
 NinoItemChain.cs             the one item chain of #355, every composite's (a pair, a value tuple, a dictionary's entry,
                              a generated flat type): INinoItem (one interface over one base, `ref byte item`: a run's
                              element, a chain, a bottom item), INinoMember (where a member lies: a generated field
@@ -353,10 +362,20 @@ NinoNesting.cs               which types can hold themselves through collections
 NinoPrefetch.cs              software prefetch for long top-level collections of scattered objects: the gate (formatter,
                              length against the last-level cache, allocation order sampled), the loops in runs, the
                              out-of-line helper per run; Threshold and ReverseReadIsLocal of a formatter's PrefetchBytes
+NinoDictionary.Write.cs      raw and formatted entry runs and enumeration fallback
+NinoDictionary.Refill.cs     existing keys, value overwrites, stale entries and recycling
+NinoDictionary.Read.cs       new maps, table fills and publication
+NinoDictionary.Cursor.cs     raw and string cursor reads, entry offsets and linking
 NinoDictionary.cs            the dictionary's top layer: its entries reached and written, read through NinoEntries
                              (pairs holding strings through the string run kernels at the key's and value's offsets
                              in the entry: ReadStrings, FillStrings), or pairs merged one at a time into an existing
                              one; at the bottom its entries are elements of NinoRuns' loops (NinoMapEntryFormatter)
+NinoNullables.Spread.cs      flag shuffles, word copies and Arm64 paired slots
+NinoNullables.Pieces.cs      masked wide slots, overlapping pieces and grouped payloads
+NinoNullables.Lanes.cs       vector-width kernels and alignment for tiled slots
+NinoNullables.Write.cs       length, slot payload and conversion writes
+NinoNullables.BoolSlots.cs   bool slot operations and netstandard native hooks
+NinoNullables.Read.cs        validation, private and reused storage, checked bool reads
 NinoNullables.cs             fixed-stride nullable encoding, the slot payload read and the host layout probe
 BclCollections.cs            runtime-owned collections using their checked views, gathered: SortedSet's tree, LinkedList's
                              ring (Ring) and its nodes linked as read (Links)
@@ -372,13 +391,13 @@ BclDictionaries.cs           runtime-owned concurrent and sorted dictionaries, g
 NinoBlockBytes.cs            a value's bytes matched to its block's, built once per type for the plans
 NinoBlockCollections.cs      collections of block values (INinoFormatter.BlockMap): whole-block reads and writes, value
                              by value or through a kernel; the vector paths (.NET 8+) in the files below
-NinoBlockCollections.Groups.cs     AVX-512: groups by two-source permutes, aligned loads (Ice Lake), pairs (PerPair)
+NinoBlockCollections.Groups.cs     AVX-512: groups by two-source permutes, pairs (PerPair)
 NinoBlockCollections.Lanes.cs      groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, Wasm), as LanePlan describes
 NinoBlockCollections.Permute64.cs  values moved by one 64-byte permute each step (AVX-512 VBMI, Arm64 table lookups)
 NinoBlockPlan.cs             NinoBlockPlan<T, TFormatter>: the per-type block plan (the formatter's FixedSize and
                              BlockMap read once), its flags and tables as static
                              fields in initialization order (KernelTables in the netstandard2.1 build)
-NinoBlockPlan.Groups.cs      its AVX-512 group tables (Aligned, ReadPlan, GroupReads)
+NinoBlockPlan.Groups.cs      its AVX-512 group tables (ReadPlan, GroupReads)
 NinoBlockPlan.Lanes.cs       its lane plan (LanePlan)
 NinoLanes.cs                 how LanePlan moves a group: shuffles within 16-byte lanes (SSSE3, AVX2, Arm64, Wasm)
 ```
@@ -393,6 +412,9 @@ NinoLayout.Convert.cs        conversion field by field where the runtime differs
 NinoLayout.Measure.cs        offsets read from an instance (MeasureMemory)
 NinoLayoutCore.cs            the struct layout algorithm shared with the generator (RawLayout): NinoLeaf, NinoLayoutModel
                              (one runtime's rules; Canonical), Measure, CoreCLR's auto layout (PlaceAuto)
+NinoMask.Cleared.cs          AVX-512 cleared copies and their tables
+NinoMask.Lanes.cs            lane masks, periods and vector operations
+NinoMask.Copy.cs             masked copy, scalar word loops and absent values
 NinoMask.cs                  NinoMask: padding, and Nullable values without one, cleared while copying values to the wire
                              (vector masks, 8-byte words; CopyCleared: both in one pass with AVX-512 VBMI and GFNI)
 ObjectFields.cs              an object's fields at byte offsets
@@ -404,7 +426,7 @@ ValueViews.cs                where value types' fields are on this runtime (Date
 ### Internal/Simd/
 
 ```
-NinoSimd.cs                  managed SIMD CPU policy (HasArm64, Prefer512, AMD and Ice Lake) and shared vector helpers
+NinoSimd.cs                  managed SIMD CPU policy (HasArm64, Prefer512, AVX-512 VBMI) and shared vector helpers
 NinoSimd.Text.cs             managed Latin-1 narrowing, widening, and comparison kernels
 NinoSimd.Text.Legacy.cs      netstandard2.1 numeric-vector text kernels
 NinoSimd.Pairs.cs            packed pair interleave, deinterleave and ordering checks, including the Burst hook

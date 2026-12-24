@@ -580,13 +580,6 @@ namespace Nino.Core.Internal
         /// <summary>Whether values can be copied as raw memory on this runtime.</summary>
         public static readonly bool IsCanonical = Info.Canonical;
 
-        /// <summary>One byte in memory and on the wire, with only zero and one permitted.</summary>
-        internal static bool HasCheckedBooleanBytes
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => typeof(T) == typeof(bool) && IsCanonical;
-        }
-
         /// <summary>
         /// Whether <typeparamref name="T"/> is or holds <c>Vector&lt;T&gt;</c>: its converted paths throw
         /// <see cref="NotSupportedException"/>, so code that writes it without the resolver (a hand-made
@@ -624,7 +617,11 @@ namespace Nino.Core.Internal
         /// <see cref="IsCanonical"/> and take their other path for the rest, so the check costs the other types nothing,
         /// not even code to fold (in a large method the inliner counts that too).
         /// </summary>
-        internal static readonly bool CopiesAsIs = Info.Canonical && typeof(T) != typeof(bool) && Checks == null;
+        internal static readonly NinoReadCheck Check = !Info.Canonical ? NinoReadCheck.Separate
+            : typeof(T) == typeof(bool) ? NinoReadCheck.Fused
+            : Checks != null ? NinoReadCheck.Separate : NinoReadCheck.None;
+
+        internal static readonly bool CopiesAsIs = Check == NinoReadCheck.None;
 
 
         private static readonly NinoMask Mask = Info.Mask == null && Info.Absent == null

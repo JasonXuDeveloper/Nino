@@ -1,7 +1,7 @@
 # Blocks of padded structs (.NET)
 
 Part of the `optimize` skill ([vectors.md](vectors.md) holds the general loop rules): moving blocks of padded structs
-and runtime entries with permutes and lane groups, the per-CPU gates (Ice Lake), when an array may be allocated
+and runtime entries with permutes and lane groups, the ISA gates and Ice Lake measurements, when an array may be allocated
 uninitialized, reservations, and the scalar block read and write paths measured on `BlockWaypoint`.
 
 Platform scope: a bullet that names a GitHub runner run (or "runners") was measured on every runner CPU. The others
@@ -18,11 +18,8 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 - Write a runtime's strided entries through the block path (runners).
 - On Arm64 move values over 8 bytes in partial lane groups on the 16-byte grid; read values over 16 bytes in groups
   that fill whole memory vectors and check their bools in those loads (runners).
-- Gate an instruction choice per CPU by CPUID family and model in a `static readonly`, never by an ISA flag or a
-  feature bit a newer CPU merely adds (runners).
-- On Ice Lake mask padded raw structs with 32-byte vectors, keep the 64-byte write groups and load them from the line
-  below each group; research the microarchitecture before probing a gap, and do not retry the listed Ice Lake attempts
-  (runners).
+- Select the width by hardware acceleration and the permute by VBMI support. Compare the same cases
+  across runners and source placements, especially the 8370C.
 - Allocate uninitialized only where every byte, padding included, is written; add nothing to `ArrayFormatter` or
   `ListFormatter.Deserialize` (runners).
 - Reserve a fixed-size queue's count and segments, and a raw sorted list's count and pairs, together; patch an exact
@@ -126,20 +123,16 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Per-CPU gates and Ice Lake
 
-- Gate an instruction choice per CPU where the runners disagree, by CPUID at startup in a `static readonly` (the JIT
-  folds it), never by a `Vector512.IsHardwareAccelerated`-style ISA flag alone: AVX-512 VBMI is on Ice Lake, Sapphire
-  Rapids and Zen 4/5 alike. `NinoBlockCollections.WritePairs` (four 24-byte values per `vpermt2b` of 128 bytes of
-  memory into 64 of blocks) wrote 1,000 `Waypoint`s in 0.64 times the time of 32-byte lane groups on Xeon Platinum
-  8573C, 0.74 on EPYC 9V45 and 0.97 on 9V74, but 1.44 times on Xeon Platinum 8370C (Ice Lake): `NinoSimd.Prefer512`
-  takes AMD and every Intel CPU but the Sunny Cove generation, by family 6 and model (`IsIceLake`: 0x6A, 0x6C, 0x7D,
-  0x7E, 0x9D, 0x8C, 0x8D, 0xA7). Never gate on a feature bit a newer CPU merely adds: Azure's Xeon Platinum 8573C
+- Select 64-byte vectors by hardware acceleration and two-source byte permutes by AVX-512 VBMI.
+  Use the same group loop at all source placements. The older model-dependent gates masked differences
+  that now need runner verification. For 1,000 Waypoints the pair permute took 0.64 times the lane
+  groups on Xeon 8573C, 0.74 on EPYC 9V45, 0.97 on 9V74 and 1.44 on Xeon 8370C. Azure's Xeon 8573C
   (Emerald Rapids) hides AVX512-FP16 and AMX from its guests (lscpu in the job log), so the first gate, on FP16 (CPUID
   7.0 EDX bit 23), turned the 64-byte masks off there and wrote 1,000 padded 8-byte structs in 92 ns instead of 60
   (.NET A/B run 41020623184); gated by model, 8573C wrote them in 0.80 times the time of the FP16 gate and 1,000
   `Waypoint`s in 0.81 (pair permutes, 336 to 259 ns), the 8370C unchanged (run 41079230729). Include `Xeon` in the A/B
   line's CPU regex for any AVX-512 path, or Ice Lake goes unmeasured.
-- On Ice Lake, mask padded raw structs with 32-byte vectors (`NinoSimd.Prefer512` gates `NinoMask`'s 64-byte masks as
-  it gates the pair permutes): GitHub's Xeon Platinum 8370C wrote 1,000 8-byte structs with a padding byte in 116 ns
+- Compare the 64-byte masks against the old 32-byte path on Ice Lake. GitHub's Xeon Platinum 8370C wrote 1,000 8-byte structs with a padding byte in 116 ns
   with 64-byte vectors and 83 with 32-byte ones (MemoryPack 88). Its 64-byte kernels on 8,000 bytes (aligned stores
   145 ns, a zero-masking load `Avx512BW.MaskLoad` instead of the `vpand` 147, unaligned 167-287) ran no faster than
   32-byte ones (144) and slower than Memmove (122) (`MaskKernelProbe`, run 40935400095): a zero-masking load buys

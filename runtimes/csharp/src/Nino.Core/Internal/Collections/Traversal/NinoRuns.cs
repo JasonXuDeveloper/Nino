@@ -463,7 +463,7 @@ namespace Nino.Core.Internal
             {
                 ref byte destination = ref Unsafe.As<T, byte>(ref first);
                 ref byte source = ref TakeElements(ref reader, count, Unsafe.SizeOf<T>(), prechecked);
-                if (!NinoLayout<T>.CopiesAsIs)
+                if (NinoKind<T, TFormatter>.Check != NinoReadCheck.None)
                 {
                     if (count != 0)
                         NinoChecks.CopyValues<T>(ref destination, ref source, count, fresh);
@@ -651,6 +651,27 @@ namespace Nino.Core.Internal
             NinoUnsafe.CopyElements(ref destination, ref source, (uint)bytes, mayOverlap, preferShortCopy);
         }
 
+        // The caller has selected a readable raw or block stride. Only private storage can use
+        // a fused copy without first validating the entire payload.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static T[] ReadNewArray<T, TFormatter>(ReadOnlySpan<byte> data, int stride)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!Reader.TryReadFixedCount(data, stride, out int count))
+                return null;
+            bool raw = NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw;
+            var value = NinoUnsafe.NewArray<T>(count, raw || NinoBlockPlan<T, TFormatter>.Mapped);
+            ref byte source = ref Unsafe.Add(ref MemoryMarshal.GetReference(data), NinoWire.LengthSize);
+            ref T first = ref NinoUnsafe.GetArrayDataReference(value);
+            if (raw)
+                NinoPayload.ReadRaw<T>(ref Unsafe.As<T, byte>(ref first), ref source, count, fresh: true, mayOverlap: false);
+            else if (NinoKind<T, TFormatter>.Check == NinoReadCheck.Fused)
+                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref source, ref first, count, stride);
+            else
+                NinoBlockCollections.ReadAll<T, TFormatter>(ref source, ref first, count, stride);
+            return value;
+        }
+
         /// <summary>Fills a fixed-width list and publishes it after the selected payload read succeeds.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadFixedList<TList, T, TPayload>(ref TList value, int length, ref Reader reader,
@@ -692,20 +713,72 @@ namespace Nino.Core.Internal
                     reused ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
         }
 
-        internal readonly struct CheckedBlockListPayload<T, TFormatter> : IFixedListPayload<T>
+        // Preflight an existing list (including storage supplied by a derived-type factory) before
+        // changing its count. A new plain list publishes the backing array only after the fused copy.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadCheckedList<TList, T, TFormatter>(ref TList value, int length, ref Reader reader, bool plain)
+            where TList : List<T>
             where TFormatter : struct, INinoFormatter<T>
         {
-            public bool Uninitialized => true;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(Span<T> destination, ref Reader reader, bool reused)
+            bool raw = NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw;
+            int stride = NinoKind<T, TFormatter>.Stride;
+            ref byte source = ref reader.UnsafeAdvance(length * stride);
+            bool exact = typeof(TList) == typeof(List<T>);
+            bool reused = value != null || !exact;
+            if (reused && length != 0)
             {
-                ref T first = ref MemoryMarshal.GetReference(destination);
-                if (reused)
-                    NinoBlockCollections.ReadValidated<T, TFormatter>(ref reader, ref first, destination.Length);
+                if (raw)
+                    NinoChecks.Bools(ref source, length);
                 else
-                    NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, destination.Length);
+                    NinoBlockCollections.Validate<T, TFormatter>(ref source, length, stride);
             }
+
+            if (exact && CollectionViews.List)
+            {
+                if (value == null)
+                {
+                    bool uninitialized = raw;
+#if NET8_0_OR_GREATER
+                    uninitialized |= length > (NinoUnsafe.MinUninitializedArrayBytes - 1) / Unsafe.SizeOf<T>();
+#endif
+                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized, plain: true);
+                    ref T first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
+                    ReadChecked<T, TFormatter>(ref source, ref first, length, stride, false);
+                    value = created;
+                }
+                else
+                {
+                    ref T first = ref ListAccess.SetCountOverwritten(value, length);
+                    ReadChecked<T, TFormatter>(ref source, ref first, length, stride, true);
+                }
+                return;
+            }
+
+            var list = value ?? ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true, plain);
+            var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
+            ReadChecked<T, TFormatter>(ref source, ref MemoryMarshal.GetReference(span), length, stride, reused);
+            ListAccess.Close(list, length, buffer);
+            value = list;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadChecked<T, TFormatter>(ref byte source, ref T first, int count, int stride, bool reused)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (count == 0)
+                return;
+            if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
+            {
+                ref byte destination = ref Unsafe.As<T, byte>(ref first);
+                if (reused)
+                    MemoryMarshal.CreateReadOnlySpan(ref source, count).CopyTo(MemoryMarshal.CreateSpan(ref destination, count));
+                else
+                    NinoChecks.CopyBools(ref destination, ref source, count, fresh: true);
+            }
+            else if (reused)
+                NinoBlockCollections.ReadValidated<T, TFormatter>(ref source, ref first, count, stride);
+            else
+                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref source, ref first, count, stride);
         }
 
         /// <summary>Reads fixed nullable slots after the length check, preserving the array's publication policy.</summary>
@@ -838,7 +911,7 @@ namespace Nino.Core.Internal
         internal static void ReadRaw<T>(scoped ref byte destination, scoped ref byte source, int count, bool fresh,
             bool mayOverlap)
         {
-            if (typeof(T) == typeof(bool))
+            if (NinoLayout<T>.Check == NinoReadCheck.Fused)
             {
                 if (count != 0)
                     NinoChecks.CopyBools(ref destination, ref source, count, fresh);

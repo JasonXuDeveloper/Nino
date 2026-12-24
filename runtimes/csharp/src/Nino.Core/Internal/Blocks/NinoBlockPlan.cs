@@ -35,23 +35,6 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly int Size = Description != null ? default(TFormatter).FixedSize : -1;
 
-#if NET8_0_OR_GREATER
-        internal static readonly NinoSignedLanePlan SignedLanes = Description?.SignedLanes;
-#endif
-
-        /// <summary>
-        /// <see cref="NinoBlockCollections.ReadSize{T, TFormatter}"/>: -1 in <see cref="NinoSettings.Untrusted"/> mode
-        /// for values with fields to check, by their layout (<see cref="NinoLayout{T}.Checks"/>) or their items'
-        /// (<see cref="NinoBlockMap.Checked"/>), unless their block read checks the wire itself.
-        /// </summary>
-        public static readonly int ReadSize =
-#if NET8_0_OR_GREATER
-            SignedLanes != null ? Size :
-#endif
-            Size > 0 && NinoLimits.Untrusted && (NinoLayout<T>.Checks != null || Description?.Checked == true)
-                ? -1
-                : Size;
-
         /// <summary>
         /// (memory offset, block offset, size) triples covering every byte of a block once (see
         /// <see cref="NinoBlockMap"/>), or null: values are then moved one at a time.
@@ -70,14 +53,40 @@ namespace Nino.Core.Internal
         /// <summary>Whether the map covers every byte of a block (<see cref="Map"/> is not null).</summary>
         internal static readonly bool Mapped = Map != null;
 
-        internal static readonly bool HasSignedFields = Description?.HasSignedFields == true;
+        internal static readonly NinoReadCheck Check = Description?.Check == NinoReadCheck.Fused
+            ? NinoReadCheck.Fused
+            : Size > 0 && (Map == null || Description.Bools != null) ? NinoReadCheck.Separate : NinoReadCheck.None;
+#if NET8_0_OR_GREATER
+        /// <summary>The bytes of a value and of its block matched, which every table below is read from.</summary>
+        private static readonly NinoBlockBytes Bytes = Map != null
+            ? new NinoBlockBytes(Map, Size, Unsafe.SizeOf<T>())
+            : null;
+
+        internal static readonly NinoSignedLanePlan SignedLanes = Check == NinoReadCheck.Fused && Map != null
+            ? new NinoSignedLanePlan(Bytes, Description.SignedFields)
+            : null;
+        internal static readonly bool WholeSignedLane = SignedLanes?.WholeLane == true;
+#endif
+
+        /// <summary>
+        /// <see cref="NinoBlockCollections.ReadSize{T, TFormatter}"/>: -1 in <see cref="NinoSettings.Untrusted"/> mode
+        /// for values with fields to check, by their layout (<see cref="NinoLayout{T}.Checks"/>) or their items'
+        /// (<see cref="NinoBlockMap.Checked"/>), unless their block read checks the wire itself.
+        /// </summary>
+        public static readonly int ReadSize =
+#if NET8_0_OR_GREATER
+            WholeSignedLane ? Size :
+#endif
+            Size > 0 && NinoLimits.Untrusted && (NinoLayout<T>.Checks != null || Description?.Checked == true)
+                ? -1
+                : Size;
 
         /// <summary>
         /// Whether a read of values can reject the data after it has started writing them: a block with a
         /// <c>bool</c> (0 or 1), or one whose map failed (values read one at a time, their bools not all known).
         /// Such reads clear the values when they do (<see cref="NinoBlockCollections"/>.ReadRejecting).
         /// </summary>
-        public static readonly bool Rejects = Size > 0 && (Map == null || Description.Bools != null || HasSignedFields);
+        public static readonly bool Rejects = Check != NinoReadCheck.None;
 
         /// <summary>Whether a value's memory is its block: a collection of them is one copy.</summary>
         public static readonly bool IsMemory = ComputeIsMemory();
@@ -179,11 +188,6 @@ namespace Nino.Core.Internal
                 indices[i] = (byte)(i + 32 - Size);
             return Vector128.Create(indices);
         }
-
-        /// <summary>The bytes of a value and of its block matched, which every table below is read from.</summary>
-        private static readonly NinoBlockBytes Bytes = Map != null
-            ? new NinoBlockBytes(Map, NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>())
-            : null;
 
         /// <summary>
         /// Whether values are moved to and from their blocks by one 16-byte shuffle each: both fit in 16 bytes, and the
