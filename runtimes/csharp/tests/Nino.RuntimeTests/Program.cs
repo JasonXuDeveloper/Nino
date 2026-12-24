@@ -267,7 +267,8 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
 #if NET10_0_OR_GREATER
-        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetStrings"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetComparer"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedMapComparer"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentStackNodes`1", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentBagQueues`1", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentQueueSegments`1", "Usable"),
@@ -369,6 +370,9 @@ public static class Program
             // A rule found (how a set or a dictionary marks a free entry): runtimes differ in which, not in having one.
             if (found is Enum rule)
                 found = Convert.ToInt32(rule) != 0;
+            // An object found in a runtime's table (its string comparer): having one is the check.
+            else if (field != null && !field.FieldType.IsValueType)
+                found = found != null;
             paths.Add(typeName.Substring(typeName.LastIndexOf('.') + 1) + "." + fieldName + "=" + found);
             if (!(found is true || found is int layout && layout != 0))
                 missing.Add(typeName.Substring(typeName.LastIndexOf('.') + 1) + "." + fieldName + "=" +
