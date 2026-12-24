@@ -682,4 +682,6 @@
 # T? reads fused on every CPU: f743d6a90 (before the vendor checks went) against claude/nullable-fused cf2dde80cab4942bbde35cc04956d02b278f2a4c.
 # done: cpu='EPYC|Xeon|Neoverse' f743d6a90 cf2dde80cab4942bbde35cc04956d02b278f2a4c 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
 # T? reads with lined stores into fresh arrays: f743d6a90 (before the vendor checks went) against claude/nullable-lined 80930841b17766adde282a5fc528bf02919d521e.
-cpu='EPYC|Xeon|Neoverse' f743d6a90 80930841b17766adde282a5fc528bf02919d521e 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
+# done: cpu='EPYC|Xeon|Neoverse' f743d6a90 80930841b17766adde282a5fc528bf02919d521e 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
+# copies under 1 KB without the aliasing test: f743d6a90 (before the vendor checks went) against claude/short-copies e1c30be4c1c5da7c0a8420cbdb12b503d4c337b0.
+cpu='EPYC|Xeon|Neoverse' f743d6a90 e1c30be4c1c5da7c0a8420cbdb12b503d4c337b0 2 *CoverageNullablesTest.Nino*32 *RawArraysTest.Nino*32 *RawArraysTest.Nino*1000 *CoverageNullablesTest.NinoSerialize*1000
