@@ -150,28 +150,31 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinHashedSize<T, TFormatter>(), out int length))
                 return;
 
-            TSet set;
-            // Only presize here for the staged path. The raw path prepares its set as before.
-            if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
-                !NinoLimits.Untrusted)
+            var set = Prepare(ref value, length, reader.Remaining);
+            if (length == 0)
+                return;
+
+            // Keep the block and slot locals off the stack of a recursively nested reference set.
+            if (typeof(T).IsValueType)
             {
-                int capacity = Capacity(length, reader.Remaining);
-                // The formatter proves T is string, and the exact-type test above proves the set type.
-                set = value = NinoKind<TFormatter>.Strings
-                    ? Unsafe.As<TSet>(new HashSet<string>(capacity, HashTables.GuardedSetComparer))
-                    : Unsafe.As<TSet>(new HashSet<T>(capacity));
-                if (length == 0)
-                    return;
+                ReadValueType(set, length, ref reader);
+                return;
             }
+
+            if (NinoKind<TFormatter>.Strings)
+                ReadStrings(set, length, ref reader);
             else
-            {
-                set = GetEmptySet(ref value);
-                if (length == 0)
-                    return;
+                NinoEntries<T, TFormatter, SetTable<T>>.ReadEach(new SetTable<T>(set), length, ref reader);
+        }
 
-                set.EnsureCapacity(Capacity(length, reader.Remaining));
-            }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadStrings(TSet set, int length, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoStringRuns.ReadSet(Unsafe.As<HashSet<string>>(set), length,
+                ref reader.Peek(), reader.Remaining, typeof(TFormatter) == typeof(Utf8StringFormatter)));
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadValueType(TSet set, int length, ref Reader reader)
+        {
             if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Blocks)
             {
@@ -184,12 +187,10 @@ namespace Nino.Core
 
             if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
             {
-                // Slots that are not their memory: read as one run into a rented array, then added, out of line.
+                // Slots with a different wire layout are decoded into the value column of the entries.
                 if (!default(TFormatter).SlotsAreMemory)
                 {
-                    var table = new SetTable<T>(set);
-                    var adds = new NinoTableAdds<T, SetTable<T>>(table, table.CanInsert(length), table.Walks);
-                    NinoGather.ReadAll<T, TFormatter, NinoTableAdds<T, SetTable<T>>>(ref adds, length, ref reader);
+                    NinoEntries<T, TFormatter, SetTable<T>>.ReadEach(new SetTable<T>(set), length, ref reader);
                     return;
                 }
 
@@ -201,20 +202,8 @@ namespace Nino.Core
                 return;
             }
 
-            // As in Serialize: the entries of values without references, the values of those with.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            {
-                // Strings: the string run kernels, one call not generic over the element (in code shared over a class,
-                // each call of a struct generic over it is an indirect one), the data and the bytes left to it.
-                if (NinoKind<TFormatter>.Strings)
-                {
-                    reader.UnsafeAdvance(NinoStringRuns.ReadSet(Unsafe.As<HashSet<string>>(set), length,
-                        ref reader.Peek(), reader.Remaining, typeof(TFormatter) == typeof(Utf8StringFormatter)));
-                    return;
-                }
-
-                ReadValues(set, length, ref reader);
-            }
+                NinoEntries<T, TFormatter, SetTable<T>>.ReadEach(new SetTable<T>(set), length, ref reader);
             else
                 NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Read(
                     new SetTable<T>(set), length, ref reader);
@@ -229,27 +218,29 @@ namespace Nino.Core
                 : length;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static TSet GetEmptySet(ref TSet value)
+        private static TSet Prepare(ref TSet value, int length, int remaining)
         {
+            // Only presize here for the staged path. The raw path prepares its set as before.
+            if (!RawFormatter.Is<T, TFormatter>() && value == null && typeof(TSet) == typeof(HashSet<T>) &&
+                !NinoLimits.Untrusted)
+            {
+                int capacity = Capacity(length, remaining);
+                // The formatter proves T is string, and the exact-type test above proves the set type.
+                return value = NinoKind<TFormatter>.Strings
+                    ? Unsafe.As<TSet>(new HashSet<string>(capacity, HashTables.GuardedSetComparer))
+                    : Unsafe.As<TSet>(new HashSet<T>(capacity));
+            }
+
             // InterfaceSetFormatter reads into a plain HashSet<T>, which no generated code registers a creator for.
             var set = value ??= typeof(TSet) == typeof(HashSet<T>)
                 ? Unsafe.As<TSet>(NinoLimits.Untrusted ? NinoSeededHash.NewSet<T>() : new HashSet<T>())
                 : NinoActivator<TSet>.Create();
             if (NinoRecycler.DiscardAll<T, TFormatter>(set, set.Count))
                 set.Clear();
+            if (length != 0)
+                set.EnsureCapacity(Capacity(length, remaining));
             return set;
         }
 
-        /// <summary>
-        /// The values of a set of values with references other than strings,
-        /// through <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: out of line,
-        /// so that the caller keeps its reader in registers (asm.py: HashSet&lt;string&gt;'s read in code shared over
-        /// a class 44 to 81 stack accesses with it inlined).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadValues(TSet set, int length, ref Reader reader)
-        {
-            NinoEntries<T, TFormatter, SetTable<T>>.Read(new SetTable<T>(set), length, ref reader);
-        }
     }
 }

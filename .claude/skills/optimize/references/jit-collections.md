@@ -578,23 +578,13 @@ Rules in short:
   directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
   on fallback. Keep the checked link until a native result distinguishes a candidate.
 
-- Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
-  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
-  block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
-  check `Insert` made: null key, repeated key, `MaxHashCollisions`), and clear entries and buckets on any exception
-  (`HashTables.Unlink`) in a method of its own (`NinoDictionary.FillGuarded`; sets: `HashSetFormatter.FillGuarded`);
-  below four pairs keep the one-at-a-time insert loop. Why: `HashTables.Insert` per pair is a call that loads the
-  table's fields again each time, and LuminPack's entries fill read `Dictionary<int, IFoo>` faster; the fill adds two
-  calls, which one pair does not repay, and a try/catch left in the method that holds the small loop slowed that loop
-  too, though its code was main's. Evidence (#320, PolyDictProbe, against main): run 44243147222 (fill for every
-  size) one int-keyed pair 0.91–0.96x on Xeon 6975P-C and Neoverse-N2; run 44246428900 (threshold, try/catch still
-  in ReadGuarded) one pair 0.93–0.95x on N2; run 44248647739 (final) one pair 1.07x Intel x64 and 1.00x N2, four
-  pairs on par (0.95–1.10x), 12 to 100 int-keyed pairs 1.01–1.14x x64 and 1.02–1.18x N2, string keys on par
-  (hashing and comparing strings dominate). Nino then leads LuminPack at every size with both key types, one
-  int-keyed pair on par.
-- Keep the staged cursor fill from four pairs on until the actual class read wins with a different cutoff. Moving
-  runs from 4 to 15 pairs to guarded, one-pass insertion shortened a local 10-pair integer-key/string-value
-  member probe, but the Arm64 Quick `SimpleClass` read took longer. The one-pass variant was withdrawn.
+- Fill every eligible nonempty map or set from its first entry (#587). Check layout, capacity,
+  comparer and emptiness once, then decode into the entries and link the buckets. Keep the null-key,
+  duplicate and collision checks. Publish a fresh dictionary only on success. On a reachable table,
+  clear both entries and buckets on failure. Use the collection's own add when direct fill is unavailable.
+  A short block decodes while linking. The per-value run and link share the same caller, without a
+  separate insert loop for short counts. The old #320 split cost two calls at one pair (run 44243147222,
+  0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill.
 
 - Fill a new default string map from one entry on when the startup probe verifies its internal comparer,
   the public comparer and the layout, and the allocation reserved the full count. Pass that comparer into

@@ -374,10 +374,10 @@ namespace Nino.Core.Internal
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
             {
                 // Fresh pairs hold no object that a null value could leave for the recycler.
-                if (ownsReader && NinoKind<TFormatterA>.IsString)
+                if (ownsReader)
                 {
-                    reader.UnsafeAdvance(ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
-                        in run, a, b, ref reader.Peek(), reader.Remaining, default));
+                    reader.UnsafeAdvance(ReadFreshSealedValue<TA, TFormatterA, TFormatterB>(
+                        in run, a, b, ref reader.Peek(), reader.Remaining));
                     return;
                 }
 
@@ -423,7 +423,18 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+        internal static int ReadFreshSealedValue<TA, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+            ref byte data, int end)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter =>
+            NinoCursor.FormatterItem<TFormatterA>()
+                ? ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
+                    in run, a, b, ref data, end, default)
+                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoStringRuns.FreshEntries>(
+                    in run, a, b, ref data, end, default);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
             ref Reader reader)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>

@@ -150,8 +150,13 @@ namespace Nino.Core.Internal
             var dictionary = new Dictionary<TKey, string>(keys.Length);
             if (!Empty(dictionary, keys.Length))
                 return false;
+            var entries = Entries(dictionary);
             for (int i = 0; i < keys.Length; i++)
-                Insert(dictionary, keys[i], "v" + i);
+            {
+                entries[i].Key = keys[i];
+                entries[i].Value = "v" + i;
+            }
+            Link(dictionary, keys.Length);
             return CheckMapFilled(dictionary, keys, i => "v" + i, absent, added);
         }
 
@@ -239,8 +244,10 @@ namespace Nino.Core.Internal
             set.EnsureCapacity(items.Length);
             if (!Empty(set, items.Length))
                 return false;
-            foreach (var item in items)
-                Insert(set, item);
+            var entries = Entries(set);
+            for (int i = 0; i < items.Length; i++)
+                entries[i].Value = items[i];
+            LinkSetValues(set, items.Length);
             return CheckSetFilled(set, items, absent, added);
         }
 

@@ -339,10 +339,9 @@ NinoItems.cs                 what a composite of any number of items (a KeyValue
                              NinoItemPlanEnd, declared last item first) and the run loop of a polymorphic second item
                              (RunLoop, WriteRun); recycling is NinoRecycler's per item
 NinoEntries.cs               the one read of a set's and a dictionary's entries (NinoEntries: a block scattered into new
-                             entries, or value by value through NinoRuns.ReadLoop, filled then linked, or each added
-                             through one store, NinoTableAdds, by the gather's read loops), over the collection's own
-                             layer (INinoHashTable: SetTable, MapTable; their static Add, which the string kernels'
-                             stores call)
+                             entries, or value by value through NinoRuns.ReadLoop, filled then linked from the first
+                             entry), over the collection's own layer (INinoHashTable: SetTable, MapTable; fallback
+                             adds through the collection when a direct fill is unavailable)
 NinoCursor.cs                which values the string run kernels move (Own: strings by their formatter's type, pairs by
                              INinoFormatter.HasCursor; Item: a value read as one or a slot's value) and the
                              cursor read of one item through the string kernels' items (ReadAt: a dictionary's merge)
@@ -353,10 +352,9 @@ NinoNesting.cs               which types can hold themselves through collections
 NinoPrefetch.cs              software prefetch for long top-level collections of scattered objects: the gate (formatter,
                              length against the last-level cache, allocation order sampled), the loops in runs, the
                              out-of-line helper per run; Threshold and ReverseReadIsLocal of a formatter's PrefetchBytes
-NinoDictionary.cs            the dictionary's top layer: its entries reached and written, read through NinoEntries
-                             (pairs holding strings through the string run kernels at the key's and value's offsets
-                             in the entry: ReadStrings, FillStrings), or pairs merged one at a time into an existing
-                             one; at the bottom its entries are elements of NinoRuns' loops (NinoMapEntryFormatter)
+NinoDictionary.cs            the dictionary's top layer: reaches the entries, fills and links fresh maps, or merges
+                             existing values by key. NinoEntries handles blocks and value runs, NinoItems reads
+                             pairs at the entry's field offsets, and ReadNewGuardedPairs handles string-key cursors
 NinoNullables.cs             fixed-stride nullable encoding, the slot payload read and the host layout probe
 BclCollections.cs            runtime-owned collections using their checked views, gathered: SortedSet's tree, LinkedList's
                              ring (Ring) and its nodes linked as read (Links)

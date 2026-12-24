@@ -341,7 +341,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads <paramref name="length"/> strings (not 0) into <paramref name="set"/>, new or emptied, from the data
         /// at <paramref name="data"/> (<paramref name="end"/> bytes), as UTF-8 where <paramref name="utf8"/>: the steps
-        /// of <see cref="NinoEntries.ReadCursor{TEntry,TTable,TCursor}"/> through <see cref="SetCursor"/>. Returns the
+        /// of the string run kernels through <see cref="SetCursor"/>. Returns the
         /// bytes read. Not generic: a set of strings is code shared over its element, and this is its one call.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -349,13 +349,16 @@ namespace Nino.Core.Internal
         {
             var table = new SetTable<string>(set);
             var cursor = new SetCursor(utf8);
-            return HashTables.CanFillStringSet(set, length)
-                ? FillStringSet(table, length, ref data, end, cursor)
-                : NinoEntries.ReadCursor<string, SetTable<string>, SetCursor>(table, length, ref data, end, cursor);
+            bool guarded = HashTables.CanFillStringSet(set, length);
+            if (guarded || table.CanInsert(length))
+                return FillStringSet(table, length, ref data, end, cursor, guarded);
+
+            return cursor.Add(table, length, ref data, end, table.Walks);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int FillStringSet(SetTable<string> table, int count, ref byte data, int end, SetCursor cursor)
+        private static int FillStringSet(SetTable<string> table, int count, ref byte data, int end, SetCursor cursor,
+            bool guarded)
         {
             var entries = CollectionFields.Run(HashTables.Entries(table.Set), count)
                 .Items(CollectionFields.SetEntry<string>.ValueOffset);
@@ -364,7 +367,11 @@ namespace Nino.Core.Internal
             try
             {
                 read = cursor.Fill(in entries, ref data, end);
-                unique = HashTables.LinkStringSet(table.Set, count);
+                unique = true;
+                if (guarded)
+                    unique = HashTables.LinkStringSet(table.Set, count);
+                else
+                    table.Link(count);
             }
             catch
             {
@@ -378,7 +385,7 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>Routes both set insert policies through the cursor read.</summary>
-        internal readonly struct SetCursor : INinoEntryCursor<SetTable<string>>
+        private readonly struct SetCursor
         {
             private readonly bool _utf8;
 
@@ -399,21 +406,21 @@ namespace Nino.Core.Internal
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Add(SetTable<string> table, int length, ref byte data, int end, bool insert, bool walk)
+            public int Add(SetTable<string> table, int length, ref byte data, int end, bool walk)
             {
                 var set = table.Set;
                 var run = new NinoRun(ref data, length, 0, NinoRun.NoKey, NinoRun.AllInUse);
                 return _utf8
-                    ? Add<Utf8StringFormatter>(set, run, ref data, end, insert, walk)
-                    : Add<StringFormatter>(set, run, ref data, end, insert, walk);
+                    ? Add<Utf8StringFormatter>(set, run, ref data, end, walk)
+                    : Add<StringFormatter>(set, run, ref data, end, walk);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static int Add<TFormatter>(HashSet<string> set, scoped in NinoRun run, ref byte data, int end,
-                bool insert, bool walk) where TFormatter : struct, INinoFormatter =>
-                !insert && !walk
+                bool walk) where TFormatter : struct, INinoFormatter =>
+                !walk
                     ? Read(run, default(TFormatter), ref data, end, new GuardedSetAdds(set), default(string))
-                    : Read(run, default(TFormatter), ref data, end, new SetAdds(set, insert, walk), default(string));
+                    : Read(run, default(TFormatter), ref data, end, new SetAdds(set), default(string));
         }
 
         private readonly struct GuardedSetAdds : INinoRunStore
@@ -464,20 +471,13 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The strings of a <see cref="HashSet{T}"/> of strings added one at a time as each is read into the one
-        /// element (<see cref="SetTable{T}.Add"/>: inserted, or added and its bucket walked).
+        /// element (<see cref="SetTable{T}.Add"/>: added and its bucket walked).
         /// </summary>
         internal readonly struct SetAdds : INinoRunStore
         {
             private readonly HashSet<string> _set;
-            private readonly bool _insert, _walk;
-
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public SetAdds(HashSet<string> set, bool insert, bool walk)
-            {
-                _set = set;
-                _insert = insert;
-                _walk = walk;
-            }
+            public SetAdds(HashSet<string> set) => _set = set;
 
             public bool OneSlot
             {
@@ -490,7 +490,7 @@ namespace Nino.Core.Internal
             // stack (local quick runs: 1,000 strings read 1.3 to 1.5 times as long).
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Stored(ref byte element) =>
-                SetTable<string>.Add(_set, Unsafe.As<byte, string>(ref element), _insert, _walk);
+                SetTable<string>.Add(_set, Unsafe.As<byte, string>(ref element), walk: true);
         }
 
         /// <summary>

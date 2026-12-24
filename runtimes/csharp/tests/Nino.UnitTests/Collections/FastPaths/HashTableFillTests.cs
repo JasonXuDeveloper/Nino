@@ -162,9 +162,9 @@ public class HashTableFillTests
     }
 
     /// <summary>
-    /// Pairs of a key or value that is not raw are read into a new dictionary's entries and linked after the read from
-    /// four pairs on (NinoEntries over the entries, HashTables.Link), one at a time below: the same contents either way,
-    /// a repeated or null key rejected, and a read that fails part way leaves the dictionary it filled empty.
+    /// A new dictionary fills and links its entries from the first pair, including non-raw keys and values.
+    /// The result matches the public API's contents and order. Repeated and null keys are rejected.
+    /// A failed read leaves the dictionary it filled empty.
     /// </summary>
     [TestMethod]
     public void EntriesFillOfDictionariesWithObjects()
@@ -210,10 +210,8 @@ public class HashTableFillTests
     }
 
     /// <summary>
-    /// Sets of values that are not raw are read into a new set's entries and linked after (NinoEntries,
-    /// HashTables.Link): values read one by one from HashTables.FillFrom on, blocks scattered by the block kernels at
-    /// any count. The same contents and order as the public API gives, a repeated value rejected, and a read that
-    /// fails part way leaves the set it filled empty.
+    /// Per-value reads and blocks both fill the set from the first entry. The result matches the
+    /// public API's contents and order. Repeated values are rejected and a failed fill leaves the set empty.
     /// </summary>
     [TestMethod]
     public void EntriesFillOfSets()

@@ -190,9 +190,9 @@ says which CPUs and cases moved.
   as the cursor loop's store (`INinoHashTable.Adding`, as a store wrapping it made two indirect calls per entry) and an
   inline add loop for a set whose values neither insert nor walk (`HashTables.Plan`: strings; through `NinoEntries`
   1.2 to 1.3 times as long, local); that last one lives on in the kernels as `NinoStringRuns.Add<TItem>` (below). Add through one store per
-  collection where the JIT allows it: a set's or a dictionary's entries read value by value and inserted (the gather's
-  read loops and `NinoEntries.AddBlock`) go through `NinoTableAdds` (an `INinoGatherTarget` over the collection's
-  `INinoHashTable`, its `Add` a static of the concrete table, inlined), a `ConcurrentDictionary`'s through an
+  collection where the JIT allows it: a set or dictionary fills and links every eligible nonempty run
+  (`NinoEntries`, [jit-collections.md](references/jit-collections.md)). Fallback adds use the table's own
+  comparer and walk the bucket where required. A `ConcurrentDictionary`'s adds go through an
   `INinoAdder` of `NinoGather.Adds`; the string kernels keep their own inline adds (`SetAdds`, `KeyAdds`, ...: a store
   generic over the table is an indirect call per entry in code shared over a class, and the set's measured 1.1 times
   as long through one). The dictionary's
