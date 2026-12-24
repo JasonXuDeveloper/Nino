@@ -287,7 +287,8 @@ jobs:
           DOTNET_EnableAVX2: ${{ matrix.config.avx2 || '1' }}
           DOTNET_EnableHWIntrinsic: ${{ matrix.config.simd || '1' }}
           COVERAGE: ${{ matrix.config.coverage && '--collect:XPlat Code Coverage' || '' }}
-          # A test host that crashes on Windows says nothing: name the test that ran, and keep a small dump.
+          # A test host that crashes on Windows says nothing: print its stack and the test that ran. The dump itself
+          # (some 360 MB) is dropped before the upload.
           BLAME: ${{ runner.os == 'Windows' && '--blame-crash --blame-crash-dump-type mini' || '' }}
         run: |
           set -uo pipefail
@@ -300,7 +301,8 @@ jobs:
             # One test class at a time per shard: the three shards already share the runner's four vCPUs, and the
             # suite's class-level parallelism (MSTestSettings.cs) would put three ~3.5 GB processes on 16 GB.
             "${run[@]}" --filter "$filter" --logger "trx;LogFileName=unit.trx" --results-directory "$dir" \
-              ${COVERAGE:+"$COVERAGE"} ${BLAME:+$BLAME} -- MSTest.Parallelize.Workers=1 || return 1
+              ${COVERAGE:+"$COVERAGE"} ${BLAME:+$BLAME} -- MSTest.Parallelize.Workers=1 \
+              || { find "$dir" -name '*.dmp' -delete; return 1; }
             local listed ran
             listed=$("${run[@]}" --list-tests --filter "$filter" | grep -c '^    ' || true)
             ran=$(grep -o '<UnitTestResult ' "$dir/unit.trx" | wc -l)
