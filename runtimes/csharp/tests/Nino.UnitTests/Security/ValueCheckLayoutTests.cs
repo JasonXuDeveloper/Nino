@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -119,38 +120,119 @@ public class ValueCheckLayoutTests
                     BinaryPrimitives.WriteInt16LittleEndian(item[8..], minutes);
                     RejectDateTimeOffset<DateTimeOffset[]>(guarded);
                     RejectDateTimeOffset<List<DateTimeOffset>>(guarded);
+                    AssertRejectsDateTimeOffset(guarded, ref array);
+                    AssertRejectsDateTimeOffset(guarded, ref list);
+                    Assert.IsTrue(array[i].EqualsExact(values[i]));
+                    Assert.IsTrue(list[i].EqualsExact(values[i]));
                 }
                 bytes.AsSpan(4 + 10 * i, 10).CopyTo(item);
             }
 
-#if !NINO_CORE_NETSTANDARD
-            if (BitConverter.IsLittleEndian && ValueViews.DateTimeOffsetTicks >= 0)
-            {
-                // A rejected tail must not publish a fresh container or change a caller-owned one.
-                guarded[^1] = 0x7F;
-                DateTimeOffset[] emptyArray = null;
-                List<DateTimeOffset> emptyList = null;
-                AssertRejectsDateTimeOffset(guarded, ref emptyArray);
-                AssertRejectsDateTimeOffset(guarded, ref emptyList);
-                Assert.IsNull(emptyArray);
-                Assert.IsNull(emptyList);
+            // A rejected tail must not publish a fresh container or change a caller-owned one.
+            guarded[^1] = 0x7F;
+            DateTimeOffset[] emptyArray = null;
+            List<DateTimeOffset> emptyList = null;
+            AssertRejectsDateTimeOffset(guarded, ref emptyArray);
+            AssertRejectsDateTimeOffset(guarded, ref emptyList);
+            Assert.IsNull(emptyArray);
+            Assert.IsNull(emptyList);
 
-                Array.Fill(array, DateTimeOffset.MinValue);
-                list.Clear();
-                list.Add(DateTimeOffset.MaxValue);
-                AssertRejectsDateTimeOffset(guarded, ref array);
-                AssertRejectsDateTimeOffset(guarded, ref list);
-                foreach (var value in array)
-                    Assert.IsTrue(value.EqualsExact(DateTimeOffset.MinValue));
-                CollectionAssert.AreEqual(new[] { DateTimeOffset.MaxValue }, list);
-            }
-#endif
+            Array.Fill(array, DateTimeOffset.MinValue);
+            list.Clear();
+            list.Add(DateTimeOffset.MaxValue);
+            AssertRejectsDateTimeOffset(guarded, ref array);
+            AssertRejectsDateTimeOffset(guarded, ref list);
+            foreach (var value in array)
+                Assert.IsTrue(value.EqualsExact(DateTimeOffset.MinValue));
+            CollectionAssert.AreEqual(new[] { DateTimeOffset.MaxValue }, list);
         }
 
         DateTimeOffset[] edges = { DateTimeOffset.MinValue, DateTimeOffset.MaxValue, DateTimeOffset.UnixEpoch };
         var decoded = NinoDeserializer.Deserialize<DateTimeOffset[]>(NinoSerializer.Serialize(edges));
         for (int i = 0; i < edges.Length; i++)
             Assert.IsTrue(decoded[i].EqualsExact(edges[i]));
+    }
+
+    [TestMethod, DoNotParallelize]
+    public void DateTimeOffsetCompositeWritesKeepTheirWireAndRejectBeforePublication()
+    {
+        foreach (int count in new[] { 1, 4, 7, 8, 31, 32, 33, 65 })
+        {
+            var tuples = new (int, DateTimeOffset)[count];
+            var pairs = new KeyValuePair<int, DateTimeOffset>[count];
+            var records = new OffsetRecord[count];
+            for (int i = 0; i < count; i++)
+            {
+                var stamp = DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes((i % 3 - 1) * 840));
+                tuples[i] = (i, stamp);
+                pairs[i] = new(i, stamp);
+                records[i] = new() { Id = i, Stamp = stamp };
+            }
+
+            CheckComposite(tuples);
+            CheckComposite(pairs);
+            CheckComposite(records);
+        }
+    }
+
+    private static void CheckComposite<T>(T[] values)
+    {
+        const int stride = sizeof(int) + sizeof(long) + sizeof(short);
+        byte[] bytes = NinoSerializer.Serialize(values);
+        Assert.AreEqual(sizeof(int) + values.Length * stride, bytes.Length);
+        for (int i = 0; i < values.Length; i++)
+            CollectionAssert.AreEqual(NinoSerializer.Serialize(values[i]), bytes.AsSpan(sizeof(int) + i * stride, stride).ToArray());
+        var guarded = GuardedMemory.AtEnd(bytes);
+        if (guarded.IsEmpty)
+            Assert.Inconclusive("Guard pages are unavailable.");
+
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(guarded)));
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<T>>(guarded)));
+        for (int i = 0; i < values.Length; i++)
+        {
+            int minute = sizeof(int) + i * stride + sizeof(int) + sizeof(long);
+            BinaryPrimitives.WriteInt16LittleEndian(guarded[minute..], 841);
+            RejectDateTimeOffset<T[]>(guarded);
+            RejectDateTimeOffset<List<T>>(guarded);
+            T[] array = null;
+            List<T> list = null;
+            AssertRejectsDateTimeOffset(guarded, ref array);
+            AssertRejectsDateTimeOffset(guarded, ref list);
+            Assert.IsNull(array);
+            Assert.IsNull(list);
+            array = (T[])values.Clone();
+            list = new List<T>(values);
+            AssertRejectsDateTimeOffset(guarded, ref array);
+            AssertRejectsDateTimeOffset(guarded, ref list);
+            CollectionAssert.AreEqual(values, array);
+            CollectionAssert.AreEqual(values, list);
+            bytes.AsSpan(minute, sizeof(short)).CopyTo(guarded[minute..]);
+        }
+    }
+
+    [NinoType]
+    public struct OffsetRecord
+    {
+        public int Id;
+        public DateTimeOffset Stamp;
+    }
+
+    [TestMethod]
+    public void DateTimeOffsetRefillReadsTheOriginalBytesWhenItsInputOverlaps()
+    {
+        var values = new DateTimeOffset[33];
+        for (int i = 0; i < values.Length; i++)
+            values[i] = DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes(i - 16));
+        values[0] = DateTimeOffset.MinValue;
+        values[^1] = DateTimeOffset.MaxValue;
+
+        var existing = new DateTimeOffset[values.Length];
+        var wire = NinoSerializer.Serialize(values);
+        var alias = MemoryMarshal.AsBytes(existing.AsSpan())[..wire.Length];
+        wire.CopyTo(alias);
+        NinoDeserializer.Deserialize(alias, ref existing);
+        for (int i = 0; i < values.Length; i++)
+            Assert.IsTrue(values[i].EqualsExact(existing[i]));
     }
 
     private static void RejectDateTimeOffset<T>(ReadOnlySpan<byte> data)
@@ -166,7 +248,6 @@ public class ValueCheckLayoutTests
         }
     }
 
-#if !NINO_CORE_NETSTANDARD
     private static void AssertRejectsDateTimeOffset<T>(ReadOnlySpan<byte> data, ref T value)
     {
         try
@@ -179,7 +260,6 @@ public class ValueCheckLayoutTests
             Assert.AreEqual(typeof(NinoDataException), ex.GetType());
         }
     }
-#endif
 
     [TestMethod, DoNotParallelize]
     public void BooleanCopiesCheckEveryByteUpToTheGuardPage()
@@ -290,8 +370,11 @@ public class ValueCheckLayoutTests
                 Assert.AreEqual(DateTime.UnixEpoch.Ticks + i,
                     BinaryPrimitives.ReadInt64LittleEndian(target.AsSpan(i * 16 + wordAt)));
                 Assert.AreEqual(i - 840, BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(i * 16 + 8 - wordAt)));
-                BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], 841);
-                Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                foreach (short minutes in new[] { short.MinValue, (short)-841, (short)841, short.MaxValue })
+                {
+                    BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], minutes);
+                    Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                }
                 BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], (short)(i - 840));
                 BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], -1);
                 Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));

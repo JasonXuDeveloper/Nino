@@ -364,14 +364,17 @@ internal sealed class TypeFacts
         type.IsValueType && TypeNames.ContainsTypeParameter(type);
 
     /// <summary>
-    /// Whether <paramref name="type"/> is a value tuple or a <c>KeyValuePair</c> whose leaves are
-    /// raw values of the same layout on every runtime (<see cref="RawLayout.IsPortable"/>), written by Nino.Core's
-    /// formatter: its block members write it as a block of the items' bytes (<c>NinoBlocks</c>), the
-    /// same bytes as its <c>Serialize</c>, of the same size on every runtime.
+    /// Whether <paramref name="type"/> is a checked fixed-width value, or a value tuple or
+    /// <c>KeyValuePair</c> whose leaves are such values or portable raw values, written by Nino.Core.
+    /// Its block and scalar formatters write the same bytes on every runtime.
     /// </summary>
     public bool IsBlockItem(ITypeSymbol type)
     {
-        if (type is not INamedTypeSymbol { IsGenericType: true } named || !named.IsValueType)
+        if (type is not INamedTypeSymbol named || !named.IsValueType)
+            return false;
+        if (TypeNames.HasMetadataName(named, "System.DateTimeOffset"))
+            return Resolver.Resolve(type, false) is { Code.Name: TypeNames.Core + "DateTimeOffsetFormatter" };
+        if (!named.IsGenericType)
             return false;
         var definition = named.OriginalDefinition;
         if (!(TypeNames.IsValueTuple(definition) ||

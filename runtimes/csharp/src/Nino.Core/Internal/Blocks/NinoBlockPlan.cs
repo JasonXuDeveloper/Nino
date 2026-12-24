@@ -70,16 +70,14 @@ namespace Nino.Core.Internal
         /// <summary>Whether the map covers every byte of a block (<see cref="Map"/> is not null).</summary>
         internal static readonly bool Mapped = Map != null;
 
+        internal static readonly bool HasSignedFields = Description?.HasSignedFields == true;
+
         /// <summary>
         /// Whether a read of values can reject the data after it has started writing them: a block with a
         /// <c>bool</c> (0 or 1), or one whose map failed (values read one at a time, their bools not all known).
         /// Such reads clear the values when they do (<see cref="NinoBlockCollections"/>.ReadRejecting).
         /// </summary>
-        public static readonly bool Rejects = Size > 0 && (Map == null || Description.Bools != null
-#if NET8_0_OR_GREATER
-            || SignedLanes != null
-#endif
-        );
+        public static readonly bool Rejects = Size > 0 && (Map == null || Description.Bools != null || HasSignedFields);
 
         /// <summary>Whether a value's memory is its block: a collection of them is one copy.</summary>
         public static readonly bool IsMemory = ComputeIsMemory();

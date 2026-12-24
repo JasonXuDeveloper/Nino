@@ -117,7 +117,9 @@ namespace Nino.Core.Internal
             // aligned one, and those after the last group, by one more group each, unaligned (as WriteGroups; the
             // stores of a group are its values, and at most part of the next value's, which is moved after it).
             int start = NinoBlockPlan<T, TFormatter>.LanePlan<TDirection>.Start;
-            int skip = FirstAligned((nuint)Unsafe.AsPointer(ref destination), to, start, group, (nuint)(width - 1));
+            int skip = writes && NinoBlockPlan<T, TFormatter>.SignedLanes != null && count <= 32
+                ? start
+                : FirstAligned((nuint)Unsafe.AsPointer(ref destination), to, start, group, (nuint)(width - 1));
             int i = 0;
             for (; i < start; i++)
                 Move<T, TFormatter, TDirection>(ref source, ref destination, i, size);

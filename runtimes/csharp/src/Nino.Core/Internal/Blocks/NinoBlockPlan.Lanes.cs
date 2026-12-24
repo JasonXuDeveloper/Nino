@@ -17,6 +17,7 @@ namespace Nino.Core.Internal
     internal sealed class NinoSignedLanePlan
     {
         private readonly Vector128<byte> _first, _last;
+        private readonly Vector256<byte> _pair;
         private readonly Vector512<byte> _wide;
         private readonly Vector128<int> _sign;
         private readonly Vector128<ulong> _lower, _range, _keep;
@@ -26,13 +27,14 @@ namespace Nino.Core.Internal
         {
             _first = ShuffleMask(wordAt, wireWord, wireSigned, 0);
             _last = ShuffleMask(wordAt, wireWord, wireSigned, 16 - stride);
+            _pair = Vector256.Create(_first, _last);
             _wide = WideShuffleMask(wordAt, wireWord, wireSigned, stride);
             bool wordFirst = wordAt == 0;
             _sign = (wordFirst ? Vector128.Create(0UL, (ulong)uint.MaxValue) :
                 Vector128.Create((ulong)uint.MaxValue, 0UL)).AsInt32();
-            ulong signed = unchecked((ulong)-maxSigned);
+            ulong signed = unchecked((ulong)(-(long)maxSigned << 16));
             _lower = wordFirst ? Vector128.Create((ulong)lower, signed) : Vector128.Create(signed, (ulong)lower);
-            var signedRange = (ulong)(2 * maxSigned);
+            var signedRange = (ulong)(2 * maxSigned) << 16;
             _range = wordFirst ? Vector128.Create(range, signedRange) : Vector128.Create(signedRange, range);
             _keep = wordFirst ? Vector128.Create(ulong.MaxValue, uint.MaxValue) :
                 Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue);
@@ -66,24 +68,44 @@ namespace Nino.Core.Internal
             return Vector512.LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(mask));
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        public bool TryRead(ref byte source, ref byte target, int count, int stride)
-        {
-            nint distance = Unsafe.ByteOffset(ref source, ref target);
-            if ((nuint)distance < (nuint)count * (uint)stride || (nuint)(-distance) < (nuint)count * 16)
-                return false;
-
-            if (Avx512Vbmi.IsSupported && NinoSimd.Prefer512 && count >= 4)
-                return Read512(ref source, ref target, count, stride);
-            if (Avx2.IsSupported)
-                return Read256(ref source, ref target, count, stride);
-            if (!(AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
-                return false;
-            return Read128(ref source, ref target, count, stride);
-        }
+        private readonly struct CheckedCopy;
+        private readonly struct CheckOnly;
+        private readonly struct UncheckedCopy;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool Read128(ref byte source, ref byte target, int count, int stride)
+        internal bool TryReadPrivate(ref byte source, ref byte target, int count, int stride) =>
+            Move<CheckedCopy>(ref source, ref target, count, stride);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryValidate(ref byte source, int count, int stride) =>
+            count >= 2 && Move<CheckOnly>(ref source, ref source, count, stride);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryReadValidated(ref byte source, ref byte target, int count, int stride) =>
+            Move<UncheckedCopy>(ref source, ref target, count, stride);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool Move<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
+        {
+            if (Avx512Vbmi.IsSupported && NinoSimd.Prefer512 && count >= 4)
+                return Move512<TMode>(ref source, ref target, count, stride);
+            if (Avx2.IsSupported)
+                return Move256<TMode>(ref source, ref target, count, stride);
+            return (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported) &&
+                   Move128<TMode>(ref source, ref target, count, stride);
+        }
+
+        internal bool Read128(ref byte source, ref byte target, int count, int stride) =>
+            Move128<CheckedCopy>(ref source, ref target, count, stride);
+
+        internal bool Read256(ref byte source, ref byte target, int count, int stride) =>
+            Move256<CheckedCopy>(ref source, ref target, count, stride);
+
+        internal bool Read512(ref byte source, ref byte target, int count, int stride) =>
+            Move512<CheckedCopy>(ref source, ref target, count, stride);
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private bool Move128<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
             var first = _first;
             var last = _last;
@@ -93,38 +115,51 @@ namespace Nino.Core.Internal
             var keep = _keep;
             var bad = Vector128<ulong>.Zero;
             int step = 2 * stride;
-            for (int left = count; left > 2; left -= 2)
+            while (count >= 4)
             {
-                bad |= MovePair128(ref source, ref target, stride, first, last, sign, lower, range, keep);
-                source = ref Unsafe.Add(ref source, step);
-                target = ref Unsafe.Add(ref target, 32);
+                var x = Pair128<TMode>(ref source, ref target, step, first, last, sign, lower, range, keep);
+                var y = Pair128<TMode>(ref Unsafe.Add(ref source, step), ref Unsafe.Add(ref target, 32),
+                    step, first, last, sign, lower, range, keep);
+                bad |= x | y;
+                source = ref Unsafe.Add(ref source, 2 * step);
+                target = ref Unsafe.Add(ref target, 64);
+                count -= 4;
             }
-            // Revisit the preceding slot only when the final group would otherwise cross the end.
-            int overlap = count & 1;
-            bad |= MovePair128(ref Unsafe.Add(ref source, -overlap * stride), ref Unsafe.Add(ref target, -overlap * 16),
-                stride, first, last, sign, lower, range, keep);
+            if (count >= 2)
+                bad |= Pair128<TMode>(ref source, ref target, step, first, last, sign, lower, range, keep);
+            if ((count & 1) != 0)
+            {
+                // Overlap an adjacent slot when an odd run has a final single slot.
+                int tail = count - 2;
+                bad |= Pair128<TMode>(ref Unsafe.Add(ref source, tail * stride), ref Unsafe.Add(ref target, tail * 16),
+                    step, first, last, sign, lower, range, keep);
+            }
             return (bad & Vector128.Create(1UL << 63)) == Vector128<ulong>.Zero;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<ulong> MovePair128(ref byte input, ref byte output, int stride, Vector128<byte> first,
+        private static Vector128<ulong> Pair128<TMode>(ref byte input, ref byte output, int step, Vector128<byte> first,
             Vector128<byte> last, Vector128<int> sign, Vector128<ulong> lower, Vector128<ulong> range, Vector128<ulong> keep)
+            where TMode : struct
         {
-            var a = Move128(Vector128.LoadUnsafe(ref input), first, sign);
-            var b = Move128(Vector128.LoadUnsafe(ref input, (nuint)(2 * stride - 16)), last, sign);
-            a.StoreUnsafe(ref output);
-            b.StoreUnsafe(ref output, 16);
+            var a = Shuffle128(Vector128.LoadUnsafe(ref input), first);
+            var b = Shuffle128(Vector128.LoadUnsafe(ref input, (nuint)(step - 16)), last);
+            if (typeof(TMode) != typeof(CheckOnly))
+            {
+                Vector128.ConditionalSelect(sign, a.AsInt32() >> 16, a.AsInt32()).AsByte().StoreUnsafe(ref output);
+                Vector128.ConditionalSelect(sign, b.AsInt32() >> 16, b.AsInt32()).AsByte().StoreUnsafe(ref output, 16);
+            }
+            if (typeof(TMode) == typeof(UncheckedCopy))
+                return default;
             return Check128(a, lower, range, keep) | Check128(b, lower, range, keep);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<byte> Move128(Vector128<byte> input, Vector128<byte> mask, Vector128<int> sign)
-        {
-            var raw = AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.VectorTableLookup(input, mask)
+        private static Vector128<byte> Shuffle128(Vector128<byte> input, Vector128<byte> mask) =>
+            AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.VectorTableLookup(input, mask)
                 : Ssse3.IsSupported ? Ssse3.Shuffle(input, mask) : Vector128.Shuffle(input, mask);
-            return Vector128.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
-        }
 
+        // Check the signed field while it is still in the high half of its 32-bit lane.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<ulong> Check128(Vector128<byte> value, Vector128<ulong> lower,
             Vector128<ulong> range, Vector128<ulong> keep)
@@ -135,35 +170,56 @@ namespace Nino.Core.Internal
                 : distance | (range - distance);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool Read256(ref byte source, ref byte target, int count, int stride)
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private bool Move256<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
-            var mask = Vector256.Create(_first, _last);
+            var mask = _pair;
             var sign = Vector256.Create(_sign, _sign);
             var lower = Vector256.Create(_lower, _lower);
             var range = Vector256.Create(_range, _range);
             var keep = Vector256.Create(_keep, _keep);
             var bad = Vector256<ulong>.Zero;
-            int end = count - 2;
-            for (int i = 0;; i = Math.Min(i + 2, end))
+            int step = 2 * stride;
+            while (count >= 4)
             {
-                ref byte input = ref Unsafe.Add(ref source, i * stride);
-                var a = Vector128.LoadUnsafe(ref input);
-                var b = Vector128.LoadUnsafe(ref input, (nuint)(2 * stride - 16));
-                var raw = Avx2.IsSupported ? Avx2.Shuffle(Vector256.Create(a, b), mask)
-                    : Vector256.Create(Vector128.Shuffle(a, mask.GetLower()), Vector128.Shuffle(b, mask.GetUpper()));
-                var value = Vector256.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
-                var distance = (value.AsUInt64() - lower) & keep;
-                bad |= distance | (range - distance);
-                value.StoreUnsafe(ref target, (nuint)i * 16);
-                if (i == end)
-                    break;
+                var x = Pair256<TMode>(ref source, ref target, step, mask, sign, lower, range, keep);
+                var y = Pair256<TMode>(ref Unsafe.Add(ref source, step), ref Unsafe.Add(ref target, 32),
+                    step, mask, sign, lower, range, keep);
+                bad |= x | y;
+                source = ref Unsafe.Add(ref source, 2 * step);
+                target = ref Unsafe.Add(ref target, 64);
+                count -= 4;
+            }
+            if (count >= 2)
+                bad |= Pair256<TMode>(ref source, ref target, step, mask, sign, lower, range, keep);
+            if ((count & 1) != 0)
+            {
+                int tail = count - 2;
+                bad |= Pair256<TMode>(ref Unsafe.Add(ref source, tail * stride), ref Unsafe.Add(ref target, tail * 16),
+                    step, mask, sign, lower, range, keep);
             }
             return (bad & Vector256.Create(1UL << 63)) == Vector256<ulong>.Zero;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool Read512(ref byte source, ref byte target, int count, int stride)
+        private static Vector256<ulong> Pair256<TMode>(ref byte input, ref byte output, int step,
+            Vector256<byte> mask, Vector256<int> sign, Vector256<ulong> lower, Vector256<ulong> range, Vector256<ulong> keep)
+            where TMode : struct
+        {
+            var a = Vector128.LoadUnsafe(ref input);
+            var b = Vector128.LoadUnsafe(ref input, (nuint)(step - 16));
+            var raw = Avx2.IsSupported ? Avx2.Shuffle(Vector256.Create(a, b), mask)
+                : Vector256.Create(Vector128.Shuffle(a, mask.GetLower()), Vector128.Shuffle(b, mask.GetUpper()));
+            if (typeof(TMode) != typeof(CheckOnly))
+                Vector256.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte().StoreUnsafe(ref output);
+            if (typeof(TMode) == typeof(UncheckedCopy))
+                return default;
+            var distance = (raw.AsUInt64() - lower) & keep;
+            return distance | (range - distance);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private bool Move512<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
             var mask = _wide;
             var sign = NinoSimd.Broadcast128To512(_sign.AsUInt64()).AsInt32();
@@ -177,10 +233,14 @@ namespace Nino.Core.Internal
                 ref byte input = ref Unsafe.Add(ref source, i * stride);
                 var raw = Vector512.Shuffle(Vector512.Create(Vector256.LoadUnsafe(ref input),
                     Vector256.LoadUnsafe(ref input, (nuint)(4 * stride - 32))), mask);
-                var value = Vector512.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte();
-                var distance = (value.AsUInt64() - lower) & keep;
-                bad |= distance | (range - distance);
-                value.StoreUnsafe(ref target, (nuint)i * 16);
+                if (typeof(TMode) != typeof(CheckOnly))
+                    Vector512.ConditionalSelect(sign, raw.AsInt32() >> 16, raw.AsInt32()).AsByte()
+                        .StoreUnsafe(ref target, (nuint)i * 16);
+                if (typeof(TMode) != typeof(UncheckedCopy))
+                {
+                    var distance = (raw.AsUInt64() - lower) & keep;
+                    bad |= distance | (range - distance);
+                }
                 if (i == end)
                     break;
             }

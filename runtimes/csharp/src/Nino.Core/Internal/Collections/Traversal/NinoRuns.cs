@@ -692,17 +692,21 @@ namespace Nino.Core.Internal
                     reused ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
         }
 
-#if NET8_0_OR_GREATER
         internal readonly struct CheckedBlockListPayload<T, TFormatter> : IFixedListPayload<T>
             where TFormatter : struct, INinoFormatter<T>
         {
             public bool Uninitialized => true;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(Span<T> destination, ref Reader reader, bool reused) =>
-                NinoRuns.Read<T, TFormatter>(destination, ref reader, prechecked: true);
+            public void Read(Span<T> destination, ref Reader reader, bool reused)
+            {
+                ref T first = ref MemoryMarshal.GetReference(destination);
+                if (reused)
+                    NinoBlockCollections.ReadValidated<T, TFormatter>(ref reader, ref first, destination.Length);
+                else
+                    NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, destination.Length);
+            }
         }
-#endif
 
         /// <summary>Reads fixed nullable slots after the length check, preserving the array's publication policy.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

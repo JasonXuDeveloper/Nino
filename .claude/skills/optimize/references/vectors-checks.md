@@ -106,15 +106,26 @@ ranges](#value-ranges).
 
 - Keep wire fields that must be validated in every mode on a checked lane plan. For a packed
   `DateTimeOffset` run, the write map describes the UTC word and the narrow signed minutes.
-  This map is unavailable to composites whose read would treat it as a plain byte shuffle.
-  The read overlaps the last in-bounds windows, expands the signed field in registers, and
-  accumulates the unsigned range failures. Ticks near either calendar boundary and rejected
-  lanes take the exact scalar UTC and local-time checks. Source and destination must be
-  disjoint so a fallback reads the original bytes. Return the checked fast path before the
-  exception cleanup wrapper. Fill private backing storage before publishing it, and validate before
-  changing reused storage. On local Arm64, a 1,000-element array benchmark went from
+  Tuples, pairs and generated blocks can merge the write map and the signed-field marker.
+  Their scalar field readers still check all members and widen the signed field, which an ordinary
+  byte shuffle cannot do. The run kernel overlaps the last in-bounds windows, checks the signed
+  field in its packed lane and expands it for the store. Ticks near either calendar boundary and
+  rejected lanes take the exact scalar UTC and local-time checks. Publish new storage only after the
+  read succeeds. Validate a refill with the same lane kernel without stores, then expand without
+  a second check. Snapshot aliased wire bytes before widening any values in caller storage.
+  On local Arm64, the original 1,000-element array benchmark went from
   910 to 585 ns on read and 505 to 154 ns on write. The competitors' payloads use 16 bytes
   per value while this map uses 10.
+  - Keep the proven private read separate from the refill overlap check. On local Arm64, allocating an
+    uninitialized 1,000-element array took about 138 ns, versus 349 ns for a zeroed array. The old code already
+    used the uninitialized allocation. At 32 elements, both allocation APIs took about 15 ns.
+    The fused shuffle and check took about 440 ns in both versions.
+    An independent branch-free scalar expansion and validation took 566–584 ns. Grouping two pairs per
+    vector loop eliminated the indexed minimum at the AVX2 tail, but did not move the long Arm64 fresh
+    read consistently. In the final local Arm64 A/B, 1,000-element array refill took 965 → 546 ns
+    and 1,000 tuples wrote in 479 → 197 ns. The single-element write took 4.81 → 4.24 ns with no
+    general lane setup. The 32-element benchmark write took 9.91 → 9.17 ns after skipping alignment
+    setup. Fresh reads of 32 and 1,000 stayed level in the benchmark.
 
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector

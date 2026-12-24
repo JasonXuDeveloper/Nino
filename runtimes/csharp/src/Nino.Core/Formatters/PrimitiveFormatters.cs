@@ -56,9 +56,8 @@ namespace Nino.Core
     /// positions are known (<see cref="ValueViews.DateTimeOffsetTicks"/>): the public API converts the offset to and
     /// from a <c>TimeSpan</c>, and the constructor validates through several calls. A block of 10 bytes, so collections
     /// of it, and value tuples, pairs and generated structs holding it, move it as one
-    /// (<see cref="INinoFormatter{T}.BlockMap"/>); its map is empty, since a read checks the range of both fields and
-    /// widens the minutes, which no byte copy does, so each value is moved by <see cref="WriteFixed"/> and
-    /// <see cref="ReadBlock"/>.
+    /// (<see cref="INinoFormatter{T}.BlockMap"/>). The write map copies the two fields. Reads validate both
+    /// fields and widen the minutes.
     /// </summary>
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct DateTimeOffsetFormatter : INinoFormatter<DateTimeOffset>
@@ -79,7 +78,7 @@ namespace Nino.Core
 
         NinoBlockMap INinoFormatter<DateTimeOffset>.BlockMap()
         {
-            var map = new NinoBlockMap();
+            var map = new NinoBlockMap { HasSignedFields = true };
 #if NET8_0_OR_GREATER
             int ticks = ValueViews.DateTimeOffsetTicks;
             if (BitConverter.IsLittleEndian && ticks >= 0)

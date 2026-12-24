@@ -104,12 +104,16 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Fill(ref TList value, int length, ref Reader reader, bool plain, bool recursive)
         {
-#if NET8_0_OR_GREATER
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoBlockPlan<T, TFormatter>.SignedLanes != null)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoBlockPlan<T, TFormatter>.HasSignedFields)
             {
                 if (value == null && typeof(TList) == typeof(List<T>) && CollectionViews.List)
                 {
-                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: true, plain: true);
+#if NET8_0_OR_GREATER
+                    bool uninitialized = length > (NinoUnsafe.MinUninitializedArrayBytes - 1) / Unsafe.SizeOf<T>();
+#else
+                    const bool uninitialized = false;
+#endif
+                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized, plain: true);
                     ref T first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
                     NinoBlockCollections.ReadPrivate<T, TFormatter>(ref reader, ref first, length);
                     value = created;
@@ -123,6 +127,7 @@ namespace Nino.Core
                 return;
             }
 
+#if NET8_0_OR_GREATER
             if (!typeof(T).IsValueType && length != 0)
             {
                 FillReferences(ref value, length, plain, recursive, ref reader);
