@@ -109,10 +109,8 @@ namespace Nino.Core.CompilerServices
             if (NinoLimits.Untrusted || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy))
                 return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
-            int size = NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw
-                ? Unsafe.SizeOf<T>() : NinoBlockPlan<T, TFormatter>.ReadSize;
-            if (size <= 0 || (NinoKind<T, TFormatter>.Kind != NinoElementKind.Block &&
-                NinoKind<T, TFormatter>.Kind != NinoElementKind.Raw))
+            int size = NinoKind<T, TFormatter>.ArrayReadStride;
+            if (size <= 0)
                 return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
             if (!BitConverter.IsLittleEndian)
                 NinoThrow.BigEndianHost();

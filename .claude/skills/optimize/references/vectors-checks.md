@@ -160,6 +160,11 @@ ranges](#value-ranges).
     32 tuples took 45.5 → 21.8 ns and 38.9 → 18.6 ns in opposite load orders, and 1,000
     took 653 → 629 ns and 585 → 564 ns. The plain 32 and 1,000 checks stayed within 1%.
     These are local Arm64 kernel timings. Confirm the full allocation path separately.
+  - Inline the whole-lane window constructors and cache the readable array stride once. With AVX2
+    under emulation the 32-value read wrapper went from 340 to 368 bytes after the fold, then back
+    to 340. The outlined Pair256 constructor cleared a 192-byte frame and reloaded five vectors.
+    Move256 went from 415 to 496 to 411 bytes, with no constructor call or stack frame in the last
+    listing. Recheck 32 and 1,000 values at each placement on native x64.
 
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector

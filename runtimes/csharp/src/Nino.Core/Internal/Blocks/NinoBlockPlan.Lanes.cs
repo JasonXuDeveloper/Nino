@@ -114,6 +114,8 @@ namespace Nino.Core.Internal
         internal bool Move512<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct =>
             Move<Quad512<TMode>, Vector512<byte>, NinoVectors512>(new(this, stride), ref source, ref target, count, 4, stride, typeof(TMode) == typeof(CheckOnly) ? 0 : 16);
 
+        // An outlined constructor clears and reloads the entire window on the stack.
+        [method: MethodImpl(MethodImplOptions.AggressiveInlining)]
         private readonly struct Pair128<TMode>(NinoSignedLanePlan plan, int stride) : IWindow<Vector128<byte>> where TMode : struct
         {
             private readonly Vector128<byte> first = plan._first, last = plan._last;
@@ -153,6 +155,7 @@ namespace Nino.Core.Internal
                 : distance | (range - distance);
         }
 
+        [method: MethodImpl(MethodImplOptions.AggressiveInlining)]
         private readonly struct Pair256<TMode>(NinoSignedLanePlan plan, int stride) : IWindow<Vector256<byte>> where TMode : struct
         {
             private readonly Vector256<byte> mask = Vector256.Create(plan._first, plan._last);
@@ -178,6 +181,7 @@ namespace Nino.Core.Internal
             }
         }
 
+        [method: MethodImpl(MethodImplOptions.AggressiveInlining)]
         private readonly struct Quad512<TMode>(NinoSignedLanePlan plan, int stride) : IWindow<Vector512<byte>> where TMode : struct
         {
             private readonly Vector512<byte> mask = plan._wide;

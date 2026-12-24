@@ -3,7 +3,7 @@
 Part of the `optimize` skill: removing bounds checks, reusing a length proof instead of checking twice, the SIMD
 dispatch policy and the rules every vector loop follows on x64 (AVX-512, AVX2, SSSE3), Arm64 (tbl, ldp/stp) and the
 netstandard builds. Read it before writing or changing a loop over elements; then read the file for the concern you
-touch, with the per-CPU decisions (Ice Lake, Zen, Neoverse) and the kernels measured and not taken:
+touch, with the ISA decisions and runner measurements and the kernels measured and not taken:
 
 - [vectors-checks.md](vectors-checks.md): checks of values in a block: bools, strided bytes, value ranges (Untrusted
   mode), the bool prepass of block reads.
@@ -11,7 +11,7 @@ touch, with the per-CPU decisions (Ice Lake, Zen, Neoverse) and the kernels meas
   reads and writes.
 - [vectors-blocks.md](vectors-blocks.md): blocks of padded structs: permutes and lane groups, the per-CPU gates (Ice
   Lake), uninitialized allocation, reservations, the scalar block reads and writes (`BlockWaypoint`).
-- [vectors-copies.md](vectors-copies.md): copies: the Arm64 fixed head and tail for 65-128 bytes, per-vendor long
+- [vectors-copies.md](vectors-copies.md): copies: the Arm64 fixed head and tail for 65-128 bytes, width-selected long
   copies, `BitArray`, sequences, byte writers, the masked copy (`NinoMask`).
 - [vectors-strings.md](vectors-strings.md): strings: Latin-1 comparison, widening and narrowing, UTF-8 and UTF-16
   payloads.

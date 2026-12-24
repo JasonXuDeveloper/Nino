@@ -23,7 +23,7 @@ namespace Nino.Core.Internal
             var plan = NinoBlockPlan<T, TFormatter>.SignedLanes;
             if (plan == null)
                 return false;
-            if (plan.WholeLane)
+            if (NinoBlockPlan<T, TFormatter>.WholeSignedLane)
                 return plan.Read<TMode>(ref source, ref Unsafe.As<T, byte>(ref first), count, size);
             return MoveMapped<T, TFormatter, TMode>(ref source, ref first, count, size);
         }

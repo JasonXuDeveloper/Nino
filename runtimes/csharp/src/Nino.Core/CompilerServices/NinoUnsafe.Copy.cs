@@ -130,9 +130,6 @@ namespace Nino.Core.CompilerServices
         /// their own, a copy of 129 bytes to 32 KB made two calls (rc.7 made one, from the inlined Copy), and 100
         /// 12-byte structs serialized in up to 1.27 times rc.7's time.
         /// </summary>
-        // Not AggressiveOptimization: fully optimized code does not fold the static readonly fields below (it tests
-        // NinoUnsafe's class init and loads NinoSimd.Amd and IceLakeMemmove) and saved four registers in the prolog of the
-        // 65 to 128 byte copies, the ones most callers make.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void CopyOver64(ref byte destination, ref byte source, uint size) =>
             CopyOver64Inline(ref destination, ref source, size);
@@ -174,19 +171,12 @@ namespace Nino.Core.CompilerServices
                         return;
                     }
                 }
-                else if ((Vector512.IsHardwareAccelerated
-                              ? size <= (NinoSimd.Amd ? MaxVectorCopy : MaxVector256Copy)
-                              : size - 256 <= MaxVector256Copy - 256) &&
-                         !(IceLakeMemmove && size - MinIceLakeMemmove <= MaxVectorCopy - MinIceLakeMemmove))
+                else if (size <= MaxVector256Copy && (Vector512.IsHardwareAccelerated || size >= 256))
                 {
-                    // With 64-byte vectors up to MaxVectorCopy, then on Intel 32-byte ones up to MaxVector256Copy:
-                    // beyond 32 KB the 64-byte loop lost to Memmove, the 32-byte one still beats it there (GitHub's
-                    // Xeon Platinum 8370C, 160,000 bytes into a new zeroed array: 3.18 µs instead of 3.51); on AMD's
-                    // Zen 5 Memmove beats it into such an array (EPYC 9V45: 1.81 µs against 1.67). CopyToNew is the
-                    // other way round.
+                    // Keep the widest loop for cache-sized copies. The longer loop uses 32-byte loads.
                     if (Vector512.IsHardwareAccelerated && size <= MaxVectorCopy)
                     {
-                        if (NinoSimd.Amd && Aliases(ref destination, ref source))
+                        if (Aliases(ref destination, ref source))
                             CopyVectorsDown(ref destination, ref source, size);
                         else
                             CopyVectors<Vector512<byte>>(ref destination, ref source, size);
@@ -219,20 +209,6 @@ namespace Nino.Core.CompilerServices
             Unsafe.CopyBlockUnaligned(ref destination, ref source, size);
         }
 
-#if NET8_0_OR_GREATER
-        /// <summary>
-        /// Ice Lake on Linux: <see cref="CopyOver64"/> leaves blocks from <see cref="MinIceLakeMemmove"/> to
-        /// <see cref="MaxVectorCopy"/> to Memmove, which glibc runs there as one rep movsb from a 64-byte aligned
-        /// destination (FSRM; rep_movsb_threshold 2,112). Nino's vector loop stores aligned but loads wherever the
-        /// source is, and on GitHub's Xeon Platinum 8370C a 64-byte load across two lines costs about twice an aligned
-        /// one (16,000 bytes: 190 ns from a line, 377 from 8 bytes past one; rep movsb 117 to 247). Linux only: other C
-        /// runtimes' memmove was not measured there.
-        /// </summary>
-        private static readonly bool IceLakeMemmove = NinoSimd.IceLake && OperatingSystem.IsLinux();
-
-        /// <summary>The smallest block <see cref="IceLakeMemmove"/> hands to Memmove: glibc's rep movsb threshold with FSRM.</summary>
-        private const uint MinIceLakeMemmove = 2112;
-#endif
         /// <summary>
         /// <see cref="Copy"/> into memory that may have just been allocated (a read into a new array): Memmove from
         /// <see cref="MinUninitializedArrayBytes"/>, where a new array is uninitialized and vector stores read each of
@@ -248,21 +224,12 @@ namespace Nino.Core.CompilerServices
         public static void CopyToNew(ref byte destination, ref byte source, uint size)
         {
 #if NET8_0_OR_GREATER
-            if (size >= MinUninitializedArrayBytes && !NinoSimd.Amd)
+            if (size >= MinUninitializedArrayBytes)
             {
                 Unsafe.CopyBlockUnaligned(ref destination, ref source, size);
                 return;
             }
 
-            // On AMD with 64-byte vectors, 32-byte ones beyond 32 KB too, where Copy calls Memmove: into a new
-            // uninitialized array they beat it (GitHub's EPYC 9V45 and 9V74, 160,000 bytes: 0.92 to 0.96 times the
-            // time).
-            if (NinoSimd.Amd && Vector512.IsHardwareAccelerated &&
-                size - (MaxVectorCopy + 1) <= MaxVector256Copy - (MaxVectorCopy + 1))
-            {
-                CopyVectors<Vector256<byte>>(ref destination, ref source, size);
-                return;
-            }
 #endif
             // CopyOver64 inline: a call of its own made two calls of a 65 to 128 byte read into a list (10 DateTimes)
             // where rc.7 made one.
@@ -274,8 +241,7 @@ namespace Nino.Core.CompilerServices
 
 #if NET8_0_OR_GREATER
         /// <summary>
-        /// Largest copy done with 64-byte vectors by <see cref="CopyVectors{TVector}"/>; Memmove (the C library's from
-        /// 2 KB) beyond. Measured on an AVX-512 Xeon (.NET 10, the destination 4 bytes past a 64-byte boundary): 16,000
+        /// Largest copy done with 64-byte vectors by <see cref="CopyVectors{TVector}"/> before switching to 32-byte vectors. Measured on an AVX-512 Xeon (.NET 10, the destination 4 bytes past a 64-byte boundary): 16,000
         /// bytes in 111 ns instead of 145, 32,000 in 249 instead of 283, on par at 64,000, slower beyond (160,000: 3.2
         /// µs instead of 2.9).
         /// </summary>

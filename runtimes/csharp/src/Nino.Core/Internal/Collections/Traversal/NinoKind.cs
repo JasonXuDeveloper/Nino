@@ -180,6 +180,14 @@ namespace Nino.Core.Internal
         /// <summary>The kind, in the order of <see cref="NinoElementKind"/>.</summary>
         public static readonly NinoElementKind Kind = Decide();
 
+        // The direct array entry only accepts strides it can bound and read in one pass.
+        internal static readonly int ArrayReadStride = Kind switch
+        {
+            NinoElementKind.Raw => Unsafe.SizeOf<T>(),
+            NinoElementKind.Block => NinoBlockPlan<T, TFormatter>.ReadSize,
+            _ => -1
+        };
+
         internal static readonly NinoReadCheck Check = Kind switch
         {
             NinoElementKind.Raw => NinoLayout<T>.Check,
