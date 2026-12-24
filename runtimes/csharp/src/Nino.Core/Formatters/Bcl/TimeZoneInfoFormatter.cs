@@ -42,8 +42,18 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TimeZoneInfo value)
         {
-            // An id is never one char: read without the shared one-char strings' branch: with it, TimeZoneInfo reads were
-            // 2.4% slower on Neoverse-N2, and 7.5% (13% on x64) with both strings read in one call out of line.
+            // UTC is a stable system instance. Match the entire id and the null rules header before
+            // returning it: a custom zone can have the same id and different rules.
+            TimeZoneInfo utc = TimeZoneInfo.Utc;
+            string candidate = utc.Id;
+            if (NinoStrings.TryReuseShortLatin1(ref reader.Peek(), reader.Remaining, ref candidate, out int size) &&
+                size < reader.Remaining && Unsafe.Add(ref reader.Peek(), size) == NinoStrings.NullHeader)
+            {
+                reader.UnsafeAdvance(size + 1);
+                value = utc;
+                return;
+            }
+
             string id = reader.ReadStringUnshared();
             if (id == null)
             {

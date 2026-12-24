@@ -29,6 +29,20 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref CultureInfo value)
         {
+#if NET8_0_OR_GREATER
+            // Only a previously accepted canonical name can skip decoding and hashing.
+            CultureInfo recent = _recent;
+            if (recent != null)
+            {
+                string candidate = recent.Name;
+                if (NinoStrings.TryReuseShortLatin1(ref reader.Peek(), reader.Remaining, ref candidate, out int size))
+                {
+                    reader.UnsafeAdvance(size);
+                    value = recent;
+                    return;
+                }
+            }
+#endif
             string name = reader.ReadString();
             value = name == null ? null : GetCulture(name);
         }
@@ -49,7 +63,11 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             // A name read before: the check below asks ICU on every call (544 ns a read against 164 without it).
             if (Accepted.TryGetValue(name, out CultureInfo known))
+            {
+                if (name == known.Name)
+                    _recent = known;
                 return known;
+            }
 #endif
             try
             {
@@ -60,8 +78,14 @@ namespace Nino.Core
                     throw new CultureNotFoundException(nameof(name), name, "not a culture this runtime ships.");
                 CultureInfo culture = CultureInfo.GetCultureInfo(name, predefinedOnly: true);
                 // A counter, not Accepted.Count (which takes every lock of the dictionary).
-                if (Volatile.Read(ref _acceptedCount) < MaxAccepted && Accepted.TryAdd(name, culture))
-                    Interlocked.Increment(ref _acceptedCount);
+                if (Volatile.Read(ref _acceptedCount) < MaxAccepted)
+                {
+                    // Reserve a slot before adding, even when several readers race at the limit.
+                    if (Interlocked.Increment(ref _acceptedCount) > MaxAccepted || !Accepted.TryAdd(name, culture))
+                        Interlocked.Decrement(ref _acceptedCount);
+                    else if (name == culture.Name)
+                        _recent = culture;
+                }
                 return culture;
 #else
                 return CultureInfo.GetCultureInfo(name);
@@ -90,6 +114,9 @@ namespace Nino.Core
         internal const int MaxAccepted = 4096;
 
         private static int _acceptedCount;
+
+        // A single reference into Accepted, never an additional name from the input.
+        [ThreadStatic] private static CultureInfo _recent;
 
         /// <summary>The names kept, for tests.</summary>
         internal static int AcceptedCount => Accepted.Count;
