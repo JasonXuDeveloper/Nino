@@ -146,7 +146,13 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 
 ## Fresh reads
 
-- Check a raw `T?` run, then move it with `CopyToNew`; do not fuse the check into a vector copy. Memmove's rep movsb
+- Check the flags of a raw `T?` run of 128 slots and more while copying it, into a fresh array too, on every CPU
+  (`TryReadRawSlots`; this replaces the rule below, whose loop was an older one). The vendor check that chose this on
+  AMD only went in #597, and EPYC 7763, 9V45 and 9V74 then read 1,000 `int?` at 0.81 to 0.86 and 8- and 12-byte values
+  at 0.83 to 0.95 of their speed (run 51621729218). Fused everywhere, an Intel Haswell gains as well (local, 1,000:
+  `int?` 791 to 643 ns, `long?` 1,397 to 1,374, `DateTime?` 1,418 to 1,338). Measure a kernel again before keeping a
+  choice by vendor for it.
+- (Older loop, kept for its measurements.) Check a raw `T?` run, then move it with `CopyToNew`; do not fuse the check into a vector copy. Memmove's rep movsb
   writes a new array's lines without reading them first, and the fused loop (`f8d9e34d`, every run of 128 slots or
   more, each group checked before it was stored) read 1,000 int? 5 to 15 % slower into `Memory`, `IList` and grids
   (local Xeon, two interleaved rounds). What `Memory<T?>`, `List<T?>` and `IList<T?>` lost to MemoryPack (7 to 34 %

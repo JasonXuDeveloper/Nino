@@ -123,10 +123,8 @@ namespace Nino.Core
             if (storage == Storage.Fresh && count <= 4 && VectorPayload)
                 return NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: false);
 
-            // Reused storage can take the lined copy. For fresh x64 storage the bulk copy
-            // can write full cache lines without reading them first.
-            if (Vector128.IsHardwareAccelerated && (AdvSimd.Arm64.IsSupported || storage == Storage.Reused) &&
-                count >= 128 &&
+            // One pass checks and copies, into fresh storage too; reused storage on x64 takes the lined copy.
+            if (Vector128.IsHardwareAccelerated && count >= 128 &&
                 NinoChecks.TryFlagMask(Stride, out var mask))
                 return storage == Storage.Reused && !AdvSimd.Arm64.IsSupported
                     ? NinoChecks.CopyFlagsLinedBest(ref destination, ref src, bytes, mask)
