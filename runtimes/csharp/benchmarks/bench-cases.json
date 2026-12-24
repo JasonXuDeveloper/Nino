@@ -15,6 +15,7 @@
     {"class":"BclTypesTest","case":"BitArray","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"CultureInfo","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"TimeZoneInfo","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"BclTypesTest","case":"BerlinTimeZoneInfo","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"Lazy","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"Memory","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"BclTypesTest","case":"ReadOnlySequence","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},

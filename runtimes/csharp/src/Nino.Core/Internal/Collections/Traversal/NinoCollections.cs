@@ -395,6 +395,19 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T[] ReadArray<T, TFormatter>(ref Reader reader) where TFormatter : struct, INinoFormatter<T>
         {
+            // A fresh array over a native run needs just the checked count and one copy.
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw && NinoLayout<T>.CopiesAsIs)
+            {
+                if (!reader.TryReadLength(Unsafe.SizeOf<T>(), out int count))
+                    return null;
+                if (count == 0)
+                    return Array.Empty<T>();
+                var items = NinoUnsafe.NewArray<T>(count, uninitialized: true);
+                ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items));
+                NinoRuns.CopyPrecheckedRaw(ref destination, ref reader, count * Unsafe.SizeOf<T>(), mayOverlap: false);
+                return items;
+            }
+
             T[] array = null;
             default(ArrayFormatter<T, TFormatter>).Deserialize(ref reader, ref array);
             return array;

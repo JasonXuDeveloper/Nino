@@ -64,6 +64,7 @@ namespace Nino.Benchmark;
 [BenchCase("BitArray", Without = "Protobuf", Builds = "v4")]
 [BenchCase("CultureInfo", Without = "MessagePack Protobuf", Builds = "v4")]
 [BenchCase("TimeZoneInfo", Without = "MessagePack Protobuf", Builds = "v4")]
+[BenchCase("BerlinTimeZoneInfo", Without = "MessagePack Protobuf", Builds = "v4", Export = false)]
 [BenchCase("Lazy", Without = "Protobuf", Builds = "v4")]
 [BenchCase("Memory", Without = "Protobuf")]
 [BenchCase("ReadOnlySequence", Without = "Protobuf")]
@@ -107,6 +108,7 @@ public partial class BclTypesTest
     private static readonly BitArray BitArrayValue = new(Enumerable.Range(0, N).Select(i => i % 3 == 0).ToArray());
     private static readonly CultureInfo CultureInfoValue = CultureInfo.GetCultureInfo("en-US");
     private static readonly TimeZoneInfo TimeZoneInfoValue = TimeZoneInfo.Utc;
+    private static readonly TimeZoneInfo BerlinTimeZoneInfoValue = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
     private static readonly Lazy<string> LazyValue = new(() => "a lazily created value");
     private static readonly ILookup<int, int> LookupValue = Enumerable.Range(0, N).ToLookup(i => i % 10);
 #endif
@@ -186,12 +188,12 @@ public partial class BclTypesTest
         private int _ninoAt, _luminAt, _memoryPackAt;
 
         public static VaryingInputs Create<T>(Func<int, T> fixture, Func<T, byte[]> nino,
-            LuminPackBuffers.Write<T> lumin)
+            LuminPackBuffers.Write<T> lumin, int stride = N)
         {
             var inputs = new VaryingInputs();
             for (int i = 0; i < VaryingCount; i++)
             {
-                var value = fixture(i * N);
+                var value = fixture(i * stride);
                 inputs._nino[i] = nino(value);
                 inputs._memoryPack[i] = MemoryPackSerializer.Serialize(value);
                 inputs._lumin[i] = LuminPackBuffers.Bytes(value, lumin);
@@ -205,11 +207,20 @@ public partial class BclTypesTest
     }
 
     private VaryingInputs _varyingHashSet, _varyingSortedSet, _varyingDictionary, _varyingSortedDictionary;
+    private VaryingInputs _varyingZones, _varyingCultures;
     private byte[][] _unorderedSetInputs;
     private int _unorderedSetAt;
 
     partial void OnSetup()
     {
+        var zones = new[] { BerlinTimeZoneInfoValue, TimeZoneInfo.FindSystemTimeZoneById("America/New_York"),
+            TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo"), TimeZoneInfo.FindSystemTimeZoneById("Australia/Sydney") };
+        var cultures = new[] { CultureInfoValue, CultureInfo.GetCultureInfo("fr-FR"),
+            CultureInfo.GetCultureInfo("ja-JP"), CultureInfo.GetCultureInfo("zh-CN") };
+        _varyingZones = VaryingInputs.Create(i => zones[i % zones.Length],
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer), 1);
+        _varyingCultures = VaryingInputs.Create(i => cultures[i % cultures.Length],
+            value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer), 1);
         _varyingHashSet = VaryingInputs.Create(start => ImmutableHashSet.CreateRange(Enumerable.Range(start, N)),
             value => NinoSerializer.Serialize(value), (value, writer) => LuminPackSerializer.Serialize(value, writer));
         _varyingSortedSet = VaryingInputs.Create(start => ImmutableSortedSet.CreateRange(Enumerable.Range(start, N)),
@@ -224,6 +235,38 @@ public partial class BclTypesTest
 
     private static IEnumerable<KeyValuePair<int, int>> VaryingPairs(int start) =>
         Enumerable.Range(start, N).Select(i => new KeyValuePair<int, int>(i, i * 7));
+
+    [Benchmark(Baseline = true), BenchmarkCategory("TimeZoneInfoVaryingDeserialize")]
+    public object NinoDeserializeTimeZoneInfoVarying() =>
+        NinoDeserializer.Deserialize<TimeZoneInfo>(_varyingZones.NextNino());
+
+    [Benchmark, BenchmarkCategory("TimeZoneInfoVaryingDeserialize")]
+    public object MemoryPackDeserializeTimeZoneInfoVarying() =>
+        MemoryPackSerializer.Deserialize<TimeZoneInfo>(_varyingZones.NextMemoryPack());
+
+    [Benchmark, BenchmarkCategory("TimeZoneInfoVaryingDeserialize")]
+    public object LuminPackDeserializeTimeZoneInfoVarying()
+    {
+        TimeZoneInfo result = null;
+        LuminPackSerializer.Deserialize(_varyingZones.NextLumin(), ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("CultureInfoVaryingDeserialize")]
+    public object NinoDeserializeCultureInfoVarying() =>
+        NinoDeserializer.Deserialize<CultureInfo>(_varyingCultures.NextNino());
+
+    [Benchmark, BenchmarkCategory("CultureInfoVaryingDeserialize")]
+    public object MemoryPackDeserializeCultureInfoVarying() =>
+        MemoryPackSerializer.Deserialize<CultureInfo>(_varyingCultures.NextMemoryPack());
+
+    [Benchmark, BenchmarkCategory("CultureInfoVaryingDeserialize")]
+    public object LuminPackDeserializeCultureInfoVarying()
+    {
+        CultureInfo result = null;
+        LuminPackSerializer.Deserialize(_varyingCultures.NextLumin(), ref result);
+        return result;
+    }
 
     // Distinct payloads bypass the raw read cache and reach the sorting workspace.
     [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousUnorderedHashSetDeserialize")]

@@ -135,6 +135,8 @@ namespace Nino.Core
         {
             if (!Reader.TryReadFixedCount(data, Unsafe.SizeOf<T>(), out int length))
                 return null;
+            if (length == 0)
+                return Array.Empty<T>();
             ref byte start = ref MemoryMarshal.GetReference(data);
             var array = NinoUnsafe.NewArray<T>(length, uninitialized: true);
             ref byte target = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));

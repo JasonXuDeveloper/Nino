@@ -86,7 +86,11 @@ namespace Nino.Core
             // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
             if (NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
             {
-                if (value == null && plain)
+                if (value == null && plain && HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.IsString &&
+                    (NinoKind<TValueFormatter>.IsString ||
+                     NinoKind.Of<TValue, TValueFormatter>() == NinoElementKind.Raw && NinoLayout<TValue>.CopiesAsIs))
+                    ReadGuardedPairs(ref value, length, ref reader);
+                else if (value == null && plain)
                     reader.UnsafeAdvance(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.ReadNewCursor(
                         ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
                         reader.Remaining));
@@ -96,6 +100,33 @@ namespace Nino.Core
             }
 
             Fill(ref value, length, ref reader, plain);
+        }
+
+        // A fresh map with a scalar value can use the same typed cursor slot as a string pair.
+        // The runtime still inserts each key, including its collision and duplicate checks.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadGuardedPairs(ref TDictionary value, int length, ref Reader reader)
+        {
+            var dictionary = NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(length, reader.Remaining);
+            var map = Unsafe.As<Dictionary<string, TValue>>(dictionary);
+            if (HashTables.CanFillStringMap(map, length))
+            {
+                var run = new MapTable<string, TValue>(map).Run(length);
+                int read = NinoItems.Read<string, TValue, StringFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                    in run, CollectionFields.MapEntry<string, TValue>.KeyOffset,
+                    CollectionFields.MapEntry<string, TValue>.ValueOffset, ref reader.Peek(), reader.Remaining, default);
+                HashTables.LinkStringMap(map, length);
+                reader.UnsafeAdvance(read);
+            }
+            else if (length != 0)
+            {
+                reader.UnsafeAdvance(NinoKind<TValueFormatter>.IsString
+                    ? NinoItems.ReadGuardedStrings(Unsafe.As<Dictionary<string, string>>(map), length,
+                        ref reader.Peek(), reader.Remaining)
+                    : NinoItems.ReadGuardedPairs<TValue, NinoStructItem<TValue>>(map, length,
+                        ref reader.Peek(), reader.Remaining));
+            }
+            value = Unsafe.As<TDictionary>(dictionary);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

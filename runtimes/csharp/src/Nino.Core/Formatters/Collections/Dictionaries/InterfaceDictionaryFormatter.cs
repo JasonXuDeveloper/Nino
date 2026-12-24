@@ -43,16 +43,19 @@ namespace Nino.Core
 
         public void Deserialize(ref Reader reader, ref TInterface value)
         {
-            // A Dictionary is handed to its formatter (which reuses or drops it); anything else is recycled here. A
-            // ReadOnlyDictionary is never a Dictionary, so it is always recycled and re-created around a new one.
+            // A read-only wrapper always gets a new dictionary. Recycle the old wrapper only after
+            // the entire replacement has passed the dictionary's checks.
+            if (typeof(TInterface) == typeof(ReadOnlyDictionary<TKey, TValue>))
+            {
+                Dictionary<TKey, TValue> fresh = null;
+                default(DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Deserialize(ref reader, ref fresh);
+                NinoRecycler.Replace(ref value, fresh == null ? null : (TInterface)(object)new ReadOnlyDictionary<TKey, TValue>(fresh));
+                return;
+            }
+
             var dictionary = NinoRecycler.Reuse<TInterface, Dictionary<TKey, TValue>>(ref value);
             default(DictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>).Deserialize(ref reader, ref dictionary);
-            if (dictionary == null)
-                value = null;
-            else if (typeof(TInterface) == typeof(ReadOnlyDictionary<TKey, TValue>))
-                value = (TInterface)(object)new ReadOnlyDictionary<TKey, TValue>(dictionary);
-            else
-                value = (TInterface)(object)dictionary;
+            value = (TInterface)(object)dictionary;
         }
     }
 }

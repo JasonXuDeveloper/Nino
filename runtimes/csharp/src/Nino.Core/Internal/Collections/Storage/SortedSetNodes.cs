@@ -202,31 +202,50 @@ namespace Nino.Core.Internal
             int red = 0;
             for (int n = items.Count; n > 1; n >>= 1)
                 red++;
-            return Make(in items, 0, items.Count, red == 0 ? -1 : red, layout, type);
+            var wire = items.GetStorage(out var decoded);
+            ref T first = ref (wire.IsEmpty
+                ? ref MemoryMarshal.GetReference(decoded)
+                : ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)));
+            return Make(ref first, items.Count, red == 0 ? -1 : red, layout, type);
         }
 
-        private static object Make<T>(in NinoTreeInput<T> items, int start, int count, int red, int layout, IntPtr type)
+        // Each subtree owns exactly count validated items. The pivot and both child ranges stay
+        // within that run, so the recursion needs neither a span slice nor a checked byte offset.
+        private static object Make<T>(ref T first, int count, int red, int layout, IntPtr type)
         {
             int leftCount = (count - 1) >> 1;
             int rightCount = count - leftCount - 1;
-            object left = leftCount == 0 ? null : Make(in items, start, leftCount, red - 1, layout, type);
-            object right = rightCount == 0 ? null : Make(in items, start + leftCount + 1, rightCount,
-                red - 1, layout, type);
-            T item = items[start + leftCount];
+            ref T pivot = ref Unsafe.Add(ref first, leftCount);
+            object left = leftCount == 0 ? null : leftCount == 1
+                ? NewNode(ref first, null, null, red == 1, layout, type)
+                : Make(ref first, leftCount, red - 1, layout, type);
+            object right = rightCount == 0 ? null : rightCount == 1
+                ? NewNode(ref Unsafe.Add(ref pivot, 1), null, null, red == 1, layout, type)
+                : Make(ref Unsafe.Add(ref pivot, 1), rightCount, red - 1, layout, type);
+            return NewNode(ref pivot, left, right, red == 0, layout, type);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static object NewNode<T>(ref T source, object left, object right, bool red, int layout, IntPtr type)
+        {
+            // A wire run may start at an odd offset. Only decoded storage can hold references.
+            T item = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                ? source
+                : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref source));
             object node = layout == 1
                 ? new NodeCore<T>
                 {
                     Item = item,
                     Left = Unsafe.As<NodeCore<T>>(left),
                     Right = Unsafe.As<NodeCore<T>>(right),
-                    Color = red == 0 ? (byte)1 : (byte)0
+                    Color = red ? (byte)1 : (byte)0
                 }
                 : new NodeFramework<T>
                 {
                     Item = item,
                     Left = Unsafe.As<NodeFramework<T>>(left),
                     Right = Unsafe.As<NodeFramework<T>>(right),
-                    IsRed = red == 0
+                    IsRed = red
                 };
             ObjectTypes.Retype(node, type);
             return node;

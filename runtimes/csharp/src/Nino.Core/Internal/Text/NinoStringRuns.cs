@@ -479,37 +479,40 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// A read slot for two strings in either encoding. Its concrete members keep the item chain out of
-        /// shared generic code, where invoking its read required an indirect call per pair.
+        /// A typed scratch pair for a guarded string key and its value. Its members are addressed
+        /// directly, so the cursor can promote the fields without writing into a published table.
         /// </summary>
-        internal struct StringPair
+        internal struct StringPair<TValue>
         {
-            public string Key, Value;
+            public string Key;
+            public TValue Value;
 
             internal readonly struct KeyMember : INinoMember
             {
                 public int Size => Unsafe.SizeOf<string>();
 
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public ref byte Ref(ref byte item) => ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair>(ref item).Key);
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair<TValue>>(ref item).Key);
             }
 
             internal readonly struct ValueMember : INinoMember
             {
-                public int Size => Unsafe.SizeOf<string>();
+                public int Size => Unsafe.SizeOf<TValue>();
 
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public ref byte Ref(ref byte item) => ref Unsafe.As<string, byte>(ref Unsafe.As<byte, StringPair>(ref item).Value);
+                public ref byte Ref(ref byte item) =>
+                    ref Unsafe.As<TValue, byte>(ref Unsafe.As<byte, StringPair<TValue>>(ref item).Value);
             }
         }
 
-        /// <summary>Adds a string pair to a dictionary that guards its own buckets.</summary>
-        internal readonly struct GuardedPairAdds : INinoRunStore
+        /// <summary>Adds a pair to a dictionary that guards its own string buckets.</summary>
+        internal readonly struct GuardedPairAdds<TValue> : INinoRunStore
         {
-            private readonly Dictionary<string, string> _dictionary;
+            private readonly Dictionary<string, TValue> _dictionary;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public GuardedPairAdds(Dictionary<string, string> dictionary) => _dictionary = dictionary;
+            public GuardedPairAdds(Dictionary<string, TValue> dictionary) => _dictionary = dictionary;
 
             public bool OneSlot
             {
@@ -520,17 +523,13 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Stored(ref byte element)
             {
-                ref var entry = ref Unsafe.As<byte, StringPair>(ref element);
+                ref var entry = ref Unsafe.As<byte, StringPair<TValue>>(ref element);
                 Add(_dictionary, entry.Key, entry.Value);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private static void Add(Dictionary<string, string> dictionary, string key, string value)
-            {
-                if (key == null)
-                    NinoThrow.NullKey(dictionary);
-                NinoCollections.AddUnique(dictionary, key, value);
-            }
+            private static void Add(Dictionary<string, TValue> dictionary, string key, TValue value) =>
+                MapTable<string, TValue>.AddChecked(dictionary, key, value, walk: false);
         }
     }
 }

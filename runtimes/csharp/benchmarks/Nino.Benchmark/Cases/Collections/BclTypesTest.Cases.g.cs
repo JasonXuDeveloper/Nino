@@ -63,6 +63,9 @@ partial class BclTypesTest
     private static readonly byte[] NinoTimeZoneInfoBytes;
     private static readonly byte[] MemoryPackTimeZoneInfoBytes;
     private static readonly byte[] LuminPackTimeZoneInfoBytes;
+    private static readonly byte[] NinoBerlinTimeZoneInfoBytes;
+    private static readonly byte[] MemoryPackBerlinTimeZoneInfoBytes;
+    private static readonly byte[] LuminPackBerlinTimeZoneInfoBytes;
     private static readonly byte[] NinoLazyBytes;
     private static readonly byte[] MemoryPackLazyBytes;
     private static readonly byte[] MessagePackLazyBytes;
@@ -182,6 +185,10 @@ partial class BclTypesTest
         MemoryPackTimeZoneInfoBytes = MemoryPackSerializer.Serialize(TimeZoneInfoValue);
         LuminPackTimeZoneInfoBytes = LuminPackBuffers.Bytes(TimeZoneInfoValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoBerlinTimeZoneInfoBytes = NinoSerializer.Serialize(BerlinTimeZoneInfoValue);
+        MemoryPackBerlinTimeZoneInfoBytes = MemoryPackSerializer.Serialize(BerlinTimeZoneInfoValue);
+        LuminPackBerlinTimeZoneInfoBytes = LuminPackBuffers.Bytes(BerlinTimeZoneInfoValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoLazyBytes = NinoSerializer.Serialize(LazyValue);
         MemoryPackLazyBytes = MemoryPackSerializer.Serialize(LazyValue);
         MessagePackLazyBytes = MessagePackSerializer.Serialize(LazyValue);
@@ -295,6 +302,7 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBitArray), NinoBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeCultureInfo), NinoCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTimeZoneInfo), NinoTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBerlinTimeZoneInfo), NinoBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeLazy), NinoLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMemory), NinoMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReadOnlySequence), NinoReadOnlySequenceBytes);
@@ -324,6 +332,7 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeBitArray), MemoryPackBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeCultureInfo), MemoryPackCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeTimeZoneInfo), MemoryPackTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeBerlinTimeZoneInfo), MemoryPackBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeLazy), MemoryPackLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeMemory), MemoryPackMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeReadOnlySequence), MemoryPackReadOnlySequenceBytes);
@@ -380,6 +389,7 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBitArray), LuminPackBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCultureInfo), LuminPackCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTimeZoneInfo), LuminPackTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBerlinTimeZoneInfo), LuminPackBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeLazy), LuminPackLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeMemory), LuminPackMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeReadOnlySequence), LuminPackReadOnlySequenceBytes);
@@ -777,6 +787,50 @@ partial class BclTypesTest
     {
         TimeZoneInfo result = default;
         LuminPackSerializer.Deserialize(LuminPackTimeZoneInfoBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int NinoSerializeBerlinTimeZoneInfo()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(BerlinTimeZoneInfoValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int MemoryPackSerializeBerlinTimeZoneInfo()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, BerlinTimeZoneInfoValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int LuminPackSerializeBerlinTimeZoneInfo()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(BerlinTimeZoneInfoValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object NinoDeserializeBerlinTimeZoneInfo()
+    {
+        return NinoDeserializer.Deserialize<TimeZoneInfo>(NinoBerlinTimeZoneInfoBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object MemoryPackDeserializeBerlinTimeZoneInfo()
+    {
+        return MemoryPackSerializer.Deserialize<TimeZoneInfo>(MemoryPackBerlinTimeZoneInfoBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object LuminPackDeserializeBerlinTimeZoneInfo()
+    {
+        TimeZoneInfo result = default;
+        LuminPackSerializer.Deserialize(LuminPackBerlinTimeZoneInfoBytes, ref result);
         return result;
     }
 

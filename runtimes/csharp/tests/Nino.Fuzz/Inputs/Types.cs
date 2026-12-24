@@ -198,6 +198,7 @@ namespace Nino.Fuzz
         public Guid G; public TimeSpan Ts; public char Ch; public double D; public int? NI; public RawS Raw;
         public string Str; [NinoUtf8] public string U8; public BigInteger BI; public Uri Uri; public Version Ver;
         public System.Globalization.CultureInfo Cul; public StringBuilder SB; public System.Collections.BitArray Bits;
+        public TimeZoneInfo Zone;
         public (int, string) Tup; public KeyValuePair<int, string> Kvp; public Lazy<int> Lz; public Half H; public Int128 I128;
         public DateOnly DO; public TimeOnly TO; public Rune Ru;
     }

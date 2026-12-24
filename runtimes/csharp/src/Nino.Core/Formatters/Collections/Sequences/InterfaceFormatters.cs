@@ -36,12 +36,11 @@ namespace Nino.Core
             if (typeof(TInterface) == typeof(ReadOnlyCollection<T>) ||
                 typeof(TInterface) == typeof(ReadOnlyObservableCollection<T>))
             {
-                NinoRecycler.Discard(ref value);
                 var items = NinoCollections.ReadArray<T, TFormatter>(ref reader);
-                if (items != null)
-                    value = typeof(TInterface) == typeof(ReadOnlyCollection<T>)
+                NinoRecycler.Replace(ref value, items == null ? null :
+                    typeof(TInterface) == typeof(ReadOnlyCollection<T>)
                         ? (TInterface)(object)new ReadOnlyCollection<T>(items)
-                        : (TInterface)(object)new ReadOnlyObservableCollection<T>(new ObservableCollection<T>(items));
+                        : (TInterface)(object)new ReadOnlyObservableCollection<T>(new ObservableCollection<T>(items)));
                 return;
             }
 
@@ -50,6 +49,7 @@ namespace Nino.Core
             default(ListFormatter<List<T>, T, TFormatter>).Deserialize(ref reader, ref list);
             value = (TInterface)(object)list;
         }
+
     }
 
     /// <summary>

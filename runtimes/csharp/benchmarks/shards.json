@@ -41,7 +41,7 @@
     {"id": "al", "v3": false, "filters": ["*.CoverageNullablesTest.*32"]},
     {"id": "am", "v3": false, "filters": ["*.CoverageNullablesTest.*Serialize*1000"]},
     {"id": "an", "v3": false, "filters": ["*.CoverageNullablesTest.*Deserialize*1000"]},
-    {"id": "ao", "v3": false, "filters": ["*.BclTypesTest.*ImmutableHashSetVarying", "*.BclTypesTest.*ImmutableSortedSetVarying", "*.BclTypesTest.*ImmutableDictionaryVarying", "*.BclTypesTest.*ImmutableSortedDictionaryVarying"]},
+    {"id": "ao", "v3": false, "filters": ["*.BclTypesTest.*ImmutableHashSetVarying", "*.BclTypesTest.*ImmutableSortedSetVarying", "*.BclTypesTest.*ImmutableDictionaryVarying", "*.BclTypesTest.*ImmutableSortedDictionaryVarying", "*.BclTypesTest.*CultureInfoVarying", "*.BclTypesTest.*TimeZoneInfoVarying"]},
     {"id": "ap", "v3": false, "filters": ["*.CollectionsTest.*MixedPairs*", "*.CollectionsTest.*FlatEntries*", "*.CollectionsTest.*ManagedSlots*"]},
     {"id": "aq", "v3": false, "filters": ["*.CollectionsTest.*DirectSequence*", "*.BclTypesTest.*NonContiguous*"]},
     {"id": "ar", "v3": false, "filters": ["*.CollectionsTest.*ImmutableArray*", "*.CollectionsTest.*DictionaryPolymorphic", "*.CollectionsTest.*SortedListMixed", "*.CollectionsTest.*SortedListIntLong", "*.CollectionsTest.*SortedListLongInt", "*.CollectionsTest.*PriorityQueueMixed", "*.CollectionsTest.*PriorityQueueStrings", "*.CollectionsTest.*ConcurrentStack*", "*.CollectionsTest.*ConcurrentBag"]},

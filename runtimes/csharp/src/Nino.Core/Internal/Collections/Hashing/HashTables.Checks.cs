@@ -102,6 +102,37 @@ namespace Nino.Core.Internal
 
         private static bool CheckMapStrings() => CheckMapOf(StringKeys(), "x", "y");
 
+        private static bool CheckGuardedMapStrings()
+        {
+            var comparer = StringComparer.InvariantCulture;
+            var marker = new Dictionary<string, string>(comparer);
+            if (!ObjectFields.Holds(marker, MapAt.Value.Comparer, comparer))
+                return false;
+
+            // Use the runtime's own entries as the oracle, independent of the configured collision limit.
+            var keys = StringKeys();
+            var dictionary = new Dictionary<string, string>(keys.Length);
+            foreach (string key in keys)
+                dictionary.Add(key, key);
+            var actual = ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer);
+            if (actual == null)
+                return false;
+            var entries = Entries(dictionary);
+            var buckets = ObjectFields.At<int[]>(dictionary, MapFields.Buckets);
+            var expected = new int[buckets.Length];
+            ulong multiplier = MapFields.FastMod >= 0 ? ObjectFields.At<ulong>(dictionary, MapFields.FastMod) : 0;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                int hash = actual.GetHashCode(keys[i]) & MapMask;
+                uint bucket = Bucket((uint)hash, (uint)buckets.Length, multiplier);
+                if (!ReferenceEquals(entries[i].Key, keys[i]) || !ReferenceEquals(entries[i].Value, keys[i]) ||
+                    entries[i].HashCode != hash || entries[i].Next != expected[bucket] - MapBias)
+                    return false;
+                expected[bucket] = i + MapBias;
+            }
+            return expected.AsSpan().SequenceEqual(buckets);
+        }
+
         private static bool CheckMapOf<TKey>(TKey[] keys, TKey absent, TKey added)
         {
             var dictionary = new Dictionary<TKey, string>(keys.Length);

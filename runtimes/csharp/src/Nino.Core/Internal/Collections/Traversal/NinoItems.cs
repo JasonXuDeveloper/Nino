@@ -181,14 +181,19 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadGuardedStrings(Dictionary<string, string> dictionary,
-            int count, ref byte data, int end)
+            int count, ref byte data, int end) =>
+            ReadGuardedPairs<string, StringFormatter>(dictionary, count, ref data, end);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadGuardedPairs<TValue, TItem>(Dictionary<string, TValue> dictionary,
+            int count, ref byte data, int end) where TItem : struct, INinoItem
         {
             // The cursor loop uses its own typed scratch pair. This run only supplies the count.
             var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, StringFormatter,
-                NinoItemAt<NinoStringRuns.StringPair.ValueMember, StringFormatter>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary),
-                default(NinoStringRuns.StringPair));
+            var pair = default(NinoItemAt<NinoStringRuns.StringPair<TValue>.KeyMember, StringFormatter,
+                NinoItemAt<NinoStringRuns.StringPair<TValue>.ValueMember, TItem>>);
+            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds<TValue>(dictionary),
+                default(NinoStringRuns.StringPair<TValue>));
         }
 
         /// <summary>The chain of a pair: <typeparamref name="TItemA"/> at <paramref name="a"/>, then

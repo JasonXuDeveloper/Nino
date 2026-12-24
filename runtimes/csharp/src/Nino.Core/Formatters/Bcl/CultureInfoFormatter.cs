@@ -30,21 +30,19 @@ namespace Nino.Core
         public void Deserialize(ref Reader reader, ref CultureInfo value)
         {
 #if NET8_0_OR_GREATER
-            // Only a previously accepted canonical name can skip decoding and hashing.
-            CultureInfo recent = _recent;
-            if (recent != null)
+            if (NinoNameCache<CultureInfo>.TryGet(ref reader, out var known, out int size, out int slot))
             {
-                string candidate = recent.Name;
-                if (NinoStrings.TryReuseShortLatin1(ref reader.Peek(), reader.Remaining, ref candidate, out int size))
-                {
-                    reader.UnsafeAdvance(size);
-                    value = recent;
-                    return;
-                }
+                reader.UnsafeAdvance(size);
+                value = known;
+                return;
             }
 #endif
             string name = reader.ReadString();
             value = name == null ? null : GetCulture(name);
+#if NET8_0_OR_GREATER
+            if (slot >= 0 && value != null && name == value.Name)
+                NinoNameCache<CultureInfo>.Remember(slot, value.Name, value);
+#endif
         }
 
         /// <summary>
@@ -63,11 +61,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             // A name read before: the check below asks ICU on every call (544 ns a read against 164 without it).
             if (Accepted.TryGetValue(name, out CultureInfo known))
-            {
-                if (name == known.Name)
-                    _recent = known;
                 return known;
-            }
 #endif
             try
             {
@@ -83,8 +77,6 @@ namespace Nino.Core
                     // Reserve a slot before adding, even when several readers race at the limit.
                     if (Interlocked.Increment(ref _acceptedCount) > MaxAccepted || !Accepted.TryAdd(name, culture))
                         Interlocked.Decrement(ref _acceptedCount);
-                    else if (name == culture.Name)
-                        _recent = culture;
                 }
                 return culture;
 #else
@@ -114,9 +106,6 @@ namespace Nino.Core
         internal const int MaxAccepted = 4096;
 
         private static int _acceptedCount;
-
-        // A single reference into Accepted, never an additional name from the input.
-        [ThreadStatic] private static CultureInfo _recent;
 
         /// <summary>The names kept, for tests.</summary>
         internal static int AcceptedCount => Accepted.Count;
@@ -149,4 +138,50 @@ namespace Nino.Core
         }
 #endif
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// One bounded set of hints per thread and type. Only the runtime's own names of successfully
+    /// resolved values enter it. A collision replaces a hint and never bypasses the full comparison.
+    /// </summary>
+    internal static class NinoNameCache<T> where T : class
+    {
+        private const int Slots = 32;
+        [ThreadStatic] private static (string Name, T Value)[] _entries;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryGet(ref Reader reader, out T value, out int size, out int slot)
+        {
+            value = null;
+            size = 0;
+            slot = -1;
+            int available = reader.Remaining;
+            if (available < 3)
+                return false;
+
+            ref byte start = ref reader.Peek();
+            uint header = start;
+            int length = (int)(header >> 1);
+            if ((header & 1) == 0 || length < 2 || length > 63 || length >= available)
+                return false;
+
+            slot = (31 * Unsafe.Add(ref start, 1) + 7 * Unsafe.Add(ref start, 2) +
+                    Unsafe.Add(ref start, length) + length) & (Slots - 1);
+            var entries = _entries;
+            if (entries == null)
+                return false;
+            ref var entry = ref entries[slot];
+            string name = entry.Name;
+            if (name == null || !NinoStrings.TryReuseShortLatin1(ref start, available, ref name, out size))
+                return false;
+            value = entry.Value;
+            return true;
+        }
+
+        public static void Remember(int slot, string name, T value) =>
+            (_entries ??= new (string, T)[Slots])[slot] = (name, value);
+
+        public static void Clear() => _entries = null;
+    }
+#endif
 }

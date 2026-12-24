@@ -104,6 +104,8 @@ namespace Nino.Core.Internal
 
         private static readonly bool GuardedSetStrings = GuardsStringSets && SetReferenceChains &&
             SetAt.Value.Comparer >= 0 && ObjectTypes.Passes(CheckGuardedSetStrings);
+        private static readonly bool GuardedMapStrings = GuardsStringMaps && MapReferences &&
+            MapAt.Value.Comparer >= 0 && ObjectTypes.Passes(CheckGuardedMapStrings);
 
         // Hashing 0 to 3: hash codes as they are or masked to 31 bits; a bucket holds its first entry's index + 1 or
         // its index.
@@ -241,6 +243,16 @@ namespace Nino.Core.Internal
         internal static bool CanFillStringSet(HashSet<string> set, int count) =>
             GuardedSetStrings && !NinoLimits.Untrusted &&
             (count >= FillFrom || count - 1 > NinoLimits.MaxHashCollisions) && Empty(set, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CanFillStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
+            GuardedMapStrings && !NinoLimits.Untrusted && count >= FillFrom && Empty(dictionary, count);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void LinkStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
+            Link<string, TValue, byte, UnmanagedFormatter<byte>>(dictionary, MapFields, false, count, MapMask, MapBias,
+                ref Unsafe.NullRef<byte>(), 0, 0, decode: false,
+                ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer));
 
         // Empty, never filled, with the default comparer and sized for count (the flags are checked by the caller:
         // the startup checks use this before the flags are set).
@@ -440,7 +452,8 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
-            int mask, int bias, scoped ref byte source, int size, int offset, bool decode)
+            int mask, int bias, scoped ref byte source, int size, int offset, bool decode,
+            IEqualityComparer<TKey> comparer = null)
             where TFormatter : struct, INinoFormatter<TEntry>
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
@@ -461,12 +474,14 @@ namespace Nino.Core.Internal
                     source = ref Unsafe.Add(ref source, size);
                 }
                 TKey key = Key<TKey, TValue>(ref entry, set);
-                int hash = Hash(table, key, mask, set);
+                if (comparer != null && NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(table);
+                int hash = comparer == null ? Hash(table, key, mask, set) : comparer.GetHashCode(key) & mask;
                 ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
                 int head = bucket - bias;
                 int other = head;
-                NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, null, failOnDuplicate: true);
+                NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, comparer, failOnDuplicate: true);
 
                 HashCode<TKey, TValue>(ref entry, set) = hash;
                 Next<TKey, TValue>(ref entry, set) = head;
