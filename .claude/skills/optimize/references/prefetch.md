@@ -113,8 +113,19 @@ prefetch again anywhere.
   took 6.51 µs against 6.39. A small dispatch may inline
   even when its length test is in the run. On the same machine, forcing the two direct loops
   out of line took `HotShapes` from 5.93 to 8.05 µs and shrank the caller from 1,232 to 812 B.
-  `StateSnapshot` went from 605 to 731 ns. Keep the direct loop inline for these small hierarchies.
-  Keep checking the actual caller, including short nested collections and the off control.
+  `StateSnapshot` went from 605 to 731 ns. Keep checking the actual caller, including short
+  nested collections and the off control.
+- Keep the same inlining decision for short runs whether or not a case can prefetch.
+  On native Haswell, `StateSnapshot` took 1,411 ns on feat/storage-layer and 2,045 ns
+  on 09fdd1afb at all four code placements. One variable body (`BuffsComponent`) made
+  the five-case entry `NoInlining`. Each of 64 lists of one to five components copied
+  a 24-byte run and called the entry before it could skip lookahead. The x64 FullOpts
+  listing showed a 152-byte frame in that callee. Keep the original count-based inlining
+  rule, then compare the count once and pass the first slot, count and stride to the
+  cold helper. Taking the address of the whole run cost 94 stack references in
+  `NetEntity.__WriteBody` against 55 on the base in the emulated x64 listing. Passing
+  its fields kept 53. Leave `__WriteEntries` outlined for keys and free slots. Its
+  184-byte frame stayed the same and it checks the count once before the entry loop.
 - Require a full cache's worth of estimated objects for Arm64 demand loads with no member
   lookahead. A quarter-cache threshold put the 1M shuffled shapes at 23.7 ms against 15.8
   without prefetch and the set at 19.0 against 11.8. With member lookahead, the same local

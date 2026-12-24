@@ -359,7 +359,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         // compiler services instead of inferring their API from the consumer's TFM.
         var prefetch = context.CompilationProvider.Select(static (c, _) =>
             c.GetTypeByMetadataName("Nino.Core.CompilerServices.NinoPrefetched") is { } helpers &&
-            helpers.GetMembers("TryWrite").Length != 0 && helpers.GetMembers("TryWriteRow").Length != 0);
+            helpers.GetMembers("TryWrite").Length != 0 && helpers.GetMembers("TryWriteRow").OfType<IMethodSymbol>().Any(static m => m.Parameters.Length == 4));
         context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped)
             .Combine(prefetch), static (spc, x) =>
         {

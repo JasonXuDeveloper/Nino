@@ -103,9 +103,9 @@ namespace Nino.Core.Internal
         // Construct the run only after the count test. Inlining this into WriteDenseRun
         // zeroed a stack slot even for short arrays (PolymorphicClassArray, x64 FullOpts).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, ref Writer writer)
+        internal static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, int stride, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T> =>
-            TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
+            TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, stride,
                 NinoRun.NoKey, NinoRun.AllInUse)), ref writer);
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -423,8 +423,15 @@ public class PrefetchTests
 
         string dispatch = sources.Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
         Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.RawBase,"));
-        Assert.AreEqual(typeof(NinoPrefetched).GetMethod("TryWrite") != null,
-            dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
+        bool canPrefetch = typeof(NinoPrefetched).GetMethods()
+            .Any(m => m.Name == "TryWriteRow" && m.GetParameters().Length == 4);
+        Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
+        Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.MixedBase,"));
+        int mixed = dispatch.IndexOf("partial struct Pf_MixedBaseFormatter", StringComparison.Ordinal);
+        int entries = dispatch.IndexOf("private static void __WriteEntries", mixed, StringComparison.Ordinal);
+        string run = dispatch.Substring(mixed, entries - mixed);
+        StringAssert.Contains(run, "[__MI(__IL.Inline)]\n    void __C.INinoFormatter.WriteRun");
+        Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.RawBase,"));
         StringAssert.Contains(dispatch, "public bool HasRawPair => true;");
 
         // Two reference members at most, fields and auto-properties only, read directly.

@@ -218,7 +218,7 @@ namespace Nino.Core.Internal
             if (length != NoLength)
                 writer.WriteLength(length);
             if (count > NinoKind<TFormatter>.PrefetchThreshold &&
-                NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, ref writer))
+                NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref writer))
                 return writer.Position;
 
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);

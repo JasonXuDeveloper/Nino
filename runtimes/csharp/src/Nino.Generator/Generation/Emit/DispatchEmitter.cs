@@ -885,12 +885,12 @@ internal static class DispatchEmitter
         // and a collection of one to five values (StateSnapshot's components) paid a call and the run's copy. A large
         // one's stays out of line, as main's WriteElements did: left unmarked, the JIT inlined 20 subtypes' loop into
         // the bodies holding the collection (PolymorphicClass.__WriteBody: 25 to 116 stack accesses, #477).
-        // The exact-type loop must have the same IL for fixed bodies, even when the JIT
-        // would fold a guard. Only eligible hierarchies need an outlined selection point.
+        // Lookahead changes only the long path. Outlining the entry made every short component
+        // list copy the run and call the dispatcher (StateSnapshot, Haswell: 1,411 to 2,045 ns).
         bool writeBodies = WritesDenseBodies(root, subtypes);
         bool prefetch = canPrefetch &&
             (root.IsTarget && root.PrefetchWrite || subtypes.Any(static s => s.PrefetchWrite));
-        bool inline = (!prefetch || writeBodies) && subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop;
+        bool inline = subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop;
         w.Line(inline ? GeneratedCode.Inline : GeneratedCode.NoInline);
         w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer target)");
         w.Line($"if ({services}NinoObject.IsDeep(ref target))");
@@ -970,7 +970,7 @@ internal static class DispatchEmitter
         string tryWrite = $"{services}NinoPrefetched.TryWrite<{t}, {root.Self}>(in run, ref target)";
         if (prefetch && !writeBodies)
         {
-            w.Line($"if ({tryWrite})");
+            w.Line($"if ({services}NinoPrefetched.TryWriteRow<{t}, {root.Self}>(ref run.First, run.Count, run.Stride, ref target))");
             w.IndentedLine("return;");
         }
 

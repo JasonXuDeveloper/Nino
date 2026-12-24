@@ -30,8 +30,15 @@ namespace Nino.Core.CompilerServices
         public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
+            TryWriteRow<T, TFormatter>(ref first, count, System.IntPtr.Size, ref writer);
+
+        /// <summary>Keep the dense run's fields in registers until the long path needs the run.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, int stride, ref Writer writer)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T> =>
             count > NinoKind<TFormatter>.DispatchPrefetchThreshold &&
-            NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, ref writer);
+            NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, stride, ref writer);
 #endif
     }
 }
