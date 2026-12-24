@@ -428,6 +428,52 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void SmallRunsUseExactTypesAcrossStorage()
+        {
+            var compiled = CornerCompiler.Compile("""
+                using System;
+                using System.Collections.Generic;
+                using Nino.Core;
+                [NinoType] public abstract class SmallBase { public int X; }
+                [NinoType] public class SmallA : SmallBase { public int Y; }
+                [NinoType] public sealed class SmallB : SmallBase { public int Y, Z; }
+                [NinoType] public sealed class SmallC : SmallA { public long Extra; }
+                public static class SmallProbe
+                {
+                    public static bool RoundTrip()
+                    {
+                        var items = new SmallBase[] {
+                            new SmallA { X = 1, Y = 2 }, null,
+                            new SmallC { X = 3, Y = 4, Extra = long.MaxValue },
+                            new SmallB { X = 5, Y = 6, Z = 7 }
+                        };
+                        var expected = new List<byte>(BitConverter.GetBytes(items.Length));
+                        var keyed = new List<byte>(BitConverter.GetBytes(items.Length));
+                        var map = new Dictionary<int, SmallBase>();
+                        for (int i = 0; i < items.Length; i++)
+                        {
+                            var bytes = NinoSerializer.Serialize(items[i]);
+                            expected.AddRange(bytes);
+                            keyed.AddRange(BitConverter.GetBytes(i));
+                            keyed.AddRange(bytes);
+                            map.Add(i, items[i]);
+                        }
+                        using var buffer = new NinoArrayBufferWriter(1);
+                        NinoSerializer.Serialize(items, buffer);
+                        return buffer.WrittenSpan.SequenceEqual(expected.ToArray()) &&
+                            NinoSerializer.Serialize(new LinkedList<SmallBase>(items)).AsSpan().SequenceEqual(buffer.WrittenSpan) &&
+                            NinoSerializer.Serialize(map).AsSpan().SequenceEqual(keyed.ToArray()) &&
+                            NinoDeserializer.Deserialize<SmallBase[]>(buffer.WrittenSpan)[2] is SmallC { Extra: long.MaxValue };
+                    }
+                }
+                """);
+            Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+            Assert.IsFalse(compiled.GeneratedCode.Contains("NinoDispatch.WriteMappedRun", StringComparison.Ordinal));
+            Assert.IsFalse(compiled.GeneratedCode.Contains("__WriteTypes.Map", StringComparison.Ordinal));
+            Assert.IsTrue((bool)compiled.Assembly.GetType("SmallProbe").GetMethod("RoundTrip").Invoke(null, null));
+        }
+
+        [TestMethod]
         public void WideCopyRunPreservesBlockBoundariesNullsAndTheOddTail()
         {
             var subtypes = string.Join("\n", Enumerable.Range(0, 8).Select(static i =>
@@ -441,6 +487,19 @@ namespace Nino.UnitTests
                 {
                     public static bool RoundTrip()
                     {
+                        // Both sides of the short-run cutoff must agree with single-value dispatch.
+                        foreach (int count in new[] { 0, 1, 4, 7, 8, 9 })
+                        {
+                            var shortRun = new PairRoot[count];
+                            var expectedShort = new List<byte>(BitConverter.GetBytes(count));
+                            for (int i = 0; i < count; i++)
+                            {
+                                shortRun[i] = i == 2 ? null : new PairCase1 { Value = i };
+                                expectedShort.AddRange(NinoSerializer.Serialize(shortRun[i]));
+                            }
+                            if (!NinoSerializer.Serialize(shortRun).AsSpan().SequenceEqual(expectedShort.ToArray()))
+                                return false;
+                        }
                         var input = new PairRoot[2051];
                         for (int i = 0; i < input.Length; i++)
                             input[i] = i % 2 == 0 ? new PairCase0 { Value = -i } : new PairCase1 { Value = i };
@@ -463,6 +522,8 @@ namespace Nino.UnitTests
                 """ + subtypes);
             Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
             StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteMappedRun");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRun<");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRawBodyEntries");
             Assert.IsTrue((bool)compiled.Assembly.GetType("PairProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
 

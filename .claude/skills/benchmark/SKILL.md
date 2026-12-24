@@ -61,6 +61,14 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   against LuminPack's 475 in three such probes, and 475 to 481 against 505 once the probe first wrote other arrays;
   a reflection sweep of every pair with `DOTNET_TC_CallCountingDelayMs=0` showed `Scalars` at 9.5x and
   `SkillLevels` reads at 4.8x, each within 10 % when timed alone (#305).
+- Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
+  ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
+  ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`
+  (GenericIntBase) and `WorkloadTest` (LockstepFrames, StateSnapshot, AoiUpdate). Compare the
+  generated exact-type chains and mapped bodies in both the caller and the run. In #590 the
+  PolymorphicTest-only loop checks missed the regression in the two-case Shape hierarchy,
+  the closed generic base and short runs inside other objects. The full runner A/B 51441125605
+  exposed it. Keep the fixture size and the serialized bytes identical between builds.
 - Judge ScatteredTest's million-object cases, and WorkloadTest's AoiUpdate and CardBattleLog medians in processes
   that run several classes, over at least five alternated processes per side, never over one sweep: a process lands
   in one of two modes (where the GC left the shuffled objects), so one sweep of three rounds can show a gap that is
