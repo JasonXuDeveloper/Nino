@@ -192,6 +192,7 @@ namespace Nino.Core
             Gfni.V256.GaloisFieldMultiply(value, Avx2.Shuffle(value, SpreadFlags256));
 #endif
 
+        // Bytes in one 128-bit lane period: 16 when slots tile a vector, 48 when three vectors hold two 24-byte slots.
         private static readonly int LaneStep = Stride == 24 ? NinoMask.Period(Stride, 16) : 16;
 
         /// <summary>
@@ -256,6 +257,7 @@ namespace Nino.Core
 
         private static readonly Vector512<byte> FlagBytes2 = FlagBytes(2);
 
+        // Locate each byte's slot flag in the one- or two-vector input window for a 24-byte period.
         private static Vector512<byte> FlagBytes(int vector)
         {
             var bytes = new byte[64];
@@ -376,6 +378,7 @@ namespace Nino.Core
         /// and past the vector's whole elements.
         /// </summary>
         private static readonly Vector128<byte> SpreadFlags = Spread();
+        // Repeat the same flag period within each 16-byte lane of the wider shuffle.
         private static readonly Vector256<byte> SpreadFlags256 = Vector256.Create(SpreadFlags, SpreadFlags);
 #if NET10_0_OR_GREATER
         private static readonly Vector512<byte> SpreadFlags512 = Vector512.Create(SpreadFlags256, SpreadFlags256);
@@ -534,7 +537,8 @@ namespace Nino.Core
         private static int CopySpreads(ref byte destination, ref byte source, int total) =>
             (int)CopySpread(ref destination, ref source, (nuint)total);
 
-        // A byte shuffle supplies 0 or 1 for each byte, followed by mul, GFNI, or psignb.
+        // Every Nullable flag the runtime produces is 0 or 1, so multiplication clears absent bytes.
+        // The shuffle also supplies 0 at padding positions.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Spread(Vector128<byte> value, Vector128<byte> spread)
         {
@@ -714,8 +718,8 @@ namespace Nino.Core
         private static Vector256<byte> FlagIndices24(Vector256<byte> keep, ulong a, ulong b, ulong c, ulong d) =>
             Vector256.ConditionalSelect(keep, Vector256.Create(a, b, c, d).AsByte(), Vector256.Create((byte)0x80));
 
-        // Large slots take as many full pieces as fit. A short overlapping store is cheaper than several
-        // narrow ones where another slot follows. The last slot always ends at its own boundary.
+        // Vector width in bytes for large slots: 0 without this SIMD path, otherwise 16, 32 or 64.
+        // Prefer wider vectors where the slot and the instruction set can use them.
         private static readonly int PieceWidth = !Vector128.IsHardwareAccelerated || Stride <= 16 ? 0
             : Stride >= 64 && NinoSimd.Prefer512 ? 64
             : Vector256.IsHardwareAccelerated ? 32 : 16;
@@ -723,6 +727,8 @@ namespace Nino.Core
                                               !ClearedByVector;
         private static readonly int PieceVectors = PieceWidth == 0 ? 0 : Stride / PieceWidth;
         private static readonly int PieceTail = PieceWidth == 0 ? 0 : Stride % PieceWidth;
+        // Small overlaps save tail stores. Larger overlaps added enough store work to lose the saving
+        // (vectors-nullable.md, Writes). The final slot always stays within the reserved run.
         private static readonly bool PieceRunsAhead = PieceTail != 0 && PieceWidth - PieceTail <= 12;
         private static readonly bool Grouped20 = Pieces && Stride == 20 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported);
         private static readonly bool HeaderAndPayload = Grouped20 && Offset == 4 && !NinoLayout<T>.HasPadding;
@@ -751,6 +757,7 @@ namespace Nino.Core
             return Vector512.Create(bytes);
         }
 
+        // End of the last cleared byte within a present slot. Later pieces need only the presence mask.
         private static readonly int PieceKeepEnd = Pieces ? Array.LastIndexOf(Keeps(), (byte)0) + 1 : 0;
 
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
@@ -773,6 +780,8 @@ namespace Nino.Core
                 return;
             }
 
+            // Read each slot from source: an earlier store can overlap the next destination slot.
+            // Only earlier stores may overlap, and the final store ends within its slot.
             ref byte keep = ref MemoryMarshal.GetArrayDataReference(PieceKeeps);
             ref byte last = ref Unsafe.Add(ref source, (nuint)(uint)(count - 1) * (nuint)Stride);
             while (Unsafe.IsAddressLessThan(ref source, ref last))

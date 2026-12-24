@@ -38,6 +38,9 @@ internal sealed class NinoSymbols
     /// <summary>Whether the referenced Nino.Core exposes the fresh nullable span read on this target.</summary>
     public readonly bool SupportsDeserializeNullable;
 
+    /// <summary>Whether this Core build exposes the fixed-array top-level entries.</summary>
+    public readonly bool SupportsFixedArrays;
+
     public NinoSymbols(Compilation compilation)
     {
         INamedTypeSymbol? Core(string name) => compilation.GetTypeByMetadataName(NinoNames.Core(name));
@@ -68,6 +71,8 @@ internal sealed class NinoSymbols
         Reader = Core("Reader");
         Direct = Core("CompilerServices.NinoDirect");
         SupportsDeserializeNullable = Direct?.GetMembers(DeserializeNullableMethod).Length > 0;
+        SupportsFixedArrays = Direct?.GetMembers("DeserializeArray").Length > 0 &&
+                              Direct.GetMembers("SerializeArray").Length > 0;
         Layouts = Core(NinoNames.NinoLayoutsAttribute);
         Callbacks = Generation.Callbacks.AttributeNames.Select(name => Core(name + "Attribute")).ToArray();
         LayoutDeferrable = Core("NinoTypeLayoutAttribute") is { } layout && layout.GetMembers("Deferrable")

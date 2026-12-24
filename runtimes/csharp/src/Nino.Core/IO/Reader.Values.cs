@@ -325,6 +325,21 @@ namespace Nino.Core
             return true;
         }
 
+        /// <summary>Bounds a fixed-width array payload before allocation or element access.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryReadFixedCount(ReadOnlySpan<byte> data, int stride, out int count)
+        {
+            if (data.Length < NinoWire.LengthSize)
+                NinoThrow.EndOfData();
+            count = NinoUnsafe.Read<int>(ref MemoryMarshal.GetReference(data));
+            if ((ulong)(uint)count * (uint)stride <= (uint)(data.Length - NinoWire.LengthSize) &&
+                !NinoLimits.TooLong(count))
+                return true;
+            if (count != NinoWire.NullLength)
+                NinoThrow.InvalidLength(count);
+            return false;
+        }
+
         /// <summary>
         /// <see cref="TryReadLength(int, out int)"/> in the prologue of a collection formatter: for null, the
         /// collection in <paramref name="value"/> is dropped (<see cref="NinoRecycler.Discard{T}"/>) and false

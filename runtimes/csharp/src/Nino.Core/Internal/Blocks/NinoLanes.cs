@@ -46,6 +46,8 @@ namespace Nino.Core.Internal
         /// </summary>
         public static NinoLanes Solve(int width, NinoBlockBytes bytes, bool writes, bool tables, bool partial)
         {
+            if (bytes == null)
+                return null;
             int size = bytes.Size, memorySize = bytes.MemorySize;
             int target = writes ? size : memorySize, source = writes ? memorySize : size;
             int group = width / Gcd(target, width);

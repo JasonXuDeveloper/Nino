@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
+using Nino.Core.CompilerServices;
 
 namespace Nino.UnitTests;
 
@@ -161,23 +162,25 @@ public class ValueCheckLayoutTests
             var tuples = new (int, DateTimeOffset)[count];
             var pairs = new KeyValuePair<int, DateTimeOffset>[count];
             var records = new OffsetRecord[count];
+            var nested = new (int, (DateTimeOffset, DateTimeOffset))[count];
             for (int i = 0; i < count; i++)
             {
                 var stamp = DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes((i % 3 - 1) * 840));
                 tuples[i] = (i, stamp);
                 pairs[i] = new(i, stamp);
                 records[i] = new() { Id = i, Stamp = stamp };
+                nested[i] = (i, (stamp, stamp.ToOffset(TimeSpan.FromMinutes(7 - i))));
             }
 
-            CheckComposite(tuples);
-            CheckComposite(pairs);
-            CheckComposite(records);
+            CheckComposite(tuples, 14, 12);
+            CheckComposite(pairs, 14, 12);
+            CheckComposite(records, 14, 12);
+            CheckComposite(nested, 24, 12, 22);
         }
     }
 
-    private static void CheckComposite<T>(T[] values)
+    private static void CheckComposite<T>(T[] values, int stride, params int[] minutesOffsets)
     {
-        const int stride = sizeof(int) + sizeof(long) + sizeof(short);
         byte[] bytes = NinoSerializer.Serialize(values);
         Assert.AreEqual(sizeof(int) + values.Length * stride, bytes.Length);
         for (int i = 0; i < values.Length; i++)
@@ -189,8 +192,9 @@ public class ValueCheckLayoutTests
         CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(guarded)));
         CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<T>>(guarded)));
         for (int i = 0; i < values.Length; i++)
+        foreach (int offset in minutesOffsets)
         {
-            int minute = sizeof(int) + i * stride + sizeof(int) + sizeof(long);
+            int minute = sizeof(int) + i * stride + offset;
             BinaryPrimitives.WriteInt16LittleEndian(guarded[minute..], 841);
             RejectDateTimeOffset<T[]>(guarded);
             RejectDateTimeOffset<List<T>>(guarded);
@@ -215,6 +219,45 @@ public class ValueCheckLayoutTests
     {
         public int Id;
         public DateTimeOffset Stamp;
+    }
+
+    [TestMethod]
+    public void FixedArrayEntryChecksThePayloadAndAppendsAfterAnExistingPrefix()
+    {
+        var array = new DateTimeOffset[32];
+        for (int i = 0; i < array.Length; i++)
+            array[i] = DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes(i - 16));
+        byte[] expected = NinoSerializer.Serialize(array);
+        using var output = new NinoArrayBufferWriter(1);
+        output.GetSpan(1)[0] = 0xA5;
+        output.Advance(1);
+
+#if NINO_CORE_NETSTANDARD
+        NinoSerializer.Serialize(array, output);
+        static DateTimeOffset[] Read(ReadOnlySpan<byte> bytes) => NinoDeserializer.Deserialize<DateTimeOffset[]>(bytes);
+#else
+        NinoDirect.SerializeArray<DateTimeOffset, DateTimeOffsetFormatter>(array, output);
+        static DateTimeOffset[] Read(ReadOnlySpan<byte> bytes) =>
+            NinoDirect.DeserializeArray<DateTimeOffset, DateTimeOffsetFormatter>(bytes);
+#endif
+        Assert.AreEqual((byte)0xA5, output.WrittenSpan[0]);
+        CollectionAssert.AreEqual(expected, output.WrittenSpan[1..].ToArray());
+        var decoded = Read(output.WrittenSpan[1..]);
+        for (int i = 0; i < array.Length; i++)
+            Assert.IsTrue(array[i].EqualsExact(decoded[i]));
+        Assert.ThrowsExactly<NinoDataException>(() => Read(expected.AsSpan(0, expected.Length - 1)));
+    }
+
+    [TestMethod]
+    public void CompositeWithSignedFieldsStillChecksBooleanBytes()
+    {
+        var values = new (bool, DateTimeOffset)[33];
+        Array.Fill(values, (true, DateTimeOffset.UnixEpoch));
+        var wire = NinoSerializer.Serialize(values);
+        wire[sizeof(int) + 32 * 11] = 2;
+        var existing = ((bool, DateTimeOffset)[])values.Clone();
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(wire, ref existing));
+        CollectionAssert.AreEqual(values, existing);
     }
 
     [TestMethod]
@@ -343,9 +386,9 @@ public class ValueCheckLayoutTests
         {
             var plan = new NinoSignedLanePlan(wordAt, 0, 8, 10, 504_000_000_000L,
                 (ulong)DateTime.MaxValue.Ticks - 1_008_000_000_000UL, 840);
-            CheckSignedLanes(plan.Read128, 2, wordAt);
-            CheckSignedLanes(plan.Read256, 2, wordAt);
-            CheckSignedLanes(plan.Read512, 4, wordAt);
+            CheckSignedLanes(plan.Move128<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
+            CheckSignedLanes(plan.Move256<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
+            CheckSignedLanes(plan.Move512<NinoSignedLanePlan.CheckedCopy>, 4, wordAt);
         }
     }
 

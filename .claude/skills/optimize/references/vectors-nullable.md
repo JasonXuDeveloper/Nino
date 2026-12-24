@@ -302,7 +302,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   900, `RawNullable` 2,151 / 1,643; AVX2 with GFNI `decimal?` 946 / 866, `RawNullable` 2,145 / 1,637; AVX-512 VBMI
   `decimal?` 656 / 528, `int?` 108 / 102. `long?` and `Vec3?` under AVX2 moved within the placement noise (an
   identical kernel in another load context read 6-14 % apart); the kernel harness (16,000 bytes, destination 4
-  bytes past a line) put `psignb` at 297-309 ns against the lane test's 332-342 and GFNI's 303-315. Arm64 by
+  bytes past a line) put `psignb` at 297-309 ns against the lane test's 332-342 and GFNI's 303-315.
+  On the line it was 186 against 277 ns for the lane test. Serialization of 1,000 `int?` values took
+  174-179 against 193-196 ns on that Xeon with AVX-512 and GFNI disabled. Arm64 by
   llvm-mca only (`neoverse-n2`, the struct lanes): 2.0 cycles per 16 bytes against 3.0. Byte-identical on 110,080
   runs (16 element types, lengths 0-79 and 100-1,001, 64 destination offsets, dirty padding and absent values)
   under every ISA, tiering off and qemu Arm64. Not timed on AMD or Arm hardware: decide by runner A/B. What is

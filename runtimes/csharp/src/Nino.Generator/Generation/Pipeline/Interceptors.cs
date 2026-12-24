@@ -89,7 +89,8 @@ internal static class Interceptors
             type is INamedTypeSymbol named && facts.IsFixedSize(named) &&
             (formatter.Traits & FormatterTraits.Generated) != 0)
             return Intercept(ctx, invocation, method, type, "SerializeFixed", formatter.Code, ct);
-        return Intercept(ctx, invocation, method, type, method.Name, formatter.Code, ct);
+        return Intercept(ctx, invocation, method, type, method.Name, formatter.Code, ct,
+            facts.Symbols.SupportsFixedArrays && type is IArrayTypeSymbol { ElementType.IsUnmanagedType: true });
     }
 
     /// <summary>
@@ -99,7 +100,7 @@ internal static class Interceptors
     /// (<see cref="InterceptedCall.Inlinable"/>).
     /// </summary>
     private static InterceptedCall? Intercept(GeneratorSyntaxContext ctx, InvocationExpressionSyntax invocation,
-        IMethodSymbol method, ITypeSymbol type, string target, FormatterRef? formatter, CancellationToken ct)
+        IMethodSymbol method, ITypeSymbol type, string target, FormatterRef? formatter, CancellationToken ct, bool unmanagedArray = false)
     {
         if (Location(ctx, invocation, ct) is not { } location)
             return null;
@@ -151,7 +152,7 @@ internal static class Interceptors
         }
 
         return new InterceptedCall(signature, target, TypeNames.Global(type), formatter,
-            arguments, location.Attribute, inlinable, location.Where);
+            arguments, location.Attribute, inlinable, location.Where, unmanagedArray);
     }
 
     private static string? RefPrefix(RefKind kind) => kind switch
@@ -229,7 +230,20 @@ internal static class Interceptors
             _ => null,
         };
         if (prefetched == null || !Prefetches(c.Formatter, prefetch))
+        {
+            if (c.UnmanagedArray && formatter is { Name: TypeNames.Core + "ArrayFormatter", Args.Length: 2 })
+            {
+                string? arrayMethod = (method, c.Arguments) switch
+                {
+                    ("Serialize", "a0, a1") when c.Signature.Contains("IBufferWriter") => "SerializeArray",
+                    ("Deserialize", "a0") when c.Signature.Contains("ReadOnlySpan") => "DeserializeArray",
+                    _ => null,
+                };
+                if (arrayMethod != null)
+                    return $"{arrayMethod}<{formatter.Args[0]}, {formatter.Args[1]}>({c.Arguments})";
+            }
             return c.CallWith(method, formatter);
+        }
         // The prefetched methods take the element type and formatter, so the collection formatters stay as they are.
         var args = formatter!.Args;
         return $"{prefetched}<{args[args.Length - 2]}, {args[args.Length - 1]}>({c.Arguments})";

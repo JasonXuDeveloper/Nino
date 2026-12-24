@@ -77,6 +77,58 @@ namespace Nino.Core.CompilerServices
                 SerializeOther(value, bufferWriter);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Writes a stable-count array directly when its elements have a fixed stride.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SerializeArray<T, TFormatter>(in T[] value, IBufferWriter<byte> bufferWriter)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (NinoKind.Stride<T, TFormatter>() <= 0)
+            {
+                Serialize<T[], ArrayFormatter<T, TFormatter>>(value, bufferWriter);
+                return;
+            }
+
+            if (bufferWriter is NinoArrayBufferWriter buffer &&
+                NinoSized.TryWriteArray<T[], ArrayFormatter<T, TFormatter>>(value, buffer))
+                return;
+
+            WriteArrayFallback<T, TFormatter>(value, bufferWriter);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteArrayFallback<T, TFormatter>(T[] value, IBufferWriter<byte> bufferWriter)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Serialize<T[], ArrayFormatter<T, TFormatter>>(value, bufferWriter);
+
+        /// <summary>Reads a new fixed-block array without preparing a reusable reader or array slot.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T[] DeserializeArray<T, TFormatter>(ReadOnlySpan<byte> data)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (NinoLimits.Untrusted || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
+                (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy))
+                return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
+            int size = NinoBlockPlan<T, TFormatter>.ReadSize;
+            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Block || size <= 0)
+                return Deserialize<T[], ArrayFormatter<T, TFormatter>>(data);
+            if (!BitConverter.IsLittleEndian)
+                NinoThrow.BigEndianHost();
+            if (!Reader.TryReadFixedCount(data, size, out int count))
+                return null;
+
+            var value = NinoUnsafe.NewArray<T>(count, NinoBlockPlan<T, TFormatter>.Mapped);
+            ref byte source = ref Unsafe.Add(ref MemoryMarshal.GetReference(data), NinoWire.LengthSize);
+            ref T first = ref NinoUnsafe.GetArrayDataReference(value);
+            if (NinoBlockPlan<T, TFormatter>.HasSignedFields)
+                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref source, ref first, count, size);
+            else
+                NinoBlockCollections.ReadAll<T, TFormatter>(ref source, ref first, count, size);
+            return value;
+        }
+
+#endif
+
         // Another buffer writer: the regular call, out of line so the inlined fast path stays small.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SerializeOther<T>(in T value, IBufferWriter<byte> bufferWriter) =>

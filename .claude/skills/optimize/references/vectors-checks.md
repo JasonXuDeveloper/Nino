@@ -106,9 +106,11 @@ ranges](#value-ranges).
 
 - Keep wire fields that must be validated in every mode on a checked lane plan. For a packed
   `DateTimeOffset` run, the write map describes the UTC word and the narrow signed minutes.
-  Tuples, pairs and generated blocks can merge the write map and the signed-field marker.
-  Their scalar field readers still check all members and widen the signed field, which an ordinary
-  byte shuffle cannot do. The run kernel overlaps the last in-bounds windows, checks the signed
+  Tuples, pairs and generated blocks merge the byte map and rebase each signed-field descriptor.
+  Solve the read windows from a copy of that map with the signed shorts moved to the high half
+  of their destination dwords. Check the ranges in registers and widen those dwords with a
+  variable arithmetic shift, using zero shifts for other fields. The standalone run kernel overlaps
+  the last in-bounds windows, checks the signed
   field in its packed lane and expands it for the store. Ticks near either calendar boundary and
   rejected lanes take the exact scalar UTC and local-time checks. Publish new storage only after the
   read succeeds. Validate a refill with the same lane kernel without stores, then expand without
@@ -126,6 +128,30 @@ ranges](#value-ranges).
     and 1,000 tuples wrote in 479 → 197 ns. The single-element write took 4.81 → 4.24 ns with no
     general lane setup. The 32-element benchmark write took 9.91 → 9.17 ns after skipping alignment
     setup. Fresh reads of 32 and 1,000 stayed level in the benchmark.
+  - Compare both levels of an inlining change. The Haswell tuple regression (4,621 → 5,718 ns,
+    1,000 elements) moved the scalar tail into the array entry. The emulated AVX2 parent called
+    `ReadRejecting` and `ReadEach`, with the destination held in a register across the successful
+    field writes. The later loop spills and reloads that address per tuple between the checks and
+    the store. Both scalar loops clear the 24-byte slot per element and then write its fields.
+    The later entry also switches the large allocation from a zeroed array to an uninitialized
+    one, so the destination lines and the first stores can behave differently.
+  - For the normal 32-element array, reserve the exact counted size directly on a `NinoArrayBufferWriter`.
+    The fast path needs the array's stable length, a capacity check and an index commit after the
+    write. It bypasses the general writer, its final cursor flush and the reference-context path.
+    For a fresh block array, share the bounded count proof with the raw array path, then allocate
+    and fill it directly. The trusted path needs no reader state. Untrusted reads keep their normal
+    trailing-data and value checks. The emulated AVX2 wrappers for the DateTimeOffset write and read
+    went from 600 to 305 bytes and 475 to 340 bytes. Select the unmanaged-array entry during
+    generation when the referenced Core exposes it. The Unity netstandard build uses its existing
+    entry points. Testing the shared generic argument with `typeof(T).IsArray` emitted a
+    `TypeHandle.GetCorElementType` call and both writer paths in a 911-byte wrapper.
+  - Hoist Arm64's narrow validation masks before the group loop. The first composition read those
+    constants again for every output vector and was slower than the baseline in the local Arm64
+    probe. With the loads hoisted, the no-allocation tuple kernel took 1,699 → 1,346 ns. Two alternating
+    local Arm64 A/B pairs gave 3,544 → 2,810 ns for the 1,000-tuple fresh read, 116 → 88 ns for the
+    32-value fresh read, and 29.0 → 22.6 ns for the 32-value write. These are local results.
+    Composites whose read plan cannot prove the required alignment or whose other fields need
+    Untrusted scalar checks use the exact field reader.
 
 - On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
   `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector

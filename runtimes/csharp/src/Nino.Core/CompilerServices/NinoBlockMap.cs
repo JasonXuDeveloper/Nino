@@ -49,6 +49,11 @@ namespace Nino.Core.CompilerServices
             if (NinoBlockPlan<TItem, TFormatter>.Description is not { } inner)
                 return Fail();
             HasSignedFields |= inner.HasSignedFields;
+#if NET8_0_OR_GREATER
+            if (inner.SignedFields != null)
+                foreach (var field in inner.SignedFields)
+                    (_signedFields ??= new List<NinoSignedField>()).Add(field.Rebase(memory));
+#endif
             if (_failed || memory < 0 || !NinoBlockPlan<TItem, TFormatter>.Mapped)
                 return Fail();
             for (int i = 0; i < inner._runs.Count; i += 3)
@@ -101,6 +106,11 @@ namespace Nino.Core.CompilerServices
 
 #if NET8_0_OR_GREATER
         internal NinoSignedLanePlan SignedLanes { get; set; }
+        private List<NinoSignedField> _signedFields;
+        internal IReadOnlyList<NinoSignedField> SignedFields => _signedFields;
+
+        internal void AddSignedField(NinoSignedField field) =>
+            (_signedFields ??= new List<NinoSignedField>()).Add(field);
 #endif
 
         /// <summary>

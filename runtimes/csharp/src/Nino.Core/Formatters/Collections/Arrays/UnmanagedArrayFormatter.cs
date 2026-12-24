@@ -133,18 +133,9 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T[] ReadNew(ReadOnlySpan<byte> data)
         {
-            if (data.Length < NinoWire.LengthSize)
-                NinoThrow.EndOfData();
-            ref byte start = ref MemoryMarshal.GetReference(data);
-            int length = NinoUnsafe.Read<int>(ref start);
-            ulong bytes = (ulong)(uint)length * (uint)Unsafe.SizeOf<T>();
-            if (bytes > (uint)(data.Length - NinoWire.LengthSize) || TooLong(length))
-            {
-                if (length != NinoWire.NullLength)
-                    NinoThrow.InvalidLength(length);
+            if (!Reader.TryReadFixedCount(data, Unsafe.SizeOf<T>(), out int length))
                 return null;
-            }
-
+            ref byte start = ref MemoryMarshal.GetReference(data);
             var array = NinoUnsafe.NewArray<T>(length, uninitialized: true);
             ref byte target = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
             NinoPayload.ReadRaw<T>(ref target, ref Unsafe.Add(ref start, NinoWire.LengthSize), length, fresh: true,

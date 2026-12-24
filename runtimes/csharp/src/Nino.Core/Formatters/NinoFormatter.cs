@@ -396,6 +396,29 @@ namespace Nino.Core
     /// <summary>Top-level serialization of a value whose size its formatter knows (<see cref="INinoFormatter{T}.Size"/>).</summary>
     internal static class NinoSized
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryWriteArray<T, TFormatter>(T value, NinoArrayBufferWriter buffer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = default(TFormatter).Size(value);
+            if (size < 0 || (value is byte[] bytes && ReferenceEquals(bytes, buffer.Buffer)))
+                return false;
+            if (!BitConverter.IsLittleEndian)
+                NinoThrow.BigEndianHost();
+
+            int index = buffer.Index;
+            var storage = buffer.Buffer;
+            if ((uint)size > (uint)(storage.Length - index))
+            {
+                if (size > int.MaxValue - index)
+                    return false;
+                storage = buffer.Grow(size);
+            }
+            default(TFormatter).WriteSized(value, ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(storage), index));
+            buffer.Index = index + size;
+            return true;
+        }
+
         /// <summary>
         /// <paramref name="value"/> as a new array of exactly its bytes, written straight into it; null when its size is
         /// not known up front. The same bytes as a writer writes. Only where

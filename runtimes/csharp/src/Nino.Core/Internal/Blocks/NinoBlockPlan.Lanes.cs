@@ -68,9 +68,9 @@ namespace Nino.Core.Internal
             return Vector512.LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(mask));
         }
 
-        private readonly struct CheckedCopy;
-        private readonly struct CheckOnly;
-        private readonly struct UncheckedCopy;
+        internal readonly struct CheckedCopy;
+        internal readonly struct CheckOnly;
+        internal readonly struct UncheckedCopy;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool TryReadPrivate(ref byte source, ref byte target, int count, int stride) =>
@@ -95,17 +95,8 @@ namespace Nino.Core.Internal
                    Move128<TMode>(ref source, ref target, count, stride);
         }
 
-        internal bool Read128(ref byte source, ref byte target, int count, int stride) =>
-            Move128<CheckedCopy>(ref source, ref target, count, stride);
-
-        internal bool Read256(ref byte source, ref byte target, int count, int stride) =>
-            Move256<CheckedCopy>(ref source, ref target, count, stride);
-
-        internal bool Read512(ref byte source, ref byte target, int count, int stride) =>
-            Move512<CheckedCopy>(ref source, ref target, count, stride);
-
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private bool Move128<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
+        internal bool Move128<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
             var first = _first;
             var last = _last;
@@ -161,7 +152,7 @@ namespace Nino.Core.Internal
 
         // Check the signed field while it is still in the high half of its 32-bit lane.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector128<ulong> Check128(Vector128<byte> value, Vector128<ulong> lower,
+        internal static Vector128<ulong> Check128(Vector128<byte> value, Vector128<ulong> lower,
             Vector128<ulong> range, Vector128<ulong> keep)
         {
             var distance = (value.AsUInt64() - lower) & keep;
@@ -171,7 +162,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private bool Move256<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
+        internal bool Move256<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
             var mask = _pair;
             var sign = Vector256.Create(_sign, _sign);
@@ -219,7 +210,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private bool Move512<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
+        internal bool Move512<TMode>(ref byte source, ref byte target, int count, int stride) where TMode : struct
         {
             var mask = _wide;
             var sign = NinoSimd.Broadcast128To512(_sign.AsUInt64()).AsInt32();
@@ -268,7 +259,7 @@ namespace Nino.Core.Internal
             public static readonly bool Enabled = Plan != null;
 
             /// <summary>The vector width (32 or 16), the values a group, and its vectors (1 to 4).</summary>
-            public static readonly int Width = Plan?.Width ?? 0, Group = Plan?.Group ?? 0, Vectors = Plan?.Vectors ?? 0;
+            public static readonly int Group = Plan?.Group ?? 0, Vectors = Plan?.Vectors ?? 0;
 
             /// <summary>The first value a group may start at: its windows start inside the source.</summary>
             public static readonly int Start = Plan?.Start ?? 0;
@@ -277,7 +268,7 @@ namespace Nino.Core.Internal
 
             /// <summary>Six five-byte blocks per 32-byte store, with all loads inside their six values.</summary>
             public static readonly bool SixValuesPerStore =
-                Width == 32 && Group == 6 && Vectors == 1 && Start == 0 && End <= 48;
+                Plan is { Width: 32 } && Group == 6 && Vectors == 1 && Start == 0 && End <= 48;
 
             /// <summary>Arm64: the group's windows load once, on the 16-byte grid (NinoLanes.Gridded).</summary>
             public static readonly bool Gridded = Plan?.Gridded() == true;
@@ -354,7 +345,7 @@ namespace Nino.Core.Internal
             public static int Last(int count, int from, int to)
             {
                 long loads = ((long)count * from - End) / from;
-                long stores = ((long)count * to - Vectors * Width) / to;
+                long stores = ((long)count * to - Vectors * Plan.Width) / to;
                 return (int)Math.Min(loads, stores);
             }
 
@@ -376,7 +367,8 @@ namespace Nino.Core.Internal
                 // on Arm64 for values its 64-byte permutes do not take (more than 8 bytes in memory: the same 1,000
                 // values took 1.44 us written one at a time on GitHub's Neoverse-N2 runners, MemoryPack 0.39 us).
                 bool others = Permutes || (writes ? Groups || PerPair > 0 : ReadPlan<NinoPhase0>.Enabled);
-                var plan = NinoLanes.Solve(width, Bytes, writes, AdvSimd.Arm64.IsSupported,
+                var plan = NinoLanes.Solve(width, !writes && HasSignedFields
+                        ? Bytes.ForSignedReads(Description.SignedFields) : Bytes, writes, AdvSimd.Arm64.IsSupported,
                     AdvSimd.Arm64.IsSupported ? !others : !Avx512Vbmi.IsSupported || !others);
                 // A value a group is what Shuffles does already, without the group loop around it.
                 return plan is { Group: 1 } && Shuffles ? null : plan;

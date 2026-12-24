@@ -84,6 +84,8 @@ namespace Nino.Core
             if (BitConverter.IsLittleEndian && ticks >= 0)
             {
                 map.Bytes(ticks, 0, sizeof(long)).Bytes(8 - ticks, NinoWire.DateTimeOffsetMinutesPosition, sizeof(short));
+                map.AddSignedField(new NinoSignedField(ticks, 8 - ticks, MaxOffsetTicks,
+                    MaxTicks - 2 * MaxOffsetTicks, MaxOffsetMinutes));
                 map.SignedLanes = new NinoSignedLanePlan(ticks, 0, NinoWire.DateTimeOffsetMinutesPosition,
                     NinoWire.DateTimeOffsetSize, MaxOffsetTicks, MaxTicks - 2 * MaxOffsetTicks, MaxOffsetMinutes);
             }
