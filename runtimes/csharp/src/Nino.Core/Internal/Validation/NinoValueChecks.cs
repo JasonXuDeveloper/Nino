@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Numerics;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using Nino.Core.CompilerServices;
 #endif
 
@@ -149,6 +152,18 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
         private readonly struct CheckOnly { }
         private readonly struct Copy { }
+
+        internal bool TryCopyVectorPresence(ref byte first, ref byte destination, int count, int stride)
+        {
+            if (_pairs.Length != 2 || _pairs[0] != 0 || !BitConverter.IsLittleEndian)
+                return false;
+
+            if (count <= 4 && stride == 32 && _pairs[1] == (Presence | (16 << KindBits)) && Vector128.IsHardwareAccelerated)
+                return NinoChecks.CopyVectorSlots(ref first, ref destination, count, 16, strict: true);
+            return count <= 4 && stride == 16 && _pairs[1] == (Presence | (8 << KindBits)) &&
+                   (AdvSimd.Arm64.IsSupported || Sse2.IsSupported) &&
+                   NinoChecks.CopySlots16(ref first, ref destination, count, 8);
+        }
 
         // Whole array slots are readable, including the final slot. The caller owns an unpublished destination.
         internal bool TryCopy(ref byte first, ref byte destination, int bytes, int stride) =>

@@ -34,6 +34,62 @@ public class ValueCheckLayoutTests
         typeof(NinoValueChecks).GetField("_plan", BindingFlags.Instance | BindingFlags.NonPublic);
 
     [TestMethod, DoNotParallelize]
+    public void NullableArraysAndListsCheckFlagsThroughTheGuardPage()
+    {
+        CheckNullableFlags(42);
+        CheckNullableFlags(42L);
+        CheckNullableFlags(new Aligned<int, Aligned<int, int>> { A = 1, B = new() { A = 2, B = 3 } });
+        CheckNullableFlags(new Guid("00112233-4455-6677-8899-aabbccddeeff"));
+    }
+
+    private static void CheckNullableFlags<T>(T value) where T : unmanaged
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 7, 8, 31, 32, 33, 129 })
+        {
+            var values = new T?[count];
+            for (int i = 0; i < count; i++)
+                values[i] = i % 3 == 0 ? null : value;
+
+            byte[] encoded = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(encoded, NinoSerializer.Serialize(new List<T?>(values)));
+            var guarded = GuardedMemory.AtEnd(encoded);
+            if (guarded.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+
+            CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<T?[]>(guarded));
+            CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<List<T?>>(guarded));
+            int stride = (encoded.Length - sizeof(int)) / count;
+            for (int i = 0; i < count; i++)
+            {
+                int at = sizeof(int) + i * stride;
+                byte valid = guarded[at];
+                guarded[at] = 0x80;
+                T?[] array = null;
+                List<T?> list = null;
+                RejectNullable(guarded, ref array);
+                RejectNullable(guarded, ref list);
+                if (NinoNullables<T>.Raw)
+                    Assert.IsNull(array);
+                Assert.IsNull(list);
+                guarded[at] = valid;
+            }
+        }
+    }
+
+    private static void RejectNullable<T>(ReadOnlySpan<byte> data, ref T value)
+    {
+        try
+        {
+            NinoDeserializer.Deserialize(data, ref value);
+            Assert.Fail("Accepted an invalid nullable presence byte.");
+        }
+        catch (NinoDataException)
+        {
+            // Expected.
+        }
+    }
+
+    [TestMethod, DoNotParallelize]
     public void DateTimeOffsetLanesCheckEveryPositionAndPreserveOffsets()
     {
         foreach (int count in new[] { 1, 2, 3, 4, 5, 31, 32, 33, 65, 1000 })
@@ -161,6 +217,43 @@ public class ValueCheckLayoutTests
     }
 
 #if !NINO_CORE_NETSTANDARD // This direct kernel test needs the .NET 8+ Nino.Core vector implementations.
+    [TestMethod, DoNotParallelize]
+    public void VectorPayloadRejectsFlagsPaddingAndAbsentBytesInEverySlot()
+    {
+        foreach (int offset in new[] { 1, 2, 4, 8, 16 })
+        foreach (int count in new[] { 1, 2, 3, 4 })
+        {
+            int stride = offset + 16;
+            var encoded = new byte[stride * count];
+            var target = new byte[encoded.Length + 1];
+            target[^1] = 0xA5;
+            var guarded = GuardedMemory.AtEnd(encoded);
+            if (guarded.IsEmpty)
+                Assert.Inconclusive("Guard pages are unavailable.");
+
+            Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
+            for (int i = 0; i < count; i++)
+            {
+                var slot = guarded.Slice(i * stride, stride);
+                slot[0] = 0x80;
+                Assert.IsFalse(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: false));
+                slot[0] = 0;
+                for (int b = 1; b < stride; b++)
+                {
+                    slot[b] = 0x80;
+                    Assert.IsFalse(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
+                    Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: false));
+                    slot[b] = 0;
+                }
+                slot[0] = 1;
+                slot[^1] = 0xA5;
+                Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
+                Assert.IsTrue(guarded.SequenceEqual(target.AsSpan(0, encoded.Length)));
+            }
+            Assert.AreEqual((byte)0xA5, target[^1]);
+        }
+    }
+
     private delegate bool ReadSignedLanes(ref byte source, ref byte target, int count, int stride);
 
     [TestMethod, DoNotParallelize]

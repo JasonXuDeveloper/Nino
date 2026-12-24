@@ -662,8 +662,7 @@ namespace Nino.Core.Internal
                 : ListAccess.CreateOverwritten<TList, T>(length, payload.Uninitialized));
             var span = ListAccess.Open(list, length, overwritten: true, out var buffer);
             // A derived type can obtain its backing storage from an externally supplied factory.
-            payload.Read(span, ref reader, reused: value != null ||
-                typeof(T) == typeof(bool) && typeof(TList) != typeof(List<T>));
+            payload.Read(span, ref reader, reused: value != null || typeof(TList) != typeof(List<T>));
             ListAccess.Close(list, length, buffer);
             value = list;
         }
@@ -689,7 +688,8 @@ namespace Nino.Core.Internal
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Read(Span<T?> destination, ref Reader reader, bool reused) =>
-                NinoNullables<T>.ReadPrechecked(destination, ref reader, reused);
+                NinoNullables<T>.ReadPrechecked(destination, ref reader,
+                    reused ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
         }
 
 #if NET8_0_OR_GREATER
@@ -712,7 +712,8 @@ namespace Nino.Core.Internal
             {
                 var current = value;
                 var array = NinoElements.NewOrSame(current, length);
-                NinoNullables<T>.ReadPrechecked(array, ref reader, array == current);
+                NinoNullables<T>.ReadPrechecked(array, ref reader,
+                    array == current ? NinoNullables<T>.Storage.Reused : NinoNullables<T>.Storage.Fresh);
                 NinoElements.Publish(ref value, current, array);
                 return;
             }

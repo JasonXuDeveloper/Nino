@@ -488,6 +488,40 @@ namespace Nino.UnitTests
         }
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+        [TestMethod, DoNotParallelize]
+        public void NullableWritesClearPaddingAndAbsenceAtTheGuardPage()
+        {
+            if (!NinoNullables<Guid>.Raw || NinoNullables<Guid>.Stride != 20)
+                Assert.Inconclusive("The runtime uses a different Guid nullable layout.");
+
+            const int stride = 20;
+            foreach (int count in new[] { 1, 3, 4, 5, 7, 8, 9, 31, 32, 33 })
+            for (int pattern = 0; pattern < 16; pattern++)
+            {
+                var input = new byte[count * stride];
+                var expected = new byte[input.Length];
+                var output = new byte[input.Length + 1];
+                input.AsSpan().Fill(0xCD);
+                output[^1] = 0xA5;
+                for (int i = 0; i < count; i++)
+                {
+                    int at = i * stride;
+                    byte present = (byte)((pattern >> (i % 4)) & 1);
+                    input[at] = expected[at] = present;
+                    if (present != 0)
+                        input.AsSpan(at + 4, 16).CopyTo(expected.AsSpan(at + 4));
+                }
+
+                var guarded = GuardedMemory.AtEnd(input);
+                if (guarded.IsEmpty)
+                    Assert.Inconclusive("Guard pages are unavailable.");
+                var slots = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, Guid?>(ref guarded[0]), count);
+                NinoNullables<Guid>.WriteSlots(ref output[0], slots);
+                Assert.IsTrue(expected.AsSpan().SequenceEqual(output.AsSpan(0, expected.Length)));
+                Assert.AreEqual((byte)0xA5, output[^1]);
+            }
+        }
+
         [TestMethod]
         [DoNotParallelize]
         public void Lined24ByteKernelCoversEveryPhaseWithinThePayload()

@@ -10,7 +10,8 @@ evidence is listings only (Crossgen2, cross-JIT), and the rules lists mark them 
 carrying such a threshold or verdict there (`benchmark`).
 
 Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flags), [Fresh reads](#fresh-reads),
-[Writes](#writes), [Nullable bool reads](#nullable-bool-reads).
+[Writes](#writes), [Nullable bool reads](#nullable-bool-reads),
+[Four-slot writes and short reads](#four-slot-writes-and-short-reads).
 
 ## Rules
 
@@ -665,3 +666,20 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `ReserveRecord`) on top of the flat body's one `Ensure` (`NinoFlat.WriteInline`). Why: SimpleClass, SimpleClasses
   and NullableObjects writes are within 1.05 of LuminPack 2.0.0-rc.2 on 9V74, 7763, Xeon 6975P and N2 without it
   (run 47276801859, #302); LuminPack still leads on class reads (EventStream, LockstepFrames, RpcCall: #305).
+
+## Four-slot writes and short reads
+
+- Group four raw 20-byte slots into five Arm64 vectors. A table lookup spreads each slot's flag and selects zero
+  for padding. Multiply by that mask before storing, and leave fewer than four trailing slots to the existing
+  pieces kernel. This replaces per-slot writes for complete groups of any type with that layout. Alternating three
+  local Arm64 pairs with tiering disabled, `Guid?[]` benchmark writes took 13.1 → 10.3 ns (32) and 369 → 253 ns
+  (1,000). A pair of overlapping 16-byte stores per slot and a scalar header plus a vector payload
+  both lost at 1,000. Keep the existing x64 and scalar kernels pending native measurements.
+- Check short tiled runs with the same two-window copy as bools. Compare both loads before storing on reused
+  storage. For up to four slots with a 16-byte payload, fuse the flag check into the copy only for unpublished
+  storage. The Untrusted copy also accumulates invalid padding and nonzero absent values. It can take this path
+  when the layout has no separate payload check, including a raw wrapper with only a presence check. Trusted
+  `NinoNullable<T>[]` keeps its existing raw-copy semantics. The local Arm64 short-read probe for four `Guid?` values
+  took 11.6 → 9.5 ns before the ownership check was tightened for generic span callers.
+  The per-slot fused copy lost at 1,000, and a four-slot fused flag copy also failed to improve 1,000 reliably.
+  Keep the existing large-run validators and bulk copies.

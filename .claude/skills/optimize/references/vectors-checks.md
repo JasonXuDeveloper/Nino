@@ -185,3 +185,9 @@ ranges](#value-ranges).
   two-baseline controls reproduced the long wins. The three-DateTime first read fell from about 3.0 to 1.9 ms, while
   the longer cold controls varied. All 72 wire outputs matched with 0 B steady allocation. The Arm64 dispatch and loop
   stayed at 240 and 272 bytes. x64 fused uint loops were 215/216/247 bytes at 128/256/512-bit ceilings.
+
+- Trace `DateOnly[]` writes through the padding policy in `NinoLayout<T>.CopyToWire`. The range check is on the
+  Untrusted read. On M4, the 1,000-element `DateOnly[]` and int-backed enum wrappers both compiled to 568 bytes
+  with the same call to `CopyOver64`. Crossgen2's x64 AVX2 listings also had matching 170-byte wrappers
+  and the same raw-array dispatch. LuminPack's corresponding x64 listing inlined its collection fast path.
+  Compare the shared copy and the writer's setup before inferring a `DateOnly`-specific path from a benchmark gap.

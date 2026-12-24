@@ -128,6 +128,69 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
+        private readonly struct CheckVectorFlags { }
+        private readonly struct CheckVectorSlots { }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CopyVectorSlots(ref byte source, ref byte target, int count, int offset, bool strict) =>
+            strict ? MoveVectorSlots<CheckVectorSlots>(ref source, ref target, count, offset)
+                   : MoveVectorSlots<CheckVectorFlags>(ref source, ref target, count, offset);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool MoveVectorSlots<TMode>(ref byte source, ref byte target, int count, int offset)
+            where TMode : struct =>
+            offset switch
+            {
+                1 => MoveVectorSlots<TMode, byte>(ref source, ref target, count),
+                2 => MoveVectorSlots<TMode, ushort>(ref source, ref target, count),
+                4 => MoveVectorSlots<TMode, uint>(ref source, ref target, count),
+                8 => MoveVectorSlots<TMode, ulong>(ref source, ref target, count),
+                _ => MoveVectorSlots<TMode, Vector128<byte>>(ref source, ref target, count),
+            };
+
+        // A flag word followed by a complete vector. No load or store reaches into the next slot,
+        // so the last slot uses exactly the same path. The caller publishes a read only on success.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static bool MoveVectorSlots<TMode, THeader>(ref byte source, ref byte target, int count)
+            where TMode : struct where THeader : unmanaged
+        {
+            int offset = Unsafe.SizeOf<THeader>();
+            int stride = offset + 16;
+            ulong bad = 0;
+            var absent = Vector128<ulong>.Zero;
+            for (; count > 0; count--)
+            {
+                ulong header = offset == 1 ? source : offset == 2 ? Unsafe.ReadUnaligned<ushort>(ref source)
+                    : offset == 4 ? Unsafe.ReadUnaligned<uint>(ref source) : Unsafe.ReadUnaligned<ulong>(ref source);
+                ulong upper = offset == 16 ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, 8)) : 0;
+                byte flag = (byte)header;
+                var payload = Vector128.LoadUnsafe(ref source, (nuint)offset);
+                if (typeof(TMode) == typeof(CheckVectorSlots))
+                {
+                    bad |= (header & ~1UL) | upper;
+                    absent |= payload.AsUInt64() & Vector128.Create((ulong)(flag & 1) - 1);
+                }
+                else
+                    bad |= (uint)flag & 0xFE;
+
+                if (offset == 1)
+                    target = (byte)header;
+                else if (offset == 2)
+                    Unsafe.WriteUnaligned(ref target, (ushort)header);
+                else if (offset == 4)
+                    Unsafe.WriteUnaligned(ref target, (uint)header);
+                else
+                    Unsafe.WriteUnaligned(ref target, header);
+                if (offset == 16)
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 8), upper);
+                payload.StoreUnsafe(ref target, (nuint)offset);
+                source = ref Unsafe.Add(ref source, stride);
+                target = ref Unsafe.Add(ref target, stride);
+            }
+
+            return bad == 0 && absent == Vector128<ulong>.Zero;
+        }
+
         private readonly struct CheckSlots16;
         private readonly struct MoveSlots16;
 
@@ -317,7 +380,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool CopyBoolWindow<TVector, TOps>(ref byte target, ref byte source, int bytes)
+        internal static bool CopyFlagWindow<TVector, TOps>(ref byte target, ref byte source, int bytes, Vector128<ulong> mask)
             where TVector : struct where TOps : struct, INinoVectors<TVector>
         {
             // Both loads precede validation and the stores, so this works even for an overlapping reused slot.
@@ -325,7 +388,7 @@ namespace Nino.Core.Internal
             nuint end = (nuint)(bytes - Unsafe.SizeOf<TVector>());
             var first = ops.Load(ref source, 0);
             var last = ops.Load(ref source, end);
-            if (ops.HasMaskedBits(ops.Or(first, last), Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL)))
+            if (ops.HasMaskedBits(ops.Or(first, last), mask))
                 return false;
             ops.Store(first, ref target, 0);
             ops.Store(last, ref target, end);
@@ -685,8 +748,10 @@ namespace Nino.Core.Internal
             {
                 bool valid = count <= 32
                     ? Vector256.IsHardwareAccelerated && count == 32
-                        ? CopyBoolWindow<Vector256<byte>, NinoVectors256>(ref destination, ref source, 32)
-                        : CopyBoolWindow<Vector128<byte>, NinoVectors128>(ref destination, ref source, count)
+                        ? CopyFlagWindow<Vector256<byte>, NinoVectors256>(ref destination, ref source, 32,
+                            Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL))
+                        : CopyFlagWindow<Vector128<byte>, NinoVectors128>(ref destination, ref source, count,
+                            Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL))
                     : CopyBoolVectors(ref destination, ref source, count);
                 if (!valid)
                     RejectBooleanCopy(ref source, count);
@@ -743,8 +808,9 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             // A failed fused copy (invalid data, or a layout without one vector pass) falls through: the check below
             // finds and names the invalid value.
-            if (fresh && bytes >= MinFusedBytes && NinoLayout<T>.Checks is { } checks &&
-                checks.TryCopy(ref source, ref destination, (int)bytes, Unsafe.SizeOf<T>()))
+            if (fresh && NinoLayout<T>.Checks is { } checks &&
+                (checks.TryCopyVectorPresence(ref source, ref destination, count, Unsafe.SizeOf<T>()) ||
+                 bytes >= MinFusedBytes && checks.TryCopy(ref source, ref destination, (int)bytes, Unsafe.SizeOf<T>())))
                 return;
 #endif
             Values<T>(ref source, count, Unsafe.SizeOf<T>());

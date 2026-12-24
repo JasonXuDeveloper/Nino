@@ -140,6 +140,9 @@ namespace Nino.Core
         /// </summary>
 #if NET8_0_OR_GREATER
         private static readonly bool ClearedByVector = Mask.ClearsByVector;
+        private static readonly bool VectorPayload = Raw && BitConverter.IsLittleEndian &&
+            Vector128.IsHardwareAccelerated && NinoLayout<T>.WireSize == 16 &&
+            !NinoLayout<T>.HasPadding && Offset is 1 or 2 or 4 or 8 or 16;
 #else
         private const bool ClearedByVector = false;
 #endif
@@ -837,6 +840,17 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         private static void CopyPieces(ref byte destination, ref byte source, int count)
         {
+            if (AdvSimd.Arm64.IsSupported && PieceWidth == 16 && Stride == 20 && count >= 4)
+            {
+                int grouped = count & ~3;
+                CopyPieceGroups(ref destination, ref source, grouped * Stride);
+                if (grouped == count)
+                    return;
+                source = ref Unsafe.Add(ref source, grouped * Stride);
+                destination = ref Unsafe.Add(ref destination, grouped * Stride);
+                count -= grouped;
+            }
+
             ref byte keep = ref MemoryMarshal.GetArrayDataReference(PieceKeeps);
             ref byte last = ref Unsafe.Add(ref source, (nuint)(uint)(count - 1) * (nuint)Stride);
             while (Unsafe.IsAddressLessThan(ref source, ref last))
@@ -847,6 +861,48 @@ namespace Nino.Core
             }
 
             Piece(ref destination, ref source, ref keep, false);
+        }
+
+        // Four slots at this stride span five vectors. Each byte takes its slot flag from its
+        // current vector or the one before it; 0xFF selects zero for padding.
+        private static readonly Vector128<byte> Group0 = PieceGroupMask(0), Group1 = PieceGroupMask(1),
+            Group2 = PieceGroupMask(2), Group3 = PieceGroupMask(3), Group4 = PieceGroupMask(4);
+
+        private static Vector128<byte> PieceGroupMask(int phase)
+        {
+            if (!Pieces || !AdvSimd.Arm64.IsSupported || Stride != 20)
+                return default;
+            Span<byte> mask = stackalloc byte[16];
+            for (int i = 0; i < mask.Length; i++)
+            {
+                int position = phase * 16 + i;
+                int within = position % Stride;
+                mask[i] = PieceKeeps[within] == 0 ? (byte)0xFF : (byte)(16 + i - within);
+            }
+            return Vector128.Create((ReadOnlySpan<byte>)mask);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyPieceGroups(ref byte destination, ref byte source, int bytes)
+        {
+            var keep0 = Group0 - Vector128.Create((byte)16);
+            var keep1 = Group1;
+            var keep2 = Group2;
+            var keep3 = Group3;
+            var keep4 = Group4;
+            for (nuint at = 0; at < (nuint)bytes; at += 80)
+            {
+                var a = Vector128.LoadUnsafe(ref source, at);
+                var b = Vector128.LoadUnsafe(ref source, at + 16);
+                var c = Vector128.LoadUnsafe(ref source, at + 32);
+                var d = Vector128.LoadUnsafe(ref source, at + 48);
+                var e = Vector128.LoadUnsafe(ref source, at + 64);
+                Kept128(a, AdvSimd.Arm64.VectorTableLookup(a, keep0)).StoreUnsafe(ref destination, at);
+                Kept128(b, AdvSimd.Arm64.VectorTableLookup((a, b), keep1)).StoreUnsafe(ref destination, at + 16);
+                Kept128(c, AdvSimd.Arm64.VectorTableLookup((b, c), keep2)).StoreUnsafe(ref destination, at + 32);
+                Kept128(d, AdvSimd.Arm64.VectorTableLookup((c, d), keep3)).StoreUnsafe(ref destination, at + 48);
+                Kept128(e, AdvSimd.Arm64.VectorTableLookup((d, e), keep4)).StoreUnsafe(ref destination, at + 64);
+            }
         }
 
         /// <summary>
@@ -860,7 +916,7 @@ namespace Nino.Core
             Vector128<byte> present16;
             if (PieceWidth == 64)
             {
-                var present64 = Whole512(ref destination, ref source, ref keep, head, ahead);
+                var present64 = Whole512(ref destination, ref source, ref keep, ahead);
                 if (ahead)
                     return;
                 present32 = present64.GetLower();
@@ -875,7 +931,7 @@ namespace Nino.Core
             }
             else
             {
-                present16 = Whole128(ref destination, ref source, ref keep, head, ahead);
+                present16 = Whole128(ref destination, ref source, ref keep, ahead);
                 if (ahead)
                     return;
             }
@@ -927,32 +983,26 @@ namespace Nino.Core
 
         /// <summary>
         /// The element's whole vectors of 64 bytes, and the one after them when <paramref name="ahead"/>, up to four
-        /// loaded before any is stored, each multiplied by the element's flag spread over it (from the first one
-        /// when there is one, else from <paramref name="head"/>), ANDed up to the last byte the element clears with
+        /// loaded before any is stored, each multiplied by the element's flag from the first vector,
+        /// ANDed up to the last byte the element clears with
         /// the bytes it keeps; returns the flag spread.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector512<byte> Whole512(ref byte destination, ref byte source, ref byte keep,
-            Vector128<byte> head, bool ahead)
+            bool ahead)
         {
             int n = PieceVectors + (ahead ? 1 : 0);
-            Vector512<byte> a = default, b = default, c = default, d = default;
-            if (n > 0)
-            {
-                a = Vector512.LoadUnsafe(ref source);
-                head = a.GetLower().GetLower();
-            }
-
-            var present = Spread512(head);
+            var a = Vector512.LoadUnsafe(ref source);
+            Vector512<byte> b = default, c = default, d = default;
+            var present = Spread512(a.GetLower().GetLower());
             if (n > 1)
                 b = Vector512.LoadUnsafe(ref source, 64);
             if (n > 2)
                 c = Vector512.LoadUnsafe(ref source, 128);
             if (n > 3)
                 d = Vector512.LoadUnsafe(ref source, 192);
-            if (n > 0)
-                (PieceKeepEnd > 0 ? Kept512(a, present & PieceKeep0) : Kept512(a, present))
-                    .StoreUnsafe(ref destination);
+            (PieceKeepEnd > 0 ? Kept512(a, present & PieceKeep0) : Kept512(a, present))
+                .StoreUnsafe(ref destination);
             if (n > 1)
                 (PieceKeepEnd > 64 ? Kept512(b, present & PieceKeep1) : Kept512(b, present))
                     .StoreUnsafe(ref destination, 64);
@@ -1013,32 +1063,26 @@ namespace Nino.Core
 
         /// <summary>
         /// The element's whole vectors of 16 bytes, and the one after them when <paramref name="ahead"/>, up to four
-        /// loaded before any is stored, each multiplied by the element's flag spread over it (from the first one
-        /// when there is one, else from <paramref name="head"/>), ANDed up to the last byte the element clears with
+        /// loaded before any is stored, each multiplied by the element's flag from the first vector,
+        /// ANDed up to the last byte the element clears with
         /// the bytes it keeps; returns the flag spread.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Whole128(ref byte destination, ref byte source, ref byte keep,
-            Vector128<byte> head, bool ahead)
+            bool ahead)
         {
             int n = PieceVectors + (ahead ? 1 : 0);
-            Vector128<byte> a = default, b = default, c = default, d = default;
-            if (n > 0)
-            {
-                a = Vector128.LoadUnsafe(ref source);
-                head = a;
-            }
-
-            var present = Spread128(head);
+            var a = Vector128.LoadUnsafe(ref source);
+            Vector128<byte> b = default, c = default, d = default;
+            var present = Spread128(a);
             if (n > 1)
                 b = Vector128.LoadUnsafe(ref source, 16);
             if (n > 2)
                 c = Vector128.LoadUnsafe(ref source, 32);
             if (n > 3)
                 d = Vector128.LoadUnsafe(ref source, 48);
-            if (n > 0)
-                (PieceKeepEnd > 0 ? Kept128(a, present & PieceKeep0.GetLower().GetLower()) : Kept128(a, present))
-                    .StoreUnsafe(ref destination);
+            (PieceKeepEnd > 0 ? Kept128(a, present & PieceKeep0.GetLower().GetLower()) : Kept128(a, present))
+                .StoreUnsafe(ref destination);
             if (n > 1)
                 (PieceKeepEnd > 16 ? Kept128(b, present & PieceKeep1.GetLower().GetLower()) : Kept128(b, present))
                     .StoreUnsafe(ref destination, 16);
@@ -1890,17 +1934,18 @@ namespace Nino.Core
         }
 #endif
 
+        // Only the array and list adapters know whether they are filling unpublished storage.
+        internal enum Storage : byte { Unknown, Fresh, Reused }
+
         /// <summary>Reads the elements after the count check has bounded the full fixed-stride payload.</summary>
-        /// <param name="reused">Whether <paramref name="destination"/> is storage that already held elements (an
-        /// existing array or list), not one just allocated.</param>
-        public static void ReadPrechecked(Span<T?> destination, ref Reader reader, bool reused = false) =>
-            ReadPrechecked(ref MemoryMarshal.GetReference(destination), destination.Length, ref reader, reused);
+        public static void ReadPrechecked(Span<T?> destination, ref Reader reader, Storage storage = Storage.Unknown) =>
+            ReadPrechecked(ref MemoryMarshal.GetReference(destination), destination.Length, ref reader, storage);
 
         /// <summary>
         /// <see cref="ReadPrechecked(Span{T?}, ref Reader)"/> of <paramref name="count"/> elements from
         /// <paramref name="item"/>.
         /// </summary>
-        internal static void ReadPrechecked(ref T? item, int count, ref Reader reader, bool reused = false)
+        internal static void ReadPrechecked(ref T? item, int count, ref Reader reader, Storage storage)
         {
             int bytes = count * Stride;
             ref byte src = ref reader.UnsafeAdvance(bytes);
@@ -1908,7 +1953,7 @@ namespace Nino.Core
                 return;
             if (NinoLimits.Untrusted)
             {
-                ReadUntrusted(ref item, ref src, count, bytes);
+                ReadUntrusted(ref item, ref src, count, bytes, fresh: storage == Storage.Fresh);
                 return;
             }
             if (typeof(T) == typeof(bool) && count == 1)
@@ -1917,51 +1962,12 @@ namespace Nino.Core
                 return;
             }
 
-            // Presence bytes other than 0 or 1 are invalid data (copied as they are, they would make HasValue true
-            // and the value unequal to any other). Raw runs are checked first, then copied by Memmove (CopyToNew), which writes a new array's lines without reading
-            // them: a vector loop that checks while it copies read 1,000 int? into a new array 5 to 15 % slower. Data
-            // they reject clears the destination before it throws, so a new array allocated uninitialized never shows
-            // stale memory (NinoElements.CopiedWhole).
             if (Raw)
             {
                 ref byte destination = ref Unsafe.As<T?, byte>(ref item);
-#if NET8_0_OR_GREATER
-                // On AMD and Arm64 a vector loop checks while it copies: Memmove (rep movsb on AMD) gains nothing there
-                // over Nino's own copy, and a separate check pass cost long? and Vec3? runs 10-20 % on EPYC 7763 and
-                // Neoverse-N2 (1,000 elements, run 43714421476 against the fused kernel of f8d9e34d).
-                // Into an array that already holds elements (a reused destination), x64 checks while it copies with
-                // its stores on the destination's lines (NinoChecks.CopyFlagsLined): 1,000 int? 197 -> 126 ns, long?
-                // 380 -> 258 (local AVX-512 Xeon, in process). Not into a new array, whose lines Memmove writes
-                // without reading them: there the same loop took 1,222 ns against 961.
-                if ((FusesCheck || (reused && Vector128.IsHardwareAccelerated)) && count >= 128 &&
-                    NinoChecks.TryFlagMask(Stride, out var mask))
-                {
-                    if (reused && !AdvSimd.Arm64.IsSupported
-                            ? NinoChecks.CopyFlagsLinedBest(ref destination, ref src, bytes, mask)
-                            : NinoChecks.CopyFlagsBest(ref destination, ref src, bytes, mask))
-                        return;
-                    Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
-                    NinoChecks.Flags(ref src, count, Stride);
-                }
-
-                // A 24-byte slot repeats its flag mask every three vectors. Only existing storage takes this copy.
-                if (Stride == 24 && reused && count >= 128 && BitConverter.IsLittleEndian &&
-                    Vector128.IsHardwareAccelerated &&
-                    NinoChecks.CopyFlagsLined24Best(ref destination, ref src, bytes))
-                    return;
-#else
-                if (count >= NinoKernelHook.MinNullableSlots && NativeSlots &&
-                    TryReadNativeSlots(ref src, ref destination, count, bytes, strict: false))
-                    return;
-#endif
-                if (NinoChecks.ValidFlags(ref src, count, Stride))
-                {
-                    NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);
-                    return;
-                }
-
-                Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
-                NinoChecks.Flags(ref src, count, Stride);
+                if (!TryReadRawSlots(ref destination, ref src, count, bytes, storage))
+                    RejectRawSlots(ref destination, ref src, count, bytes);
+                return;
             }
 
             NinoChecks.Flags(ref src, count, Stride);
@@ -2023,8 +2029,56 @@ namespace Nino.Core
         internal static void CheckUntrustedSlots(ref byte slots, int count) =>
             NinoChecks.Slots(ref slots, count, Stride, Offset);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryReadRawSlots(ref byte destination, ref byte src, int count, int bytes, Storage storage)
+        {
+#if NET8_0_OR_GREATER
+            if (Vector128.IsHardwareAccelerated && (uint)(bytes - 16) <= 48 &&
+                NinoChecks.TryFlagMask(Stride, out var shortMask) &&
+                (bytes <= 32 || Vector256.IsHardwareAccelerated))
+                return bytes > 32
+                    ? NinoChecks.CopyFlagWindow<Vector256<byte>, NinoVectors256>(ref destination, ref src, bytes, shortMask)
+                    : NinoChecks.CopyFlagWindow<Vector128<byte>, NinoVectors128>(ref destination, ref src, bytes, shortMask);
+
+            if (storage == Storage.Fresh && count <= 4 && VectorPayload)
+                return NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: false);
+
+            // AMD and Arm64 gain from fusing large copies. Intel benefits when reusing storage whose lines
+            // the fused loop can overwrite directly; fresh storage still benefits from Memmove (see optimize).
+            if ((FusesCheck || (storage == Storage.Reused && Vector128.IsHardwareAccelerated)) && count >= 128 &&
+                NinoChecks.TryFlagMask(Stride, out var mask))
+                return storage == Storage.Reused && !AdvSimd.Arm64.IsSupported
+                    ? NinoChecks.CopyFlagsLinedBest(ref destination, ref src, bytes, mask)
+                    : NinoChecks.CopyFlagsBest(ref destination, ref src, bytes, mask);
+
+            // Aliased calls and failed checks fall through to the shared flag check and diagnostic.
+            if (Stride == 24 && storage == Storage.Reused && count >= 128 && BitConverter.IsLittleEndian &&
+                Vector128.IsHardwareAccelerated &&
+                NinoChecks.CopyFlagsLined24Best(ref destination, ref src, bytes))
+                return true;
+#else
+            if (count >= NinoKernelHook.MinNullableSlots && NativeSlots &&
+                TryReadNativeSlots(ref src, ref destination, count, bytes, strict: false))
+                return true;
+#endif
+            if (!NinoChecks.ValidFlags(ref src, count, Stride))
+                return false;
+
+            NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);
+            return true;
+        }
+
+        // A reused array cannot retain invalid slots, and an uninitialized array cannot expose old bytes.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadUntrusted(ref T? item, ref byte src, int count, int bytes)
+        private static void RejectRawSlots(ref byte destination, ref byte src, int count, int bytes)
+        {
+            Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+            NinoChecks.Flags(ref src, count, Stride);
+            NinoThrow.InvalidPresence(2);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadUntrusted(ref T? item, ref byte src, int count, int bytes, bool fresh)
         {
             if (typeof(T) != typeof(bool) && NinoLayout<T>.IsCanonical &&
                 NullableLayout<T>.HasValueOffset == 0 && NullableLayout<T>.ValueOffset == Offset &&
@@ -2032,6 +2086,14 @@ namespace Nino.Core
             {
                 ref byte destination = ref Unsafe.As<T?, byte>(ref item);
 #if NET8_0_OR_GREATER
+                if (fresh && count <= 4 && VectorPayload && NinoLayout<T>.Checks == null)
+                {
+                    if (NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: true))
+                        return;
+                    Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+                    NinoChecks.InvalidSlot(ref src, count, Stride);
+                }
+
                 if (Raw && Stride == 16 && Offset is 1 or 2 or 4 or 8 && BitConverter.IsLittleEndian &&
                     (AdvSimd.Arm64.IsSupported || Sse2.IsSupported))
                 {
