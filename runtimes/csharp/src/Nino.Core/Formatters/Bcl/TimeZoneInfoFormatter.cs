@@ -43,6 +43,17 @@ namespace Nino.Core
         public void Deserialize(ref Reader reader, ref TimeZoneInfo value)
         {
 #if NET8_0_OR_GREATER
+            // UTC survives ClearCachedData. Its short Latin-1 header and three characters fit one
+            // little-endian load. The rules byte must still be null, even for this exact id.
+            const uint utc = 7u | (uint)'U' << 8 | (uint)'T' << 16 | (uint)'C' << 24;
+            if (reader.Remaining >= 5 && NinoUnsafe.Read<uint>(ref reader.Peek()) == utc &&
+                Unsafe.Add(ref reader.Peek(), 4) == NinoStrings.NullHeader)
+            {
+                reader.UnsafeAdvance(5);
+                value = TimeZoneInfo.Utc;
+                return;
+            }
+
             // A custom zone can have a system id. Match the null rules header as well as the full id.
             if (NinoNameCache<TimeZoneInfo>.TryGet(ref reader, out var known, out int size, out int slot) &&
                 size < reader.Remaining && Unsafe.Add(ref reader.Peek(), size) == NinoStrings.NullHeader &&

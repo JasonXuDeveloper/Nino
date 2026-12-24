@@ -102,8 +102,7 @@ namespace Nino.Core
             Fill(ref value, length, ref reader, plain);
         }
 
-        // A fresh map with a scalar value can use the same typed cursor slot as a string pair.
-        // The runtime still inserts each key, including its collision and duplicate checks.
+        // A fresh string map can fill its private entries before linking the buckets.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadGuardedPairs(ref TDictionary value, int length, ref Reader reader)
         {
@@ -115,7 +114,8 @@ namespace Nino.Core
                 int read = NinoItems.Read<string, TValue, StringFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
                     in run, CollectionFields.MapEntry<string, TValue>.KeyOffset,
                     CollectionFields.MapEntry<string, TValue>.ValueOffset, ref reader.Peek(), reader.Remaining, default);
-                HashTables.LinkStringMap(map, length);
+                if (!HashTables.TryLinkStringMap(map, length))
+                    dictionary = Unsafe.As<Dictionary<TKey, TValue>>(RetryStringMap(map, length));
                 reader.UnsafeAdvance(read);
             }
             else if (length != 0)
@@ -127,6 +127,18 @@ namespace Nino.Core
                         ref reader.Peek(), reader.Remaining));
             }
             value = Unsafe.As<TDictionary>(dictionary);
+        }
+
+        // The entries are complete, but the buckets are only partially linked. Replay the pairs in
+        // their original order into a new table so the runtime can randomize its string comparer.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Dictionary<string, TValue> RetryStringMap(Dictionary<string, TValue> staged, int length)
+        {
+            var entries = HashTables.Entries(staged);
+            var result = new Dictionary<string, TValue>(length);
+            for (int i = 0; i < length; i++)
+                MapTable<string, TValue>.AddChecked(result, entries[i].Key, entries[i].Value, walk: false);
+            return result;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

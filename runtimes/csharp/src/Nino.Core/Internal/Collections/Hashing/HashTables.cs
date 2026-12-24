@@ -249,10 +249,10 @@ namespace Nino.Core.Internal
             GuardedMapStrings && !NinoLimits.Untrusted && count >= FillFrom && Empty(dictionary, count);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void LinkStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
+        internal static bool TryLinkStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
             Link<string, TValue, byte, UnmanagedFormatter<byte>>(dictionary, MapFields, false, count, MapMask, MapBias,
                 ref Unsafe.NullRef<byte>(), 0, 0, decode: false,
-                ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer));
+                ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer), retryOnFlood: true);
 
         // Empty, never filled, with the default comparer and sized for count (the flags are checked by the caller:
         // the startup checks use this before the flags are set).
@@ -451,9 +451,9 @@ namespace Nino.Core.Internal
                 decode: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
+        private static bool Link<TKey, TValue, TEntry, TFormatter>(object table, in Fields at, bool set, int count,
             int mask, int bias, scoped ref byte source, int size, int offset, bool decode,
-            IEqualityComparer<TKey> comparer = null)
+            IEqualityComparer<TKey> comparer = null, bool retryOnFlood = false)
             where TFormatter : struct, INinoFormatter<TEntry>
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
@@ -481,7 +481,9 @@ namespace Nino.Core.Internal
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
                 int head = bucket - bias;
                 int other = head;
-                NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, comparer, failOnDuplicate: true);
+                if (!NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, comparer,
+                        failOnDuplicate: true, retryOnFlood: retryOnFlood))
+                    return false;
 
                 HashCode<TKey, TValue>(ref entry, set) = hash;
                 Next<TKey, TValue>(ref entry, set) = head;
@@ -490,6 +492,7 @@ namespace Nino.Core.Internal
             }
 
             PublishCount(table, count, in at);
+            return true;
         }
 
         // CoreCLR's public comparer unwraps its internal string comparer. Existing buckets must use the stored hash.
@@ -595,13 +598,18 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool NewKey<TKey, TValue>(object table, Type owner, scoped ref byte entry, int index, int stride,
             int other, TKey key, int hash, bool set, IEqualityComparer<TKey> comparer,
-            bool checkCollisions = true, bool matchHash = true, bool failOnDuplicate = false)
+            bool checkCollisions = true, bool matchHash = true, bool failOnDuplicate = false, bool retryOnFlood = false)
         {
             if (other >= 0)
             {
                 int left = checkCollisions ? NinoLimits.MaxHashCollisions : 0;
+                // A guarded string map must let Add switch comparers even with a higher configured limit.
+                if (retryOnFlood)
+                    left = Math.Min(left, 100);
                 do
                 {
+                    if (retryOnFlood && left == 1)
+                        return false;
                     if (checkCollisions && --left < 0)
                         NinoThrow.HashFlood(owner ?? table.GetType());
                     ref byte linked = ref Unsafe.AddByteOffset(ref entry, (nint)(other - index) * stride);
