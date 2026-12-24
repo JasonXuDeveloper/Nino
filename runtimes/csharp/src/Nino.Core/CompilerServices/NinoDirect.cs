@@ -185,107 +185,36 @@ namespace Nino.Core.CompilerServices
             writer.ReleaseReferences();
         }
 
-        /// <summary>
-        /// <see cref="Serialize{T,TFormatter}(in T)"/> of an array of a class whose formatter prefetches
-        /// (<see cref="INinoFormatter.PrefetchBytes"/>), called by the interceptors of a
-        /// project built with <c>NinoPrefetchLargeCollections</c>: a long one of scattered objects is written with
-        /// the objects ahead prefetched (<see cref="NinoPrefetch"/>), any other as by the plain call. The bytes are the
-        /// same.
-        /// </summary>
+        // Compatibility entry points for older generated interceptors. The ordinary run selects prefetch.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] SerializePrefetched<T, TFormatter>(in T[] value)
             where TFormatter : struct, INinoFormatter<T> =>
-            value != null && NinoPrefetch.Long<TFormatter>(value.Length)
-                ? NinoScratch.ToArray(value, default(PrefetchArrayWriter<T, TFormatter>))
-                : Serialize<T[], ArrayFormatter<T, TFormatter>>(value);
+            Serialize<T[], ArrayFormatter<T, TFormatter>>(value);
 
-        /// <summary>The list <paramref name="value"/> as <see cref="SerializePrefetched{T,TFormatter}(in T[])"/> writes an array.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SerializePrefetched<T, TFormatter>(in T[] value, IBufferWriter<byte> bufferWriter)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Serialize<T[], ArrayFormatter<T, TFormatter>>(value, bufferWriter);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void DeserializePrefetched<T, TFormatter>(ReadOnlySpan<byte> data, ref T[] value)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Deserialize<T[], ArrayFormatter<T, TFormatter>>(data, ref value);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] SerializePrefetched<T, TFormatter>(in List<T> value)
             where TFormatter : struct, INinoFormatter<T> =>
-            value != null && NinoPrefetch.Long<TFormatter>(value.Count)
-                ? NinoScratch.ToArray(value, default(PrefetchListWriter<T, TFormatter>))
-                : Serialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(value);
+            Serialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(value);
 
-        /// <summary>
-        /// <see cref="SerializePrefetched{T,TFormatter}(in T[])"/> into <paramref name="bufferWriter"/>.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void SerializePrefetched<T, TFormatter>(in T[] value, IBufferWriter<byte> bufferWriter)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (value != null && NinoPrefetch.Long<TFormatter>(value.Length) &&
-                bufferWriter is NinoArrayBufferWriter nino && NinoPrefetch.Write<T, TFormatter>(value, nino))
-                return;
-
-            Serialize<T[], ArrayFormatter<T, TFormatter>>(value, bufferWriter);
-        }
-
-        /// <summary>
-        /// <see cref="SerializePrefetched{T,TFormatter}(in List{T})"/> into <paramref name="bufferWriter"/>.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SerializePrefetched<T, TFormatter>(in List<T> value, IBufferWriter<byte> bufferWriter)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (value != null && NinoPrefetch.Long<TFormatter>(value.Count) &&
-                bufferWriter is NinoArrayBufferWriter nino && NinoPrefetch.Write<T, TFormatter>(value, nino))
-                return;
-
+            where TFormatter : struct, INinoFormatter<T> =>
             Serialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(value, bufferWriter);
-        }
 
-        /// <summary>Writes a long array prefetched, or as the plain call does when its objects are in order.</summary>
-        private readonly struct PrefetchArrayWriter<T, TFormatter> : INinoScratchWriter<T[]>
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write(T[] value, NinoArrayBufferWriter buffer)
-            {
-                if (!NinoPrefetch.Write<T, TFormatter>(value, buffer))
-                    Write<T[], ArrayFormatter<T, TFormatter>>(value, buffer);
-            }
-        }
-
-        /// <summary>Writes a long list prefetched, or as the plain call does when its objects are in order.</summary>
-        private readonly struct PrefetchListWriter<T, TFormatter> : INinoScratchWriter<List<T>>
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write(List<T> value, NinoArrayBufferWriter buffer)
-            {
-                if (!NinoPrefetch.Write<T, TFormatter>(value, buffer))
-                    Write<List<T>, ListFormatter<List<T>, T, TFormatter>>(value, buffer);
-            }
-        }
-
-        /// <summary>
-        /// <see cref="Deserialize{T,TFormatter}(ReadOnlySpan{byte}, ref T)"/> into an array of a class whose formatter
-        /// prefetches, called by the interceptors of a project built with <c>NinoPrefetchLargeCollections</c>: into
-        /// a long one of scattered objects, as long as the data's, with the objects ahead prefetched.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void DeserializePrefetched<T, TFormatter>(ReadOnlySpan<byte> data, ref T[] value)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (NinoLimits.Untrusted || value == null || !NinoPrefetch.Long<TFormatter>(value.Length) ||
-                !NinoPrefetch.Read<T, TFormatter>(data, value))
-                Deserialize<T[], ArrayFormatter<T, TFormatter>>(data, ref value);
-        }
-
-        /// <summary>The list <paramref name="value"/> as <see cref="DeserializePrefetched{T,TFormatter}(ReadOnlySpan{byte}, ref T[])"/> reads into an array.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void DeserializePrefetched<T, TFormatter>(ReadOnlySpan<byte> data, ref List<T> value)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (NinoLimits.Untrusted || value == null || !NinoPrefetch.Long<TFormatter>(value.Count) ||
-                !NinoPrefetch.Read<T, TFormatter>(data, value))
-#if NET8_0_OR_GREATER
-                Deserialize<List<T>, ListFormatter<T, TFormatter>>(data, ref value);
-#else
-                Deserialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(data, ref value);
-#endif
-        }
+            where TFormatter : struct, INinoFormatter<T> =>
+            Deserialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(data, ref value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T Deserialize<T, TFormatter>(ReadOnlySpan<byte> data) where TFormatter : struct, INinoFormatter<T>
@@ -495,23 +424,13 @@ namespace Nino.Core.CompilerServices
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SerializePrefetched<T, TFormatter>(in T[] value, Stream stream)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (value != null && NinoPrefetch.Long<TFormatter>(value.Length))
-                NinoStreams.Write(value, default(PrefetchArrayWriter<T, TFormatter>), stream);
-            else
-                Serialize<T[], ArrayFormatter<T, TFormatter>>(value, stream);
-        }
+            where TFormatter : struct, INinoFormatter<T> =>
+            Serialize<T[], ArrayFormatter<T, TFormatter>>(value, stream);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SerializePrefetched<T, TFormatter>(in List<T> value, Stream stream)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (value != null && NinoPrefetch.Long<TFormatter>(value.Count))
-                NinoStreams.Write(value, default(PrefetchListWriter<T, TFormatter>), stream);
-            else
-                Serialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(value, stream);
-        }
+            where TFormatter : struct, INinoFormatter<T> =>
+            Serialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(value, stream);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T Deserialize<T, TFormatter>(Stream stream) where TFormatter : struct, INinoFormatter<T>
@@ -537,12 +456,12 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void DeserializePrefetched<T, TFormatter>(Stream stream, ref T[] value)
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoStreams.Read(stream, ref value, default(PrefetchArrayReader<T, TFormatter>));
+            Deserialize<T[], ArrayFormatter<T, TFormatter>>(stream, ref value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void DeserializePrefetched<T, TFormatter>(Stream stream, ref List<T> value)
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoStreams.Read(stream, ref value, default(PrefetchListReader<T, TFormatter>));
+            Deserialize<List<T>, ListFormatter<List<T>, T, TFormatter>>(stream, ref value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ValueTask SerializeAsync<T, TFormatter>(T value, Stream stream,
@@ -570,23 +489,6 @@ namespace Nino.Core.CompilerServices
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Read(ReadOnlySpan<byte> data, ref T value) => value = DeserializeTop<T, TFormatter>(data);
-        }
-
-        /// <summary>Reads into an array as <see cref="DeserializePrefetched{T,TFormatter}(ReadOnlySpan{byte}, ref T[])"/>.</summary>
-        private readonly struct PrefetchArrayReader<T, TFormatter> : INinoStreamReader<T[]>
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ReadOnlySpan<byte> data, ref T[] value) => DeserializePrefetched<T, TFormatter>(data, ref value);
-        }
-
-        /// <summary>Reads into a list as <see cref="DeserializePrefetched{T,TFormatter}(ReadOnlySpan{byte}, ref List{T})"/>.</summary>
-        private readonly struct PrefetchListReader<T, TFormatter> : INinoStreamReader<List<T>>
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ReadOnlySpan<byte> data, ref List<T> value) =>
-                DeserializePrefetched<T, TFormatter>(data, ref value);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

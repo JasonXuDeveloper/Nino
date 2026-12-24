@@ -56,6 +56,10 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
+            if (count >= NinoPrefetch.LongRun &&
+                NinoPrefetch.TryWriteCases<TBase, TCases>(NinoRun.Unscoped(new NinoRun(ref first, count, (int)stride, NinoRun.NoKey,
+                    NinoRun.AllInUse)), ref writer, bodies: true))
+                return;
             for (; count > 0; count--, first = ref Unsafe.Add(ref first, stride))
             {
                 var value = NinoRun.Value<TBase>(ref first);
@@ -72,6 +76,9 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
             where TKey : struct
         {
+            if (run.Count >= NinoPrefetch.LongRun &&
+                NinoPrefetch.TryWriteCases<TBase, TCases>(in run, ref writer))
+                return;
             ref byte entry = ref run.First;
             nint stride = run.Stride;
             nint keyOffset = run.Key >> 8;

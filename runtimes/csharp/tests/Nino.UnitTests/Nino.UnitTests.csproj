@@ -39,8 +39,7 @@
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
     </PropertyGroup>
 
-    <!-- The intercepted top-level calls of long arrays and lists of classes prefetch (PrefetchTests): the bytes are
-         the same, so every test here runs them too. Nino.UnitTests.Subset is built without it. -->
+    <!-- Exercise projects that still set this property. PrefetchTests also compares the generated sources. -->
     <PropertyGroup>
       <NinoPrefetchLargeCollections>true</NinoPrefetchLargeCollections>
     </PropertyGroup>

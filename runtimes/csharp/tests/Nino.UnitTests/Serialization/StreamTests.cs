@@ -242,8 +242,7 @@ public class StreamTests
     [TestMethod]
     public void LongArraysAndListsOfPrefetchingClasses()
     {
-        // Intercepted with NinoDirect's ...Prefetched Stream forms (this assembly builds with
-        // NinoPrefetchLargeCollections): the bytes and the reads are the regular ones.
+        // The stream interceptors use the ordinary collection formatters.
         var items = Enumerable.Range(0, 5000)
             .Select(i => new PrefetchItem { Id = i, Name = "item " + i, Value = i * 3L }).Reverse().ToArray();
         var list = items.ToList();
@@ -443,8 +442,7 @@ public class StreamTests
         string all = string.Join(", ", called);
         Assert.IsTrue(called.Contains("Serialize") || called.Contains("SerializeTop"), all);
         Assert.IsTrue(called.Contains("Deserialize") || called.Contains("DeserializeTop"), all);
-        Assert.IsTrue(called.Contains("SerializePrefetched"), all);
-        Assert.IsTrue(called.Contains("DeserializePrefetched"), all);
+        Assert.IsFalse(called.Any(name => name.EndsWith("Prefetched")), all);
         Assert.IsTrue(called.Contains("SerializeAsync"), all);
         Assert.IsTrue(called.Contains("DeserializeAsync"), all);
     }

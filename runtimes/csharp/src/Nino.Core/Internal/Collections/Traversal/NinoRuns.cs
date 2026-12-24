@@ -183,9 +183,13 @@ namespace Nino.Core.Internal
 
             // Outline sparse writes, whose in-use test and stride need more live state.
             // A dense run keeps the caller's writer fields promotable through the common loop.
-            if (!row && NinoElements.OutlineWriteEach<T, TFormatter>())
+            // Keep recursive dispatch inline. Outlining every child list in Tree added a
+            // call at every node. A generated subtype run has already taken its own path.
+            if ((!row && NinoElements.OutlineWriteEach<T, TFormatter>()) ||
+                (!typeof(T).IsValueType && (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0 &&
+                 NinoKind<TFormatter>.PrefetchThreshold != int.MaxValue))
             {
-                WriteEach<T, TFormatter>(in run, length, ref writer);
+                WriteEach<T, TFormatter>(in run, counted ? length : NoLength, ref writer);
                 return;
             }
 
@@ -210,6 +214,11 @@ namespace Nino.Core.Internal
             writer.UnsafeSetPosition(position);
             if (length != NoLength)
                 writer.WriteLength(length);
+            if (count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse)), ref writer))
+                return writer.Position;
+
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);
             return writer.Position;
         }
@@ -224,6 +233,9 @@ namespace Nino.Core.Internal
         {
             if (length != NoLength)
                 writer.WriteLength(length);
+            if (!typeof(T).IsValueType && run.Count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer))
+                return;
             WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }
 
@@ -860,6 +872,10 @@ namespace Nino.Core.Internal
         private static void ReadClassCore<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryRead<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse)), ref reader))
+                return;
             bool flat = UseFlatClassRead<TFormatter>(count);
             if (flat || NinoKind<TFormatter>.ReadRuns)
             {

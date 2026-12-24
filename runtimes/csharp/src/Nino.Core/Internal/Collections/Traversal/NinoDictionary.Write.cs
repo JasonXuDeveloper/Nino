@@ -127,24 +127,35 @@ namespace Nino.Core
                      !CursorPairs)
                 NinoRuns.Write<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
                     count, ref writer);
-            else if (NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
-            {
-                writer.WriteLength(count);
-                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
-            }
-            else if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
-            {
-                writer.WriteLength(count);
-                NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
-            }
-            else if (!CursorPairs)
-                NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(run,
-                    count, ref writer);
             else
             {
                 writer.WriteLength(count);
-                NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
+                if (!typeof(TValue).IsValueType && ValueOffset >= 0 && count > NinoKind<TValueFormatter>.PrefetchThreshold &&
+                    NinoPrefetch.Start<TValueFormatter>(run.Items(ValueOffset), read: false))
+                {
+                    // Prefetch the values, but pass complete entries to the existing key and value writers.
+                    var chunks = new NinoPrefetch.Chunks<TValueFormatter>(in run, ValueOffset);
+                    while (chunks.Next(out var chunk))
+                        WritePairs(NinoRun.Unscoped(chunk), ref writer);
+                    return;
+                }
+
+                WritePairs(run, ref writer);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WritePairs(NinoRun run, ref Writer writer)
+        {
+            if (NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
+                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
+            else if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
+                NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
+            else if (!CursorPairs)
+                NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    run, NinoRuns.NoLength, ref writer);
+            else
+                NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
         }
 
         /// <summary>

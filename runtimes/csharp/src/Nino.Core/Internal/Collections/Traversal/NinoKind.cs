@@ -157,7 +157,7 @@ namespace Nino.Core.Internal
 
         /// <summary><see cref="NinoPrefetch.Threshold"/> of the formatter's
         /// <see cref="INinoFormatter.PrefetchBytes"/>.</summary>
-        public static readonly int PrefetchThreshold = NinoPrefetch.Threshold(PrefetchBytes);
+        public static readonly int PrefetchThreshold = NinoPrefetch.Threshold(PrefetchBytes, PrefetchMembers);
 
         /// <summary><see cref="NinoPrefetch.ReverseReadIsLocal"/> of the formatter's objects.</summary>
         public static readonly bool ReverseReadIsLocal =

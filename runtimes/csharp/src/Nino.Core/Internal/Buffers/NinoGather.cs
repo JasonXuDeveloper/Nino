@@ -114,7 +114,7 @@ namespace Nino.Core.Internal
         /// after) and the elements of <paramref name="source"/>, a chunk at a time through the run loops.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter)
+        public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter, bool fromNodes = false)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
@@ -133,8 +133,7 @@ namespace Nino.Core.Internal
 #endif
 
             int patch = NinoRuns.WriteLengthOrReserve(count, ref targetWriter);
-            bool prefetch = !typeof(T).IsValueType && NinoPrefetch.Long<TFormatter>(count) && NinoKind<TFormatter>.Runs;
-            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, prefetch);
+            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, fromNodes);
             if (patch >= 0)
                 targetWriter.PatchInt32(patch, total);
         }
@@ -186,12 +185,14 @@ namespace Nino.Core.Internal
         /// gather's out-of-line writes, where the writer is a local.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer,
-            bool prefetch = false)
+        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer, bool fromNodes = false)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
             bool inPlace = InPlace<T, TFormatter>();
+            // A gathered chunk is short even when the collection is long. Use the source's
+            // count for the cache budget and the actual number filled for all lookahead.
+            bool prefetch = !fromNodes && !typeof(T).IsValueType && count > NinoKind<TFormatter>.PrefetchThreshold;
             long limit = count >= 0 ? count : int.MaxValue;
             long total = 0;
             int size = Unsafe.SizeOf<T>();
@@ -240,7 +241,8 @@ namespace Nino.Core.Internal
                 else
                 {
                     var items = (ReadOnlySpan<T>)staging.Slice(0, filled);
-                    if (!prefetch || !NinoPrefetch.TryWriteGathered<T, TFormatter>(items, ref writer))
+                    if (!prefetch ||
+                        !NinoPrefetch.TryWrite<T, TFormatter>(NinoRun.Of(items), ref writer))
                         NinoRuns.Write<T, TFormatter>(items, ref writer);
                 }
 

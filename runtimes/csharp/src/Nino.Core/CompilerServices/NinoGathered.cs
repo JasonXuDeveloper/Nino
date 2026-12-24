@@ -147,7 +147,9 @@ namespace Nino.Core.CompilerServices
                     return;
                 }
 #endif
-                NinoGather.Write<T, TFormatter, Enumerated<T, TEnumerator>>(new(items), count, ref writer);
+                NinoGather.Write<T, TFormatter, Enumerated<T, TEnumerator>>(new(items), count, ref writer,
+                    fromNodes: typeof(TEnumerator) == typeof(LinkedList<T>.Enumerator) ||
+                               typeof(TEnumerator) == typeof(SortedSet<T>.Enumerator));
             }
 
             /// <inheritdoc/>
@@ -733,7 +735,7 @@ namespace Nino.Core.CompilerServices
                 return;
             }
 #endif
-            NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer);
+            NinoGather.Write<T, TFormatter, NinoTreeItems<T>>(this, count, ref writer, fromNodes: true);
         }
 
         /// <inheritdoc/>
