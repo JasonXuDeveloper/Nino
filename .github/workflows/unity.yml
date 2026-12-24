@@ -251,7 +251,7 @@ jobs:
       # mode one too, so one run shows both.
       - name: Run the editor's play mode tests
         if: env.BENCHMARK != 'true'
-        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        uses: game-ci/unity-test-runner@bc6f9fd0366fedf9f18b938c5e7a8e9d9714269a # v4.4.1
         id: playmode-tests
         timeout-minutes: 25
         env:
@@ -274,7 +274,7 @@ jobs:
 
       - name: Run the editor's edit mode tests
         if: env.BENCHMARK != 'true' && (success() || steps.playmode-tests.conclusion == 'failure')
-        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        uses: game-ci/unity-test-runner@bc6f9fd0366fedf9f18b938c5e7a8e9d9714269a # v4.4.1
         id: editmode-tests
         timeout-minutes: 25
         env:
@@ -303,7 +303,7 @@ jobs:
       - name: Run the IL2CPP player's tests
         if: >-
           success() || steps.playmode-tests.conclusion == 'failure' || steps.editmode-tests.conclusion == 'failure'
-        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        uses: game-ci/unity-test-runner@bc6f9fd0366fedf9f18b938c5e7a8e9d9714269a # v4.4.1
         id: player-tests
         # The benchmark's run times every case of the .NET suite (some 110, each both ways and in two or three sample
         # groups of about a second) in the player.
@@ -426,7 +426,7 @@ jobs:
 
       # Each Unity launch bounded, as in unity-tests (ENGINE_LAUNCH_WRAPPER there).
       - name: Build the WebGL player
-        uses: game-ci/unity-builder@eb1b9fba120c6e62c9fb7a7a81d6c107ce004c45 # v6.0.0
+        uses: game-ci/unity-builder@0f5bb589bc44895b88a5ce023182e4271420cf54 # v6.0.1
         timeout-minutes: 40
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
