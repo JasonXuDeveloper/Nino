@@ -39,6 +39,11 @@ Rules in short:
   references or member collections. Give an outlined member the caller's reader after committing the cursor.
   EventStream's single raw group followed by a collection needed no handoff and went
   from 26 to 9 stack accesses with those changes.
+  Keep this rule even for one string between fixed groups. In #587, committing the cursor just before the first
+  formatter removed intermediate stores in Players, but the x64 Crossgen2 frame reservation grew from 88 to 120
+  bytes and the character pointer spilled. Arm64 Tier1 saved two more registers even as the body shrank from 2,952
+  to 2,904 bytes. The first local Arm64 loop.sh pair against a7b8e97b6 gave medians of 74.1 and 82.0 µs, with
+  best times of 72.9 and 72.3 µs. The detached prefix was withdrawn.
 - Keep the three field stores in Image's ordinary 12-byte read. LuminPack emits an offset-guarded block copy
   for this group. Nino's #355 version reused the flat layout proof and changed only Image's benchmark formatter.
   Against `7bfb54cde`, Arm64 FullOpts shrank the class run from 2,196 to 2,192 bytes. MediaContent's median
@@ -50,6 +55,18 @@ Rules in short:
   116.4 ns to 113.9 ns and inlining it brought 108.6 ns, with MemoryPack at 167.5–168.0 ns. A separate
   short Latin-1-only entry took 107.7 ns after the list-loop change, against 106.4–106.7 ns for the shared
   decoder. Keep the checked decoder shared.
+  Restrict the separate empty-field store to a sealed class that opens nested bodies and shares one read
+  body between new and existing instances. In #587, testing the field once and assigning the empty arm's
+  decoded result directly removed
+  the post-decode comparison on that arm of Players. The reuse arm still compares references before storing.
+  Against a7b8e97b6 the body stayed at 2,952 bytes on Arm64 Tier1 and 3,097 on x64 Crossgen2. Local Arm64
+  loop.sh medians were 76.2 to 71.8 µs, 71.6 to 72.5 µs and 79.2 to 223.9 µs on the shared host.
+  The timings do not establish a throughput gain. Emitting this in all out-of-line sealed classes duplicated
+  the branches for four fields in both Article read bodies. Local Articles medians went from 47.0 to 48.3,
+  47.6 to 48.3 and 47.2 to 51.9 µs. Keep the shared comparison in those bodies. The 251 case files and three manifests
+  matched byte for byte. With the narrower rule, the benchmark generator emitted the branch only in Player and
+  BattlePlayer. Local Arm64 medians for Players were 224.7 to 225.0, 74.2 to 71.6 and 74.4 to 73.8 µs.
+  Articles took 47.2 to 47.3 µs. The shared host's variation exceeds the observed difference.
 - Keep the fresh instance selection at the existing deferral boundary until a whole-body measurement
   supports moving it. Outlining creation with the deferred-body call gave MediaContent 107.2 ns (0.642),
   versus `d1e5a66c` at 106.4 ns (0.632) on the local Arm64 repeat. SimpleClasses reached 21.21 µs
