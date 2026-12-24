@@ -680,4 +680,6 @@
 # Copies and slots without CPU model checks, small dispatch: feat f743d6a90 against claude/slim-dispatch 215ba79492b62f4445e302f0a5d3d7f7023e76cb.
 # done: cpu='EPYC|Xeon|Neoverse' f743d6a90 215ba79492b62f4445e302f0a5d3d7f7023e76cb 2 *RawArraysTest.Nino* *FixedSizeTest.Nino* *CoverageValuesTest.Nino* *CoverageNullablesTest.Nino* *ScatteredTest.NinoSerialize* *GenericPolymorphicTest.NinoSerialize*
 # T? reads fused on every CPU: f743d6a90 (before the vendor checks went) against claude/nullable-fused cf2dde80cab4942bbde35cc04956d02b278f2a4c.
-cpu='EPYC|Xeon|Neoverse' f743d6a90 cf2dde80cab4942bbde35cc04956d02b278f2a4c 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
+# done: cpu='EPYC|Xeon|Neoverse' f743d6a90 cf2dde80cab4942bbde35cc04956d02b278f2a4c 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
+# T? reads with lined stores into fresh arrays: f743d6a90 (before the vendor checks went) against claude/nullable-lined 80930841b17766adde282a5fc528bf02919d521e.
+cpu='EPYC|Xeon|Neoverse' f743d6a90 80930841b17766adde282a5fc528bf02919d521e 2 *CoverageNullablesTest.NinoDeserialize* *NullableTest.NinoDeserialize*
