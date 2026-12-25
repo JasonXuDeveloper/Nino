@@ -28,12 +28,12 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Generated subtype dispatch: whether a body opened now is too deep to write in place
-        /// (<see cref="NinoDepth.Inline"/> bodies are open). The dispatch checks it once, then writes its subtypes
-        /// with <see cref="WriteExactShallow{TSub,TFormatter}"/>, and the deep case out of line with
-        /// <see cref="WriteExact{TSub,TFormatter}"/>.
+        /// (<see cref="NinoDepth.Inline"/> bodies are open, or the stack has no room for another). The dispatch checks
+        /// it once, then writes its subtypes with <see cref="WriteExactShallow{TSub,TFormatter}"/>, and leaves the deep
+        /// case to the registry (<see cref="NinoSubtypes{TBase}.SerializeDeep(TBase, ref Writer)"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool IsDeep(ref Writer writer) => writer.Depth >= NinoDepth.Inline;
+        public static bool IsDeep(ref Writer writer) => writer.Depth >= NinoDepth.Checked && writer.IsDeep();
 
         /// <summary>
         /// Generated subtype dispatch: writes the type id and the body of a value whose runtime type the caller
@@ -44,14 +44,8 @@ namespace Nino.Core.CompilerServices
             where TSub : class
             where TFormatter : struct, INinoBodyFormatter<TSub>
         {
-            if (writer.Depth >= NinoDepth.Inline)
-            {
-                writer.UnsafeWrite(default(TFormatter).TypeId);
-                WriteDeep<TSub, TFormatter>(Unsafe.As<TSub>(value), ref writer);
-                return;
-            }
-
-            WriteExactShallow<TSub, TFormatter>(value, ref writer);
+            writer.UnsafeWrite(default(TFormatter).TypeId);
+            WriteBody<TSub, TFormatter>(Unsafe.As<TSub>(value), ref writer);
         }
 
         /// <summary>
@@ -195,10 +189,11 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Generated subtype dispatch: whether a body opened now is too deep to read in place
-        /// (<see cref="NinoDepth.Inline"/> bodies are open); the dispatch then leaves it to the registry.
+        /// (<see cref="NinoDepth.Inline"/> bodies are open, or the stack has no room for another); the dispatch then
+        /// leaves it to the registry.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool IsDeep(ref Reader reader) => reader.Depth >= NinoDepth.Inline;
+        public static bool IsDeep(ref Reader reader) => reader.Depth >= NinoDepth.Checked && reader.IsDeep();
 
         /// <summary>
         /// Generated subtype dispatch: a slot of a derived type seen as a slot of its base, whose dispatch reads it
@@ -257,8 +252,8 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// Writes the body of a class, or defers it when <see cref="NinoDepth.Inline"/> bodies are open (see
-        /// <see cref="NinoDepth"/>).
+        /// Writes the body of a class, or defers it when <see cref="NinoDepth.Inline"/> bodies are open; fails where
+        /// the stack has no room for it before that (see <see cref="NinoDepth"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteBody<T, TFormatter>(T value, ref Writer writer)
@@ -266,22 +261,25 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<T>
         {
             int depth = writer.Depth;
-            if (depth >= NinoDepth.Inline)
-            {
-                WriteDeep<T, TFormatter>(value, ref writer);
-                return;
-            }
-
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
             {
-                // Nothing nests in this body: the depth it would count is seen by no other body.
+                // Nothing nests in this body: the depth it would count is seen by no other body, and the stack that
+                // had room for what holds it has room for it.
+                if (depth < NinoDepth.Inline)
+                {
+                    default(TFormatter).WriteBody(value, ref writer);
+                    return;
+                }
+            }
+            else if (!writer.IsDeep(depth))
+            {
+                writer.Depth = depth + 1;
                 default(TFormatter).WriteBody(value, ref writer);
+                writer.ExitBody(depth);
                 return;
             }
 
-            writer.Depth = depth + 1;
-            default(TFormatter).WriteBody(value, ref writer);
-            writer.ExitBody(depth);
+            WriteDeep<T, TFormatter>(value, ref writer);
         }
 
         /// <summary>A body nested too deep: deferred, or (if it cannot be) written in place.</summary>
@@ -323,7 +321,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// Reads the body of a class (into <paramref name="value"/>, null or exactly <typeparamref name="T"/>), or,
         /// as deep as <see cref="WriteBody{T,TFormatter}"/> deferred it, creates the instance and reads the body
-        /// later.
+        /// later. Fails where the stack has no room for it before that.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadBody<T, TFormatter>(ref Reader reader, ref T value)
@@ -331,34 +329,35 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<T>
         {
             int depth = reader.Depth;
-            if (depth >= NinoDepth.Inline)
-            {
-                if ((default(TFormatter).BodyTraits & NinoBodyTraits.Deferrable) != 0)
-                {
-                    // The instance is created here and passed by value: a local whose address reaches a call is
-                    // an untracked GC slot, zeroed in the prolog and again after every inlined copy of this path
-                    // (once per element in a collection loop).
-                    var instance = value;
-                    if (instance == null)
-                        value = instance = default(TFormatter).Create();
-                    reader.DeferBody<T, TFormatter>(instance);
-                }
-                else
-                    ReadTooDeep<T, TFormatter>(ref reader, ref value);
-
-                return;
-            }
-
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
             {
-                // Nothing nests in this body: the depth it would count is seen by no other body.
+                // As in WriteBody: nothing nests in this body.
+                if (depth < NinoDepth.Inline)
+                {
+                    default(TFormatter).ReadBody(ref reader, ref value);
+                    return;
+                }
+            }
+            else if (!reader.IsDeep(depth))
+            {
+                reader.Depth = depth + 1;
                 default(TFormatter).ReadBody(ref reader, ref value);
+                reader.ExitBody(depth);
                 return;
             }
 
-            reader.Depth = depth + 1;
-            default(TFormatter).ReadBody(ref reader, ref value);
-            reader.ExitBody(depth);
+            if ((default(TFormatter).BodyTraits & NinoBodyTraits.Deferrable) != 0)
+            {
+                // The instance is created here and passed by value: a local whose address reaches a call is an
+                // untracked GC slot, zeroed in the prolog and again after every inlined copy of this path (once per
+                // element in a collection loop).
+                var instance = value;
+                if (instance == null)
+                    value = instance = default(TFormatter).Create();
+                reader.DeferBody<T, TFormatter>(instance);
+            }
+            else
+                ReadTooDeep<T, TFormatter>(ref reader, ref value);
         }
 
         /// <summary>A body that cannot be deferred, read in place up to <see cref="NinoSettings.MaxDepth"/>.</summary>
