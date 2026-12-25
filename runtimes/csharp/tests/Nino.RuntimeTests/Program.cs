@@ -244,6 +244,7 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "Queue"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedList"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.LegacyOrderedStorage", "ListUsable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.LegacyOrderedStorage", "SortedUsable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedSet"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "SortedDictionary"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews", "LinkedList"),
@@ -266,6 +267,7 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables+Plan`2", "Chained"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables+Plan`2", "Builds"),
 #if NET10_0_OR_GREATER
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetComparer"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedMapComparer"),
@@ -557,8 +559,20 @@ public static class Program
         Case("SortedDict<int,str> chunks", new SortedDictionary<int, string>(chunked.ToDictionary(i => i, i => "v" + i)));
         Case("SortedList<long,double> chunks", new SortedList<long, double>(chunked.ToDictionary(i => (long)i << 20, i => i * 0.5)));
         Case("SortedList<int,str> chunks", new SortedList<int, string>(chunked.ToDictionary(i => i, i => "s" + i)));
+        {
+            var list = new SortedList(Comparer<RtCircle>.Create((a, b) => b.Id.CompareTo(a.Id)));
+            var pairs = ints.Select(i => new KeyValuePair<object, object>(new RtCircle { Id = i }, null)).ToArray();
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(pairs), ref list);
+            bool same = list.Keys.Cast<RtCircle>().Select(c => c.Id).SequenceEqual(ints.OrderByDescending(i => i));
+            if (!same) _failed++;
+            Console.WriteLine($"SortedList legacy comparer {(same ? "ok" : "WRONG")}");
+        }
         // One entry: the order of more depends on the dictionary's capacity, which reading may change.
         Case("ConcurrentDict", new ConcurrentDictionary<int, int>(new Dictionary<int, int> { [42] = 7 }));
+        Built("ConcurrentDict raw", new ConcurrentDictionary<int, int>(chunked.ToDictionary(i => i, i => i * 7)),
+            map => map.TryRemove(42, out int value) && value == 294 && map.TryAdd(-1, 11) && map[-1] == 11);
+        Built("ConcurrentDict padded", new ConcurrentDictionary<long, float>(ints.ToDictionary(i => (long)i, i => i * 0.5f)),
+            map => map.TryRemove(-500, out float value) && value == -250 && map.TryAdd(1000, 1));
         Case("ConcurrentQueue", new ConcurrentQueue<int>(ints));
         var queue = new ConcurrentQueue<KeyValuePair<int, long>>();
         for (int i = 0; i < 160; i++)

@@ -134,9 +134,7 @@ namespace Nino.Core
                 if (guard != null)
                     new NinoGather.Adds<LegacyHashGuard, ObjectEntry, CountHash>(guard).Add(entries);
 
-                _map.Clear();
-                new NinoGather.Adds<(IDictionary, LegacyHashGuard), ObjectEntry, InsertEntry>((_map, guard)).Add(entries);
-                guard?.UpdateBuckets();
+                LegacyItems.Publish(entries, new InsertEntry(_map, guard), guard);
                 return _map;
             }
         }
@@ -157,15 +155,21 @@ namespace Nino.Core
             public void Add(LegacyHashGuard guard, ObjectEntry item) => guard.Add(item.Key);
         }
 
-        private readonly struct InsertEntry : INinoAdder<(IDictionary Map, LegacyHashGuard Guard), ObjectEntry>
+        private readonly struct InsertEntry : LegacyItems.ITarget<ObjectEntry>
         {
+            private readonly IDictionary _map;
+            private readonly LegacyHashGuard _guard;
+
+            public InsertEntry(IDictionary map, LegacyHashGuard guard) => (_map, _guard) = (map, guard);
+            public void Clear() => _map.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((IDictionary Map, LegacyHashGuard Guard) target, ObjectEntry item)
+            public void Add(ObjectEntry item)
             {
-                target.Guard?.AddBucket(item.Key);
-                if (target.Map.Contains(item.Key))
-                    NinoThrow.DuplicateKey(target.Map.GetType());
-                target.Map.Add(item.Key, item.Value);
+                _guard?.AddBucket(item.Key);
+                if (_map.Contains(item.Key))
+                    NinoThrow.DuplicateKey(_map.GetType());
+                _map.Add(item.Key, item.Value);
             }
         }
 

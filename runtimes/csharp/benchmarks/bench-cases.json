@@ -106,6 +106,7 @@
     {"class":"CollectionsTest","case":"DirectSequenceQueueSmall","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"DirectSequenceStackSmall","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"DirectSequenceBagSmall","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"DirectSequenceArrayList","quick":false,"libraries":{"v4":["Nino"]},"broken":[]},
     {"class":"CollectionsTest","case":"SelfTree","quick":false,"libraries":{"v4":["Nino","MemoryPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"JaggedInts","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"NestedLists","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},

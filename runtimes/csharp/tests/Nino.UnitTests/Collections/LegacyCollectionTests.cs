@@ -49,6 +49,68 @@ public class LegacyCollectionTests
     }
 
     [TestMethod]
+    public void LegacyRunsUseOnlyTheDecodedPrefixAndPreserveReuseAndOrder()
+    {
+        var list = new ArrayList();
+        var queue = new Queue();
+        var stack = new Stack();
+        var strings = new StringCollection();
+        foreach (int count in new[] { 1025, 1025, 16, 3, 0 })
+        {
+            var items = Enumerable.Range(0, count).Select(i => i % 3 == 0 ? null : (object)new LegacyKey(i)).ToArray();
+            var text = items.Select(item => (item as LegacyKey)?.Value.ToString()).ToArray();
+            var data = NinoSerializer.Serialize(items);
+            var stringData = NinoSerializer.Serialize(text);
+            CollectionAssert.AreEqual(items, NinoDeserializer.Deserialize<ArrayList>(data).ToArray());
+            CollectionAssert.AreEqual(items, NinoDeserializer.Deserialize<Queue>(data).ToArray());
+            CollectionAssert.AreEqual(items.Reverse().ToArray(), NinoDeserializer.Deserialize<Stack>(data).ToArray());
+            CollectionAssert.AreEqual(text, NinoDeserializer.Deserialize<StringCollection>(stringData).Cast<string>().ToArray());
+            Refill(ref list, data);
+            Refill(ref queue, data);
+            Refill(ref stack, data);
+            Refill(ref strings, stringData);
+        }
+
+        static void Refill<T>(ref T target, byte[] bytes) where T : class
+        {
+            var before = NinoSerializer.Serialize(target);
+            var original = target;
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref original));
+            CollectionAssert.AreEqual(before, NinoSerializer.Serialize(target));
+            NinoDeserializer.Deserialize(bytes, ref target);
+            Assert.AreSame(original, target);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+        }
+    }
+
+    [TestMethod]
+    public void LegacyListHooksRejectWithoutPublishingAPrefix()
+    {
+        var items = Enumerable.Range(0, 17).Select(i => (object)new LegacyKey(i)).ToArray();
+        ArrayList list = new NonNullList();
+        var fixedSize = ArrayList.FixedSize(new NonNullList { new LegacyKey(-1), new LegacyKey(-2) });
+        items[^1] = null;
+        var run = NinoSerializer.Serialize(items);
+        Assert.ThrowsExactly<InvalidOperationException>(() => NinoDeserializer.Deserialize(run, ref list));
+        Assert.AreEqual(0, list.Count);
+
+        var pair = NinoSerializer.Serialize(items[^2..]);
+        Assert.ThrowsExactly<InvalidOperationException>(() => NinoDeserializer.Deserialize(pair, ref fixedSize));
+        CollectionAssert.AreEqual(new[] { new LegacyKey(-1), new LegacyKey(-2) }, fixedSize);
+    }
+
+    private sealed class NonNullList : ArrayList
+    {
+        public override int Add(object value) => base.Add(value ?? throw new InvalidOperationException());
+        public override object this[int index]
+        {
+            get => base[index];
+            set => base[index] = value ?? throw new InvalidOperationException();
+        }
+    }
+
+    [TestMethod]
     public void LegacyMapsRoundTripAndPreserveTheOrderedAndSortedContracts()
     {
         var high = new LegacyKey(7);
@@ -156,6 +218,30 @@ public class LegacyCollectionTests
         var duplicateBytes = NinoSerializer.Serialize(duplicate);
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(duplicateBytes, ref strings));
         Assert.AreEqual("first", strings["ORIGINAL"]);
+    }
+
+    [TestMethod]
+    public void RejectedLegacyMapCommitsNeverLeaveAPrefix()
+    {
+        var pairs = new[] { new KeyValuePair<object, object>(new LegacyKey(1), null),
+            new KeyValuePair<object, object>(new LegacyKey(2), null),
+            new KeyValuePair<object, object>(new LegacyKey(3), null) };
+        var map = new Hashtable(new ParityComparer());
+        var data = NinoSerializer.Serialize(pairs);
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref map));
+        Assert.AreEqual(0, map.Count);
+
+        var names = new NameValueCollection(StringComparer.OrdinalIgnoreCase);
+        var repeated = NinoSerializer.Serialize(new[] { new KeyValuePair<string, string[]>("A", new[] { "one" }),
+            new KeyValuePair<string, string[]>("a", new[] { "two" }) });
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(repeated, ref names));
+        Assert.AreEqual(0, names.Count);
+
+        var sorted = new SortedList { { new LegacyKey(0), null } };
+        var unsorted = NinoSerializer.Serialize(new[] { pairs[2], pairs[0], pairs[2] });
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(unsorted, ref sorted));
+        Assert.AreEqual(1, sorted.Count);
+        Assert.IsTrue(sorted.ContainsKey(new LegacyKey(0)));
     }
 
     [TestMethod]

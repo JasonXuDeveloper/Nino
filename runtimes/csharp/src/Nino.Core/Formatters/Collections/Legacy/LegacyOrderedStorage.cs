@@ -5,6 +5,7 @@ using System.Collections.Specialized;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using ObjectEntry = System.Collections.Generic.KeyValuePair<object, object>;
 
@@ -20,6 +21,7 @@ namespace Nino.Core
         private static readonly FieldInfo Count = LegacyHashGuard.Field(typeof(ListDictionary), "count", "_count");
         private static readonly NodeFields Node = NodeFields.Find(Head?.FieldType);
         internal static readonly bool ListUsable = ObjectTypes.Passes(CheckList);
+        internal static readonly bool SortedUsable = ObjectTypes.Passes(CheckSorted);
 
         internal static bool TryFill(IDictionary destination, KeyValuePair<object, object>[] items, int count)
         {
@@ -39,23 +41,26 @@ namespace Nino.Core
 
             if (destination.GetType() == typeof(SortedList))
             {
-                if (SortedComparer?.FieldType != typeof(IComparer))
+                if (!SortedUsable)
                 {
                     if (withinBudget)
                         return false;
                     NinoThrow.LegacyStorageUnavailable(destination.GetType());
                 }
-                var comparer = new PairComparer((IComparer)SortedComparer.GetValue(destination));
-                try
+                var list = (SortedList)destination;
+                var comparer = new PairComparer((IComparer)SortedComparer.GetValue(list));
+                var entries = items.AsSpan(0, count);
+                var run = new NinoTreeInput<ObjectEntry>(entries);
+                // A run written with the same comparer is already in order.
+                if (!run.Increasing(comparer))
                 {
                     Array.Sort(items, 0, count, comparer);
+                    if (!run.Increasing(comparer))
+                        NinoThrow.DuplicateKey(list.GetType());
                 }
-                catch (InvalidOperationException error) when (error.InnerException is ArgumentException)
-                {
-                    NinoThrow.InvalidLegacyKey(destination.GetType());
-                }
-                CheckSorted(items, count, comparer, destination.GetType());
-                PublishSorted(destination, items.AsSpan(0, count));
+                if (list.Capacity < count)
+                    list.Capacity = count;
+                LegacyItems.Publish(entries, new AddEntry(list));
                 return true;
             }
 
@@ -75,23 +80,21 @@ namespace Nino.Core
         private static void CheckUniqueByHash(ObjectEntry[] items, int count, IDictionary owner)
         {
             // Salt the scratch set's hash and count equal hashes before asking its comparer about equality.
-            var guard = LegacyHashGuard.ForList(owner);
-            var keys = new HashSet<object>(new SaltedKeys());
+            var guard = LegacyHashGuard.ForList(owner, count);
+            var keys = new HashSet<object>(count, new SaltedKeys());
             new NinoGather.Adds<(HashSet<object>, LegacyHashGuard, Type), ObjectEntry, CheckHashedEntry>(
                 (keys, guard, owner.GetType())).Add(items.AsSpan(0, count));
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void PublishSorted(IDictionary destination, Span<ObjectEntry> entries)
+        private readonly struct AddEntry : LegacyItems.ITarget<ObjectEntry>
         {
-            destination.Clear();
-            new NinoGather.Adds<IDictionary, ObjectEntry, AddEntry>(destination).Add(entries);
-        }
+            private readonly SortedList _list;
 
-        private readonly struct AddEntry : INinoAdder<IDictionary, ObjectEntry>
-        {
+            public AddEntry(SortedList list) => _list = list;
+            public void Clear() => _list.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(IDictionary dictionary, ObjectEntry item) => dictionary.Add(item.Key, item.Value);
+            public void Add(ObjectEntry item) => _list.Add(item.Key, item.Value);
         }
 
         private readonly struct CheckUniqueEntry : INinoAdder<(SortedSet<object> Keys, Type Owner), ObjectEntry>
@@ -112,37 +115,6 @@ namespace Nino.Core
                 target.Guard.Add(item.Key);
                 if (!target.Keys.Add(item.Key))
                     NinoThrow.DuplicateKey(target.Owner);
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CheckSorted(KeyValuePair<object, object>[] items, int count, PairComparer comparer, Type owner)
-        {
-            if (count < 2)
-                return;
-            var target = new SortedKeys(items[0], comparer, owner);
-            NinoGather.Deliver<ObjectEntry, SortedKeys>(ref target, items.AsSpan(1, count - 1));
-        }
-
-        private struct SortedKeys : NinoGather.INativeTarget<ObjectEntry>
-        {
-            private ObjectEntry _previous;
-            private readonly PairComparer _comparer;
-            private readonly Type _owner;
-
-            public SortedKeys(ObjectEntry previous, PairComparer comparer, Type owner)
-            {
-                _previous = previous;
-                _comparer = comparer;
-                _owner = owner;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(ObjectEntry item)
-            {
-                if (_comparer.Compare(_previous, item) == 0)
-                    NinoThrow.DuplicateKey(_owner);
-                _previous = item;
             }
         }
 
@@ -170,6 +142,15 @@ namespace Nino.Core
                 Node.Next.SetValue(node, First);
                 First = node;
             }
+        }
+
+        private static bool CheckSorted()
+        {
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var list = new SortedList(comparer) { { "b", 1 }, { "A", 2 } };
+            return SortedComparer?.FieldType == typeof(IComparer) &&
+                   SortedComparer.GetValue(new SortedList()) is IComparer &&
+                   ReferenceEquals(SortedComparer.GetValue(list), comparer) && list.IndexOfKey("a") == 0;
         }
 
         private static bool CheckList()
@@ -230,7 +211,7 @@ namespace Nino.Core
             }
         }
 
-        private readonly struct PairComparer : IComparer<KeyValuePair<object, object>>
+        private sealed class PairComparer : IComparer<KeyValuePair<object, object>>
         {
             private readonly IComparer _comparer;
             public PairComparer(IComparer comparer) => _comparer = comparer;
