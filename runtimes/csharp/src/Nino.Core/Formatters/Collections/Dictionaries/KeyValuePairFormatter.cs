@@ -47,6 +47,8 @@ namespace Nino.Core
             get => Fixed ? Size : -1;
         }
 
+        bool INinoFormatter.HasSizedWrite => Fixed;
+
         NinoBlockMap INinoFormatter<KeyValuePair<TKey, TValue>>.BlockMap() => Fixed
             ? new NinoBlockMap().Item<TKey, TKeyFormatter>(KeyAt).Item<TValue, TValueFormatter>(ValueAt)
             : null;

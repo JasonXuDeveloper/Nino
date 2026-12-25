@@ -24,7 +24,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<T?[], NullableArrayFormatter<T>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<T?[], NullableArrayFormatter<T>>(ref run.First, run.Count, Unsafe.SizeOf<T?[]>(), ref reader);
+            NinoRuns.ReadLoop<T?[], NullableArrayFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
 
         public void Serialize(T?[] value, ref Writer writer)
         {

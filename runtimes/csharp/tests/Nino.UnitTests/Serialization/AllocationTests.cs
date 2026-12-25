@@ -170,10 +170,10 @@ public class AllocationTests
 
     /// <summary>
     /// Writes <paramref name="value"/> (0 bytes), reads it as a new value (what <paramref name="build"/> allocates, or
-    /// nothing for a value type) and into the value read before (nothing).
+    /// nothing for a value type) and into the value read before (nothing; an immutable object is built again).
     /// </summary>
     private static void Shape<T>(string name, T value, Action<T> write, Func<byte[], T> read, ReadInto<T> readInto,
-        Func<object> build = null, bool runtimeBoxesReadInto = false)
+        Func<object> build = null, bool runtimeBoxesReadInto = false, bool immutable = false)
     {
         Buffer.ResetWrittenCount();
         write(value);
@@ -190,7 +190,8 @@ public class AllocationTests
         if (runtimeBoxesReadInto)
             return;
         T target = read(bytes);
-        Check(name + " read into", PerCall(() => readInto(bytes, ref target)), 0);
+        long into = immutable ? expected : 0;
+        Check(name + " read into", PerCall(() => readInto(bytes, ref target), into), into);
     }
 
     /// <summary>
@@ -372,6 +373,15 @@ public class AllocationTests
             b => NinoDeserializer.Deserialize<AllocGenericClass<SubsetRawStruct>>(b),
             (byte[] b, ref AllocGenericClass<SubsetRawStruct> v) => NinoDeserializer.Deserialize(b, ref v),
             () => new AllocGenericClass<SubsetRawStruct>());
+        Shape("Tuple of a string and fixed items", Tuple.Create(1, (string)null, (int?)2, AllocColor.Red),
+            v => NinoSerializer.Serialize(v, Buffer),
+            b => NinoDeserializer.Deserialize<Tuple<int, string, int?, AllocColor>>(b),
+            (byte[] b, ref Tuple<int, string, int?, AllocColor> v) => NinoDeserializer.Deserialize(b, ref v),
+            () => Tuple.Create(1, (string)null, (int?)2, AllocColor.Red), immutable: true);
+        Shape("Tuple of fixed items", Tuple.Create(1, 2L), v => NinoSerializer.Serialize(v, Buffer),
+            b => NinoDeserializer.Deserialize<Tuple<int, long>>(b),
+            (byte[] b, ref Tuple<int, long> v) => NinoDeserializer.Deserialize(b, ref v),
+            () => Tuple.Create(1, 2L), immutable: true);
         Shape("polymorphic base", (AllocBase)new AllocSubB { X = 1, Z = 2, W = 3 },
             v => NinoSerializer.Serialize(v, Buffer), b => NinoDeserializer.Deserialize<AllocBase>(b),
             (byte[] b, ref AllocBase v) => NinoDeserializer.Deserialize(b, ref v), () => new AllocSubB());

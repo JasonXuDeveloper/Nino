@@ -104,7 +104,7 @@ about to run or change: most of these cost a session before they were written do
   right), and only CI's "net8.0 on Arm64" job saw the valid `DateTimeOffset`s it rejected (#594). Write such a mask as
   `uint` elements.
 - **Leave stack for the caller's `catch`, not only for the throw**: from .NET 9 on a `catch` block runs on top of the
-  frames that threw, and `Exception.ToString()` in it took about 40 KB on macOS Arm64 and more on Windows, where a
+  frames that threw, and `Exception.ToString()` in it took about 40 KB on macOS Arm64, 64 to 80 KB on x64 Linux (.NET 10), and on Windows a
   read that threw with 40 KB left ended the process while a test formatted the exception (#605). So a class body uses
   at most 32 KB of the runtime's 128 KB margin (`NinoDepth.BelowLine`), and a test of the limit formats what it
   catches.
@@ -115,8 +115,7 @@ about to run or change: most of these cost a session before they were written do
   `AggressiveInlining` helper has a frame of its own. A small stack may refuse legal data (`NinoSettings.MaxDepth`), so
   run a test of the depth limit itself on `Rt.DepthLimitStack`, never on the test's own thread; neither lower the limit
   nor weaken the check for it. Evidence: in net8.0 Debug `SelfTree` fits 243 levels written and 190 read, and six tests
-  that nest 300 to 400 levels on MSTest's thread fail on a Mac and pass on CI's Linux. Leave at least 64 KB below the
-  last check: a first throw takes 23 KB there, a cold nested read 30 to 34 KB.
+  that nested 300 to 400 levels on MSTest's thread failed on a Mac and passed on CI's Linux until they ran there.
 - Read exit code 138 (SIGBUS) without output on macOS as a stack overflow the runtime could not report (134 with
   "Stack overflow" is one it could) or as a field read unaligned by reflection (references/layouts.md); no `catch`
   stops either. Run the cases one at a time in a child process, with a timeout, since .NET 8 can also hang when the

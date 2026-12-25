@@ -78,7 +78,8 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              dictionary read), the string run kernels over strings and pairs holding them
                              (CursorTests: every string, UTF-8, raw and block pairing, [NinoUtf8] members, sorted and
                              concurrent dictionaries, merges, hostile pairs, and hostile runs: bad lengths at any string
-                             rejected before one is read, invalid UTF-8, repeated keys), the flat kernels of classes
+                             rejected before one is read, invalid UTF-8, repeated keys; tuple objects, alone and in runs,
+                             against their items' own writes and reads), the flat kernels of classes
                              whose body is flat (FlatTests, with Subset's FlatTypes.cs: bytes against the generated
                              body, which runs take the kernels (their drivers on the stack), subtypes, reuse, sets, runs
                              past the inline depth, hostile data; FlatTests.Bodies.cs: keyed, version-tolerant and
@@ -103,9 +104,10 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
 Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
                              (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs,
                              composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
-                             pairs, generic structs, with Subset's GenericBlock types), fixed-size types, the
-                             unmanaged constraint, top-level fast paths, NinoUnsafe's block copies at every 4 KB
-                             distance (BlockCopyTests)
+                             pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
+                             composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
+                             tuple objects of fixed items), the unmanaged constraint, top-level fast paths, NinoUnsafe's
+                             block copies at every 4 KB distance (BlockCopyTests)
 Polymorphism/                inheritance, dispatch, the registry, generic polymorphic bases, cross-assembly subtypes,
                              C# union cases and their wire type ids (.NET 11),
                              what attributes on interface members do and explicit implementations of them

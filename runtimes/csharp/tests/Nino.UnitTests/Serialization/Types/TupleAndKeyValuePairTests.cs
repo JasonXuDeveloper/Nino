@@ -6,9 +6,50 @@ using Nino.Core;
 #nullable disable
 namespace Nino.UnitTests;
 
+[NinoType]
+public class TupleHolder
+{
+    public Tuple<int, string> Text;
+    public Tuple<int, long> Fixed;
+    public Tuple<string, Guid> Missing;
+    public List<Tuple<int, string>> Listed;
+    public Dictionary<int, Tuple<string, Guid>> Mapped;
+    public KeyValuePair<string, Tuple<int, long>> Paired;
+    public (string, Tuple<int, string>) Nested;
+}
+
 [TestClass]
 public class TupleAndKeyValuePairTests
 {
+    /// <summary>Tuples of strings and fixed items as members, elements, values and items, null ones among them.</summary>
+    [TestMethod]
+    public void TupleObjectsInAClass()
+    {
+        var id = new Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+        var value = new TupleHolder
+        {
+            Text = Tuple.Create(1, "one"), Fixed = Tuple.Create(2, 3L),
+            Listed = new List<Tuple<int, string>> { Tuple.Create(4, "\u4e2d"), null, Tuple.Create(5, (string)null) },
+            Mapped = new Dictionary<int, Tuple<string, Guid>> { [6] = Tuple.Create("six", id), [7] = null },
+            Paired = new KeyValuePair<string, Tuple<int, long>>("p", Tuple.Create(8, 9L)),
+            Nested = ("n", Tuple.Create(10, "ten")),
+        };
+        byte[] bytes = NinoSerializer.Serialize(value);
+        var read = NinoDeserializer.Deserialize<TupleHolder>(bytes);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.AreEqual(value.Text, read.Text);
+            Assert.AreEqual(value.Fixed, read.Fixed);
+            Assert.IsNull(read.Missing);
+            CollectionAssert.AreEqual(value.Listed, read.Listed);
+            CollectionAssert.AreEqual(value.Mapped, read.Mapped);
+            Assert.AreEqual(value.Paired, read.Paired);
+            Assert.AreEqual(value.Nested, read.Nested);
+            // Over the instance just read.
+            NinoDeserializer.Deserialize(bytes, ref read);
+        }
+    }
+
     [TestMethod]
     public void TestTuple()
     {

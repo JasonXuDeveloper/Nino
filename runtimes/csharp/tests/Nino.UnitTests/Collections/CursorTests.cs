@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using Nino.UnitTests.Subset;
 
 namespace Nino.UnitTests
 {
@@ -500,6 +501,285 @@ namespace Nino.UnitTests
                 var prefix = array.AsSpan(0, cut).ToArray();
                 Assert.ThrowsExactly<NinoDataException>(() => Read<T[], ArrayFormatter<T, TFormatter>>(prefix),
                     $"{typeof(T).Name}, cut {cut}");
+            }
+        }
+
+        private delegate T ItemsRead<T>(ref Reader reader);
+
+        private static T Item<T, TFormatter>(ref Reader reader) where TFormatter : struct, INinoFormatter<T>
+        {
+            T value = default;
+            default(TFormatter).Deserialize(ref reader, ref value);
+            return value;
+        }
+
+        /// <summary>
+        /// <c>Tuple</c> objects of strings and fixed items move at one local cursor, of fixed items alone as one block,
+        /// and the others item by item: whichever way, the bytes are the flag and each item's own write, and a read
+        /// accepts what the items' own reads accept.
+        /// </summary>
+        [TestMethod]
+        public void ClassTuplesMoveAsTheirItems()
+        {
+            ClassTuples<Tuple<string>, TupleFormatter<string, StringFormatter>>(i => Tuple.Create(Text(i)),
+                (ref Writer w, Tuple<string> t) => default(StringFormatter).Serialize(t.Item1, ref w),
+                (ref Reader r) => Tuple.Create(Item<string, StringFormatter>(ref r)));
+
+            // Every kind of fixed item between strings: a bool, a block, a slot's value and a raw struct.
+            ClassTuples<Tuple<string, bool, DateTimeOffset, int?, SubsetRawStruct, string>, TupleFormatter<string, bool,
+                DateTimeOffset, int?, SubsetRawStruct, string, StringFormatter, UnmanagedFormatter<bool>,
+                DateTimeOffsetFormatter, UnmanagedNullableFormatter<int>, UnmanagedFormatter<SubsetRawStruct>,
+                StringFormatter>>(
+                i => Tuple.Create(Text(i), i % 2 == 0, new DateTimeOffset(2020, 1, 1, 0, 0, 0,
+                    TimeSpan.FromMinutes(i % 600)), i % 3 == 0 ? (int?)null : i, new SubsetRawStruct { X = i, Y = -i },
+                    Text(i + 1)),
+                (ref Writer w, Tuple<string, bool, DateTimeOffset, int?, SubsetRawStruct, string> t) =>
+                {
+                    default(StringFormatter).Serialize(t.Item1, ref w);
+                    default(UnmanagedFormatter<bool>).Serialize(t.Item2, ref w);
+                    default(DateTimeOffsetFormatter).Serialize(t.Item3, ref w);
+                    default(UnmanagedNullableFormatter<int>).Serialize(t.Item4, ref w);
+                    default(UnmanagedFormatter<SubsetRawStruct>).Serialize(t.Item5, ref w);
+                    default(StringFormatter).Serialize(t.Item6, ref w);
+                },
+                (ref Reader r) => Tuple.Create(Item<string, StringFormatter>(ref r),
+                    Item<bool, UnmanagedFormatter<bool>>(ref r), Item<DateTimeOffset, DateTimeOffsetFormatter>(ref r),
+                    Item<int?, UnmanagedNullableFormatter<int>>(ref r),
+                    Item<SubsetRawStruct, UnmanagedFormatter<SubsetRawStruct>>(ref r),
+                    Item<string, StringFormatter>(ref r)));
+
+            // UTF-8: read at the cursor, written item by item.
+            ClassTuples<Tuple<int, string, long>, TupleFormatter<int, string, long, UnmanagedFormatter<int>,
+                Utf8StringFormatter, UnmanagedFormatter<long>>>(i => Tuple.Create(i, Text(i), -i * 1000L),
+                (ref Writer w, Tuple<int, string, long> t) =>
+                {
+                    default(UnmanagedFormatter<int>).Serialize(t.Item1, ref w);
+                    default(Utf8StringFormatter).Serialize(t.Item2, ref w);
+                    default(UnmanagedFormatter<long>).Serialize(t.Item3, ref w);
+                },
+                (ref Reader r) => Tuple.Create(Item<int, UnmanagedFormatter<int>>(ref r),
+                    Item<string, Utf8StringFormatter>(ref r), Item<long, UnmanagedFormatter<long>>(ref r)));
+
+            // One block, the bool's and the date's checks inside it.
+            ClassTuples<Tuple<int, bool, DateTimeOffset>, TupleFormatter<int, bool, DateTimeOffset,
+                UnmanagedFormatter<int>, UnmanagedFormatter<bool>, DateTimeOffsetFormatter>>(
+                i => Tuple.Create(i, i % 2 == 0, new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromMinutes(-i))),
+                (ref Writer w, Tuple<int, bool, DateTimeOffset> t) =>
+                {
+                    default(UnmanagedFormatter<int>).Serialize(t.Item1, ref w);
+                    default(UnmanagedFormatter<bool>).Serialize(t.Item2, ref w);
+                    default(DateTimeOffsetFormatter).Serialize(t.Item3, ref w);
+                },
+                (ref Reader r) => Tuple.Create(Item<int, UnmanagedFormatter<int>>(ref r),
+                    Item<bool, UnmanagedFormatter<bool>>(ref r), Item<DateTimeOffset, DateTimeOffsetFormatter>(ref r)));
+        }
+
+        /// <summary>A tuple holding another object, as its last item or as the rest of a long one: item by item.</summary>
+        [TestMethod]
+        public void ClassTuplesHoldingTuplesMoveAsTheirItems()
+        {
+            ClassTuples<Tuple<string, Tuple<int, string>>, TupleFormatter<string, Tuple<int, string>, StringFormatter,
+                TupleFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>>>(
+                i => Tuple.Create(Text(i), i % 4 == 1 ? null : Tuple.Create(i, Text(i + 1))),
+                (ref Writer w, Tuple<string, Tuple<int, string>> t) =>
+                {
+                    default(StringFormatter).Serialize(t.Item1, ref w);
+                    w.Write((byte)(t.Item2 == null ? 0 : 1));
+                    if (t.Item2 == null)
+                        return;
+                    w.Write(t.Item2.Item1);
+                    default(StringFormatter).Serialize(t.Item2.Item2, ref w);
+                },
+                (ref Reader r) => Tuple.Create(Item<string, StringFormatter>(ref r), !r.ReadPresent() ? null : Tuple.Create(
+                    Item<int, UnmanagedFormatter<int>>(ref r), Item<string, StringFormatter>(ref r))));
+
+            ClassTuples<Tuple<int, string, int, int, int, int, int, Tuple<string>>, TupleFormatter<int, string, int, int,
+                int, int, int, Tuple<string>, UnmanagedFormatter<int>, StringFormatter, UnmanagedFormatter<int>,
+                UnmanagedFormatter<int>, UnmanagedFormatter<int>, UnmanagedFormatter<int>, UnmanagedFormatter<int>,
+                TupleFormatter<string, StringFormatter>>>(i => Tuple.Create(i, Text(i), 3, 4, 5, 6, 7, Text(i + 1)),
+                (ref Writer w, Tuple<int, string, int, int, int, int, int, Tuple<string>> t) =>
+                {
+                    w.Write(t.Item1);
+                    default(StringFormatter).Serialize(t.Item2, ref w);
+                    foreach (int item in new[] { t.Item3, t.Item4, t.Item5, t.Item6, t.Item7 })
+                        w.Write(item);
+                    w.Write((byte)1);
+                    default(StringFormatter).Serialize(t.Rest.Item1, ref w);
+                },
+                (ref Reader r) =>
+                {
+                    int first = Item<int, UnmanagedFormatter<int>>(ref r);
+                    string second = Item<string, StringFormatter>(ref r);
+                    var ints = new int[5];
+                    for (int i = 0; i < ints.Length; i++)
+                        ints[i] = Item<int, UnmanagedFormatter<int>>(ref r);
+                    // The rest of a tuple is never null.
+                    if (!r.ReadPresent())
+                        throw new NinoDataException("rest");
+                    return Tuple.Create(first, second, ints[0], ints[1], ints[2], ints[3], ints[4],
+                        Item<string, StringFormatter>(ref r));
+                });
+        }
+
+        /// <summary>
+        /// <typeparamref name="T"/> alone (a null every seventh): the bytes of <paramref name="items"/> behind the flag
+        /// with any number of bytes left in the buffer, read back over an empty slot and a held tuple, and changed or cut
+        /// data read as <paramref name="read"/> reads the items. Then runs of it in collections of every kind.
+        /// </summary>
+        private static void ClassTuples<T, TFormatter>(Func<int, T> make, ItemsWrite<T> items, ItemsRead<T> read)
+            where T : class where TFormatter : struct, INinoFormatter<T>
+        {
+            void Flagged(ref Writer writer, T value)
+            {
+                writer.Write((byte)(value == null ? 0 : 1));
+                if (value != null)
+                    items(ref writer, value);
+            }
+
+            T Present(ref Reader reader) => reader.ReadPresent() ? read(ref reader) : null;
+
+            T Value(int i) => i % 7 == 5 ? null : make(i);
+
+            string name = typeof(T).ToString();
+            for (int i = 0; i < Texts.Length + 8; i++)
+            {
+                T value = Value(i);
+                var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                Flagged(ref writer, value);
+                writer.Flush();
+                byte[] expected = buffer.ToArray();
+                for (int room = 0; room <= 2 * expected.Length + 16; room++)
+                    CollectionAssert.AreEqual(expected, WrittenWith<T, TFormatter>(value, room), $"{name} {i}, {room} left");
+
+                CollectionAssert.AreEqual(expected, Write<T, TFormatter>(Read<T, TFormatter>(expected)), $"{name} {i}");
+                CollectionAssert.AreEqual(expected, Write<T, TFormatter>(Read<T, TFormatter>(expected, make(i + 1))),
+                    $"{name} {i}, over a held one");
+
+                for (int cut = 0; cut < expected.Length; cut += Math.Max(1, expected.Length / 61))
+                    Assert.AreEqual(BadData, Outcome<T, TFormatter>(expected.AsSpan(0, cut).ToArray(),
+                        Item<T, TFormatter>), $"{name} {i}, cut {cut}");
+                for (int at = 0; at < Math.Min(expected.Length, 48); at++)
+                    foreach (byte change in new byte[] { 0, 1, 2, 0x7F, 0x80, 0xFF })
+                    {
+                        var data = (byte[])expected.Clone();
+                        data[at] = change;
+                        Assert.AreEqual(Outcome<T, TFormatter>(data, Present), Outcome<T, TFormatter>(data,
+                            Item<T, TFormatter>), $"{name} {i}, byte {at} = {change}");
+                    }
+            }
+
+            foreach (int count in new[] { 1, 23, 300 })
+                ClassTupleRuns<T, TFormatter>(Enumerable.Range(0, count).Select(Value).ToArray());
+        }
+
+        private static void ClassTupleRuns<T, TFormatter>(T[] values)
+            where T : class where TFormatter : struct, INinoFormatter<T>
+        {
+            Run<T[], ArrayFormatter<T, TFormatter>, T, TFormatter>(values);
+            Run<List<T>, ListFormatter<List<T>, T, TFormatter>, T, TFormatter>(values.ToList());
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+            Run<List<T>, ListFormatter<T, TFormatter>, T, TFormatter>(values.ToList());
+#endif
+            Run<LinkedList<T>, CollectionFormatter<LinkedList<T>, T, TFormatter>, T, TFormatter>(new LinkedList<T>(values));
+            // A queue whose items wrap around the end of its array, and a set with a free entry: two runs, and gaps.
+            var queue = new Queue<T>(values);
+            for (int i = 0; i < values.Length / 2; i++)
+                queue.Enqueue(queue.Dequeue());
+            Run<Queue<T>, QueueFormatter<T, TFormatter>, T, TFormatter>(queue);
+            var set = new HashSet<T>(values);
+            if (set.Count > 2)
+                set.Remove(values[1]);
+            Run<HashSet<T>, HashSetFormatter<HashSet<T>, T, TFormatter>, T, TFormatter>(set);
+
+            Run<Dictionary<int, T>, DictionaryFormatter<int, T, UnmanagedFormatter<int>, TFormatter>,
+                KeyValuePair<int, T>, KeyValuePairFormatter<int, T, UnmanagedFormatter<int>, TFormatter>>(
+                values.Select((value, i) => (value, i)).ToDictionary(x => x.i, x => x.value));
+            Run<Dictionary<string, T>, DictionaryFormatter<string, T, StringFormatter, TFormatter>,
+                KeyValuePair<string, T>, KeyValuePairFormatter<string, T, StringFormatter, TFormatter>>(
+                values.Select((value, i) => (value, i)).ToDictionary(x => "k" + x.i, x => x.value));
+            Run<Dictionary<T, int>, DictionaryFormatter<T, int, TFormatter, UnmanagedFormatter<int>>,
+                KeyValuePair<T, int>, KeyValuePairFormatter<T, int, TFormatter, UnmanagedFormatter<int>>>(
+                values.Where(value => value != null).Distinct().Select((value, i) => (value, i))
+                    .ToDictionary(x => x.value, x => x.i));
+            Run<ConcurrentDictionary<int, T>, DictionaryLikeFormatter<ConcurrentDictionary<int, T>, int, T,
+                    UnmanagedFormatter<int>, TFormatter>, KeyValuePair<int, T>,
+                KeyValuePairFormatter<int, T, UnmanagedFormatter<int>, TFormatter>>(
+                new ConcurrentDictionary<int, T>(values.Select((value, i) => new KeyValuePair<int, T>(i, value))));
+            Run<(T, string)[], ArrayFormatter<(T, string), ValueTupleFormatter<T, string, TFormatter, StringFormatter>>,
+                (T, string), ValueTupleFormatter<T, string, TFormatter, StringFormatter>>(
+                values.Select((value, i) => (value, Text(i))).ToArray());
+        }
+
+        /// <summary>
+        /// A collection writes its count and each item's own bytes; it reads back new and over the collection just read,
+        /// and rejects its data cut anywhere.
+        /// </summary>
+        private static void Run<TRun, TRunFormatter, T, TFormatter>(TRun run)
+            where TRun : class, IEnumerable<T>
+            where TRunFormatter : struct, INinoFormatter<TRun>
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            // Each item as its bytes: a DateTimeOffset equals one of another offset.
+            static List<string> Items(TRun items) =>
+                items.Select(item => BitConverter.ToString(Write<T, TFormatter>(item))).ToList();
+
+            string name = $"{typeof(TRun)}, {run.Count()}";
+            var buffer = new NinoArrayBufferWriter();
+            var writer = new Writer(buffer);
+            writer.WriteLength(run.Count());
+            foreach (var item in run)
+                default(TFormatter).Serialize(item, ref writer);
+            writer.Flush();
+            byte[] bytes = Write<TRun, TRunFormatter>(run);
+            CollectionAssert.AreEqual(buffer.ToArray(), bytes, name);
+
+            var read = Read<TRun, TRunFormatter>(bytes);
+            CollectionAssert.AreEquivalent(Items(run), Items(read), name);
+            read = Read<TRun, TRunFormatter>(bytes, read);
+            CollectionAssert.AreEquivalent(Items(run), Items(read), $"{name}, over a held one");
+            for (int cut = 0; cut < bytes.Length; cut += Math.Max(1, bytes.Length / 23))
+                Assert.AreEqual(BadData, Outcome<TRun, TRunFormatter>(bytes.AsSpan(0, cut).ToArray(),
+                    Item<TRun, TRunFormatter>), $"{name}, cut {cut}");
+        }
+
+        /// <summary>
+        /// The bytes of <paramref name="value"/> written with <paramref name="room"/> bytes left in the buffer. The bytes
+        /// before it (the last four still the writer's own) and those the writer writes after it are checked here.
+        /// </summary>
+        private static byte[] WrittenWith<T, TFormatter>(T value, int room) where TFormatter : struct, INinoFormatter<T>
+        {
+            var buffer = new NinoArrayBufferWriter(room + 8);
+            int before = buffer.Capacity - room;
+            buffer.GetSpan(before).Slice(0, before).Fill(0xCC);
+            buffer.Advance(before - 4);
+            var writer = new Writer(buffer);
+            writer.Write(0xCCCCCCCCu);
+            default(TFormatter).Serialize(value, ref writer);
+            writer.Write(0x0102030405060708L);
+            writer.Flush();
+            var written = buffer.WrittenSpan;
+            Assert.IsTrue(written.Slice(0, before).ToArray().All(b => b == 0xCC));
+            Assert.AreEqual(0x0102030405060708L, BinaryPrimitives.ReadInt64LittleEndian(written.Slice(written.Length - 8)));
+            var bytes = written.Slice(before, written.Length - 8 - before).ToArray();
+            buffer.Dispose();
+            return bytes;
+        }
+
+        private const string BadData = "rejected";
+
+        /// <summary>What a read makes of <paramref name="data"/>: the value's bytes and those left over, or the rejection.</summary>
+        private static string Outcome<T, TFormatter>(byte[] data, ItemsRead<T> read)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var reader = new Reader(data);
+            try
+            {
+                return BitConverter.ToString(Write<T, TFormatter>(read(ref reader))) + ", " + reader.Remaining;
+            }
+            catch (NinoDataException)
+            {
+                return BadData;
             }
         }
 
