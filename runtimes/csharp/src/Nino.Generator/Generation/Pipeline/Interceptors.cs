@@ -208,8 +208,7 @@ internal static class Interceptors
     /// buffer to create its writer in (<c>INinoTopFormatter</c>), and a read of a new value through
     /// <c>NinoDirect.DeserializeTop</c>, which hands it the data to create its reader on.
     /// </summary>
-    private static string WithTopCall(InterceptedCall c, HashSet<string> tops, HashSet<string> shallow,
-        HashSet<string> prefetch)
+    private static string WithTopCall(InterceptedCall c, HashSet<string> tops, HashSet<string> shallow)
     {
         string method = c.Formatter is not { Generated: true, Args.Length: 0 } f || !tops.Contains(f.Name)
             ? c.Method
@@ -221,46 +220,19 @@ internal static class Interceptors
             _ => c.Method,
         };
         var formatter = c.Formatter?.WithTwins(tops, shallow);
-        string? prefetched = prefetch.Count == 0 ? null : method switch
+        if (c.UnmanagedArray && formatter is { Name: TypeNames.Core + "ArrayFormatter", Args.Length: 2 })
         {
-            // An array or a list of a class whose formatter prefetches: written, or read into its existing objects
-            // (a new collection's objects are allocated in order).
-            "Serialize" => "SerializePrefetched",
-            "Deserialize" when c.Arguments == "a0, ref a1" => "DeserializePrefetched",
-            _ => null,
-        };
-        if (prefetched == null || !Prefetches(c.Formatter, prefetch))
-        {
-            if (c.UnmanagedArray && formatter is { Name: TypeNames.Core + "ArrayFormatter", Args.Length: 2 })
+            string? arrayMethod = (method, c.Arguments) switch
             {
-                string? arrayMethod = (method, c.Arguments) switch
-                {
-                    ("Serialize", "a0, a1") when c.Signature.Contains("IBufferWriter") => "SerializeArray",
-                    ("Deserialize", "a0") when c.Signature.Contains("ReadOnlySpan") => "DeserializeArray",
-                    _ => null,
-                };
-                if (arrayMethod != null)
-                    return $"{arrayMethod}<{formatter.Args[0]}, {formatter.Args[1]}>({c.Arguments})";
-            }
-            return c.CallWith(method, formatter);
+                ("Serialize", "a0, a1") when c.Signature.Contains("IBufferWriter") => "SerializeArray",
+                ("Deserialize", "a0") when c.Signature.Contains("ReadOnlySpan") => "DeserializeArray",
+                _ => null,
+            };
+            if (arrayMethod != null)
+                return $"{arrayMethod}<{formatter.Args[0]}, {formatter.Args[1]}>({c.Arguments})";
         }
-        // The prefetched methods take the element type and formatter, so the collection formatters stay as they are.
-        var args = formatter!.Args;
-        return $"{prefetched}<{args[args.Length - 2]}, {args[args.Length - 1]}>({c.Arguments})";
+        return c.CallWith(method, formatter);
     }
-
-    /// <summary>
-    /// Whether <paramref name="formatter"/> is Nino.Core's formatter of arrays or of <c>List&lt;T&gt;</c> of a class
-    /// whose generated formatter is in <paramref name="prefetch"/> (TypeModel.PrefetchBytes).
-    /// </summary>
-    private static bool Prefetches(FormatterRef? formatter, HashSet<string> prefetch) =>
-        formatter is { Generated: false, Args.Length: > 1 } &&
-        formatter.Args[formatter.Args.Length - 1] is { Generated: true, Args.Length: 0 } element &&
-        prefetch.Contains(element.Name) &&
-        (formatter.Name == TypeNames.Core + "ArrayFormatter" ||
-         formatter.Name == TypeNames.Core + "ListFormatter" &&
-         (formatter.Args.Length == 2 || formatter.Args.Length == 3 &&
-          formatter.Args[0].ToString() == "global::System.Collections.Generic.List<" + formatter.Args[1] + ">"));
 
     private static HashSet<string> GeneratedNames(EquatableArray<string> names)
     {
@@ -286,11 +258,10 @@ internal static class Interceptors
     /// they never clash with another generator's.
     /// </summary>
     public static string Emit(EquatableArray<InterceptedCall> calls, bool fileLocal, EquatableArray<string> top,
-        EquatableArray<string> shallowTwins, EquatableArray<string> prefetchers)
+        EquatableArray<string> shallowTwins)
     {
         var tops = GeneratedNames(top);
         var shallow = GeneratedNames(shallowTwins);
-        var prefetch = GeneratedNames(prefetchers);
         string scope = fileLocal ? "file" : "internal";
         // Bound the initial reserve since many locations can share the same rendered call.
         var callText = new Dictionary<(string Method, string Type, FormatterRef? Formatter, string Arguments, bool Inlinable), string>(
@@ -300,7 +271,7 @@ internal static class Interceptors
             var key = (call.Method, call.TypeName, call.Formatter, call.Arguments, call.Inlinable);
             if (!callText.TryGetValue(key, out string? text))
             {
-                text = call.Inlinable ? WithTopCall(call, tops, shallow, prefetch) : call.Call;
+                text = call.Inlinable ? WithTopCall(call, tops, shallow) : call.Call;
                 callText.Add(key, text);
             }
 

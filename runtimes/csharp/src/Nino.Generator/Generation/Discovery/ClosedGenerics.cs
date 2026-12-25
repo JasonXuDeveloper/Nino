@@ -301,7 +301,8 @@ internal static class ClosedGenerics
         return new DispatchEntry(name, formatter, "", id, IsBase: false, IsTarget: true,
             new EquatableArray<string>(bases), new EquatableArray<string>(interfaces),
             new EquatableArray<GenericAncestor>(genericAncestors), RawBody: false, Flat: false, Middle: false,
-            FlatRuns: false, FlatWrite: false, Sealed: type.IsSealed, DispatchPrefixSize: 0, ClosedGeneric: true);
+            FlatRuns: false, FlatWrite: false, Sealed: type.IsSealed, DispatchPrefixSize: 0, ClosedGeneric: true,
+            PrefetchWrite: !facts.HasFixedClassBody(type));
     }
 
     /// <summary>The type of <paramref name="member"/> (declared by the definition or a base) in the closed type.</summary>

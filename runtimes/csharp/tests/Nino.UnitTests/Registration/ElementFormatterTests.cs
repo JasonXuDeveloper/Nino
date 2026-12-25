@@ -165,7 +165,7 @@ public struct NoteLoopFormatter : INinoFormatter<Note>
 
 /// <summary>
 /// The bytes of <see cref="NotePlainFormatter"/>, with the prefetch a generated formatter of a class has in a project
-/// built with <c>NinoPrefetchLargeCollections</c>: an element's bytes (large, so the smallest long collection
+/// with automatic prefetch: an element's bytes (large, so the smallest long collection
 /// prefetches) and the objects its members point to (counting the calls).
 /// </summary>
 public struct NotePrefetchFormatter : INinoFormatter<Note>
@@ -392,10 +392,38 @@ public class ElementFormatterTests
         Assert.AreEqual(NinoPrefetch.Supported, NotePrefetchFormatter.MemberPrefetches > prefetches,
             "the members of the elements ahead are prefetched where the runtime prefetches");
 
+        // Count member visits on the ordinary paths, including the values inside strided entries.
+        int beforeShort = NotePrefetchFormatter.MemberPrefetches;
+        NinoDirect.Serialize<Note[], ArrayFormatter<Note, NotePrefetchFormatter>>(notes.Take(32).ToArray());
+        Assert.AreEqual(beforeShort, NotePrefetchFormatter.MemberPrefetches, "short run");
+        Check<Note[], ArrayFormatter<Note, NotePrefetchFormatter>, ArrayFormatter<Note, NotePlainFormatter>>(notes);
+        Check<HashSet<Note>, HashSetFormatter<HashSet<Note>, Note, NotePrefetchFormatter>, HashSetFormatter<HashSet<Note>, Note, NotePlainFormatter>>(
+            new HashSet<Note>(notes));
+        Check<Dictionary<int, Note>, DictionaryFormatter<int, Note, UnmanagedFormatter<int>, NotePrefetchFormatter>,
+            DictionaryFormatter<int, Note, UnmanagedFormatter<int>, NotePlainFormatter>>(
+            notes.ToDictionary(note => note.Code));
+
+        void Check<T, TPrefetch, TPlain>(T value)
+            where TPrefetch : struct, INinoFormatter<T>
+            where TPlain : struct, INinoFormatter<T>
+        {
+            int before = NotePrefetchFormatter.MemberPrefetches;
+            CollectionAssert.AreEqual(NinoDirect.Serialize<T, TPlain>(value), NinoDirect.Serialize<T, TPrefetch>(value));
+            Assert.AreEqual(NinoPrefetch.Supported, NotePrefetchFormatter.MemberPrefetches > before, typeof(T).Name);
+        }
+
         // Read into the existing objects, as the interceptors of a top-level Deserialize(data, ref value) do.
         var existing = notes.Select(x => new Note { Code = -1 }).ToArray();
+        for (int i = 0; i < existing.Length; i++)
+            (existing[i], existing[notes[i].Code]) = (existing[notes[i].Code], existing[i]);
         var objects = existing.ToArray();
-        NinoDirect.DeserializePrefetched<Note, NotePrefetchFormatter>(bytes, ref existing);
+        prefetches = NotePrefetchFormatter.MemberPrefetches;
+        NinoDirect.Deserialize<Note[], ArrayFormatter<Note, NotePrefetchFormatter>>(bytes, ref existing);
+        Assert.AreEqual(NinoPrefetch.Supported, NotePrefetchFormatter.MemberPrefetches > prefetches, "reuse");
+        prefetches = NotePrefetchFormatter.MemberPrefetches;
+        var fresh = NinoDirect.Deserialize<Note[], ArrayFormatter<Note, NotePrefetchFormatter>>(bytes);
+        Assert.AreEqual(notes.Length, fresh.Length);
+        Assert.AreEqual(prefetches, NotePrefetchFormatter.MemberPrefetches, "fresh slots");
         CollectionAssert.AreEqual(objects, existing, "the objects are kept");
         CollectionAssert.AreEqual(notes.Select(x => (x.Code, x.Text)).ToList(),
             existing.Select(x => (x.Code, x.Text)).ToList());

@@ -159,7 +159,7 @@ namespace Nino.Core
                 if (NinoGather.InPlace<T, TFormatter>())
                     NinoGather.WriteInPlace<T, Ring>(ref ring, count, ref writer);
                 else
-                    NinoGather.Write<T, TFormatter, Ring>(ring, count, ref writer);
+                    NinoGather.Write<T, TFormatter, Ring>(ring, count, ref writer, fromNodes: true);
             }
             else
             {

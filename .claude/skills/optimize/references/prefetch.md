@@ -1,6 +1,6 @@
 # Prefetch (every runtime)
 
-Part of the `optimize` skill, for every runtime: the design (decided at generation time, eligible element kinds,
+Part of the `optimize` skill, for every runtime: the design (estimated at generation time, selected per run,
 per platform), and every attempt measured in .NET, Go and Rust with why it did or did not land. Read it before
 touching a collection loop's prefetch, `NinoPrefetchLargeCollections`, `PREFETCH_BYTES`, or before trying
 prefetch again anywhere.
@@ -91,22 +91,70 @@ prefetch again anywhere.
   checking each element flipped with assembly load order. The isolated ABBA rerun showed about 1–2%
   median improvement, within noise. Keep the batching variants in the experiment worktree.
 
-- Decide whether a collection loop prefetches when the code is generated, never per element at run time (the owner's
-  design). Eligible: elements of a reference type in a contiguous container (array, `List<T>`, a span of references),
-  since each object and each of its reference members (strings, children) is a separate cache miss. Not eligible:
-  structs, unmanaged and block elements (contiguous; the hardware prefetcher covers them) and linked containers
-  (LinkedList, trees, SortedSet nodes: the next address is known only after loading the node). The decision and a
-  per-type threshold, a cache budget divided by the element's estimated bytes (object size plus a cost per reference
-  member), are `static readonly` values the JIT folds: an ineligible type's listing stays identical to main, an
-  eligible one adds one length compare (`cmp r14d, <const>; jg`) and a cold call. Enter the long loop through the
-  formatter type (the generated forwarder calls `NinoPrefetched.Write<T, Self>`), never through a method keyed on the
-  element type: with T = __Canon that is a runtime generic lookup in every caller. Two stages for elements with
-  reference members: at element i prefetch element i+2D, at i+D prefetch its members' targets. Why: a prefetch on
+- Exclude fixed bodies from write lookahead when generating the dispatch. Use the exact
+  cases, including a concrete root, and emit no guard in the raw pair or direct loops.
+  Keep the read estimate independent. On native Haswell (best of two, e5f9075eb against
+  feat/storage-layer), prefetch took shuffled shape writes from 29.6 to 40.7 ms, set writes
+  from 30.9 to 44.0 ms and map writes from 41.8 to 49.3 ms. Exact type tests and constant
+  widths let the loads overlap already. Shape reuse reads went from 33.8 to 30.8 ms.
+  The same build took scattered item writes from 326 to 89.6 ms and reuse reads from
+  83.4 to 57.5 ms. Keep the two-stage lookahead for eligible objects.
+- Compare nested bodies as well as the top-level method. On the same x64 run,
+  `LockstepFrames` went from 1,097 to 2,074 ns without taking the prefetch path.
+  The four command types have raw bodies. Keep the inline exact tests and leave the
+  containing frame and player loops inline. `PolymorphicClassArray` went from 58.2 to
+  61.3 µs. Its variable body qualifies, so put the length test in the outlined
+  `WriteDenseRun` entry. For keyed entries use the generated `__WriteEntries` instead
+  of sampling the same values in the dictionary. The other 13 cases stayed within 5 %.
+- Keep the ordinary nested loop for recursive dispatch. In the local Arm64 FullOpts listing,
+  `TreeNodeFormatter.__WriteBody` gained a `WriteEach` call for every short child list. Two
+  `asm/loop.sh` pairs went from 6.50 to 8.75 and 6.92 to 9.55 µs. Restoring the inline
+  child loop returned the method to 1,868 B from 1,084 B. Against the original build, Tree
+  took 6.51 µs against 6.39. A small dispatch may inline
+  even when its length test is in the run. On the same machine, forcing the two direct loops
+  out of line took `HotShapes` from 5.93 to 8.05 µs and shrank the caller from 1,232 to 812 B.
+  `StateSnapshot` went from 605 to 731 ns. Keep checking the actual caller, including short
+  nested collections and the off control.
+- Keep the same inlining decision for short runs whether or not a case can prefetch.
+  On native Haswell, `StateSnapshot` took 1,411 ns on feat/storage-layer and 2,045 ns
+  on 09fdd1afb at all four code placements. One variable body (`BuffsComponent`) made
+  the five-case entry `NoInlining`. Each of 64 lists of one to five components copied
+  a 24-byte run and called the entry before it could skip lookahead. The x64 FullOpts
+  listing showed a 152-byte frame in that callee. Keep the original count-based inlining
+  rule, then compare the count once and pass the first slot, count and stride to the
+  cold helper. Taking the address of the whole run cost 94 stack references in
+  `NetEntity.__WriteBody` against 55 on the base in the emulated x64 listing. Passing
+  its fields kept 53. Leave `__WriteEntries` outlined for keys and free slots. Its
+  184-byte frame stayed the same and it checks the count once before the entry loop.
+- Require a full cache's worth of estimated objects for Arm64 demand loads with no member
+  lookahead. A quarter-cache threshold put the 1M shuffled shapes at 23.7 ms against 15.8
+  without prefetch and the set at 19.0 against 11.8. With member lookahead, the same local
+  Arm64 runs of 1M `ScatteredItem` writes went from 37.6 to 22.5 and 34.6 to 23.3 ms. Reuse
+  reads went from 20.8 to 20.2 and 25.0 to 13.2 ms. With only `Supported` changed
+  in the final build, writes took 15.8 against 27.2 ms, reuse reads 27.7 against 44.6.
+  The smaller shapes skipped demand loads. Shuffled shape writes took 6.48 against 6.53 ms,
+  their reuse reads 5.64 against 5.66. These are individual paired medians.
+- Leave fresh allocations alone. On the local Arm64 run, touching the first byte after
+  `Create` in `ReadNew` took 562 ms against 517 for 1M new scattered items. The object is
+  already hot from allocation. The probe only touched valid objects, within their lifetime.
+- Decide eligibility and member access at generation time. Select the chunk driver inside the
+  collection run, after its count is known. Keep top-level interceptors on the ordinary entries.
+  The cache budget divided by the estimated bytes per element is cached per formatter. Past that
+  threshold, sample 17 addresses. A null or eight forward deltas in (0, 1024] leave the ordinary
+  loop in place. For Arm64 reuse reads of small object-only types, count reverse steps too.
+  Share the 16-element driver between flat classes, eligible dispatch, existing-object reads and gathered
+  chunks. Estimate a gathered source by its total count, then bound all loads by the filled prefix.
+  For a dictionary or set, follow the entry stride from the value, preserving the original key
+  writer. Leave sparse entries and linked and tree walks alone. The ordinal loop already stages
+  32 headers and shares the 4,096-element floor with dispatch lookahead. Keep the actual threshold
+  above that floor when the cache budget requires it. Two stages for elements with reference
+  members: at i prefetch element i+2D, at i+D prefetch its members' targets. A prefetch on
   every element cost 14-15 % on 1,000 cached objects, and a large-collection branch that needed a runtime generic
   lookup spilled the caller (Shapes 1 to 7 stack accesses). Platforms: .NET x64 `Sse.Prefetch0`; .NET Arm64 has no
-  scalar prefetch (only SVE's), a load of the object's first byte summed into a sink stands in; Unity through a
-  `NinoKernels` hook to Burst's `Common.Prefetch`, which exists only with the scripting define
-  `UNITY_BURST_EXPERIMENTAL_PREFETCH_INTRINSIC`; Rust `_mm_prefetch` on x86 and `asm!("prfm pldl1keep, ...")` on
+  scalar prefetch (only SVE's), a load through the managed reference summed into a sink stands in.
+  Use the same load on netstandard2.1 Arm64 (Unity and Mono), with WebAssembly off. Probe the highest
+  cache level in Linux and Android's /sys tree, falling back quietly to 32 MiB. Burst's `Common.Prefetch`
+  requires the project-wide `UNITY_BURST_EXPERIMENTAL_PREFETCH_INTRINSIC` define, so Core needs no Burst hook; Rust `_mm_prefetch` on x86 and `asm!("prfm pldl1keep, ...")` on
   aarch64, both in `src/simd.rs`; Go only through an assembly stub, one call per batch; wasm and TypeScript have
   none. .NET, measured and not landed (land/prefetch 10c2f5b, land/prefetch-llc cdd36a9 and 9e28b7d against
   5d474be, `ScatteredTest`; test branch runs 40666897058 and 40691513998): how the long loop takes the writer or
@@ -165,8 +213,10 @@ prefetch again anywhere.
   random placement: the length test's bytes before the loop cost those cases 3-7 % on 7763 every time, the scattered
   gains held in the same run (items 0.50-0.51, read into 0.47-0.51, shapes 0.63-0.66 on 7763; items 0.21 on N2), and
   it did not land. Any test in the top-level path costs this, so it landed as the owner's opt-in, the MSBuild
-  property `NinoPrefetchLargeCollections` (unset, the generated code is main's byte for byte; a run-time setting
-  could not do that, see `jit.md`, "Inlining budget", on the root's budget). Test branch run 40916374747
+  property `NinoPrefetchLargeCollections` at the time. The property is now accepted without effect.
+  The old public entries forward to ordinary formatters. Compare the same benchmark assembly with
+  `NinoPrefetch.Supported` forced false in Core for the off control. Keep a separate comparison against
+  the prior commit to see changes in the caller's code placement (see `jit.md`, "Inlining budget"). Test branch run 40916374747
   against main 9d71c04, per-job medians: unset 0.98-1.03 on EPYC 7763, 9V74 and N2, as the floor (0.97-1.03); set,
   items written 2.0x (7763), 2.1-2.6x (9V74, 9V45), 4.8x (N2), read into 2.0-3.6x, shapes 1.5-1.75x (N2 1.02), with
   NonGenericBase 0.94-0.95 on 7763 and 9V74, the cost the property's docs name.

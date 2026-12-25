@@ -157,7 +157,17 @@ namespace Nino.Core.Internal
 
         /// <summary><see cref="NinoPrefetch.Threshold"/> of the formatter's
         /// <see cref="INinoFormatter.PrefetchBytes"/>.</summary>
-        public static readonly int PrefetchThreshold = NinoPrefetch.Threshold(PrefetchBytes);
+        public static readonly int PrefetchThreshold = NinoPrefetch.Threshold(PrefetchBytes, PrefetchMembers);
+
+        // The ordinal dispatcher and lookahead share the same minimum count. Cache the
+        // combined test so an eligible dispatch entry needs only one comparison.
+        public static readonly int DispatchPrefetchThreshold = Math.Max(NinoPrefetch.LongRun - 1, PrefetchThreshold);
+
+        // A nested serializer can call the same loop again. Keep those calls inline.
+        public static readonly bool OutlineRow = (Traits & NinoBodyTraits.CursorRow) != 0 ||
+            PrefetchThreshold != int.MaxValue &&
+            (Traits & (NinoBodyTraits.Nests | NinoBodyTraits.Deferrable)) !=
+            (NinoBodyTraits.Nests | NinoBodyTraits.Deferrable) && (Traits & NinoBodyTraits.Dispatches) == 0;
 
         /// <summary><see cref="NinoPrefetch.ReverseReadIsLocal"/> of the formatter's objects.</summary>
         public static readonly bool ReverseReadIsLocal =

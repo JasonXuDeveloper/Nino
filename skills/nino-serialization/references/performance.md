@@ -71,7 +71,7 @@ Release, tiered compilation and Dynamic PGO left on (never `TieredCompilation` f
 `<IlcInstructionSet>` for AVX2/AVX-512; Unity IL2CPP Release/Master with Burst. Rust, Go and TypeScript:
 https://nino.xgamedev.net/en/docs/v4/advanced/build-configuration.md
 
-Arrays or `List<T>` of classes much larger than the CPU cache, whose objects were replaced, shuffled or sorted:
-`<NinoPrefetchLargeCollections>true</NinoPrefetchLargeCollections>` in the calling project makes their top-level calls
-prefetch (same bytes; .NET 8+ through the interceptors, nothing in Unity). Short collections get a few % slower.
+Large collections of classes whose objects are scattered in memory are prefetched automatically; there is no setting
+(`NinoPrefetchLargeCollections` has no effect since rc.11: remove it).
+
 If the project sets `InterceptorsNamespaces` itself, append (`$(InterceptorsNamespaces);Mine`), don't replace.

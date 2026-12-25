@@ -104,8 +104,7 @@ is read in place through the span call, several are copied once out of line (`Ni
 1,024 bytes (`StackBytes`), else into a pooled array.
 The `Stream` overloads (and `SerializeAsync` / `DeserializeAsync`) are intercepted to `NinoDirect`'s Stream forms,
 which pass the I/O in `NinoStreams` (out of line, the async state machines included) a writer or reader struct that
-names the resolved formatter (its `__Top` twin where it has one, and the `...Prefetched` forms for arrays and lists of
-prefetching classes): the formatter is called directly, the I/O shared with the regular calls.
+names the resolved formatter (its `__Top` twin where it has one): the formatter is called directly, the I/O shared with the regular calls.
 The bytes are the same: formatters are only declared at compile time, so intercepted and regular calls never
 disagree, and `NinoDirect` calls the formatter with no check. Regular calls read the formatter once, on the first use
 of `T`, into a `static readonly` field (`NinoTopFormatter<T>`), so Tier1 code knows its exact class and calls it

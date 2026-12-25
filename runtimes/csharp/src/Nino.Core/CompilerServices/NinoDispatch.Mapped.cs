@@ -88,8 +88,8 @@ namespace Nino.Core.CompilerServices
             else if (header && table.HasBodies && !WritesCopies(in table, in run))
             {
                 // One call of the direct loop, so that the JIT inlines it, and with it the generated bodies, here.
-                if (table.Ordinals != null && run.Count >= OrdinalAheadThreshold && run.Stride == IntPtr.Size &&
-                    NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
+                if (table.Ordinals != null && run.Count >= NinoPrefetch.LongRun &&
+                    run.Stride == IntPtr.Size && NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
                     WriteOrdinalRun<TBase, TCases>(in table, in run, ref writer);
                 else
                     WritePlannedRun<TBase, TCases>(in table, in run, ref writer);
@@ -122,7 +122,6 @@ namespace Nino.Core.CompilerServices
         }
 
         private const int OrdinalBlockSize = 32;
-        private const int OrdinalAheadThreshold = 4096;
 
         // Finds the entries of a block of elements before it writes them: scattered objects' cache misses overlap, and
         // each jump's target is known early. The buffer holds slots of the table, never references.

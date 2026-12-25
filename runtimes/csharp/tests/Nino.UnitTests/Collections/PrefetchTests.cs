@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 #nullable disable
@@ -47,18 +48,17 @@ public sealed class PrefetchSquare : PrefetchShape
 
 /// <summary>
 /// Long top-level arrays and lists of objects not in allocation order are written, and read into their existing
-/// objects, in runs that prefetch (NinoPrefetch; x64 and Arm64 on .NET 8+, through the interceptors of the calls here):
+/// objects, in runs that prefetch (NinoPrefetch; x64 and Arm64 on .NET 8+, Arm64 on netstandard2.1):
 /// the lengths here are past this machine's threshold, so the runs are taken whatever its cache, and must give the
 /// bytes and objects of the ordinary loop, null slots and partial last runs included. Also: the allocation-order
 /// sample, the cache size the threshold is scaled to, and which formatters and calls the generator makes prefetch
-/// (this assembly is built with NinoPrefetchLargeCollections; without it, nothing changes).
+/// The old project property is accepted without changing the generated code.
 /// </summary>
 [TestClass]
 public class PrefetchTests
 {
     /// <summary>
-    /// Whether PrefetchItem's collections prefetch: x64 or Arm64 on .NET 8+, and generated with the property (not
-    /// with -p:NinoRegularCalls=true, which leaves out the generator's build props).
+    /// Whether PrefetchItem's collections can prefetch on this runtime.
     /// </summary>
     private static bool Prefetches =>
         NinoKind<NinoGen.Nino_UnitTests_PrefetchItemFormatter>.PrefetchThreshold != int.MaxValue;
@@ -261,6 +261,31 @@ public class PrefetchTests
     }
 
     [TestMethod]
+    public void CacheProbeReadsMobileSizesAndFallsBackQuietly()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.AreEqual(32L << 20, NinoPrefetch.LastLevelCache(root));
+            string index = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "index0")).FullName;
+            System.IO.File.WriteAllText(System.IO.Path.Combine(index, "level"), "1\n");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(index, "size"), "64K\n");
+            string last = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "index2")).FullName;
+            System.IO.File.WriteAllText(System.IO.Path.Combine(last, "level"), "3\n");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(last, "size"), "2M\n");
+            Assert.AreEqual(2L << 20, NinoPrefetch.LastLevelCache(root));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(last, "size"), "unavailable");
+            Assert.AreEqual(64L << 10, NinoPrefetch.LastLevelCache(root));
+            Assert.AreEqual(32L << 20, NinoPrefetch.LastLevelCache(System.IO.Path.Combine(last, "size")));
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(root))
+                System.IO.Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void TheCacheIsTheLastLevel()
     {
         long bytes = NinoPrefetch.CacheBytes;
@@ -284,11 +309,9 @@ public class PrefetchTests
     }
 
     [TestMethod]
-    public void TopLevelCallsOfArraysAndListsPrefetch()
+    public void TopLevelCallsUseOrdinaryInterceptors()
     {
-        // The interceptors of this assembly's calls (the Roslyn 4.8+ generator): writes of arrays and lists of a class
-        // that prefetches, and reads into them, go through NinoDirect's ...Prefetched methods; reads of new ones and
-        // calls with other elements do not.
+        // The ordinary entry points must stay independent of the run's prefetch decision.
         var assembly = typeof(PrefetchTests).Assembly;
         var interceptors = assembly.GetTypes().FirstOrDefault(t => t.Name.EndsWith("NinoInterceptors"));
         if (interceptors == null)
@@ -320,12 +343,11 @@ public class PrefetchTests
         }
 
         string all = string.Join(", ", called.Select(c => c.Item1 + "(" + c.Item2.Name + ")"));
-        Assert.IsTrue(called.Contains(("SerializePrefetched", typeof(PrefetchItem[]))), all);
-        Assert.IsTrue(called.Contains(("SerializePrefetched", typeof(List<PrefetchItem>))), all);
-        Assert.IsTrue(called.Contains(("DeserializePrefetched", typeof(PrefetchItem[]))), all);
-        Assert.IsTrue(called.Contains(("DeserializePrefetched", typeof(List<PrefetchItem>))), all);
+        Assert.IsFalse(called.Any(c => c.Item1.EndsWith("Prefetched")), all);
+        Assert.IsTrue(called.Contains(("Serialize", typeof(PrefetchItem[]))), all);
+        Assert.IsTrue(called.Contains(("Serialize", typeof(List<PrefetchItem>))), all);
         Assert.IsTrue(called.Contains(("Deserialize", typeof(PrefetchItem[]))), all);
-        Assert.IsFalse(called.Any(c => c.Item1.EndsWith("Prefetched") && c.Item2 == typeof(PrefetchHolder)), all);
+        Assert.IsTrue(called.Contains(("Deserialize", typeof(List<PrefetchItem>))), all);
     }
 
     /// <summary>The collection a NinoDirect method writes or reads: its value parameter, or what it returns.</summary>
@@ -336,23 +358,6 @@ public class PrefetchTests
             : method.ReturnType != typeof(void) ? method.ReturnType
             : parameters[parameters.Length - 1].ParameterType;
         return type.IsByRef ? type.GetElementType() : type;
-    }
-
-    /// <summary>The build properties the generator reads, as MSBuild hands them over (CompilerVisibleProperty).</summary>
-    private sealed class BuildProperties : AnalyzerConfigOptionsProvider
-    {
-        private sealed class Options : AnalyzerConfigOptions
-        {
-            private readonly Dictionary<string, string> _values;
-            public Options(Dictionary<string, string> values) => _values = values;
-            public override bool TryGetValue(string key, out string value) => _values.TryGetValue(key, out value);
-        }
-
-        private static readonly AnalyzerConfigOptions None = new Options(new Dictionary<string, string>());
-        public BuildProperties(Dictionary<string, string> values) => GlobalOptions = new Options(values);
-        public override AnalyzerConfigOptions GlobalOptions { get; }
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => None;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => None;
     }
 
     [TestMethod]
@@ -370,28 +375,34 @@ public class PrefetchTests
             [NinoType] public sealed class Fixed { public int A; public long B; }
             [NinoType] public struct Value { public int A; public string S; }
             [NinoType] public class Box<T> { public T Item; }
+            [NinoType] public abstract class RawBase { public int Id; }
+            [NinoType] public sealed class RawA : RawBase { public int A; }
+            [NinoType] public sealed class RawB : RawBase { public long B; }
+            [NinoType] public abstract class MixedBase { public int Id; }
+            [NinoType] public sealed class MixedA : MixedBase { public int A; }
+            [NinoType] public sealed class MixedB : MixedBase { public string B; }
             }
             """;
         var compilation = TestCompilation.Create("Pf" + Guid.NewGuid().ToString("N"),
             new[] { CSharpSyntaxTree.ParseText(source, TestCompilation.Parse) });
-        IEnumerable<GeneratedSourceResult> Run(string property)
-        {
-            var properties = new Dictionary<string, string>();
-            if (property != null)
-                properties["build_property.NinoPrefetchLargeCollections"] = property;
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(
-                new[] { new Generator.Generation.NinoGenerator().AsSourceGenerator() },
-                optionsProvider: new BuildProperties(properties));
-            return driver.RunGenerators(compilation).GetRunResult().Results[0].GeneratedSources;
-        }
-
-        // Without the property (or with it false), no formatter prefetches: the generated code is that of before.
-        foreach (string off in new[] { null, "false" })
-            Assert.IsFalse(Run(off).Any(s => s.SourceText.ToString().Contains("Prefetch")), off ?? "unset");
-        var sources = Run("true");
+        var sources = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
+            .RunGenerators(compilation).GetRunResult().Results[0].GeneratedSources;
         string Output(string type) =>
             sources.Single(s => s.HintName == $"NinoGen.Pf_{type}Formatter.g.cs").SourceText.ToString()
                 .Replace("__CS.", "global::Nino.Core.CompilerServices.");
+
+        string dispatch = sources.Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
+        Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.RawBase,"));
+        bool canPrefetch = typeof(NinoPrefetched).GetMethods()
+            .Any(m => m.Name == "TryWriteRow" && m.GetParameters().Length == 4);
+        Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
+        Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.MixedBase,"));
+        int mixed = dispatch.IndexOf("partial struct Pf_MixedBaseFormatter", StringComparison.Ordinal);
+        int entries = dispatch.IndexOf("private static void __WriteEntries", mixed, StringComparison.Ordinal);
+        string run = dispatch.Substring(mixed, entries - mixed);
+        StringAssert.Contains(run, "[__MI(__IL.Inline)]\n    void __C.INinoFormatter.WriteRun");
+        Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.RawBase,"));
+        StringAssert.Contains(dispatch, "public bool HasRawPair => true;");
 
         // Two reference members at most, fields and auto-properties only, read directly.
         string item = Output("Item");
