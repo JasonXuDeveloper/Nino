@@ -192,8 +192,9 @@ says which CPUs and cases moved.
   1.2 to 1.3 times as long, local); that last one lives on in the kernels as `NinoStringRuns.Add<TItem>` (below). Add through one store per
   collection where the JIT allows it: a set or dictionary fills and links every eligible nonempty run
   (`NinoEntries`, [jit-collections.md](references/jit-collections.md)). Fallback adds use the table's own
-  comparer and walk the bucket where required. A `ConcurrentDictionary`'s adds go through an
-  `INinoAdder` of `NinoGather.Adds`; the string kernels keep their own inline adds (`SetAdds`, `GuardedSetAdds`, ...: a store
+  comparer and walk the bucket where required. A fresh `ConcurrentDictionary` makes its nodes as it
+  reads (`ConcurrentTables.Read`, `ConcurrentTables.Build` from the wire) ([jit-collections.md](references/jit-collections.md)); its public adds go through
+  `NinoGather.Adds`. The string kernels keep their own inline adds (`SetAdds`, `GuardedSetAdds`, ...: a store
   generic over the table is an indirect call per entry in code shared over a class, and the set's measured 1.1 times
   as long through one). The dictionary's
   out-of-line write computes the key and value offsets from `MapEntry` and calls the loops on its own writer, a

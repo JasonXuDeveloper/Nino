@@ -46,9 +46,9 @@ write CoreCLR x64's bytes, `Vector<T>` widths, and reading field types by reflec
   `DateTimeOffset` crashed Arm32 .NET: `Visit` now takes a packed or explicit struct's offsets from the model where
   the model gives the runtime's size (`AddPacked`, c1e7c285), and IL2CPP, whose `Pack` never moves a BCL struct field, still reflects over
   its aligned fields. A test checks such a value by writing what it read again and comparing the bytes (BclStructs'
-  `readsByBytes`, 8d9b34bd), never through `Contents`. The conformance JSON projection of `Packed.B` in
-  `structs-values` and `structs-empty-collections` hits the same fault on macOS Arm64; isolate it before blaming the
-  wire reader. [Standalone repro](packed-reflection-repro.cs): copy it to `Program.cs` in a net10.0 console project
+  `readsByBytes`, 8d9b34bd), never through `Contents`. The conformance JSON projection of `Packed.B` hit
+  the same fault on macOS Arm64 (exit 138, depending on where the box lay), so `Nino.Conformance` reads fields through
+  compiled getters (`Layouts.Get`, #470). [Standalone repro](packed-reflection-repro.cs): copy it to `Program.cs` in a net10.0 console project
   with `AllowUnsafeBlocks` enabled; on macOS Arm64 it exits 138 without Nino.
 - Take a fact about a type that the generator sees from generated code, never from reflection at run time (the
   owner's rule): reflection differs per runtime, NativeAOT keeps only the metadata it is asked for, and every probe

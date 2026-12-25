@@ -33,16 +33,21 @@ namespace Nino.Core
             {
                 if (typeof(T) == typeof(Stack))
                 {
-                    var stack = (value as Stack) ?? new Stack();
-                    stack.Clear();
-                    new NinoGather.Adds<Stack, object, LegacyItems.StackAdder>(stack).Add(items.AsSpan(0, count));
+                    // Stack(ICollection) enumerates and pushes too. Avoid its extra enumerator.
+                    var stack = (value as Stack) ?? new Stack(count);
+                    LegacyItems.Publish(items.AsSpan(0, count), new LegacyItems.Push(stack));
                     NinoRecycler.Replace(ref value, (T)(object)stack);
                 }
                 else if (typeof(T) == typeof(Queue))
                 {
-                    var queue = (value as Queue) ?? new Queue();
-                    queue.Clear();
-                    new NinoGather.Adds<Queue, object, LegacyItems.QueueAdder>(queue).Add(items.AsSpan(0, count));
+                    var queue = value as Queue;
+                    if (queue == null && count >= LegacyItems.BulkCount)
+                        queue = new Queue(LegacyItems.Run(items, count));
+                    else
+                    {
+                        queue ??= new Queue(count);
+                        LegacyItems.Publish(items.AsSpan(0, count), new LegacyItems.Enqueue(queue));
+                    }
                     NinoRecycler.Replace(ref value, (T)(object)queue);
                 }
                 else
@@ -50,7 +55,7 @@ namespace Nino.Core
                     var list = value as IList;
                     if (list == null || list.IsReadOnly || (list.IsFixedSize && list.Count != count))
                     {
-                        var replacement = new ArrayList();
+                        var replacement = new ArrayList(count);
                         LegacyItems.FillList(replacement, items, count);
                         list = list?.IsReadOnly == true ? ArrayList.ReadOnly(replacement)
                             : list?.IsFixedSize == true ? ArrayList.FixedSize(replacement) : replacement;
@@ -114,7 +119,10 @@ namespace Nino.Core
             {
                 var list = value ?? new StringCollection();
                 list.Clear();
-                new NinoGather.Adds<StringCollection, string, LegacyItems.StringCollectionAdder>(list).Add(items.AsSpan(0, count));
+                if (count >= LegacyItems.BulkCount)
+                    list.AddRange(items.Length == count ? items : items.AsSpan(0, count).ToArray());
+                else
+                    new NinoGather.Adds<StringCollection, string, LegacyItems.StringCollectionAdder>(list).Add(items.AsSpan(0, count));
                 NinoRecycler.Replace(ref value, list);
             }
             finally
@@ -126,51 +134,136 @@ namespace Nino.Core
 
     internal static class LegacyItems
     {
+        // For short runs the range adapters and ArrayList.InsertRange's temporary copy cost more than Add.
+        public const int BulkCount = 16;
+
         public static void Write<T, TFormatter, TProjection>(IEnumerable value, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TProjection : struct, IProjection<T> =>
             NinoGather.Write<T, TFormatter, Enumerated<T, TProjection, ProjectUntilEnd>>(new(value.GetEnumerator()),
                 value is ICollection counted ? counted.Count : -1, ref writer);
 
+        internal interface ITarget<T> : NinoGather.INativeTarget<T>
+        {
+            void Clear();
+        }
+
+        // A collection hook, a duplicate under the destination's comparer or a resized bucket can reject the last item.
+        internal static void Publish<T, TTarget>(ReadOnlySpan<T> items, TTarget target, LegacyHashGuard guard = null)
+            where TTarget : struct, ITarget<T>
+        {
+            target.Clear();
+            bool filled = false;
+            try
+            {
+                NinoGather.Deliver<T, TTarget>(ref target, items);
+                guard?.UpdateBuckets();
+                filled = true;
+            }
+            finally
+            {
+                if (!filled)
+                    target.Clear();
+            }
+        }
+
         public static void FillList(IList list, object[] items, int count)
         {
-            if (list.IsFixedSize)
+            // A subclass can override Add independently of AddRange.
+            if (count >= BulkCount && list.GetType() == typeof(ArrayList))
             {
-                var target = new AssignListItems(list);
-                NinoGather.Deliver<object, AssignListItems>(ref target, items.AsSpan(0, count));
+                var array = (ArrayList)list;
+                var run = Run(items, count);
+                if (array.Count == count)
+                    array.SetRange(0, run);
+                else
+                {
+                    array.Clear();
+                    array.AddRange(run);
+                }
+            }
+            else if (list.IsFixedSize)
+            {
+                // A fixed-size list cannot be cleared. Keep the replaced prefix in the consumed slots.
+                var target = new AssignListItems(list, items);
+                bool filled = false;
+                try
+                {
+                    NinoGather.Deliver<object, AssignListItems>(ref target, items.AsSpan(0, count));
+                    filled = true;
+                }
+                finally
+                {
+                    if (!filled)
+                        target.Restore();
+                }
             }
             else
-            {
-                list.Clear();
-                new NinoGather.Adds<IList, object, IListAdder>(list).Add(items.AsSpan(0, count));
-            }
+                Publish(items.AsSpan(0, count), new Append(list));
+        }
+
+        // The non-generic constructors take ICollection, not ICollection<T>. Never include the rented tail.
+        public static ICollection Run(object[] items, int count) =>
+            count == items.Length ? items : new Prefix(items, count);
+
+        private sealed class Prefix : ICollection
+        {
+            private readonly object[] _items;
+
+            public Prefix(object[] items, int count) => (_items, Count) = (items, count);
+
+            public int Count { get; }
+            public bool IsSynchronized => false;
+            public object SyncRoot => this;
+            public void CopyTo(Array array, int index) => Array.Copy(_items, 0, array, index, Count);
+            public IEnumerator GetEnumerator() => new RentedItems<object>(_items, Count);
         }
 
         private struct AssignListItems : NinoGather.INativeTarget<object>
         {
             private readonly IList _list;
+            private readonly object[] _items;
             private int _index;
 
-            public AssignListItems(IList list)
+            public AssignListItems(IList list, object[] items)
             {
                 _list = list;
+                _items = items;
                 _index = 0;
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(object item) => _list[_index++] = item;
+            public void Add(object item)
+            {
+                _items[_index] = _list[_index];
+                _list[_index++] = item;
+            }
+
+            public void Restore()
+            {
+                while (_index > 0)
+                    _list[--_index] = _items[_index];
+            }
         }
 
-        public readonly struct StackAdder : INinoAdder<Stack, object>
+        public readonly struct Push : ITarget<object>
         {
+            private readonly Stack _stack;
+            public Push(Stack stack) => _stack = stack;
+            public void Clear() => _stack.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(Stack collection, object item) => collection.Push(item);
+            public void Add(object item) => _stack.Push(item);
         }
 
-        public readonly struct QueueAdder : INinoAdder<Queue, object>
+        public readonly struct Enqueue : ITarget<object>
         {
+            private readonly Queue _queue;
+            public Enqueue(Queue queue) => _queue = queue;
+            public void Clear() => _queue.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(Queue collection, object item) => collection.Enqueue(item);
+            public void Add(object item) => _queue.Enqueue(item);
         }
 
         public readonly struct StringCollectionAdder : INinoAdder<StringCollection, string>
@@ -179,10 +272,14 @@ namespace Nino.Core
             public void Add(StringCollection collection, string item) => collection.Add(item);
         }
 
-        public readonly struct IListAdder : INinoAdder<IList, object>
+        private readonly struct Append : ITarget<object>
         {
+            private readonly IList _list;
+            public Append(IList list) => _list = list;
+            public void Clear() => _list.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(IList collection, object item) => collection.Add(item);
+            public void Add(object item) => _list.Add(item);
         }
 
         public interface IProjection<T>

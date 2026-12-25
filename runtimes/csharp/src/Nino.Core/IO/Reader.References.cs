@@ -79,19 +79,20 @@ namespace Nino.Core
         /// <summary>
         /// Generated code: opens the body of a struct that can hold itself (through a collection, a nullable, a
         /// <c>Lazy</c> or an interface). No class body counts such nesting (<see cref="NinoDepth"/>), so it is counted
-        /// here, with the open class bodies, up to <see cref="NinoSettings.MaxDepth"/>, and the stack is checked every 16
-        /// levels: deeply nested data throws instead of overflowing the stack. Call <see cref="ExitStruct"/> after the
-        /// body. Out of line, as these bodies are: the reader's address reaches a call there already. A body that
-        /// throws leaves the count raised, in a context the failed call drops. Collections that hold themselves count
-        /// their levels here too (<see cref="NestingFormatter{T,TFormatter}"/>).
+        /// here, with the open class bodies, up to <see cref="NinoSettings.MaxDepth"/>, and each level checks the stack
+        /// (from <see cref="NinoDepth.Checked"/> on): deeply nested data throws instead of overflowing the stack. Call
+        /// <see cref="ExitStruct"/> after the body. Out of line, as these bodies are: the reader's address reaches a
+        /// call there already. A body that throws leaves the count raised, in a context the failed call drops.
+        /// Collections that hold themselves count their levels here too (<see cref="NestingFormatter{T,TFormatter}"/>).
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void EnterStruct(Type type)
         {
             var context = _context ??= NinoReadContext.Rent();
-            int open = ++context.Structs;
-            if (open + Depth > NinoLimits.MaxDepth || ((open & 15) == 0 && !NinoDepth.StackLeft()))
+            int levels = ++context.Structs + Depth;
+            if (levels > NinoLimits.MaxDepth ||
+                (levels >= NinoDepth.Checked && !context.StackLeft()))
                 NinoThrow.TooDeep(type);
         }
 

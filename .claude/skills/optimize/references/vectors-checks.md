@@ -266,3 +266,9 @@ ranges](#value-ranges).
   instead of 433, since Debug code reserves the locals of every branch at every level, and the test's 512 KB ran out
   on Windows (#594). As a method called from the branch it is back at 433, and Release code inlines it as before.
   Measure such a change with the `stackSize` of `Rt.OnSmallStack`; `DOTNET_DefaultStackSize` does not reach those threads.
+- Fold each group's result into the running one as soon as it is read, field by field through a `ref`, and never
+  return the accumulating struct of vectors by value. Why: `peaks = Max(peaks, Max(a, b))` over a struct of four
+  vectors held two groups at once and copied the field a three-vector group never uses, which the JIT stored to the
+  stack and loaded back every round: with fewer instructions than the old loop, `DateTimeOffsetTupleArray` read in
+  2,972 ns against 2,047; folded at once (`NinoSignedLanePlan.Raise`) the loop touches no stack and takes 1,850 (local
+  x64 Haswell). Arm64, with 32 registers, showed a gain for both: read the x64 listing of a kernel tuned on Arm64.

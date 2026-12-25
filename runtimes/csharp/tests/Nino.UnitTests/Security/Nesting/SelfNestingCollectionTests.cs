@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using static Nino.UnitTests.Rt;
@@ -52,15 +54,61 @@ public sealed class SelfNestingKinds
     public SelfArrays Arrays;
 }
 
+// Structs that reach themselves through a collection, each in its own way (through a list: UntrustedStructNode). The
+// generator meets each of them again while it finds out what its members need.
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfArrayStruct
+{
+    public SelfArrayStruct[] Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfMapStruct
+{
+    public Dictionary<int, SelfMapStruct> Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfNullableStruct
+{
+    public List<SelfNullableStruct?> Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfObservableStruct
+{
+    public ObservableCollection<SelfObservableStruct> Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfPairA
+{
+    public List<SelfPairB> Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct SelfPairB
+{
+    public List<SelfPairA> Items;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class SelfStructHolder
+{
+    public SelfArrayStruct Struct;
+    public SelfArrayStruct? Maybe;
+}
+
 /// <summary>
-/// Data nesting a collection that holds itself deeper than NinoDepth.Max throws InvalidOperationException, as
-/// [NinoType] bodies do, instead of overflowing the stack (which aborts the process).
+/// Data nesting a collection that holds itself, or a struct that reaches itself through one, deeper than
+/// NinoSettings.MaxDepth throws, as [NinoType] bodies do, instead of overflowing the stack (which aborts the process).
 /// </summary>
 [TestClass]
 public class SelfNestingCollectionTests
 {
     private const int Hostile = 100_000;
-    private const int Legal = 400; // under NinoDepth.Max (512), with the holder's body
+    private const int Legal = 400; // under NinoSettings.MaxDepth (512), with the holder's body
+    private const int Illegal = 1000;
 
     private static byte[] Repeat(byte[] head, byte[] level, int count, byte[] tail)
     {
@@ -92,8 +140,9 @@ public class SelfNestingCollectionTests
     public void SelfHoldingCollectionsAsTheTopLevelType()
     {
         var tree = Nest<SelfTree>(Legal, (outer, inner) => outer.Add(inner));
-        Assert.AreEqual(Legal, Depth(NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(tree)),
-            t => t.FirstOrDefault()));
+        OnSmallStack(() => Assert.AreEqual(Legal, Depth(
+            NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(tree)),
+            t => t.FirstOrDefault())), DepthLimitStack);
         var hostile = new byte[4 * Hostile + 4];
         for (int i = 0; i < Hostile; i++)
             hostile[4 * i] = 1;
@@ -105,9 +154,9 @@ public class SelfNestingCollectionTests
         });
 
         var runtimeOnly = Nest<SelfRuntimeOnly>(Legal, (outer, inner) => outer.Add(inner));
-        var read = (SelfRuntimeOnly)NinoDeserializer.DeserializeBoxed(
-            NinoSerializer.SerializeBoxed(runtimeOnly, typeof(SelfRuntimeOnly)), typeof(SelfRuntimeOnly));
-        Assert.AreEqual(Legal, Depth(read, t => t.FirstOrDefault()));
+        OnSmallStack(() => Assert.AreEqual(Legal, Depth((SelfRuntimeOnly)NinoDeserializer.DeserializeBoxed(
+            NinoSerializer.SerializeBoxed(runtimeOnly, typeof(SelfRuntimeOnly)), typeof(SelfRuntimeOnly)),
+            t => t.FirstOrDefault())), DepthLimitStack);
     }
 
     /// <summary>
@@ -148,6 +197,119 @@ public class SelfNestingCollectionTests
             k => k.Concurrent, c => c.TryGetValue(1, out var next) ? next : null);
         Check(d => new SelfNestingKinds { Arrays = Nest<SelfArrays>(d, (o, i) => o.Add(new[] { i })) }, k => k.Arrays,
             a => a.Count == 0 ? null : a[0][0]);
+    }
+
+    /// <summary>
+    /// Structs that reach themselves through a collection, with levels of one entry and of several, the first of them
+    /// the next level: written, read and read into existing values.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(5)]
+    public void StructsThatReachThemselvesThrowPastTheLimit(int count)
+    {
+        CheckStruct<SelfArrayStruct>(count, "", s => new() { Items = Entries(s, count).ToArray() });
+        CheckStruct<SelfMapStruct>(count, "00000000",
+            s => new() { Items = Enumerable.Range(0, count).ToDictionary(i => i, i => i == 0 ? s : default) });
+        CheckStruct<SelfNullableStruct>(count, "01",
+            s => new() { Items = Entries<SelfNullableStruct?>(s, count).ToList() });
+        CheckStruct<SelfObservableStruct>(count, "",
+            s => new() { Items = new ObservableCollection<SelfObservableStruct>(Entries(s, count)) });
+        CheckStruct<SelfPairA>(count, "", s => new()
+        {
+            Items = Entries(new SelfPairB { Items = Entries(s, count).ToList() }, count).ToList(),
+        }, step: 2);
+
+        // As a class's member, and as its nullable one: behind an empty Struct and a presence byte.
+        foreach (var (member, front) in new[] { ("Struct", ""), ("Maybe", "04000000" + "FFFFFFFF" + "01") })
+        {
+            var body = FromHex(front).Concat(StructLevels(Hostile, count, "")).ToArray();
+            var data = new byte[] { 1 }.Concat(BitConverter.GetBytes(body.Length)).Concat(body).ToArray();
+            OnSmallStack(() => RejectedOnce(
+                () => NinoDeserializer.Deserialize<SelfStructHolder>(data), "deep", member));
+        }
+    }
+
+    private static IEnumerable<T> Entries<T>(T first, int count) =>
+        Enumerable.Range(0, count).Select(i => i == 0 ? first : default);
+
+    /// <summary>
+    /// Structs one in the other: each the length of all that follows, the count of its entries and what stands in
+    /// front of the first one (<paramref name="entry"/>: a key, a presence byte), the next level. No struct ends them,
+    /// so the data is rejected however many <paramref name="levels"/> there are.
+    /// </summary>
+    private static byte[] StructLevels(int levels, int count, string entry)
+    {
+        var level = new byte[4].Concat(BitConverter.GetBytes(count)).Concat(FromHex(entry)).ToArray();
+        var data = Repeat(Array.Empty<byte>(), level, levels, Enumerable.Repeat((byte)0xFF, 64).ToArray());
+        for (int at = 0; at < levels * level.Length; at += level.Length)
+            BitConverter.TryWriteBytes(data.AsSpan(at), data.Length - at - 4);
+        return data;
+    }
+
+    /// <summary>
+    /// Structs nested past the limit throw, written, read and read into existing ones; nested <see cref="Legal"/> deep
+    /// they round-trip. <paramref name="around"/> puts <paramref name="step"/> levels around a struct.
+    /// </summary>
+    private static void CheckStruct<T>(int count, string entry, Func<T, T> around, int step = 1) where T : struct
+    {
+        string name = typeof(T).Name;
+
+        T Nested(int levels)
+        {
+            T value = default;
+            for (int i = 0; i < levels; i += step)
+                value = around(value);
+            return value;
+        }
+
+        void Rejected(int levels, string because)
+        {
+            var data = StructLevels(levels, count, entry);
+            RejectedOnce(() => NinoDeserializer.Deserialize<T>(data), because, name);
+            var existing = Nested(Math.Min(levels, Illegal));
+            RejectedOnce(() => NinoDeserializer.Deserialize(data, ref existing), because, name);
+        }
+
+        // Few enough levels first that one which catches and rethrows fails the test, before it ends the process.
+        OnSmallStack(() => Rejected(50, "Nino:"), DepthLimitStack);
+        OnSmallStack(() =>
+        {
+            Rejected(Hostile, "deep");
+            var error = Assert.ThrowsExactly<InvalidOperationException>(
+                () => NinoSerializer.Serialize(Nested(Illegal)), name);
+            StringAssert.Contains(error.Message, "deep", name);
+        });
+        OnSmallStack(() =>
+        {
+            var bytes = NinoSerializer.Serialize(Nested(Legal));
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T>(bytes)), name);
+        }, DepthLimitStack);
+    }
+
+    /// <summary>
+    /// <paramref name="read"/> throws a NinoDataException that says <paramref name="because"/>, and throws it once: a
+    /// level that catches it and rethrows counts again, and keeps its dispatch on the stack until the last one is done.
+    /// </summary>
+    private static void RejectedOnce(Action read, string because, string name)
+    {
+        int thrown = 0, thread = Environment.CurrentManagedThreadId;
+        EventHandler<FirstChanceExceptionEventArgs> count = (_, e) =>
+        {
+            if (e.Exception is NinoDataException && Environment.CurrentManagedThreadId == thread)
+                thrown++;
+        };
+        AppDomain.CurrentDomain.FirstChanceException += count;
+        try
+        {
+            StringAssert.Contains(Assert.ThrowsExactly<NinoDataException>(read, name).Message, because, name);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= count;
+        }
+
+        Assert.AreEqual(1, thrown, name);
     }
 
     /// <summary>

@@ -255,6 +255,30 @@ namespace Nino.Core
         }
 
         /// <summary>
+        /// Whether a class body that can hold others is too deep to read in place below <paramref name="depth"/>
+        /// open ones (this reader's <see cref="Depth"/>): they are <see cref="NinoDepth.Inline"/> or more, or the stack
+        /// has no room for it (<see cref="NinoReadContext.InPlace"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool IsDeep(int depth)
+        {
+            if (depth < NinoDepth.Checked)
+                return false;
+            var context = NinoReadContext.InPlace(_context, depth);
+            if (context == null)
+                return true;
+            _context = context;
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="IsDeep(int)"/> out of line, for a dispatch: it asks once for all its cases, and the reader's
+        /// address reaches calls there anyway.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal bool IsDeep() => IsDeep(Depth);
+
+        /// <summary>
         /// Defers the body of <paramref name="value"/> (the instance its slot now holds), nested too deep to read
         /// now. Only the context changes: the other fields go by value, so the reader's address reaches no call.
         /// </summary>
@@ -262,14 +286,17 @@ namespace Nino.Core
         internal void DeferBody<T, TFormatter>(T value)
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T> =>
-            _context = DeferBody<T, TFormatter>(value, _context, Pos, _regions);
+            _context = DeferBody<T, TFormatter>(value, _context, Pos, _regions, Depth);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static NinoReadContext DeferBody<T, TFormatter>(T value, NinoReadContext context, int position,
-            int regions)
+            int regions, int depth)
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T>
         {
+            // The stack ran out first: a writer defers no body at this depth, so it is here, in place.
+            if (depth < NinoDepth.Inline)
+                NinoThrow.TooDeep(value.GetType());
             context ??= NinoReadContext.Rent();
             // A tracked object is recorded now: back references to it may come before its body.
             NinoReferenceReadTable.SetPending(context.Refs, value);

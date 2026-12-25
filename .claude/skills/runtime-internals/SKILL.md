@@ -12,9 +12,10 @@ element, rehashing, rebalancing) cost a call or more per element, while its own 
 pass; the price is that every runtime lays those fields out its own way and may change them. So every such path proves its layout at startup and keeps the public API as the fallback, and is
 tested on every runtime it can meet.
 
-- Adopt a raw integer priority queue heap only after validating the runtime's node layout and four-way
-  parent rule. Check the entire wire block and its priority order before copying, keep equal priorities in
-  their original order, and leave custom comparers and capacity growth to public enqueue.
+- Adopt a priority queue's nodes only after validating the runtime's layout and four-way parent rule.
+  Check the entire run against the destination comparer before publishing it. When it is not a heap, enqueue
+  in wire order, never heapify: for `(A,2) (B,1) (C,0) (D,2)` successive enqueues dequeue `CBDA`, the bulk
+  constructor `CBAD` (#599). The two elements at priority 2 come out in opposite orders.
   For writes, reuse the validated node array and copy only the live count, with a version check around the
   copy. The comparer does not matter on write, because the bytes preserve the existing heap order.
 
@@ -134,6 +135,10 @@ What works everywhere so far:
   after tier-up (`ImmutableTreesBuildTheSameOnceTheirBuildersAreOptimized`). To find such a trap, run the fuzzer's
   `worker` with `DOTNET_JitDisasm=<method>` and look for `brk` / `int3` on the hot path.
 - **Hash tables filled this way still count collisions** (`audit-security`: `HashTables`, `ConcurrentTables`).
+  Probe the same `ConcurrentTables.Build` that reads use, with a local node type word until the layout decision
+  is complete. Insert distinct hashes into the same bucket, remove the new head and look up the old one: a
+  duplicate-key probe alone never tests the `_next` store. `Nino.RuntimeTests` also compacts and mutates both
+  raw and padded dictionaries (#599).
 - **Fill a new hash table's entries through their run, then link them** (#355 step 4): a read of a new `HashSet` or
   `Dictionary` that `HashTables.CanInsert` accepts reads its values into the entries with `NinoEntries` (each entry
   the element, a storage element: raw items and blocks scattered by the block kernels at the offsets

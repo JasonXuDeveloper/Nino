@@ -343,10 +343,16 @@ Rules in short:
   Arm64 from 1,828 to 2,772 bytes and x64 from 1,584 to 2,770. The packed `SortedList<uint, uint>` SIMD entry is in
   [jit.md](jit.md), "Inlining budget" (keep singleton stores in the entry).
 
-- Read an `ImmutableStack` or `ImmutableQueue` into an array and `CreateRange` it; do not build its nodes through
-  mirrors. Why: allocating the nodes is the time, and both ways do it, so only the array is saved. Evidence: ints and
-  strings, 32 and 1,000 elements, best of six alternating rounds: built/base 0.84 to 1.01 for stacks, 0.91 to 1.19 for
-  queues (strings slower), with rounds spread wider than that; withdrawn (#355). Local Arm64 only; x64 unmeasured.
+- Pass an `ImmutableStack` or `ImmutableQueue`'s native, unchecked run straight to the BCL's `Create` span
+  overload on 64-bit .NET 8+. Keep the array for other layouts, checks and platforms (older Mono lacks the span
+  overload). Do not rebuild nodes through mirrors: the #355 trial on ints and strings at 32 and 1,000 elements
+  varied more between rounds than between builders. In #599, 1,000 ints took about 4.1 µs to allocate as linked
+  nodes alone or through either BCL constructor, 0.20 µs to decode as an array. Skipping the array saved 4,024 B,
+  matching LuminPack's 32,000 B for the stack and 32,040 B for the queue. Local Arm64 only; x64 unmeasured.
+- Pass only the decoded prefix of a rented legacy sequence to a range API. `ArrayList.SetRange` on a same-size
+  refill avoids `AddRange`'s temporary array. `StringCollection.AddRange` needs an exact array, not the pooled
+  tail. Check what the constructor does: `Stack(ICollection)` enumerates and pushes, taking 7.3 µs for a prefix
+  of 1,000 objects against 4.3 µs pushing into a presized stack (local Arm64, #599).
 
 ## PriorityQueue
 
@@ -498,10 +504,14 @@ Rules in short:
   candidate passed that proof only from the dictionary formatter and left the scatter/add and hash checks
   in `NinoEntries.AddBlock`. #520 uses the shared checked block read and keeps cleanup for published tables.
 
-- Feed a fresh concurrent table's builder from a bounded read-only wire span when its raw pairs match memory
-  and need no value validation. This skips the intermediate gathered chunk. Use the same node builder and
-  bucket checks as the gathered path. The local 1,000-pair concurrent read improved while the scalar-key
-  gate kept user-defined hash code out of the borrowed-input path.
+- Make a fresh concurrent table's nodes as its pairs are read (`ConcurrentTables.Read`), never from a staged array
+  when a pair holds references: the array costs each one another barriered store and a load after the whole run, and
+  `ConcurrentDictionaryPolymorphic` read 12% slower (34.9 to 39.8 µs, local x64 Haswell, #599). Borrow a bounded wire
+  run for primitive or enum keys and native pairs needing no checks. Learn the node type outside the loop (from the
+  staged run of the first read), and walk and store
+  `_next` only on a collision (`runtime-internals`). For 1,000 int pairs the local Arm64 controls took 4.4 µs
+  for allocation and chaining, 4.8 µs with bucket stores instead, 5.0 µs with retyping too; the benchmark read
+  went from 9.8 to 8.5 µs over five alternating processes per build (#599). x64 unmeasured.
 
 - Keep the string dictionary's fill outlined to limit locals in string-heavy bodies. Pass the input
   reference and available byte count and return the consumed bytes. Allocate a fresh table in the same

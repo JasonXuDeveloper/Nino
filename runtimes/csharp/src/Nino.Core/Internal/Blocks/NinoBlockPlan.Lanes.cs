@@ -95,18 +95,18 @@ namespace Nino.Core.Internal
             count -= (int)pairs * 2 * group;
             for (; pairs != 0; pairs--)
             {
-                var a = window.Read(ref source, ref target);
-                var b = window.Read(ref Unsafe.Add(ref source, step), ref Unsafe.Add(ref target, store));
-                peaks = Max<TVector, TOps>(peaks, Max<TVector, TOps>(a, b, window.Checked), window.Checked);
+                Raise<TVector, TOps>(ref peaks, window.Read(ref source, ref target), window.Checked);
+                Raise<TVector, TOps>(ref peaks, window.Read(ref Unsafe.Add(ref source, step),
+                    ref Unsafe.Add(ref target, store)), window.Checked);
                 source = ref Unsafe.Add(ref source, 2 * step);
                 target = ref Unsafe.Add(ref target, 2 * store);
             }
             if (count >= group)
-                peaks = Max<TVector, TOps>(peaks, window.Read(ref source, ref target), window.Checked);
+                Raise<TVector, TOps>(ref peaks, window.Read(ref source, ref target), window.Checked);
             if (count != 0 && count != group)
             {
                 int tail = count - group;
-                peaks = Max<TVector, TOps>(peaks, window.Read(ref Unsafe.Add(ref source, tail * stride),
+                Raise<TVector, TOps>(ref peaks, window.Read(ref Unsafe.Add(ref source, tail * stride),
                     ref Unsafe.Add(ref target, tail * memory)), window.Checked);
             }
 
@@ -115,21 +115,22 @@ namespace Nino.Core.Internal
                    (window.Checked < 3 || ops.Within(peaks.C, limits.C)) && (window.Checked < 4 || ops.Within(peaks.D, limits.D));
         }
 
+        // Only the vectors a group has are assigned, and each group is folded in at once: a copy of the whole struct, or
+        // two groups held until both are read, put peaks of the 256-bit loops on the stack in every round.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Peaks<TVector> Max<TVector, TOps>(Peaks<TVector> x, Peaks<TVector> y, int vectors)
+        private static void Raise<TVector, TOps>(ref Peaks<TVector> peaks, Peaks<TVector> seen, int vectors)
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
         {
             var ops = default(TOps);
             if (vectors > 0)
-                x.A = ops.MaxInts(x.A, y.A);
+                peaks.A = ops.MaxInts(peaks.A, seen.A);
             if (vectors > 1)
-                x.B = ops.MaxInts(x.B, y.B);
+                peaks.B = ops.MaxInts(peaks.B, seen.B);
             if (vectors > 2)
-                x.C = ops.MaxInts(x.C, y.C);
+                peaks.C = ops.MaxInts(peaks.C, seen.C);
             if (vectors > 3)
-                x.D = ops.MaxInts(x.D, y.D);
-            return x;
+                peaks.D = ops.MaxInts(peaks.D, seen.D);
         }
 
         /// <summary>

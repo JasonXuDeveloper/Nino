@@ -334,11 +334,14 @@ public class HashFloodingTests
         var data = NinoSerializer.Serialize(new ConcurrentDictionary<long, int>(keys.ToDictionary(k => k, k => 1)));
         var existing = new ConcurrentDictionary<long, int>(new LongComparer()) { [5] = 5 };
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref existing));
+        Assert.IsTrue(existing.IsEmpty);
         var plain = new ConcurrentDictionary<long, int> { [5] = 5 };
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref plain));
-        // As an interface the existing instance is read through.
+        Assert.IsTrue(plain.IsEmpty);
+        // The interface formatter drops a non-Dictionary instance before trying to read its replacement.
         IDictionary<long, int> asInterface = new ConcurrentDictionary<long, int>();
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref asInterface));
+        Assert.IsNull(asInterface);
     }
 
     [TestMethod]

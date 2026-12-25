@@ -15,10 +15,10 @@ namespace Nino.Core
         {
         }
 
-        // For a class, NinoObject.WriteBody/ReadBody spelled out (as in NinoObject.WriteExact): this is shared code
-        // (TSub is a reference type), where the inlined generic method would look up its generic context on every
-        // call, and ReadBody's copy of the reader for a deep body (in memory here anyway) would be zeroed in the
-        // prolog. Only the deep path goes through ClassBody, out of line.
+        // For a class, NinoObject.WriteBody/ReadBody spelled out: this is shared code (TSub is a reference type),
+        // where the inlined generic method would look up its generic context on every call, and ReadBody's copy of
+        // the reader for a deep body (in memory here anyway) would be zeroed in the prolog. Only the deep path goes
+        // through ClassBody, out of line.
         public override void Serialize(object value, ref Writer writer)
         {
             writer.UnsafeWrite(Id);
@@ -30,21 +30,23 @@ namespace Nino.Core
             }
 
             int depth = writer.Depth;
-            if (depth >= NinoDepth.Inline)
-            {
-                WriteDeep(value, ref writer);
-                return;
-            }
-
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
             {
+                if (depth < NinoDepth.Inline)
+                {
+                    default(TFormatter).WriteBody(As(ref value), ref writer);
+                    return;
+                }
+            }
+            else if (!writer.IsDeep(depth))
+            {
+                writer.Depth = depth + 1;
                 default(TFormatter).WriteBody(As(ref value), ref writer);
+                writer.ExitBody(depth);
                 return;
             }
 
-            writer.Depth = depth + 1;
-            default(TFormatter).WriteBody(As(ref value), ref writer);
-            writer.ExitBody(depth);
+            WriteDeep(value, ref writer);
         }
 
         public override void Deserialize(ref Reader reader, ref object value)
@@ -52,22 +54,24 @@ namespace Nino.Core
             if (!typeof(TSub).IsValueType)
             {
                 int depth = reader.Depth;
-                if (depth >= NinoDepth.Inline)
-                {
-                    ReadDeep(ref reader, ref value);
-                    return;
-                }
-
                 // value is null or exactly a TSub, and the body stores a TSub: the slot is read as a TSub slot.
                 if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
                 {
+                    if (depth < NinoDepth.Inline)
+                    {
+                        default(TFormatter).ReadBody(ref reader, ref Unsafe.As<object, TSub>(ref value));
+                        return;
+                    }
+                }
+                else if (!reader.IsDeep(depth))
+                {
+                    reader.Depth = depth + 1;
                     default(TFormatter).ReadBody(ref reader, ref Unsafe.As<object, TSub>(ref value));
+                    reader.ExitBody(depth);
                     return;
                 }
 
-                reader.Depth = depth + 1;
-                default(TFormatter).ReadBody(ref reader, ref Unsafe.As<object, TSub>(ref value));
-                reader.ExitBody(depth);
+                ReadDeep(ref reader, ref value);
                 return;
             }
 

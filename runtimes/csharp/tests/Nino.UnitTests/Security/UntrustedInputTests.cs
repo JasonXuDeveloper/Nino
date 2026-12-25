@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -111,25 +110,20 @@ public class UntrustedInputTests
     [TestMethod]
     public void DeepStructsThrowInsteadOfOverflowingTheStack()
     {
-        // [V][count = 1] repeated: each struct holds the next, a million deep. Read on a 1 MB thread, which the
-        // depth alone overflowed (the process crashed).
-        var data = Enumerable.Repeat(Ints(7, 1), 1_000_000).SelectMany(b => b).ToArray();
-        Exception thrown = null;
-        var thread = new Thread(() =>
+        // [the length of all that follows][V][count = 1] repeated: each struct holds the next, a million deep. Read on
+        // a 1 MB thread, which the depth alone overflowed (the process crashed).
+        const int levels = 1_000_000;
+        var ints = new int[3 * levels];
+        for (int i = 0; i < levels; i++)
+            (ints[3 * i], ints[3 * i + 1], ints[3 * i + 2]) = (12 * (levels - i) - 4, 7, 1);
+        var data = Ints(ints);
+        Rt.OnSmallStack(() =>
         {
-            try
-            {
-                NinoDeserializer.Deserialize<UntrustedStructNode>(data);
-            }
-            catch (Exception e)
-            {
-                thrown = e;
-            }
+            var thrown = Assert.ThrowsExactly<NinoDataException>(
+                () => NinoDeserializer.Deserialize<UntrustedStructNode>(data));
+            StringAssert.StartsWith(thrown.Message, "Nino:");
+            StringAssert.Contains(thrown.Message, "deep"); // not the end of the data: the levels were entered
         }, 1 << 20);
-        thread.Start();
-        thread.Join();
-        Assert.IsInstanceOfType<InvalidOperationException>(thrown);
-        StringAssert.StartsWith(thrown.Message, "Nino:");
 
         // Nesting the writer accepts still round-trips.
         var node = new UntrustedStructNode { V = 0 };
