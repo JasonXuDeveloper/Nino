@@ -40,12 +40,15 @@ namespace Nino.Core.CompilerServices
             public bool Enabled { get; }
         }
 
-        /// <summary>Tries the exact read table for a dense refill. Fresh, keyed and deep runs use the normal path.</summary>
+        /// <summary>
+        /// Tries the exact read table for a dense refill. Fresh, keyed and deep runs use the normal path. Deep is what
+        /// the format defers (<see cref="NinoDepth.Inline"/>): a copied body opens no other, so it needs no stack.
+        /// </summary>
         public static bool TryReadMappedRun<TBase, TCases>(ReadMap<TBase> map, in NinoRun run, ref Reader reader)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            if (!map.Enabled || run.Count == 0 || run.Key != NinoRun.NoKey || NinoObject.IsDeep(ref reader) ||
+            if (!map.Enabled || run.Count == 0 || run.Key != NinoRun.NoKey || reader.Depth >= NinoDepth.Inline ||
                 NinoRun.Value<TBase>(ref run.First) == null)
                 return false;
 
@@ -127,10 +130,16 @@ namespace Nino.Core.CompilerServices
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
         {
-            if (checkedLayouts && run.Key == NinoRun.NoKey && !NinoObject.IsDeep(ref reader))
+            if (run.Key != NinoRun.NoKey)
+                ReadKeyedRun<TBase, TCases>(in run, ref reader, 0);
+            // Every case is a fixed body, which opens no other, so only the format's depth counts here, not the stack.
+            // Any other type goes to the registry, which asks about the stack.
+            else if (reader.Depth >= NinoDepth.Inline)
+                ReadRun<TBase, TCases>(in run, ref reader, 0, keyed: false, shallow: false);
+            else if (checkedLayouts)
                 ReadRun<TBase, TCases>(in run, ref reader, 0, keyed: false, raw: true);
             else
-                ReadRun<TBase, TCases>(in run, ref reader, 0);
+                ReadRun<TBase, TCases>(in run, ref reader, 0, keyed: false);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -209,7 +218,9 @@ namespace Nino.Core.CompilerServices
             where TCases : struct, INinoSubtypeCases<TBase>
         {
             int id = reader.UnsafeRead<int>();
-            if (!default(TCases).TryRead(id, ref reader, ref value, prefixChecked: false))
+            // Any case can come here, one that nests too, and its run has not asked about the stack.
+            if (NinoObject.IsDeep(ref reader) ||
+                !default(TCases).TryRead(id, ref reader, ref value, prefixChecked: false))
                 NinoSubtypes<TBase>.DeserializeOther(id, ref reader, ref value);
         }
 

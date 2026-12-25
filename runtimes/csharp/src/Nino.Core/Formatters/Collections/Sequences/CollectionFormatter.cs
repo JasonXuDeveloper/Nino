@@ -133,30 +133,52 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return true;
 
+            // A finally, not a catch that rethrows (see NinoCollections.ReadRented): on .NET 10 every rethrow keeps
+            // about 6 KB of stack until the last one is caught, so a failure inside collections nested 200 deep
+            // needed more than 1 MB on its way out.
+            Exception failure = null;
+            bool read = false;
             try
             {
                 if (CallbackFreeObservableReader && !NinoRecycler.MayRecycle<T, TFormatter>())
                     ListFormatter<List<T>, T, TFormatter>.ReadElements(ref reader, ref list, length, plain: true);
                 else
                     RefillObservableWithCallbacks(ref reader, observable, ref list, length);
+                read = true;
             }
-            catch (Exception failure)
+            catch (Exception e) when (Remember(e, out failure))
             {
-                // A list refill can have changed its contents before an element read fails.
-                try
-                {
-                    NotifyObservableRefill(observable);
-                }
-                catch (Exception notificationFailure)
-                {
-                    failure.Data[nameof(CollectionViews.ObservableEvents<T>.Notify)] = notificationFailure;
-                }
-
-                throw;
+                // Never entered.
+            }
+            finally
+            {
+                if (!read)
+                    NotifyRejectedRefill(observable, failure);
             }
 
             NotifyObservableRefill(observable);
             return true;
+        }
+
+        // A filter that lets every exception pass.
+        private static bool Remember(Exception exception, out Exception failure)
+        {
+            failure = exception;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void NotifyRejectedRefill(ObservableCollection<T> observable, Exception failure)
+        {
+            // A list refill can have changed its contents before an element read fails.
+            try
+            {
+                NotifyObservableRefill(observable);
+            }
+            catch (Exception notificationFailure)
+            {
+                failure.Data[nameof(CollectionViews.ObservableEvents<T>.Notify)] = notificationFailure;
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

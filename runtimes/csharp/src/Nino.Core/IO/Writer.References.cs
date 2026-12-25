@@ -57,8 +57,9 @@ namespace Nino.Core
         public void EnterStruct(Type type)
         {
             var context = _context ??= NinoWriteContext.Rent();
-            int open = ++context.Structs;
-            if (open + Depth > NinoLimits.MaxDepth || ((open & 15) == 0 && !NinoDepth.StackLeft()))
+            int levels = ++context.Structs + Depth;
+            if (levels > NinoLimits.MaxDepth ||
+                (levels >= NinoDepth.Checked && !context.StackLeft()))
                 NinoThrow.WriteTooDeep(type);
         }
 
