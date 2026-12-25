@@ -74,8 +74,8 @@ public interface INinoFormatter                               // what does not d
     int PrefetchBytes => 0;                                   // long collections of a class prefetch its objects
     bool HasMemberPrefetch => false;                          // ... and the objects its members point to
     int PrefetchMembers(object value) => ...;                 // throws: only when HasMemberPrefetch
-    // internal: HasSizedWrite, HasExternalWrite (the queries of Size, TryWriteExternal); HasCursor, WriteStrings,
-    // ReadStrings (a run of pairs holding strings through the string run kernels)
+    // internal: HasSizedWrite, HasExternalWrite (the queries of Size, TryWriteExternal); HasCursorRun, WriteCursorRun,
+    // ReadCursorRun (a run of pairs holding strings through the string run kernels)
 }
 ```
 
@@ -131,10 +131,10 @@ without references alike. A collection's own code is only its top layer: reachin
 measures where the fields are, and what it does after a fill (a table links its entries). Reads fill the same runs,
 one loop per element kind: a run of values in a row (an array, the backing array of a list, whose count is set once it
 is filled, a ring from its start, a span) through the copy, slot and block kernels or value by value; and the entries of
-a new `HashSet<T>` or `Dictionary<TKey, TValue>` through one read for both (`NinoEntries`): a block scattered into the
-entries by the block kernels (every byte written, the hash code and link 0), the string run kernels or value by value
-into their places, then linked (below); into a collection that is not new, each entry read apart and added through one
-store for both tables (`NinoTableAdds`), by the gather's read loops.
+a `HashSet<T>` or `Dictionary<TKey, TValue>` that takes them directly (`CanInsert`: empty, default comparer, layout and
+hashing proven) through one read for both (`NinoEntries`): a block scattered into the entries by the block kernels
+(every byte written, the hash code and link 0), the string run kernels or value by value into their places, then linked
+(below); into any other, each entry read apart and added through the collection.
 
 A collection that is not one contiguous run (a `SortedSet<T>` or `SortedDictionary<TKey, TValue>` tree, a
 `LinkedList<T>` ring, a concurrent dictionary or queue, the immutable lists, sets, dictionaries, queues and stacks of
@@ -267,7 +267,7 @@ code knows.
 what decides. `NinoKind<TFormatter>`, keyed on the formatter alone, holds what the formatter says of every value:
 `Traits` (`BodyTraits`, now a member of the non-generic `INinoFormatter`, with the `NinoBodyTraits.Dispatches` bit the
 generator sets on a polymorphic base's formatter), `IsString` (a `typeof` of `StringFormatter`: the keys a polymorphic
-value's run loop writes), `Cursor` (`HasCursor`), the run loop, the prefetch and the top-level write queries; its fields fold in code shared over a class element, where a field
+value's run loop writes), `Cursor` (`HasCursorRun`), the run loop, the prefetch and the top-level write queries; its fields fold in code shared over a class element, where a field
 of a class generic over the element is a lookup per collection. `NinoKind<T, TFormatter>` holds the kind of a value
 type without references, in this order: raw (an `INinoRawFormatter` whose `NinoLayout` is canonical on this runtime,
 `RawFormatter`'s check read as it is: being unmanaged is not enough), slot (a raw `T?`), block (a `BlockMap`: `DateTimeOffset`,
@@ -289,10 +289,11 @@ deserialization.
   `UnmanagedArrayFormatter<T>`, `ListFormatter<TList, T, TF>`, `DictionaryFormatter<TKey, TValue, TFK, TFV>`,
   and so on. Element formatters are type parameters, so the JIT/AOT compiler inlines element
   (de)serialization into the collection loop.
-  The tuple formatters (`ValueTupleFormatter<T1..Tn, TF1..TFn>`, `TupleFormatter<...>`, arity 1 to 7) and the
+  The tuple formatters (`ValueTupleFormatter<T1..Tn, TF1..TFn>`, `TupleFormatter<...>`, arity 1 to 8) and the
   multidimensional array formatters (`Array2DFormatter` to `Array4DFormatter`) are written by templates,
   `runtimes/csharp/tools/CodeGen` (`dotnet run --project runtimes/csharp/tools/CodeGen`), into `Formatters/TupleFormatters.g.cs` and
-  `Formatters/MultiDimFormatters.g.cs`; unit tests compile the templates and fail when a file is out of date.
+  `Formatters/MultiDimFormatters.g.cs`; unit tests compile the templates and fail when a file is out of date. Arrays
+  of 5 to 32 dimensions share `HigherRankArrayFormatter`.
 * **Generated formatters** are structs in `<Assembly>.NinoGen`, one per `[NinoType]`. Members call
   their formatter as `default(TFormatter).Serialize(...)`, which is a direct, inlinable call.
 * **`CachedFormatter<T>`** is a struct that forwards to the formatter `NinoFormatterCache<T>` holds (an internal
@@ -452,10 +453,11 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     of a chain's depth (`PolymorphicFooBase`'s `FooA` to `FooH`, 12 to 19 of its 20 subtypes each: the benchmark
     project's dispatch file 1.8x as large and the generator benchmark's analysis 1.5x as long, for no measured gain;
     `PolymorphicClassFormatter.ReadBody` still inlines `FooD`'s 20-case switch and runs out of locals, which costs
-    nothing measurable). The dispatch grows the 330-type workload by 12%. Writes call `NinoObject.WriteExact` from
-    the chain (inlined where the caller's budget allows, else shared code): a non-generic method per subtype there
-    too wrote 4.5% fewer instructions for an array of 20 subtypes, but more where the bodies would have been inlined,
-    and cost about 2.5% more compile time on the 330-type workload.
+    nothing measurable). The dispatch grows the 330-type workload by 12%. Writes call
+    `NinoObject.WriteExactShallow` (through `NinoWriteCursor.Body`) from the chain (inlined where the caller's budget
+    allows, else shared code): a non-generic method per subtype there too wrote 4.5% fewer instructions for an array
+    of 20 subtypes, but more where the bodies would have been inlined, and cost about 2.5% more compile time on the
+    330-type workload.
   * A subtype whose body is one raw block (a class that is not version tolerant, keyed or tracked, whose members
     are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoWriteCursor.Raw`: one capacity
     check (`Reserve`) for its type id and body together, then constant-offset stores, instead of one check for the

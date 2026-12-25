@@ -279,8 +279,9 @@ Rules in short:
   one element at a time with its buckets walked. Evidence: with the one helper, 1,000 `int?` read into an existing
   set took 2.22-2.29 us against 4.35-4.58 (local Xeon, AVX-512, processes alternated, three rounds); `ReadSlots` grew
   from 348 to 413 bytes, no other listing changed.
-- Keep the element loop inside `NinoElements.Write`, never in a helper of its own, and call `Write` from the queue's
-  variable-size path: `BlockStride` is a constant of each instantiation, so the block check folds away. Why: where an
+- Keep the element loop inlined in the run write (`NinoRuns.WriteLoop`; `NinoElements.Write` when this was measured),
+  never in a helper of its own, and call `NinoRuns.Write` from the queue's variable-size path: the stride
+  (`NinoKind.Stride`) is a constant of each instantiation, so the block check folds away. Why: where an
   element writes a collection of its own type (a tree), the JIT did not inline the helper, and every level paid one
   more call. Evidence: e4064404's `WriteItems` showed in the Tier1 listings of `SelfTree` as a call from both `Write`
   and `ListFormatter.Serialize`; the runner A/B of the rc.10 review head against main measured SelfTree serialize at
@@ -318,7 +319,8 @@ Rules in short:
   2,445 bytes on x64 cross-JIT; the `DateTimeOffset` caller grew on Arm64 (2,236 to 2,284) and shrank on x64 (1,969 to
   1,934). The wire and 577 generated files matched. Arm64 only; x64 unmeasured.
 - Build a `BlockingCollection<T>`'s (and a `ConcurrentQueue<T>`'s) queue from a rented array through
-  `BclCollections.Run`, a sealed `ICollection<T>` that is its own enumerator, out of line with a local reader;
+  `RentedItems<T>`, a sealed `ICollection<T>` that is its own enumerator, out of line with a local reader
+  (`NinoGather.ReadStaged`);
   never through an `ArraySegment<T>` of it, nor inlined into the formatter. Why: the queue's constructor enumerates its
   argument through `IEnumerable<T>`, and a segment's enumerator is a boxed struct that checks its range per item;
   inlined, the try/finally and the constructor grew every caller. Evidence: 89738283 (segment, inlined) grew the read
@@ -395,8 +397,8 @@ Rules in short:
   linked them by heap index; the builder-only 1,000-item Arm64 test took 1.535x for integers and 1.481x for
   integer pairs compared with the BCL builder. x64 runner measurements pending.
 - Write a collection Nino can only reach through an interface from an array when it holds raw or fixed-size elements
-  (`BlockStride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
-  with `NinoCollections.RentCopied` (`ICollection<T>.CopyTo` into a pooled array) and write the span as one block.
+  (`NinoKind.Stride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
+  with `NinoGather.WriteCopied` (`ICollection<T>.CopyTo` into a gathered chunk) and write them through the run loops.
   `NinoCollections.WriteEnumerable` does it for every interface and `Collection<T>`-like formatter, `GroupingFormatter`
   for groupings (.NET's `Lookup` groupings are lists), out of line with a local writer; a `NinoGrouping` is
   written from its own array for any element type. Elements formatted one by one take the same path from

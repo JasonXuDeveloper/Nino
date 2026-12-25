@@ -66,7 +66,7 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   512-bit path. The November 11 audit after `ed6b9311` found managed 512/256/128 paths for nullable bool slots, flag
   validation, long Latin-1 text and packed pair interleaving. Short Latin-1 reuse now has dedicated 512/256-bit
   adapters (the short-text entry in [vectors-strings.md](vectors-strings.md)); outstanding width work remains in
-  ordered-key validation (`AreStrictlyIncreasingInt32Vector`, Arm64-only `SplitOrderedPairs`), `NinoValueChecks`, and
+  ordered-key validation (`NinoTreeInput<T>.CheckVectors`, Arm64-only `SplitOrderedPairs`), `NinoValueChecks`, and
   Burst's text loops.
   Keep those findings open until their actual entry points, exact ISA guards and tails have been implemented and
   checked; never report all SIMD covered from one widened kernel.

@@ -235,7 +235,8 @@ queues](#priority-queues).
   `ConcurrentQueue` and `ConcurrentStack` (`BclCollections.TryCreate`). Not found: a faster write of a
   `ConcurrentQueue` than its enumerator into a rented array (4,200 ns for 1,000 `int?` against 3,760 for the
   element-by-element write it replaced; `ToArray` 5,000; `CopyTo` does not say how many it copied; not sizing by
-  `Count` 4,500): the queue's own snapshot is the cost.
+  `Count` 4,500): the queue's own snapshot is the cost. (Since then, on .NET 10+, `ConcurrentQueueSegments` writes a
+  queue's fixed-width elements from the snapshot's segments, and `ConcurrentBagQueues` a bag's from its frozen rings.)
 - Keep the checked node walk for nonraw `ConcurrentStack<T>` writes on profiles where reverse gather pays.
   It walks the chain once. Hoisting its cursor to remove one per-node checked GC write barrier lost in both local
   Arm64 runs for polymorphic elements and pairs containing references. Use the contiguous public snapshot for

@@ -117,6 +117,11 @@ User collection types work without attributes: a class derived from `List<T>`, `
 then its own serialized members, so a collection with extra state (for example a synchronized list) keeps both.
 Reuse deserialization reuses the existing collection instance (and so its comparer).
 
+The BCL's non-generic collections (`ArrayList`, `Hashtable`, `Queue`, `Stack`, `SortedList`, their interfaces, the
+`Specialized` ones, and subclasses of `CollectionBase` and `DictionaryBase`) have formatters of their own, for the
+exact types: their items and keys are `object` slots, which hold a `[NinoType]` value or null, except the string
+collections ([spec](../spec/wire-format.md#61-sequences)).
+
 ### User collections
 
 Nino creates a collection only when the slot is `null`, through `NinoActivator<T>.Create()`:
@@ -140,8 +145,9 @@ Nino creates a collection only when the slot is `null`, through `NinoActivator<T
   `HashSet<T>` and `Dictionary<TKey, TValue>` subclasses are filled through the base type, so members hidden with
   `new` (ET's `SyncList`) are not called.
 * What is not supported is reported, never guessed: a collection Nino cannot create (abstract, constructor with
-  required arguments, non-public constructor, required members not set), a struct collection, a non-generic
-  collection (`ArrayList`) and a type implementing `ICollection<T>` for two different
+  required arguments, non-public constructor, required members not set), a struct collection, a class that only
+  implements a non-generic collection interface or derives from one such as `ArrayList`, and a type implementing
+  `ICollection<T>` for two different
   `T` (ambiguous in both resolvers, whatever the interface order) have no formatter: the member is skipped with
   NINO007, and the runtime resolver finds no formatter either. A collection whose `IsReadOnly` is true is a clear
   `InvalidOperationException` when deserialized into. The same key (or set element) twice in the data, under the

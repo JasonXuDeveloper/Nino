@@ -304,8 +304,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `vpandd`, `vptestm`, masked AND) to five (SSE: a shuffle, an AND, `pcmpeqq`, `pandn`, an AND). For 24 bytes the
   flag of a byte lies in its own 16-byte lane or the one before: two `pshufb` (the vector and the one loaded 16 bytes
   earlier, the vector before it at 16 bytes) and a `por` replace the cross-lane `vpermq` moves; with AVX-512 VBMI the
-  flags permuted (`vpermb`/`vpermt2b`) are ANDed with the bytes kept and multiplied, and the results realigned onto
-  the destination's lines as the tiling strides are (`vpermt2d`, `CopyRealigned24`). The raw struct lanes
+  flags permuted (`vpermb`/`vpermt2b`) are ANDed with the bytes kept and multiplied; where no 24-byte element starts
+  a destination line, each line is gathered instead (`NinoNullables.Lanes512.CopyGathered24`). The raw struct lanes
   (`NinoMask.CopyLanes`) take the same form: `pshufb` from the vector loaded a lane earlier, `por` 1 into the other
   kept bytes, `psignb` (Arm64: `cmtst`, `orr`, `and`), with the tables of a period of up to five vectors held in
   registers (`CopyPeriods`). Local in-process A/B, each build in its own AssemblyLoadContext, destination phase
@@ -495,10 +495,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `List<long?>` 234-250 / 250 / 193, a class with that list second 234-256 / 250 / 195, `int?[,]` 122 / 122 / 114,
   `int?[]` 130 / 130 / 116 (at a 28-byte phase c1ccaebf 139, this 135); where elements start a line all three
   164 / 168 / 102 (`long?`, `Vec3?`, `int?`);
-  a copy of the bytes 116 and 62; the 16-byte struct into a writer 3.34-3.40 in all. 24 bytes realign too
-  (`CopyRealigned24`) since their kernel is three operations a vector (the flags permuted, ANDed with the bytes kept,
-  multiplied): `decimal?` 656 to 528 ns with both, in-process A/B; at four or five operations (the lane test) the
-  realigned period took 513 against 510-560. AVX2 has no one-uop dword shift across a 32-byte vector, so it keeps the
+  a copy of the bytes 116 and 62; the 16-byte struct into a writer 3.34-3.40 in all. 24 bytes realigned too at the
+  time (`CopyRealigned24`, since replaced by `CopyGathered24`), their kernel being three operations a vector (the
+  flags permuted, ANDed with the bytes kept, multiplied): `decimal?` 656 to 528 ns with both, in-process A/B; at four
+  or five operations (the lane test) the realigned period took 513 against 510-560. AVX2 has no one-uop dword shift across a 32-byte vector, so it keeps the
   split stores: a plain 32-byte copy 4 bytes past a line took 288-294 ns for 16,000 bytes against 100-103 on the
   line (memcpy 123-129; local Xeon, `DOTNET_EnableAVX512=0`), and the clear adds only 10-20 ns to it; realigning
   the results (`vperm2i128` and `vpalignr`) lost in L1 (350 against 303-315 ns) and matched memcpy only past it
@@ -533,7 +533,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `NullableSlotTests` when the set's values were packed out of its entries and cleaned where they lay).
 - Never read or write slots one at a time through the slot formatter: each goes through its interface and the
   run's kernel (about 7 ns). A collection that takes elements one by one reads the run into a rented array
-  (`NinoCollections.AddSlots`) or, where a slot is its value's memory, moves it as raw elements are
+  (`NinoGather.ReadAll`) or, where a slot is its value's memory, moves it as raw elements are
   (`INinoFormatter<T>.SlotsAreMemory`: a `HashSet<int?>` out of and into its entries, write 1,140 -> 225 ns, read
   into a new set 5,848 -> 4,100, local; one at a time it read in 12,174).
 - Not taken: a presence bitmap with dense values in place of the slots. Both tuned (4-way unrolled, aligned,
@@ -678,9 +678,11 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   faster with the 24-byte check (#300).
 
 - Do not add a single reservation per record (LuminPack's snapshot of each reference member, then one
-  `ReserveRecord`) on top of the flat body's one `Ensure` (`NinoFlat.WriteInline`). Why: SimpleClass, SimpleClasses
-  and NullableObjects writes are within 1.05 of LuminPack 2.0.0-rc.2 on 9V74, 7763, Xeon 6975P and N2 without it
-  (run 47276801859, #302); LuminPack still leads on class reads (EventStream, LockstepFrames, RpcCall: #305).
+  `ReserveRecord`) on top of the flat body's one `Ensure` (`NinoFlat.WriteInline`), except for the short records of
+  a sealed-class run (`TryWriteShortRecord`: constant raw fields and two to four strings, a7786884e). Why:
+  SimpleClass, SimpleClasses and NullableObjects writes are within 1.05 of LuminPack 2.0.0-rc.2 on 9V74, 7763, Xeon
+  6975P and N2 without it (run 47276801859, #302); LuminPack still led on class reads (EventStream, LockstepFrames,
+  RpcCall: #305).
 
 ## Four-slot writes and short reads
 

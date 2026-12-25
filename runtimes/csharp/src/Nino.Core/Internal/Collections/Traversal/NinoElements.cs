@@ -310,8 +310,8 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The bytes of a collection of <paramref name="count"/> elements (-1: null) written as its length and one
-        /// block (<see cref="INinoSizedFormatter{T}"/>), or -1 when its elements are not, or it is too large for an
-        /// array (the regular path reports it).
+        /// block, or -1 when its elements are not written so, or it is too large for an array (the regular path
+        /// reports it).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int SizedBytes<T, TFormatter>(int count) where TFormatter : struct, INinoFormatter<T>

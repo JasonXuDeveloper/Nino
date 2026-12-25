@@ -2,7 +2,7 @@
 
 Part of the `optimize` skill, for every runtime: the design (estimated at generation time, selected per run,
 per platform), and every attempt measured in .NET, Go and Rust with why it did or did not land. Read it before
-touching a collection loop's prefetch, `NinoPrefetchLargeCollections`, `PREFETCH_BYTES`, or before trying
+touching a collection loop's prefetch, `PrefetchBytes`, `PREFETCH_BYTES`, or before trying
 prefetch again anywhere.
 
 - Skip the near run when the formatter prefetches only objects. Even after folding a generated
@@ -156,7 +156,10 @@ prefetch again anywhere.
   cache level in Linux and Android's /sys tree, falling back quietly to 32 MiB. Burst's `Common.Prefetch`
   requires the project-wide `UNITY_BURST_EXPERIMENTAL_PREFETCH_INTRINSIC` define, so Core needs no Burst hook; Rust `_mm_prefetch` on x86 and `asm!("prfm pldl1keep, ...")` on
   aarch64, both in `src/simd.rs`; Go only through an assembly stub, one call per batch; wasm and TypeScript have
-  none. .NET, measured and not landed (land/prefetch 10c2f5b, land/prefetch-llc cdd36a9 and 9e28b7d against
+  none. The rest of this bullet is a record: `INinoPrefetchFormatter` and `INinoPrefetchTopFormatter<T>` are gone
+  (their members are on `INinoFormatter`: `PrefetchBytes`, `HasMemberPrefetch`, `PrefetchMembers`), and
+  `NinoDirect.*Prefetched` stay only for older generated code. .NET, measured and not landed (land/prefetch
+  10c2f5b, land/prefetch-llc cdd36a9 and 9e28b7d against
   5d474be, `ScatteredTest`; test branch runs 40666897058 and 40691513998): how the long loop takes the writer or
   reader decides the cost for every caller, and none of the three ways was free. By reference, the address of the
   caller's writer is taken where `NinoElements.Write` is inlined, so the caller's whole loop keeps it in memory

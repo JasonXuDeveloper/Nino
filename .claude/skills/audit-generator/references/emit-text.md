@@ -105,7 +105,7 @@ byte-identical.
   copy without predicting output size. The isolated registry saved 20.1 KB and four cold project replays saved 461-660
   KB. Cold and edit timing varied. All 577 files matched, incremental model reuse and collection checks passed, and 88
   targeted tests passed (`a411f88c`).
-- Write a single indented line directly instead of allocating a closure for `CodeWriter.Indented`. Four cold replays
+- Write a single indented line with `CodeWriter.IndentedLine`, never through a closure. Four cold replays
   allocated 111-184 KB less with wall time within 0.7%. All 577 files matched, the 572 models were reused on tracked
   edits, and the collection probes passed (`cb904042`).
 - Inspect trimmed line boundaries through a span in `CodeWriter.Line`, and keep writing the original text so the

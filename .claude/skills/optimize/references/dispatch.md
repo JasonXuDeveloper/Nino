@@ -14,8 +14,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
   registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
 - Write closed generic polymorphic bases value by value, and select their closed dispatch once per run only on
-  reads (#346). A run-level write (`__WriteRun` per closed instance) syncs the cursor to the `Writer` around every
-  body: llvm-mca znver5 put the hot path at 13.7 cycles against 9.5. Two runner A/Bs (49754835154,
+  reads (#346). The run-level write tried (`__WriteRun` per closed instance) synced the cursor to the `Writer` around
+  every body: llvm-mca znver5 put the hot path at 13.7 cycles against 9.5. Two runner A/Bs (49754835154,
   49794127723) agreed on Zen 5: 9V45 `SerializeGenericSealedClassTupleBase` 0.77 and `ManagedTupleBase` 0.86,
   9V74 `OpenClassTupleBase` 0.72, while the Xeon 6975 and N2 gained up to 1.30. Revisit only with a write loop
   that keeps the cursor in registers across bodies.
@@ -147,7 +147,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   lists, head 70fe1544 against its bench base, base-vs-base floors 0.99-1.01, MemoryPack's rows 0.99-1.01 as the null
   control) serialize took 0.35 (EPYC 7763, n=36) to 0.42 (Xeon 8573C) of the time and deserialize 0.52 (Neoverse-N2)
   to 0.58 (EPYC 9V74), the JIT included. (2) Shared generic code where a formatter's type argument holds a class
-  (`NinoElements.ReadEach` over `Box<(class, int)>`): the element's `Deserialize` is found in the generic dictionary,
+  (`NinoRuns.ReadEachValue` over `Box<(class, int)>`): the element's `Deserialize` is found in the generic dictionary,
   a fat-pointer call per element on NativeAOT, `call rax` at Tier1, `il2cpp_rgctx_method` on IL2CPP: no direct form.
   (3) Gone (#346): the netstandard builds' block loops called each value through `NinoBlockPlan.Formatter` (a boxed
   `INinoBlockFormatter`), and slots through `NinoSlots.Formatter`; the block and slot members are now members of
@@ -174,9 +174,9 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   block formatter (its `typeof` tests in `NinoKind` and `NinoElements` are gone). #355 PR 3 put every contiguous collection on
   one cursor (`NinoRun`) and one write loop per kind (`NinoRuns`): `WordKey`, `WriteElements` and the pair entry points
   went for `WriteRun`, the set's and the dictionary's entries are one storage element (`NinoSetEntryFormatter`, `NinoMapEntryFormatter`) with the items it moves, and
-  `ImmutableArray` writes its array. Left deciding for themselves, each for its step: the dedicated raw and nullable
+  `ImmutableArray` writes its array. Left deciding for themselves at that step: the dedicated raw and nullable
   array and list formatters chosen by binding, `PriorityQueueHeap`'s int pair (the storage view), and Nino.Immutable's
-  `Slots<T>.Possible`. What stays is not a
+  `Slots<T>.Possible` (gone since). What stays is not a
   formatter type parameter: `INinoRawArrayFormatter` (below) and the marker `INinoRawFormatter`, tested as a type. (4) The
   user-extensible points
   above. Per top-level call, not per value: calls the interceptors leave alone (generic methods, another assembly's
@@ -185,11 +185,12 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   under NativeAOT, and the dead virtual branches stay in the code; generic `[NinoType]`s use no `CachedFormatter`
   (Unity kernels and IL2CPP).
 - Split exact BCL collection paths from interface snapshots when a concrete API does the same work. Test the
-  runtime type before calling the concrete API so a subclass's interface implementation still runs. In
-  `ProducerConsumerFormatter.Serialize` (afc6ee93), the exact `ConcurrentQueue<T>` fixed-width path calls
-  `ConcurrentQueue<T>.ToArray` directly and keeps the other snapshots out of line. On local Arm64 FullOpts,
-  the variable-width queue entry and its helper together went from 2,340 to 1,336 bytes. Fixed-width queues
-  still allocate the bulk snapshot.
+  runtime type before calling the concrete API so a subclass's interface implementation still runs. A record of
+  that for `ConcurrentQueue<T>` (afc6ee93, replaced since: the queue is now written through its enumerator, or by
+  `ConcurrentQueueSegments` for fixed-width elements on .NET 10+): the exact fixed-width path in
+  `ProducerConsumerFormatter.Serialize` called `ConcurrentQueue<T>.ToArray` directly and kept the other snapshots
+  out of line. On local Arm64 FullOpts, the variable-width queue entry and its helper together went from 2,340 to
+  1,336 bytes.
 - Reuse concurrent queue construction for blocking collection reads. Rent the temporary array for the
   bulk path, and construct empty and single-item queues directly. Renting for a single item made the
   raw case slower and allocated 8 B more. The direct path recovered the local single-int timing and
@@ -363,12 +364,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   marked to inline (the non-flat ones too) left GenericSealedClassTupleBase where it was (Lumin/Nino 0.84 against
   0.83) and GenericOpenClassTupleBase within noise (0.91 against 0.93), while FooArray in a random order went 1.09 to
   0.99, NonGenericBase 1.09 to 1.00 and GenericIntBase 1.04 to 0.99. What those two cases cost is shared generic code:
-  `ProbeBox<T>` over a tuple holding a class is compiled once for every reference type argument, so `NinoRuns.ReadEach`
+  `ProbeBox<T>` over a tuple holding a class is compiled once for every reference type argument, so the value-type
+  read loop (`NinoRuns.ReadEachValue`)
   calls the formatter's `Deserialize` through a runtime lookup (`call rax`) and `__ReadSubtype` picks the closed
   dispatch through the method's generic context per element, before the case's `ReadBody` call (four calls per
   element against one for a non-generic base). Read such a run in the closed instance's own dispatch class instead
   (#441): `INinoFormatter.HasReadRun` / `ReadRun` (non-generic, as `WriteRun`), asked once per collection by
-  `NinoRuns.ReadClasses`; the generic base's formatter selects `__NinoDispatch<n>.__ReadRun` by `typeof` once, and that
+  `NinoRuns.ReadClassCore`; the generic base's formatter selects `__NinoDispatch<n>.__ReadRun` by `typeof` once, and that
   loop, in a non-generic class, reads each id and runs the switch with every case's `NinoObject.ReadExactShallow`
   inline, so a value costs one call, its body's `ReadBody`. Local x64, Tier1, LuminPack 2.0.0-rc.2 in the same
   processes, Nino and LuminPack sampled alternately, base `feat/storage-layer` 1d74935d and head alternated, 8 rounds:
