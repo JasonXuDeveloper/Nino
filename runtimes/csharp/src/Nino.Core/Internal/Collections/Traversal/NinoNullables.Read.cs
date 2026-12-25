@@ -123,10 +123,10 @@ namespace Nino.Core
             if (storage == Storage.Fresh && count <= 4 && VectorPayload)
                 return NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: false);
 
-            // One pass checks and copies, into fresh storage too; reused storage on x64 takes the lined copy.
+            // One pass checks and copies, into fresh storage too; x64 lines its stores up with the target.
             if (Vector128.IsHardwareAccelerated && count >= 128 &&
                 NinoChecks.TryFlagMask(Stride, out var mask))
-                return storage == Storage.Reused && !AdvSimd.Arm64.IsSupported
+                return !AdvSimd.Arm64.IsSupported
                     ? NinoChecks.CopyFlagsLinedBest(ref destination, ref src, bytes, mask)
                     : NinoChecks.CopyFlagsBest(ref destination, ref src, bytes, mask);
 
