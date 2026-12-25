@@ -65,6 +65,7 @@ public class HashFloodingTests
     [TestMethod]
     [DataRow(50)]
     [DataRow(101)]
+    [DataRow(102)]
     [DataRow(500)]
     [DataRow(5000)]
     public void StringMapsSwitchToRuntimeInsertionOnCollisions(int count)

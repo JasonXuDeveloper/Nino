@@ -96,6 +96,10 @@ namespace Nino.Core.Internal
         /// (<see cref="Utf8StringFormatter"/>): a run of them is moved by the string run kernels
         /// (<see cref="NinoStringRuns"/>), one call not generic over the element. A <c>typeof</c>, as
         /// <see cref="IsString"/>: a constant in code shared over a class too, where a field of this class is not.
+        /// The private <c>NinoRuns.Write</c> and <see cref="NinoCollections.WriteSpan{T,TFormatter}"/>, inlined into
+        /// every collection's write, write the two tests out: the JIT folds those while it imports the method, and a
+        /// property only once it has inlined it, which left the run on the stack of writes without a string (asm.py,
+        /// Arm64: an array of classes 6 to 13 stack accesses, an <c>int[][]</c> 64 to 145).
         /// </summary>
         public static bool Strings
         {

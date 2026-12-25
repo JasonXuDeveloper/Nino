@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -36,29 +33,28 @@ namespace Nino.Core
         {
             int capacity = Capacity(length, available);
             var created = CreateWithCapacity(capacity);
-            int read = length == 0 ? 0 : ReadFreshCursorEntries(created, length, ref data, available, capacity == length);
+            int read = 0;
+            if (length != 0)
+            {
+                // Create gave the new table the default comparer and reserved every entry on this path.
+                // A seeded comparer or clamped capacity still needs the instance check.
+                read = CanFill(created, length, capacity == length)
+                    ? FillAndLinkCursorEntries(created, length, ref data, available)
+                    : AddCursorEntries(created, length, ref data, available);
+            }
             dictionary = created;
             return read;
         }
 
         /// <summary>
         /// Reads <paramref name="length"/> pairs holding strings (not 0, <see cref="CursorPairs"/>) into
-        /// <paramref name="dictionary"/>, new or emptied, from the data at <paramref name="data"/>
+        /// <paramref name="dictionary"/>, emptied, from the data at <paramref name="data"/>
         /// (<paramref name="end"/> bytes). Returns the bytes read. Keep the fill and add dispatch on this closed
         /// dictionary type so a reference-type argument does not require a generic method lookup for each step.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadCursor(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end,
-            bool unpublished) =>
-            unpublished
-                ? ReadFreshCursorEntries(dictionary, length, ref data, end, Capacity(length, end) == length)
-                : ReadExistingCursorEntries(dictionary, length, ref data, end);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadExistingCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
-            int end)
+        private static int ReadCursor(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
-            var table = new MapTable<TKey, TValue>(dictionary);
             if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
             {
                 var map = Unsafe.As<Dictionary<string, TValue>>(dictionary);
@@ -68,33 +64,17 @@ namespace Nino.Core
                             map, length, ref data, end)
                         : NinoDictionary.RefillGuardedPairs<TValue, Utf8StringFormatter, TValueFormatter>(
                             map, length, ref data, end);
-                return AddCursorEntries(table, length, ref data, end, walk: false);
             }
-            return table.CanInsert(length)
-                ? FillExistingCursorEntries(table, length, ref data, end)
-                : AddCursorEntries(table, length, ref data, end, table.Walks);
+            else if (HashTables.CanInsert(dictionary, length))
+                return FillExistingCursorEntries(dictionary, length, ref data, end);
+            return AddCursorEntries(dictionary, length, ref data, end);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadFreshCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
-            int end, bool sizedForAll)
-        {
-            var table = new MapTable<TKey, TValue>(dictionary);
-            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
-                return AddCursorEntries(table, length, ref data, end, walk: false);
-
-            // Create gave the new table the default comparer and reserved every entry on this path.
-            // A seeded comparer or clamped capacity still needs the instance check.
-            return CanFill(table, length, sizedForAll)
-                ? FillAndLinkCursorEntries(table, length, ref data, end)
-                : AddCursorEntries(table, length, ref data, end, table.Walks);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool CanFill(MapTable<TKey, TValue> table, int length, bool sizedForAll)
+        private static bool CanFill(Dictionary<TKey, TValue> dictionary, int length, bool sizedForAll)
         {
             if (!sizedForAll || NinoLimits.Untrusted)
-                return table.CanInsert(length);
+                return HashTables.CanInsert(dictionary, length);
 
             // The plan only needs to know whether the value holds references. A closed plan
             // saves a generic static lookup for every map of a reference type.
@@ -104,31 +84,36 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int FillExistingCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        private static int FillExistingCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end)
         {
-            try
-            {
-                return FillAndLinkCursorEntries(table, length, ref data, end);
-            }
-            catch
-            {
-                table.Unlink();
-                throw;
-            }
+            using var fill = new NinoFill<MapTable<TKey, TValue>>(new MapTable<TKey, TValue>(dictionary));
+            int read = FillAndLinkCursorEntries(dictionary, length, ref data, end);
+            fill.Keep();
+            return read;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FillAndLinkCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end)
+        private static int FillAndLinkCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
+            int end)
         {
-            // The formatter binding proves the value type. A value-type key then has no shared-class argument in
-            // the run or link kernel either.
-            if (typeof(TValueFormatter) == typeof(StringFormatter))
-                return FillAndLinkStringValues(table.Dictionary, length, ref data, end, utf8: false);
-            if (typeof(TValueFormatter) == typeof(Utf8StringFormatter))
-                return FillAndLinkStringValues(table.Dictionary, length, ref data, end, utf8: true);
+            int read;
+            if (NinoKind<TValueFormatter>.Strings)
+            {
+                // The formatter binding proves the value type. A value-type key then has no shared-class argument in
+                // the run or link kernel either.
+                var map = Unsafe.As<Dictionary<TKey, string>>(dictionary);
+                read = NinoKind<TValueFormatter>.IsString
+                    ? NinoDictionary<TKey, string, TKeyFormatter, StringFormatter>.ReadCursorEntries(
+                        map, length, ref data, end)
+                    : NinoDictionary<TKey, string, TKeyFormatter, Utf8StringFormatter>.ReadCursorEntries(
+                        map, length, ref data, end);
+                HashTables.Link(map, length);
+                return read;
+            }
 
-            int read = ReadCursorEntries(table.Dictionary, length, ref data, end);
-            table.Link(length);
+            read = ReadCursorEntries(dictionary, length, ref data, end);
+            HashTables.Link(dictionary, length);
             return read;
         }
 
@@ -142,32 +127,23 @@ namespace Nino.Core
                 in run, KeyOffset, ValueOffset, ref data, end, default);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FillAndLinkStringValues(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
-            int end, bool utf8)
-        {
-            var map = Unsafe.As<Dictionary<TKey, string>>(dictionary);
-            int read = utf8
-                ? NinoDictionary<TKey, string, TKeyFormatter, Utf8StringFormatter>.ReadCursorEntries(
-                    map, length, ref data, end)
-                : NinoDictionary<TKey, string, TKeyFormatter, StringFormatter>.ReadCursorEntries(
-                    map, length, ref data, end);
-            HashTables.Link(map, length);
-            return read;
-        }
-
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int AddCursorEntries(MapTable<TKey, TValue> table, int length, ref byte data, int end,
-            bool walk)
+        internal static int AddCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
-            var dictionary = table.Dictionary;
-            if (!walk && NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString)
-                return NinoItems.ReadGuardedStrings(Unsafe.As<Dictionary<string, string>>(dictionary), length,
-                    ref data, end);
+            // Keys the dictionary guards itself, beside a string or a raw value, stay in the cursor.
+            if (HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.IsString)
+            {
+                if (NinoKind<TValueFormatter>.IsString)
+                    return NinoItems.ReadGuardedPairs<string, StringFormatter>(
+                        Unsafe.As<Dictionary<string, string>>(dictionary), length, ref data, end);
+                if (ValueKind == NinoElementKind.Raw && NinoLayout<TValue>.CopiesAsIs)
+                    return NinoItems.ReadGuardedPairs<TValue, NinoStructItem<TValue>>(
+                        Unsafe.As<Dictionary<string, TValue>>(dictionary), length, ref data, end);
+            }
 
             // Cursor pairs already read from this bounded, context-free window.
             var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, end));
-            ReadPairs(dictionary, length, ref reader, walk);
+            ReadPairs(dictionary, length, ref reader);
             return end - reader.Remaining;
         }
 

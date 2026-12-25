@@ -288,8 +288,6 @@ namespace Nino.Codegen.Targets
             ? _target.BaseShape(Model, Model.BaseValue)
             : null;
 
-        public List<string> InterfaceNames => _target.SupportedInterfaces(Model).Select(_target.Name).ToList();
-
         /// <summary>The interfaces it implements, a generic one with its arguments (as a shape), else by name.</summary>
         public List<TsBase> Interfaces => Model.Interfaces.Select((i, n) => (i, n))
             .Where(x => _target.SupportedInterfaces(Model).Contains(x.i))

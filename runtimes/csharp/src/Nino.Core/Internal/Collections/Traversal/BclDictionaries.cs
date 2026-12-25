@@ -412,10 +412,13 @@ namespace Nino.Core
             KeyValuePair<TKey, TValue>[] pairs, int length)
         {
             var set = CollectionFields.Set(dictionary);
+            ref var first = ref Unsafe.As<KeyValuePair<TKey, TValue>, CollectionFields.PairMirror<TKey, TValue>>(
+                ref NinoUnsafe.GetArrayDataReference(pairs));
             // The tree's comparer wraps the keys. The default comparison for value keys can inline directly.
-            bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 &&
+            bool? ordered = typeof(TKey).IsValueType && SortedSetNodes.Layout != 0 && CollectionFields.PairLayout.Mirrors &&
                             ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default)
-                ? SortedSetTrees.IncreasingDefaultKeys(pairs, length)
+                ? SortedSetTrees.InOrder<TKey, DefaultOrder>(ref first.Key, Unsafe.SizeOf<KeyValuePair<TKey, TValue>>(),
+                    length, null)
                 : null;
             if (SortedSetTrees.Fill(set, pairs, length, ordered) == length)
                 return true;
@@ -722,8 +725,6 @@ namespace Nino.Core
         /// <remarks><paramref name="count"/> is not 0 and at most the array's length.</remarks>
         private static bool InOrder(TKey[] keys, int count, IComparer<TKey> comparer)
         {
-            // Indexed from the first key, without a bounds check per key. An index, not a cursor: a cursor bumped
-            // around the comparer's call was kept on the stack.
             ref TKey first = ref NinoUnsafe.GetArrayDataReference(keys);
             if (!typeof(TKey).IsValueType)
             {
@@ -739,30 +740,10 @@ namespace Nino.Core
                     NumericOrder(ref first, count) is { } ordered)
                     return ordered;
 #endif
-                return InOrder<DefaultOrder>(ref first, count, comparer);
+                return SortedSetTrees.InOrder<TKey, DefaultOrder>(ref first, Unsafe.SizeOf<TKey>(), count, comparer);
             }
 
-            return InOrder<CustomOrder>(ref first, count, comparer);
-        }
-
-        private readonly struct DefaultOrder { }
-        private readonly struct CustomOrder { }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool InOrder<TOrder>(ref TKey first, int count, IComparer<TKey> comparer)
-            where TOrder : struct
-        {
-            for (int i = 1; i < count; i++)
-            {
-                TKey previous = Unsafe.Add(ref first, i - 1);
-                TKey current = Unsafe.Add(ref first, i);
-                int order = typeof(TOrder) == typeof(DefaultOrder)
-                    ? Comparer<TKey>.Default.Compare(previous, current)
-                    : comparer.Compare(previous, current);
-                if (order >= 0)
-                    return false;
-            }
-            return true;
+            return SortedSetTrees.InOrder<TKey, CustomOrder>(ref first, Unsafe.SizeOf<TKey>(), count, comparer);
         }
 
         private static bool HasNullKey(KeyValuePair<TKey, TValue>[] pairs, int count)

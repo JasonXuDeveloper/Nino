@@ -501,6 +501,44 @@ public class SortedCollectionFastPathTests
         }
     }
 
+    /// <summary>
+    /// The one order check, over a sorted list's keys and over a sorted dictionary's pairs, compares every two
+    /// neighbors: a single swap is sorted and a single repeat rejected, wherever it is.
+    /// </summary>
+    [TestMethod]
+    public void OneKeyOutOfOrderIsFoundAnywhere()
+    {
+        Check(i => i * 3, i => (byte)i);
+        Check(i => i * 3, i => "v" + i);
+        Check(i => new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), i => "v" + i);
+        Check(i => "k" + i, i => i);
+
+        static void Check<TKey, TValue>(Func<int, TKey> key, Func<int, TValue> value)
+        {
+            var ordered = Enumerable.Range(0, 6)
+                .Select(i => new KeyValuePair<TKey, TValue>(key(i), value(i))).ToArray();
+            for (int i = 1; i < ordered.Length; i++)
+            {
+                var pairs = ordered.ToArray();
+                (pairs[i - 1], pairs[i]) = (pairs[i], pairs[i - 1]);
+                byte[] swapped = NinoSerializer.Serialize(pairs);
+                string name = $"<{typeof(TKey).Name}, {typeof(TValue).Name}> at {i}";
+                CollectionAssert.AreEqual(ordered,
+                    NinoDeserializer.Deserialize<SortedDictionary<TKey, TValue>>(swapped).ToArray(), name);
+                CollectionAssert.AreEqual(ordered,
+                    NinoDeserializer.Deserialize<SortedList<TKey, TValue>>(swapped).ToArray(), name);
+
+                pairs = ordered.ToArray();
+                pairs[i] = pairs[i - 1];
+                byte[] twice = NinoSerializer.Serialize(pairs);
+                Assert.ThrowsExactly<NinoDataException>(() =>
+                    NinoDeserializer.Deserialize<SortedDictionary<TKey, TValue>>(twice), name);
+                Assert.ThrowsExactly<NinoDataException>(() =>
+                    NinoDeserializer.Deserialize<SortedList<TKey, TValue>>(twice), name);
+            }
+        }
+    }
+
     [TestMethod]
     public void SortedCollectionsReadPairsOutOfOrder()
     {

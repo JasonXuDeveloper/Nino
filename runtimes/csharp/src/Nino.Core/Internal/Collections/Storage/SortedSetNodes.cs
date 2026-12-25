@@ -82,16 +82,32 @@ namespace Nino.Core.Internal
         public static object RootOf<T>(SortedSet<T> set) =>
             SortedSetNodes.Layout != 0 && CanFill(set) ? CollectionFields.Root(set) : null;
 
-
-        internal static bool IncreasingDefaultKeys<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
+        /// <summary>
+        /// Whether <paramref name="count"/> keys, <paramref name="stride"/> bytes apart, are strictly ascending. Typed by
+        /// the key alone, so that code shared over class values still inlines the default comparison.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool InOrder<TKey, TOrder>(ref TKey first, nint stride, int count, IComparer<TKey> comparer)
+            where TOrder : struct
         {
-            ref var first = ref NinoUnsafe.GetArrayDataReference(pairs);
-            for (int i = 1; i < count; i++)
-                if (Comparer<TKey>.Default.Compare(Unsafe.Add(ref first, i - 1).Key, Unsafe.Add(ref first, i).Key) >= 0)
+            // By offset, not by cursor: a cursor bumped around the comparer's call was kept on the stack.
+            for (nint at = 0, last = (count - 1) * stride; at < last; at += stride)
+            {
+                TKey previous = Unsafe.AddByteOffset(ref first, at);
+                TKey current = Unsafe.AddByteOffset(ref first, at + stride);
+                int order = typeof(TOrder) == typeof(DefaultOrder)
+                    ? Comparer<TKey>.Default.Compare(previous, current)
+                    : comparer.Compare(previous, current);
+                if (order >= 0)
                     return false;
+            }
             return true;
         }
     }
+
+    // The order a check compares in, as a type argument: the default comparer's, inlined, or the passed comparer's.
+    internal readonly struct DefaultOrder { }
+    internal readonly struct CustomOrder { }
 
     /// <summary>
     /// The nodes of <see cref="SortedSet{T}"/> (an internal class) made as <see cref="Nino.Core.Internal.ObjectTypes"/>

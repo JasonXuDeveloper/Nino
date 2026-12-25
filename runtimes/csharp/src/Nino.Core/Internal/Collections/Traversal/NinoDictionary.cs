@@ -1,9 +1,6 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -214,25 +211,11 @@ namespace Nino.Core
             {
                 read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
                     map, length, ref data, available);
-                if (!HashTables.TryLinkStringMap(map, length))
-                    map = RetryStringMap(map, length);
+                HashTables.LinkStringMap(map, length);
             }
             else if (length != 0)
-            {
-                if (NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString)
-                    read = NinoItems.ReadGuardedStrings(Unsafe.As<Dictionary<string, string>>(map), length,
-                        ref data, available);
-                else if (NinoKind<TKeyFormatter>.IsString &&
-                         NinoKind.Of<TValue, TValueFormatter>() == NinoElementKind.Raw && NinoLayout<TValue>.CopiesAsIs)
-                    read = NinoItems.ReadGuardedPairs<TValue, NinoStructItem<TValue>>(map, length, ref data, available);
-                else
-                {
-                    var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
-                    NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadPairs(map, length, ref reader,
-                        walk: false);
-                    read = available - reader.Remaining;
-                }
-            }
+                read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.AddCursorEntries(
+                    map, length, ref data, available);
             value = map;
             return read;
         }
@@ -243,31 +226,12 @@ namespace Nino.Core
             where TKeyFormatter : struct, INinoFormatter<string>
             where TValueFormatter : struct, INinoFormatter<TValue>
         {
-            try
-            {
-                int read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
-                    map, length, ref data, available);
-                if (!HashTables.TryLinkStringMap(map, length))
-                    NinoThrow.HashFlood(map.GetType());
-                return read;
-            }
-            catch
-            {
-                HashTables.Unlink(map);
-                throw;
-            }
-        }
-
-        // The entries are complete, but the buckets are only partially linked. Replay the pairs in
-        // their original order into a new table so the runtime can randomize its string comparer.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static Dictionary<string, TValue> RetryStringMap<TValue>(Dictionary<string, TValue> staged, int length)
-        {
-            var entries = HashTables.Entries(staged);
-            var result = new Dictionary<string, TValue>(length);
-            for (int i = 0; i < length; i++)
-                MapTable<string, TValue>.AddChecked(result, entries[i].Key, entries[i].Value, walk: false);
-            return result;
+            using var fill = new NinoFill<MapTable<string, TValue>>(new MapTable<string, TValue>(map));
+            int read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
+                map, length, ref data, available);
+            HashTables.LinkStringMap(map, length);
+            fill.Keep();
+            return read;
         }
     }
 }

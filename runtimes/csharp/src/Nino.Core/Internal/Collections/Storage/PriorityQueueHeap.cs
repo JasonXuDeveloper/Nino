@@ -129,9 +129,6 @@ namespace Nino.Core.Internal
                 : InHeapOrder<TElement, TPriority, CustomOrder>(heap, comparer);
         }
 
-        private struct DefaultOrder { }
-        private struct CustomOrder { }
-
         private static bool InHeapOrder<TElement, TPriority, TOrder>(System.ReadOnlySpan<(TElement, TPriority)> heap,
             IComparer<TPriority> comparer) where TOrder : struct
         {
