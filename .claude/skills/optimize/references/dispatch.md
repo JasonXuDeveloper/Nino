@@ -215,7 +215,9 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   in its own process and verify Tier 1 in the listing before comparing: the first run warmed the old interface
   loop but was still timing instrumented Tier 0 in the new helper. The all-collection constrained-adapter
   prototype grew the code and did not consistently improve the mixed cases.
-- Do not inline a generic method that needs a runtime lookup into shared code on a hot path.
+- Do not inline a generic method that needs a runtime lookup into shared code on a hot path. Its lookup runs before its
+  first statement, so test the common case in front of the call: a `Tuple`'s read stores into an empty slot itself and
+  calls `NinoRecycler.Replace` for a value it replaces (#348). .NET 8 leaves such a helper a call.
 - Leave the one indirect call a top-level call makes in shared generic code (T a class, the caller not inlined with T
   exact: `NinoDeserializer.Deserialize<__Canon>`'s `INinoRawArrayFormatter.Read`, `NinoTopFormatter<T>.Formatter`'s
   virtual members): which formatter runs is known only from the generic dictionary there, so every form (an interface,
@@ -410,6 +412,14 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   search of compares (no indirect jump in any read loop's Tier1 listing). Random order costs that search little:
   FooArray read 18.8 us in a fixed cycle, 19.2 random, 17.3 grouped (Tier1), so no dispatch shape can win more than
   a few percent there.
+- Read a run of a generic struct formatter over a class in that formatter's own `ReadRun` (a `Tuple`'s, #348), as #441
+  reads a polymorphic base's. Why: in code shared over a class `NinoRuns.ReadLoop<T, TFormatter>` finds the formatter's
+  `Deserialize` by a runtime lookup and calls it indirectly for each value; from the formatter's own method the call is
+  direct and inlined. Step by `run.Stride`, never by `Unsafe.SizeOf<T>()`: a set's run is its entries. Evidence (local
+  Arm64 cycles over main 94bbf9f15, .NET 10 / 11 / 8, 32 `Tuple<int, string>`): an array 0.89 / 0.85 / 0.75, a
+  `LinkedList` 0.81 / 0.83 / 0.73, the values of a `ConcurrentDictionary` 0.78 / 0.80 / 0.66. The values of a
+  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94: `NinoDictionary.ReadEntries` takes its inlined `ReadMixedItems` only
+  where the value's formatter has no `ReadRun`.
 - Write the deep path of a generated write dispatch through the registry (`NinoSubtypes<T>.SerializeDeep`, the
   writer by reference with a local copy, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
   chain was a copy of every subtype per base. Evidence (#355 switch step): same Tier1 code for every hot method

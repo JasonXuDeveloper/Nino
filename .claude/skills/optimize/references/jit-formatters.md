@@ -1,4 +1,4 @@
-# The JIT: built-in formatters (BitArray, BigInteger, StringBuilder, hashing, caches)
+# The JIT: built-in formatters (BitArray, BigInteger, StringBuilder, hashing, tuples and pairs, caches)
 
 Part of the `optimize` skill, split from [jit.md](jit.md), whose general rules (the inlining budget, the cursor in
 registers) apply here. These are the measured experiments on single built-in formatters whose short and long inputs
@@ -147,6 +147,35 @@ Rules in short:
 - Keep the current seeded string hash loop. Why: an unaligned UTF-16 word load and a byref tail preserved the reference
   hash and removed range failures (Arm64 588 to 428 bytes, x64 611 to 550), but four-character inputs slowed by 6–8%
   across four local default-tiering rounds and 15-character inputs also slowed.
+
+## Tuples and pairs
+
+All of #348, against main 94bbf9f15. Times are local Arm64 cycles over main's on .NET 10 / 11 / 8; sizes are offline
+x64 listings, instructions and stack accesses. x64 times unmeasured.
+
+- Write a `Tuple` (a class) of strings and fixed items with one capacity check for all its items and a local cursor:
+  its null test first, growth out of line through a writer of its own (`WriteGrown`), so the caller's writer never goes
+  by reference to a call. Evidence, into a reused buffer: `Tuple<int, string>` 0.52 / 0.53 / 0.47, with a `Guid` 0.38 /
+  0.39 / 0.48, seven items 0.29 / 0.32 / 0.87; the first went from 276 instructions and 26 stack accesses in two
+  methods to 137 and 9 in one.
+- Write a run of them with that write inlined in the plain loop, never through the string run kernels. Evidence, 32
+  `Tuple<int, string>`: an array took 0.41 / 0.44 / 0.44, a list or an array held by a class 0.29 to 0.52. Declared an
+  item of the kernels, an array took 0.69 / 0.92 / 0.74, the held list 2.96 / 3.16 / 3.17 and the held array 3.69 /
+  1.90 / 2.21.
+- Read one through a local cursor too, and test for the block before the cursor, for item by item last. Why the order:
+  where the block's test folds only after the import, the calls of the branch in front of it are inlined first and take
+  the budget of a longer call chain. Evidence: `Tuple<int, string>` 0.66 / 0.66 / 0.72, with a `Guid` 0.64 / 0.63 /
+  0.72, seven items 0.61 / 0.64 / 0.80. `Tuple<int, long>` through the regular call took 1.06 / 1.08 / 1.30 with the
+  cursor in front and 0.91 / 0.94 / 1.28 with the block: .NET 8 runs out either way there, and not in the intercepted
+  call (0.75).
+- Leave the read of one value tuple or pair item by item: its reader is in registers already. Evidence: the same cursor
+  read took 0.97 to 1.06 on .NET 10 and 11 and 0.99 to 1.31 on .NET 8, and `(int, string)` went from 102 instructions
+  and 3 stack accesses to 266 and 19.
+- Leave the write of one value tuple or pair item by item until x64 is timed. One reservation for all its items gained
+  nothing on Arm64 (0.97 to 1.05 on .NET 10, three items 0.90), though the x64 listing is shorter (five items 245 to
+  166 instructions). A pair with a string took 0.96 to 1.06 into a buffer and 1.00 to 1.16 through the regular call
+  (.NET 10, 11 and 8), with 149 to 113 instructions on x64.
+- Do not mark the items' new locals `fresh: true` in the cursor read: 0.93 to 1.05, a hash set of tuples on .NET 8 1.13.
 
 ## Caches
 

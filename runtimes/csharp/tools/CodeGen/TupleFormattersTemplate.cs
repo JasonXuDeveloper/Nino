@@ -162,10 +162,12 @@ namespace Nino.CodeGen
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Serialize({type} value, ref Writer writer)\n");
             sb.Append("        {\n");
-            sb.Append("            // A block (a constant check): one capacity check for the tuple.\n");
+            sb.Append("            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken\n");
+            sb.Append("            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.\n");
             sb.Append("            if (Fixed)\n");
             sb.Append("            {\n");
-            sb.Append("                WriteItems(in value, ref writer.Reserve(Size));\n");
+            sb.Append($"                {type} block = value;\n");
+            sb.Append("                WriteItems(in block, ref writer.Reserve(Size));\n");
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");
@@ -191,6 +193,8 @@ namespace Nino.CodeGen
             sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append("            get => Fixed ? Size : -1;\n");
             sb.Append("        }\n");
+            sb.Append("\n");
+            sb.Append("        bool INinoFormatter.HasSizedWrite => Fixed;\n");
             sb.Append("\n");
             sb.Append($"        NinoBlockMap INinoFormatter<{type}>.BlockMap()\n");
             sb.Append("        {\n");
@@ -352,8 +356,35 @@ namespace Nino.CodeGen
             sb.Append("    {\n");
             AppendSizes(sb, s, noReferences);
             AppendBodyTraits(sb, s);
+            if (!s.Rest)
+            {
+                sb.Append("        // Strings and fixed items: the tuple moves at one local cursor.\n");
+                sb.Append("        private static bool AtCursor\n");
+                sb.Append("        {\n");
+                sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+                sb.Append("            get => !Fixed && " + string.Join(" &&\n                ",
+                    s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()")) + ";\n");
+                sb.Append("        }\n");
+                sb.Append("\n");
+            }
+
+            sb.Append("        // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each\n");
+            sb.Append("        // tuple; from this type's own method the call is direct, and inlined.\n");
+            sb.Append($"        bool INinoFormatter.HasReadRun => {string.Join(" || ", s.Items.Select(i => $"!typeof({s.Type(i)}).IsValueType"))};\n");
+            sb.Append("\n");
+            sb.Append("        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)\n");
+            sb.Append("        {\n");
+            sb.Append("            int stride = run.Stride;\n");
+            sb.Append("            ref byte slot = ref run.First;\n");
+            sb.Append("            for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))\n");
+            sb.Append($"                Deserialize(ref reader, ref Unsafe.As<byte, {type}>(ref slot));\n");
+            sb.Append("        }\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Serialize({type} value, ref Writer writer)\n");
             sb.Append("        {\n");
+            if (!s.Rest)
+                AppendCursorWrite(sb, s);
             sb.Append("            if (!writer.WritePresence(value))\n");
             sb.Append("                return;\n");
             sb.Append("\n");
@@ -364,36 +395,76 @@ namespace Nino.CodeGen
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");
-            foreach (int i in s.Items)
-                sb.Append($"            default(TF{i}).Serialize(value.{s.Name(i)}, ref writer);\n");
+            AppendItemsInTurn(sb, s);
             sb.Append("        }\n");
             sb.Append("\n");
-            sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
+            if (!s.Rest)
+            {
+                sb.Append("        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).\n");
+                sb.Append("        [MethodImpl(MethodImplOptions.NoInlining)]\n");
+                sb.Append($"        private static int WriteGrown({type} value, NinoArrayBufferWriter buffer, int position)\n");
+                sb.Append("        {\n");
+                sb.Append("            var writer = new Writer(buffer);\n");
+                sb.Append("            writer.UnsafeSetPosition(position);\n");
+                sb.Append("            writer.WritePresence(value);\n");
+                AppendItemsInTurn(sb, s);
+                sb.Append("            return writer.Position;\n");
+                sb.Append("        }\n");
+                sb.Append("\n");
+            }
+
+            sb.Append("        // A tuple of fixed items, alone: its flag and one block, in an array of that size.\n");
+            sb.Append("        bool INinoFormatter.HasSizedWrite => Fixed;\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append($"        int INinoFormatter<{type}>.Size({type} value) => value == null ? 1 : 1 + Size;\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append($"        void INinoFormatter<{type}>.WriteSized({type} value, ref byte destination)\n");
             sb.Append("        {\n");
-            sb.Append("            // A tuple dropped (null in the data, or replaced below) recycles its items.\n");
-            sb.Append("            if (!reader.ReadPresent())\n");
+            sb.Append("            if (value == null)\n");
             sb.Append("            {\n");
-            sb.Append($"                NinoRecycler.Discard<{type}, {formatter}>(ref value);\n");
+            sb.Append("                destination = NinoWire.Null;\n");
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");
+            sb.Append("            destination = NinoWire.NotNull;\n");
+            sb.Append("            destination = ref Unsafe.Add(ref destination, 1);\n");
+            AppendItemWrites(sb, s, "            ", "value", "destination");
+            sb.Append("        }\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
+            sb.Append("        {\n");
             sb.Append("            // Tuples are immutable: the items are read into locals and the tuple is replaced.\n");
             foreach (int i in s.Items)
                 sb.Append($"            {s.Type(i)} item{i} = default;\n");
-            sb.Append("            if (Fixed)\n");
+            // The block first: behind the cursor's branch, whose calls the JIT inlines before AtCursor folds, the
+            // budget of a longer call chain left the block's own as calls.
+            sb.Append("            // One block, or the flag and the items at one local cursor (the types first, as in the write).\n");
+            sb.Append($"            if ({string.Concat(s.Items.Select(i => $"typeof({s.Type(i)}).IsValueType && "))}Fixed)\n");
             sb.Append("            {\n");
+            AppendPresenceRead(sb, type, formatter);
             sb.Append("                ref byte source = ref reader.ReadBlock(Size);\n");
             foreach (int i in s.Items)
                 sb.Append($"                {s.BlockCall("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
             sb.Append("            }\n");
             if (!s.Rest)
             {
-                // Strings and fixed items: one local cursor, and one update of the reader's position in memory.
-                string items = string.Join(" && ", s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()"));
-                sb.Append($"            else if ({items})\n");
+                sb.Append("            else if (" + string.Concat(s.Items.Select(i =>
+                    $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter) || typeof(TF{i}) == typeof(Utf8StringFormatter)) &&\n                ")) +
+                    "AtCursor)\n");
                 sb.Append("            {\n");
                 sb.Append("                ref byte source = ref reader.Peek();\n");
-                sb.Append("                int available = reader.Remaining, read = 0;\n");
+                sb.Append("                int available = reader.Remaining, read = 1;\n");
+                sb.Append("                if (available <= 0 || source != NinoWire.NotNull)\n");
+                sb.Append("                {\n");
+                sb.Append("                    // Null, or no flag, which ReadPresent throws for.\n");
+                sb.Append("                    reader.ReadPresent();\n");
+                sb.Append($"                    NinoRecycler.Discard<{type}, {formatter}>(ref value);\n");
+                sb.Append("                    return;\n");
+                sb.Append("                }\n");
+                sb.Append("\n");
                 foreach (int i in s.Items)
                     sb.Append($"                read += NinoCursor.ReadAt<{s.Type(i)}, TF{i}>(ref Unsafe.Add(ref source, read), available - read, ref item{i});\n");
                 sb.Append("                reader.UnsafeAdvance(read);\n");
@@ -402,6 +473,7 @@ namespace Nino.CodeGen
 
             sb.Append("            else\n");
             sb.Append("            {\n");
+            AppendPresenceRead(sb, type, formatter);
             foreach (int i in s.Items)
                 sb.Append($"                default(TF{i}).Deserialize(ref reader, ref item{i});\n");
             sb.Append("            }\n");
@@ -412,10 +484,72 @@ namespace Nino.CodeGen
                 sb.Append("                NinoThrow.InvalidData(\"a reference tuple's rest must be present.\");\n");
                 sb.Append("\n");
             }
-            sb.Append($"            NinoRecycler.Replace<{type}, {formatter}>(ref value, new {type}({string.Join(", ", s.Items.Select(i => $"item{i}"))}));\n");
+            sb.Append($"            var tuple = new {type}({string.Join(", ", s.Items.Select(i => $"item{i}"))});\n");
+            sb.Append("            // An empty slot needs no recycler, nor the lookup of its generic context in shared code.\n");
+            sb.Append("            if (value == null)\n");
+            sb.Append("                value = tuple;\n");
+            sb.Append("            else\n");
+            sb.Append($"                NinoRecycler.Replace<{type}, {formatter}>(ref value, tuple);\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);
             sb.Append("    }\n");
+        }
+
+        /// <summary>
+        /// The write of a present <c>Tuple</c> at a local cursor, after one check of the most its items take. It
+        /// stands in <c>Serialize</c>, and so do its strings: a tuple in a member's list is written 15 calls deep, the
+        /// JIT stops inlining at 20, and a helper more left the string write's own helpers as calls. The condition
+        /// tests the items' types before <c>AtCursor</c>, which says the same: a type test folds while the JIT imports
+        /// the method, a property only after it inlined the branch's calls, at the cost of those of the live branch.
+        /// </summary>
+        private static void AppendCursorWrite(StringBuilder sb, Shape s)
+        {
+            sb.Append("            // Strings and fixed items (the types first: they fold before the JIT inlines anything).\n");
+            sb.Append("            if (" + string.Concat(s.Items.Select(i =>
+                $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter)) &&\n                ")) +
+                "AtCursor && value != null)\n");
+            sb.Append("            {\n");
+            sb.Append("                ref byte destination = ref writer.FreeSpace(out int available);\n");
+            sb.Append("                if (1 + " + string.Join(" + ",
+                s.Items.Select(i => $"NinoCursor.MaxSize<{s.Type(i)}, TF{i}>(value.{s.Name(i)})")) + " > available)\n");
+            sb.Append("                {\n");
+            sb.Append("                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));\n");
+            sb.Append("                    return;\n");
+            sb.Append("                }\n");
+            sb.Append("\n");
+            sb.Append("                destination = NinoWire.NotNull;\n");
+            sb.Append("                int written = 1;\n");
+            foreach (int i in s.Items)
+            {
+                string text = $"Unsafe.As<string>((object)value.{s.Name(i)})";
+                sb.Append($"                if (typeof(TF{i}) != typeof(StringFormatter))\n");
+                sb.Append($"                    written += NinoCursor.WriteAt<{s.Type(i)}, TF{i}>(ref Unsafe.Add(ref destination, written), available - written, value.{s.Name(i)});\n");
+                sb.Append($"                else if (value.{s.Name(i)} != null)\n");
+                sb.Append($"                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), {text}, {text}.Length);\n");
+                sb.Append("                else\n");
+                sb.Append("                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;\n");
+            }
+            sb.Append("                writer.Commit(written);\n");
+            sb.Append("                return;\n");
+            sb.Append("            }\n");
+            sb.Append("\n");
+        }
+
+        private static void AppendPresenceRead(StringBuilder sb, string type, string formatter)
+        {
+            sb.Append("                // A tuple dropped (null in the data, or replaced below) recycles its items.\n");
+            sb.Append("                if (!reader.ReadPresent())\n");
+            sb.Append("                {\n");
+            sb.Append($"                    NinoRecycler.Discard<{type}, {formatter}>(ref value);\n");
+            sb.Append("                    return;\n");
+            sb.Append("                }\n");
+            sb.Append("\n");
+        }
+
+        private static void AppendItemsInTurn(StringBuilder sb, Shape s)
+        {
+            foreach (int i in s.Items)
+                sb.Append($"            default(TF{i}).Serialize(value.{s.Name(i)}, ref writer);\n");
         }
     }
 }

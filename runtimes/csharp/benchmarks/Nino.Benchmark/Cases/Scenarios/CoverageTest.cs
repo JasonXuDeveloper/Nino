@@ -172,6 +172,9 @@ public partial class CoverageCollectionsTest
 [BenchCase("ShortString", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ScalarGuid", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ScalarDateTime", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SingleTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SinglePair", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SingleReferenceTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyIntArray", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyIntList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyStringIntDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
@@ -182,6 +185,9 @@ public partial class CoverageTopLevelTest
     private static readonly string ShortString = "short text";
     private static readonly Guid ScalarGuid = CoverageData.KeyOf(7);
     private static readonly DateTime ScalarDateTime = CoverageData.Date(7);
+    private static readonly (int, string, Guid) SingleTuple = (123456, "short text", CoverageData.KeyOf(7));
+    private static readonly KeyValuePair<int, string> SinglePair = new(123456, "short text");
+    private static readonly Tuple<int, string, Guid> SingleReferenceTuple = Tuple.Create(123456, "short text", CoverageData.KeyOf(7));
     private static readonly int[] EmptyIntArray = Array.Empty<int>();
     private static readonly List<int> EmptyIntList = new();
     private static readonly Dictionary<string, int> EmptyStringIntDictionary = new();

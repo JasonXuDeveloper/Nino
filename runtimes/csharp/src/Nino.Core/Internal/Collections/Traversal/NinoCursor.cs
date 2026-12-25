@@ -46,11 +46,51 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             ref byte item = ref Unsafe.As<T, byte>(ref value);
-            if (NinoKind<TFormatter>.IsString)
+            if (typeof(TFormatter) == typeof(StringFormatter))
                 return NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
-            if (FormatterItem<TFormatter>())
+            if (!typeof(T).IsValueType || FormatterItem<TFormatter>())
                 return default(TFormatter).ReadAt(ref source, available, ref item, fresh: false);
             return default(NinoScalarCursor<T, TFormatter>).ReadAt(ref source, available, ref item, fresh: false);
+        }
+
+        /// <summary>
+        /// The most bytes <paramref name="value"/> takes at a cursor: an item held as a value (an object's, read through
+        /// its property) rather than in a slot. A constant but for strings and what holds them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static long MaxSize<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
+        {
+            // The formatter's type, which the JIT folds as it imports the call, before it inlines the other branches;
+            // a cast, not a view of the parameter's slot, which would keep the string on the stack.
+            if (typeof(TFormatter) == typeof(StringFormatter))
+                return NinoStrings.MaxSize(Unsafe.As<string>((object)value));
+            if (FormatterItem<TFormatter>())
+                return default(TFormatter).MaxSize(ref Unsafe.As<T, byte>(ref value));
+            return default(NinoScalarCursor<T, TFormatter>).RequiredWriteSpace;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="value"/>, no string (its caller writes one with
+        /// <see cref="NinoStrings.WriteNonNull"/>, a call less deep), at <paramref name="destination"/>, as
+        /// <see cref="ReadAt{T,TFormatter}"/> reads one: <paramref name="available"/> bytes, at least
+        /// <see cref="MaxSize{T,TFormatter}"/>. Returns the bytes written.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteAt<T, TFormatter>(ref byte destination, int available, T value)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            // What NinoScalarCursor writes for a raw value, with two calls less to inline.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T) != typeof(bool) &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
+            {
+                NinoUnsafe.WriteValue(ref destination, 0, value);
+                return Unsafe.SizeOf<T>();
+            }
+
+            ref byte item = ref Unsafe.As<T, byte>(ref value);
+            if (FormatterItem<TFormatter>())
+                return default(TFormatter).WriteAt(ref destination, available, ref item);
+            return default(NinoScalarCursor<T, TFormatter>).WriteAt(ref destination, available, ref item);
         }
 
         // The known formatter shapes fold even in a loop instantiated over a class. The optional capability
@@ -63,12 +103,16 @@ namespace Nino.Core.Internal
         /// Whether a value is an item the string run kernels move beside a string without a string of its own: a value
         /// read as one (<see cref="NinoRuns.ScattersItems{T,TFormatter}"/>: <see cref="NinoValueItem{T,TFormatter}"/>)
         /// or a slot's value (a raw <c>T?</c>, <see cref="NinoSlotItem{T,TFormatter,TSize}"/>), so a dictionary of
-        /// <c>int?</c> values beside string keys is a run of the kernels too. A JIT-time constant.
+        /// <c>int?</c> values beside string keys is a run of the kernels too. A JIT-time constant, in code shared over
+        /// a class too: of the classes only strings are items (<see cref="Own{T,TFormatter}"/>), told by their
+        /// formatters' types.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Item<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            FormatterItem<TFormatter>() || NinoRuns.ScattersItems<T, TFormatter>() ||
-            NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && Unsafe.SizeOf<T>() >= NinoKind.Stride<T, TFormatter>();
+            typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+            typeof(T).IsValueType &&
+            (NinoKind<TFormatter>.CursorItem || NinoRuns.ScattersItems<T, TFormatter>() ||
+             NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && Unsafe.SizeOf<T>() >= NinoKind.Stride<T, TFormatter>());
     }
 
     /// <summary>A raw value, block or slot uses its existing checked item implementation.</summary>
