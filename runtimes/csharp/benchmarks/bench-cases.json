@@ -142,6 +142,7 @@
     {"class":"CoverageCollectionsTest","case":"ObservableStrings1000","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CoverageCollectionsTest","case":"IntMatrix1000","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CoverageCollectionsTest","case":"ReferenceTupleArray1000","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"CoverageCollectionsTest","case":"ReferenceTupleDictionary","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CoverageCollectionsTest","case":"StringValueTupleArray1000","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CoverageCollectionsTest","case":"IntStringPairArray1000","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CoverageMapsTest","case":"StringClassMap32","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},

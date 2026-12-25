@@ -130,6 +130,7 @@ public partial class CoverageMapsTest
 [BenchCase("ObservableStrings1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("IntMatrix1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ReferenceTupleArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ReferenceTupleDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("StringValueTupleArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("IntStringPairArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 public partial class CoverageCollectionsTest
@@ -152,6 +153,8 @@ public partial class CoverageCollectionsTest
     private static readonly ObservableCollection<string> ObservableStrings1000 = new(ArrayOf(1000, i => "item-" + i));
     private static readonly int[,] IntMatrix1000 = Matrix(1000);
     private static readonly Tuple<int, string, Guid>[] ReferenceTupleArray1000 = ArrayOf(1000, i => Tuple.Create(i, "item-" + i, CoverageData.KeyOf(i)));
+    private static readonly Dictionary<int, Tuple<int, string>> ReferenceTupleDictionary =
+        Enumerable.Range(0, 1000).ToDictionary(i => i, i => Tuple.Create(i, "item-" + i));
     private static readonly (int, string)[] StringValueTupleArray1000 = ArrayOf(1000, i => (i, "item-" + i));
     private static readonly KeyValuePair<int, string>[] IntStringPairArray1000 = ArrayOf(1000, i => new KeyValuePair<int, string>(i, "item-" + i));
 
