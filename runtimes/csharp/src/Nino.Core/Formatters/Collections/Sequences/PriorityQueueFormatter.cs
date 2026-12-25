@@ -129,7 +129,14 @@ namespace Nino.Core
         public void Serialize(PriorityQueue<TElement, TPriority>.UnorderedItemsCollection value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))
-                WriteItems(value, ref writer);
+            {
+                if (PriorityQueueHeap.Items<TElement, TPriority>.Usable)
+                    PriorityQueueHeap.Write<TElement, TPriority, ValueTupleFormatter<TElement, TPriority,
+                        TElementFormatter, TPriorityFormatter>>(PriorityQueueHeap.Items<TElement, TPriority>.Owner(value),
+                        ref writer);
+                else
+                    WriteItems(value, ref writer);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

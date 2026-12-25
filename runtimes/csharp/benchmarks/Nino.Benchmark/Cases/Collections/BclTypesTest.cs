@@ -80,6 +80,14 @@ namespace Nino.Benchmark;
 [BenchCase("ReadOnlyCollection", Without = "Protobuf")]
 [BenchCase("InterfaceStrings", Without = "Protobuf")]
 [BenchCase("Lookup", Without = "Protobuf", Builds = "v4")]
+[BenchCase("ImmutableArrayBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableListBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableHashSetBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableSortedSetBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableDictionaryBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("ImmutableSortedDictionaryBuilder", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("OrderedDictionary", Builds = "v4", Libraries = "Nino", Export = false)]
+[BenchCase("PriorityQueueItems", Builds = "v4", Libraries = "Nino", Export = false)]
 [BenchCase("BlockingCollection", Without = "MessagePack Protobuf")]
 [BenchCase("ImmutableHashSet", MessagePackOptions = "ImmutableOptions")]
 [BenchCase("ImmutableSortedSet", MessagePackOptions = "ImmutableOptions")]
@@ -111,6 +119,22 @@ public partial class BclTypesTest
     private static readonly TimeZoneInfo BerlinTimeZoneInfoValue = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
     private static readonly Lazy<string> LazyValue = new(() => "a lazily created value");
     private static readonly ILookup<int, int> LookupValue = Enumerable.Range(0, N).ToLookup(i => i % 10);
+    private static readonly ImmutableArray<int>.Builder ImmutableArrayBuilderValue =
+        ImmutableArray.CreateRange(Enumerable.Range(0, N)).ToBuilder();
+    private static readonly ImmutableList<int>.Builder ImmutableListBuilderValue =
+        ImmutableList.CreateRange(Enumerable.Range(0, N)).ToBuilder();
+    private static readonly ImmutableHashSet<int>.Builder ImmutableHashSetBuilderValue =
+        ImmutableHashSet.CreateRange(Enumerable.Range(0, N)).ToBuilder();
+    private static readonly ImmutableSortedSet<int>.Builder ImmutableSortedSetBuilderValue =
+        ImmutableSortedSet.CreateRange(Enumerable.Range(0, N)).ToBuilder();
+    private static readonly OrderedDictionary<int, int> OrderedDictionaryValue =
+        new(Enumerable.Range(0, N).Select(i => KeyValuePair.Create(i, i * 7)));
+    private static readonly ImmutableDictionary<int, int>.Builder ImmutableDictionaryBuilderValue =
+        ImmutableDictionary.CreateRange(OrderedDictionaryValue).ToBuilder();
+    private static readonly ImmutableSortedDictionary<int, int>.Builder ImmutableSortedDictionaryBuilderValue =
+        ImmutableSortedDictionary.CreateRange(OrderedDictionaryValue).ToBuilder();
+    private static readonly PriorityQueue<int, int>.UnorderedItemsCollection PriorityQueueItemsValue =
+        new PriorityQueue<int, int>(Enumerable.Range(0, N).Select(i => (i, N - i))).UnorderedItems;
 #endif
     private static readonly Memory<int> MemoryValue = new(Enumerable.Range(0, N).ToArray());
     private static readonly ReadOnlySequence<int> ReadOnlySequenceValue = new(Enumerable.Range(0, N).ToArray());

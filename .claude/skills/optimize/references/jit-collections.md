@@ -333,6 +333,11 @@ Rules in short:
   Arm64 from 1,828 to 2,772 bytes and x64 from 1,584 to 2,770. The packed `SortedList<uint, uint>` SIMD entry is in
   [jit.md](jit.md), "Inlining budget" (keep singleton stores in the entry).
 
+- Read an `ImmutableStack` or `ImmutableQueue` into an array and `CreateRange` it; do not build its nodes through
+  mirrors. Why: allocating the nodes is the time, and both ways do it, so only the array is saved. Evidence: ints and
+  strings, 32 and 1,000 elements, best of six alternating rounds: built/base 0.84 to 1.01 for stacks, 0.91 to 1.19 for
+  queues (strings slower), with rounds spread wider than that; withdrawn (#355). Local Arm64 only; x64 unmeasured.
+
 ## PriorityQueue
 
 - Reserve the raw `PriorityQueue` count and pairs together inside its existing out-of-line writer helper, and keep the
@@ -361,6 +366,9 @@ Rules in short:
   input and output and for short heaps varied. Wire inputs matched, decoded heap order matched and steady allocation
   was zero. Adoption grew from 397 to 661 IL bytes and from 452 to 572 Arm64 FullOpts bytes; the emulated x64 listing
   stayed identical at 341 B (`d7efda09`). Arm64 only (the path is Arm64's).
+
+- Write `PriorityQueue.UnorderedItems` from the queue's node array, as the queue itself. Evidence: head/base 0.29 and
+  0.16 for 32 and 1,000 int pairs, 0.29 and 0.26 with string elements (#355). Local Arm64 only; x64 unmeasured.
 
 ## Lookups, sorted sets and linked lists
 
@@ -433,6 +441,18 @@ Rules in short:
   int Arm64 entry was 436 B before and 120 B plus a 288 B raw helper after; the x64 cross entry was 517 to 538 B in
   MinOpts and the raw helper was 284 B in FullOpts; entry IL was 172 to 177 B with a 104 B helper. Wire bytes and
   allocation matched and the .NET 8/10 targeted suites passed. Both trials were withdrawn. Arm64 only; x64 unmeasured.
+
+- Write every element kind of a .NET `Lookup` from its grouping's own array, not only the kinds copied as a block.
+  Evidence (head/base, four groups): 0.82 and 0.61 for 32 and 1,000 ints, 0.52 and 0.86 for strings (#355). Local
+  Arm64 only; x64 unmeasured, where the lookup's writes have moved the other way before (the bullets above).
+- Read and write an `OrderedDictionary` through its entries, as a `Dictionary` (`OrderedStorage`). Evidence (head/base,
+  32 and 1,000 entries): reads 0.39 and 0.19 for int pairs, 0.67 and 0.61 for string keys and values; writes 0.48 and 0.22, 0.39
+  and 0.22 (#355). Local Arm64 only; x64 unmeasured.
+- Read an immutable builder as its collection and take `ToBuilder()`, and write it from the root or the array it holds
+  (`BuilderFields`), changed or not. Evidence (head/base over the five tree builders, 32 and 1,000 elements): reads
+  0.12 to 0.56; writes 0.07 to 0.15 for ints, 0.14 to 0.59 for strings, except the sorted dictionary's string writes,
+  0.49 to 1.16 over two noisy runs; the array builder read in 0.13 to 0.76 and written in 0.06 to 0.33 (#355). About
+  the same after changes to the builder, where a cached snapshot would be gone. Local Arm64 only; x64 unmeasured.
 
 ## New dictionaries of objects
 

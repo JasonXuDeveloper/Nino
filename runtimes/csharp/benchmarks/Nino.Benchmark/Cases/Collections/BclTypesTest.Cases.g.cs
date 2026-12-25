@@ -117,6 +117,14 @@ partial class BclTypesTest
     private static readonly byte[] MemoryPackLookupBytes;
     private static readonly byte[] MessagePackLookupBytes;
     private static readonly byte[] LuminPackLookupBytes;
+    private static readonly byte[] NinoImmutableArrayBuilderBytes;
+    private static readonly byte[] NinoImmutableListBuilderBytes;
+    private static readonly byte[] NinoImmutableHashSetBuilderBytes;
+    private static readonly byte[] NinoImmutableSortedSetBuilderBytes;
+    private static readonly byte[] NinoImmutableDictionaryBuilderBytes;
+    private static readonly byte[] NinoImmutableSortedDictionaryBuilderBytes;
+    private static readonly byte[] NinoOrderedDictionaryBytes;
+    private static readonly byte[] NinoPriorityQueueItemsBytes;
     private static readonly byte[] NinoBlockingCollectionBytes;
     private static readonly byte[] MemoryPackBlockingCollectionBytes;
     private static readonly byte[] LuminPackBlockingCollectionBytes;
@@ -255,6 +263,22 @@ partial class BclTypesTest
         MessagePackLookupBytes = MessagePackSerializer.Serialize(LookupValue);
         LuminPackLookupBytes = LuminPackBuffers.Bytes(LookupValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoImmutableArrayBuilderBytes = NinoSerializer.Serialize(ImmutableArrayBuilderValue);
+
+        NinoImmutableListBuilderBytes = NinoSerializer.Serialize(ImmutableListBuilderValue);
+
+        NinoImmutableHashSetBuilderBytes = NinoSerializer.Serialize(ImmutableHashSetBuilderValue);
+
+        NinoImmutableSortedSetBuilderBytes = NinoSerializer.Serialize(ImmutableSortedSetBuilderValue);
+
+        NinoImmutableDictionaryBuilderBytes = NinoSerializer.Serialize(ImmutableDictionaryBuilderValue);
+
+        NinoImmutableSortedDictionaryBuilderBytes = NinoSerializer.Serialize(ImmutableSortedDictionaryBuilderValue);
+
+        NinoOrderedDictionaryBytes = NinoSerializer.Serialize(OrderedDictionaryValue);
+
+        NinoPriorityQueueItemsBytes = NinoSerializer.Serialize(PriorityQueueItemsValue);
+
         NinoBlockingCollectionBytes = NinoSerializer.Serialize(BlockingCollectionValue);
         MemoryPackBlockingCollectionBytes = MemoryPackSerializer.Serialize(BlockingCollectionValue);
         LuminPackBlockingCollectionBytes = LuminPackBuffers.Bytes(BlockingCollectionValue, (v, w) => LuminPackSerializer.Serialize(v, w));
@@ -318,6 +342,14 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReadOnlyCollection), NinoReadOnlyCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeInterfaceStrings), NinoInterfaceStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeLookup), NinoLookupBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayBuilder), NinoImmutableArrayBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableListBuilder), NinoImmutableListBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableHashSetBuilder), NinoImmutableHashSetBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedSetBuilder), NinoImmutableSortedSetBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableDictionaryBuilder), NinoImmutableDictionaryBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedDictionaryBuilder), NinoImmutableSortedDictionaryBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeOrderedDictionary), NinoOrderedDictionaryBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePriorityQueueItems), NinoPriorityQueueItemsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBlockingCollection), NinoBlockingCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableHashSet), NinoImmutableHashSetBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedSet), NinoImmutableSortedSetBytes);
@@ -1576,6 +1608,118 @@ partial class BclTypesTest
         ILookup<int, int> result = default;
         LuminPackSerializer.Deserialize(LuminPackLookupBytes, ref result);
         return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayBuilderSerialize")]
+    public int NinoSerializeImmutableArrayBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableArrayBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayBuilderDeserialize")]
+    public object NinoDeserializeImmutableArrayBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableArray<int>.Builder>(NinoImmutableArrayBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableListBuilderSerialize")]
+    public int NinoSerializeImmutableListBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableListBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableListBuilderDeserialize")]
+    public object NinoDeserializeImmutableListBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableList<int>.Builder>(NinoImmutableListBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetBuilderSerialize")]
+    public int NinoSerializeImmutableHashSetBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableHashSetBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetBuilderDeserialize")]
+    public object NinoDeserializeImmutableHashSetBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableHashSet<int>.Builder>(NinoImmutableHashSetBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetBuilderSerialize")]
+    public int NinoSerializeImmutableSortedSetBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableSortedSetBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetBuilderDeserialize")]
+    public object NinoDeserializeImmutableSortedSetBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableSortedSet<int>.Builder>(NinoImmutableSortedSetBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryBuilderSerialize")]
+    public int NinoSerializeImmutableDictionaryBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableDictionaryBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryBuilderDeserialize")]
+    public object NinoDeserializeImmutableDictionaryBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableDictionary<int, int>.Builder>(NinoImmutableDictionaryBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryBuilderSerialize")]
+    public int NinoSerializeImmutableSortedDictionaryBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableSortedDictionaryBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryBuilderDeserialize")]
+    public object NinoDeserializeImmutableSortedDictionaryBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableSortedDictionary<int, int>.Builder>(NinoImmutableSortedDictionaryBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("OrderedDictionarySerialize")]
+    public int NinoSerializeOrderedDictionary()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(OrderedDictionaryValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("OrderedDictionaryDeserialize")]
+    public object NinoDeserializeOrderedDictionary()
+    {
+        return NinoDeserializer.Deserialize<OrderedDictionary<int, int>>(NinoOrderedDictionaryBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueItemsSerialize")]
+    public int NinoSerializePriorityQueueItems()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PriorityQueueItemsValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueItemsDeserialize")]
+    public object NinoDeserializePriorityQueueItems()
+    {
+        return NinoDeserializer.Deserialize<PriorityQueue<int, int>.UnorderedItemsCollection>(NinoPriorityQueueItemsBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("BlockingCollectionSerialize")]

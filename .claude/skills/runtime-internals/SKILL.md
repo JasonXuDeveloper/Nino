@@ -55,6 +55,19 @@ the fallback (the enumerator) out of line.
 - Check closed layouts where typed field accessors are available. `SortedList` compares the closed type's field
   offsets with the verified mirror offsets from its own out-of-line path. `PriorityQueue` checks its typed fields
   after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
+- Check the owner of `PriorityQueue.UnorderedItems` against the queue that produced the view before sharing the
+  heap writer (`PriorityQueueHeap.Items`).
+- Fill an `OrderedDictionary`'s entries as every map's (`NinoEntries`), then link its chains and publish the count
+  and version last (`OrderedStorage`), and empty the entries in a `finally` with a flag when the read ends early. Its
+  entry holds `Next` before the hash code, buckets are one-based and -1 ends a chain, so check the closed entry's
+  offsets per key and value (`OrderedStorage.Plan`), not only one probe type: the `FastPaths` string pair caught a
+  probe that assumed the first bucket field at offset zero. Hash a string key with the comparer the map stores, and
+  past the collision limit replay the pairs through the public `Add`, which switches the map to randomized hashes.
+- Write an immutable builder from the root (or the array) it holds, through mirrors that compare the root's address
+  with its collection's before reading it as a reference, and check the version after the write (`BuilderFields`).
+  Never call `ToImmutable()` on a write: it freezes the builder's nodes, and every later change of the builder copies
+  them. The snapshot a builder caches is no substitute: it is gone after the first change. The nested generic
+  builders' `UnsafeAccessorType` accessors threw `MissingFieldException` on local .NET 11, so mirrors it is.
 - Validate the inherited list on an actual `ObservableCollection<T>` before filling it. A fresh collection can
   be filled through that list with its normal constructor-initialized event and reentrancy state. Verify the
   protected notification and reentrancy methods against real subscriptions before batching an exact collection.

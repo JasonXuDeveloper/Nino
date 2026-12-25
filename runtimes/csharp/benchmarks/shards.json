@@ -45,7 +45,8 @@
     {"id": "ap", "v3": false, "filters": ["*.CollectionsTest.*MixedPairs*", "*.CollectionsTest.*FlatEntries*", "*.CollectionsTest.*ManagedSlots*"]},
     {"id": "aq", "v3": false, "filters": ["*.CollectionsTest.*DirectSequence*", "*.BclTypesTest.*NonContiguous*"]},
     {"id": "ar", "v3": false, "filters": ["*.CollectionsTest.*ImmutableArray*", "*.CollectionsTest.*DictionaryPolymorphic", "*.CollectionsTest.*SortedListMixed", "*.CollectionsTest.*SortedListIntLong", "*.CollectionsTest.*SortedListLongInt", "*.CollectionsTest.*PriorityQueueMixed", "*.CollectionsTest.*PriorityQueueStrings", "*.CollectionsTest.*ConcurrentStack*", "*.CollectionsTest.*ConcurrentBag"]},
-    {"id": "as", "v3": false, "filters": ["*.ScatteredTest.*ScatteredLinkedShapes", "*.ScatteredTest.*ScatteredShapesInto", "*.ScatteredTest.*ScatteredShapeSet", "*.ScatteredTest.*ScatteredShapeMap"]}
+    {"id": "as", "v3": false, "filters": ["*.ScatteredTest.*ScatteredLinkedShapes", "*.ScatteredTest.*ScatteredShapesInto", "*.ScatteredTest.*ScatteredShapeSet", "*.ScatteredTest.*ScatteredShapeMap"]},
+    {"id": "at", "v3": false, "filters": ["*.BclTypesTest.*Immutable*Builder", "*.BclTypesTest.*OrderedDictionary", "*.BclTypesTest.*PriorityQueueItems"]}
   ],
   "ab": [
     {"id": "a", "filters": ["*.SimpleTest.Nino*", "*.SimpleTest.MemoryPack*", "*.PooledTest.Nino*", "*.PooledTest.MemoryPack*", "*.CollectionsTest.NinoDeserialize*", "*.CollectionsTest.NinoNullableDeserialize*", "*.CollectionsTest.MemoryPackDeserialize*", "*.CollectionsTest.MemoryPackUnsafeDeserialize*", "*.CollectionsTest.MemoryPackConvertedDeserialize*"]},

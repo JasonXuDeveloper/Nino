@@ -97,7 +97,8 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              and rejected reads that leave them empty (GatherTests), and BclBindingTests.cs for
                              producer/consumer, frozen, read-only, ordered, immutable and collection-view bindings
   FastPaths/                 the collection fast paths (arrays, blocks, dictionaries, linked lists, priority queues,
-                             sorted collections and lists; CollectionFastPathFixtures), the HashTables fill and the
+                             sorted collections and lists, OrderedDictionary, the immutable builders;
+                             CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
 Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
                              (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs,

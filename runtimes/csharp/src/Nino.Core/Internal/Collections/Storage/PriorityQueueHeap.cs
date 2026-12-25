@@ -1,15 +1,44 @@
 #if NET8_0_OR_GREATER
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-#if !NET10_0_OR_GREATER
 using System.Reflection;
-#endif
 
 namespace Nino.Core.Internal
 {
     internal static class PriorityQueueHeap
     {
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
+
+        internal static class Items<TElement, TPriority>
+        {
+            internal static readonly bool Usable = Plan<TElement, TPriority>.Usable && ObjectTypes.Passes(Check);
+
+            private static bool Check()
+            {
+                var queue = new PriorityQueue<TElement, TPriority>();
+#if !NET10_0_OR_GREATER
+                var items = queue.UnorderedItems;
+                var field = typeof(PriorityQueue<TElement, TPriority>.UnorderedItemsCollection)
+                    .GetField("_queue", BindingFlags.Instance | BindingFlags.NonPublic);
+                _offset = ObjectFields.OffsetOfField<PriorityQueue<TElement, TPriority>>(items, field);
+                if (!ObjectFields.Holds(items, _offset, queue))
+                    return false;
+#endif
+                return ReferenceEquals(Owner(queue.UnorderedItems), queue);
+            }
+
+#if NET10_0_OR_GREATER
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_queue")]
+            internal static extern ref PriorityQueue<TElement, TPriority> Owner(
+                PriorityQueue<TElement, TPriority>.UnorderedItemsCollection items);
+#else
+            private static int _offset;
+
+            internal static PriorityQueue<TElement, TPriority> Owner(
+                PriorityQueue<TElement, TPriority>.UnorderedItemsCollection items) =>
+                ObjectFields.At<PriorityQueue<TElement, TPriority>>(items, _offset);
+#endif
+        }
 
         internal static class Plan<TElement, TPriority>
         {

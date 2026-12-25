@@ -141,19 +141,16 @@ namespace Nino.Immutable
         private static readonly Node End = ViewOf(ImmutableSortedDictionary<TKey, TValue>.Empty)._root;
 
 #if NET8_0_OR_GREATER
-        internal static NinoNodeTree NodeWalk(ImmutableSortedDictionary<TKey, TValue> dictionary, ref int key)
+        internal static NinoNodeTree NodeWalk(Node root, ref int key)
         {
             int value = NinoTreeWalk.OffsetOf(Sample, ref Sample._value);
             key += (NinoTreeWalk.OffsetOf(Sample, ref Sample._key) - value) << 8;
-            return new(ViewOf(dictionary)._root, End, LeftAt, RightAt, value);
+            return new(root, End, LeftAt, RightAt, value);
         }
 #endif
 
-        /// <summary>The pairs of <paramref name="dictionary"/> in order, a chunk at a time (<see cref="NinoTreeWalk"/>).</summary>
-        public static Pairs PairsOf(ImmutableSortedDictionary<TKey, TValue> dictionary) =>
-            new(ViewOf(dictionary)._root);
-
-        /// <summary>The pairs of its nodes, in order.</summary>
+        /// <summary>The pairs under a dictionary's or its builder's root in order, a chunk at a time
+        /// (<see cref="NinoTreeWalk"/>).</summary>
         internal struct Pairs : INinoGatherSource<KeyValuePair<TKey, TValue>>
         {
             private NinoTreeWalk _nodes;
@@ -343,12 +340,12 @@ namespace Nino.Immutable
         /// <summary>The empty node under every leaf.</summary>
         public static readonly ListNode<T> End = ViewOf(ImmutableList<T>.Empty)._root;
 
-        public static void Write<TFormatter>(ImmutableList<T> list, ref Writer writer)
+        /// <summary>Writes the <paramref name="count"/> items under a list's or its builder's root.</summary>
+        public static void Write<TFormatter>(ListNode<T> root, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var root = ViewOf(list)._root;
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<ListNodeShape>>(root, list.Count, ref writer))
-                ListNode<T>.Items(root, End).Write<TFormatter>(list.Count, ref writer);
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<ListNodeShape>>(root, count, ref writer))
+                ListNode<T>.Items(root, End).Write<TFormatter>(count, ref writer);
         }
 
         public static ImmutableList<T> Create(NinoTreeInput<T> items)
@@ -402,12 +399,12 @@ namespace Nino.Immutable
 
         internal static readonly ListNode<T> End = ViewOf(ImmutableSortedSet<T>.Empty)._root;
 
-        public static void Write<TFormatter>(ImmutableSortedSet<T> set, ref Writer writer)
+        /// <summary>Writes the <paramref name="count"/> items under a set's or its builder's root.</summary>
+        public static void Write<TFormatter>(ListNode<T> root, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var root = ViewOf(set)._root;
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<SortedSetNodeShape>>(root, set.Count, ref writer))
-                ListNode<T>.Items(root, End).Write<TFormatter>(set.Count, ref writer);
+            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<SortedSetNodeShape>>(root, count, ref writer))
+                ListNode<T>.Items(root, End).Write<TFormatter>(count, ref writer);
         }
     }
 }

@@ -275,7 +275,13 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.CollectionViews+SortedListPlan`2", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap", "Usable"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap+Plan`2", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.PriorityQueueHeap+Items`2", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.OrderedStorage", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.OrderedStorage+Plan`2", "Usable"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.GroupingFormatter`4+GroupStorage", "Usable"),
 #endif
+        (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.BuilderFields", "Usable"),
+        (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.BuilderFields", "ArrayUsable"),
         (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.HashTrees", "Usable"),
         (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.SortedTrees", "Usable"),
         (typeof(Nino.Immutable.ImmutableArrayFormatter<,>).Assembly, "Nino.Immutable.StackNodes", "Usable"),
@@ -352,8 +358,12 @@ public static class Program
 #if NET10_0_OR_GREATER
             if (type?.IsGenericTypeDefinition == true &&
                 typeName is "Nino.Core.Internal.CollectionViews+SortedListPlan`2" or
-                    "Nino.Core.Internal.PriorityQueueHeap+Plan`2")
+                    "Nino.Core.Internal.PriorityQueueHeap+Plan`2" or "Nino.Core.Internal.PriorityQueueHeap+Items`2" or
+                    "Nino.Core.Internal.OrderedStorage+Plan`2")
                 RecordPath(type.MakeGenericType(typeof(string), typeof(string)), typeName + "<string,string>", fieldName);
+            if (type?.IsGenericTypeDefinition == true && type.GetGenericArguments().Length == 4)
+                type = type.MakeGenericType(typeof(int), typeof(string), typeof(UnmanagedFormatter<int>),
+                    typeof(StringFormatter));
 #endif
             if (type?.IsGenericTypeDefinition == true)
                 type = type.GetGenericArguments().Length == 1
@@ -688,6 +698,35 @@ public static class Program
         Case("ImmSortedDict<int,long>", distinct.ToImmutableSortedDictionary(i => i, i => (long)i << 20));
         Case("ImmutableQueue<int>", ImmutableQueue.CreateRange(ints));
         Case("ImmutableStack<int>", ImmutableStack.CreateRange(ints));
+        Case("ImmutableArray builder", ImmutableArray.CreateRange(strs).ToBuilder());
+        // The others' trees, written as the changes left them and read into builders that go on changing (BuilderFields).
+        var listBuilder = ImmutableList.CreateRange(ints).ToBuilder();
+        listBuilder.RemoveAt(7);
+        listBuilder.Insert(3, 5001);
+        Case("ImmutableList builder", listBuilder);
+        var setBuilder = ImmutableHashSet.CreateRange(ints).ToBuilder();
+        setBuilder.Remove(distinct[3]);
+        setBuilder.Add(5001);
+        Case("ImmHashSet builder", setBuilder);
+        var sortedSetBuilder = ImmutableSortedSet.CreateRange(ints).ToBuilder();
+        sortedSetBuilder.Remove(distinct[3]);
+        sortedSetBuilder.Add(5001);
+        Case("ImmSortedSet builder", sortedSetBuilder);
+        var mapBuilder = distinct.ToImmutableDictionary(i => i, i => "v" + i).ToBuilder();
+        mapBuilder.Remove(distinct[3]);
+        mapBuilder.Add(5001, "added");
+        Case("ImmDict builder", mapBuilder);
+        var sortedMapBuilder = distinct.ToImmutableSortedDictionary(i => i, i => (long)i << 20).ToBuilder();
+        sortedMapBuilder.Remove(distinct[3]);
+        sortedMapBuilder.Add(5001, 1);
+        Case("ImmSortedDict builder", sortedMapBuilder);
+        var lookup = chunked.ToLookup(i => i % 7, i => "g" + i);
+        var lookupBytes = NinoSerializer.Serialize(lookup);
+        var groups = NinoDeserializer.Deserialize<ILookup<int, string>>(lookupBytes);
+        bool sameGroups = lookupBytes.SequenceEqual(NinoSerializer.Serialize(groups)) &&
+                          groups.Count == lookup.Count && lookup.All(g => groups[g.Key].SequenceEqual(g));
+        if (!sameGroups) _failed++;
+        Console.WriteLine($"{"Lookup groups",-24} {(sameGroups ? "ok" : "MISMATCH")}");
         // Written by walking this runtime's internals (ConcurrentTables.Pairs, NinoTreeWalk over the immutable trees
         // and their buckets of keys that share a hash, StackNodes over the stacks and queues), across several chunks
         // of the gather: the bytes of an array of the elements in enumeration order (a stack's reversed), whatever
@@ -755,6 +794,14 @@ public static class Program
         // counts (Built adds it to _failed).
         var heap = new PriorityQueue<string, long>(3000);
         heap.EnqueueRange(Enumerable.Range(0, 3000).Select(i => ("e" + i, (long)(i * 7919 % 3001))));
+        Walked("# PriorityQueue items", heap.UnorderedItems);
+#if NET10_0_OR_GREATER
+        var ordered = new OrderedDictionary<string, int>();
+        foreach (int i in Enumerable.Range(0, 3000))
+            ordered.Add("k" + i, i);
+        Built("# OrderedDictionary built", ordered, map =>
+            map.Remove("k3") && map["k2999"] == 2999 && map.GetAt(3).Key == "k4");
+#endif
         Built("# PriorityQueue<str,long> built", heap, queue =>
         {
             queue.Enqueue("first", -1);
@@ -793,6 +840,22 @@ public static class Program
             var changed = map.Remove(distinct.Min()).Add(int.MaxValue, "max");
             return changed.Count == map.Count && changed.Keys.Last() == int.MaxValue &&
                    changed.Keys.First() > distinct.Min() && map.Keys.SequenceEqual(map.Keys.OrderBy(k => k));
+        });
+        Built("ImmList builder built", ImmutableList.CreateRange(Enumerable.Range(0, 2000).Select(i => "s" + i)).ToBuilder(), list =>
+        {
+            list.RemoveAt(0);
+            list.Insert(5, "new");
+            var frozen = list.ToImmutable();
+            list.Add("after");
+            return list.Count == 2001 && list[5] == "new" && list[1999] == "s1999" && list[2000] == "after" &&
+                   frozen.Count == 2000;
+        });
+        Built("ImmArray builder built", ImmutableArray.CreateRange(Enumerable.Range(0, 2000).Select(i => "s" + i)).ToBuilder(), array =>
+        {
+            array.RemoveAt(0);
+            array.Add("new");
+            array.Add("grown");
+            return array.Count == 2001 && array[0] == "s1" && array[1999] == "new" && array[2000] == "grown";
         });
         Built("ImmSortedSet built", ImmutableSortedSet.CreateRange(Enumerable.Range(0, 2000).Select(i => "s" + i.ToString("D5"))),
             set => set.Remove("s00000").Add("t").Max == "t" && set.Min == "s00000" && set.IndexOf("s01000") == 1000);
