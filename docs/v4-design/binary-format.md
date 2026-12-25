@@ -117,6 +117,11 @@ User collection types work without attributes: a class derived from `List<T>`, `
 then its own serialized members, so a collection with extra state (for example a synchronized list) keeps both.
 Reuse deserialization reuses the existing collection instance (and so its comparer).
 
+The BCL's non-generic collections (`ArrayList`, `Hashtable`, `Queue`, `Stack`, `SortedList`, their interfaces, the
+`Specialized` ones, and subclasses of `CollectionBase` and `DictionaryBase`) have formatters of their own, for the
+exact types: their items and keys are `object` slots, which hold a `[NinoType]` value or null, except the string
+collections ([spec](../spec/wire-format.md#61-sequences)).
+
 ### User collections
 
 Nino creates a collection only when the slot is `null`, through `NinoActivator<T>.Create()`:
@@ -140,8 +145,9 @@ Nino creates a collection only when the slot is `null`, through `NinoActivator<T
   `HashSet<T>` and `Dictionary<TKey, TValue>` subclasses are filled through the base type, so members hidden with
   `new` (ET's `SyncList`) are not called.
 * What is not supported is reported, never guessed: a collection Nino cannot create (abstract, constructor with
-  required arguments, non-public constructor, required members not set), a struct collection, a non-generic
-  collection (`ArrayList`) and a type implementing `ICollection<T>` for two different
+  required arguments, non-public constructor, required members not set), a struct collection, a class that only
+  implements a non-generic collection interface or derives from one such as `ArrayList`, and a type implementing
+  `ICollection<T>` for two different
   `T` (ambiguous in both resolvers, whatever the interface order) have no formatter: the member is skipped with
   NINO007, and the runtime resolver finds no formatter either. A collection whose `IsReadOnly` is true is a clear
   `InvalidOperationException` when deserialized into. The same key (or set element) twice in the data, under the
@@ -264,7 +270,7 @@ bodies open (`Depth`). A struct cannot contain itself, but it can hold itself th
 `Lazy` or an interface, and a collection type can hold itself (`class Tree : List<Tree>`): no class body counts
 those, so their bodies call `EnterStruct`/`ExitStruct` on the reader and on the writer (generated for such structs,
 `NestingFormatter` for such collections), which count them with the class bodies against `NinoSettings.MaxDepth`
-and check the stack every 16 levels. Reading too deep is a `NinoDataException`; writing too deep (or a collection
+and check the stack at every level from the eighth on. Reading too deep is a `NinoDataException`; writing too deep (or a collection
 that contains itself) an `InvalidOperationException`, before the stack runs out. A body that would open
 below 128 open bodies is **deferred**: the writer queues the object and writes nothing for its body yet; the
 reader, which counts the same way, creates the instance (or reuses the one in the slot), puts it in the slot and

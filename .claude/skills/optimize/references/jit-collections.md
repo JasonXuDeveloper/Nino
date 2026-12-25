@@ -214,11 +214,19 @@ Rules in short:
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
   on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
   Check SimpleClass's Arm64 `__ReadTop` when outlining the dictionary formatter's string refill: an earlier
-  ref-reader shape moved it from 30 to 98 stack accesses. Keep the nonempty reference-array read's allocation,
-  reuse and run together behind one call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, the
-  inlined array preparation duplicated the run call at four sites. The #355 x64 listing split the pooled leaf and log-event loops out of
-  `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
+  ref-reader shape moved it from 30 to 98 stack accesses. The #355 x64 listing split the pooled leaf and log-event
+  loops out of `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
   `ReadClassElements` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Make a new list or array of classes in the formatter and call only the run, with the reader by reference
+  (`NinoRuns.ReadReferences`, #587). The formatter knows the element type, so both allocations take constant type
+  handles. In a method shared over every class they are dictionary lookups, and a reader or a `NinoRun` copied into it
+  is zeroed and written back per collection, which a list of one or two items pays in full. Keep one run call per path:
+  in the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560` an inlined array preparation duplicated it at four sites,
+  so reopening an existing collection stays one cold call (`OpenReferences`, `NinoElements.Reopen`) before the same run
+  call. x64 listings: the class run of a list went from 1,112 to 524 bytes, `ICommandFormatter.__ReadRun` from 2,317 to
+  1,881 with nothing zeroed, `LockstepFrameFormatter.ReadBody` from 607 to 426. Local Arm64 minima: LockstepFrames 0.94
+  of the base, polymorphic lists of 0, 1, 2, 8 and 64 items 0.90, 0.94, 0.95, 0.96 and 0.96, SimpleClasses and
+  MediaContent on par. The x64 timing is still to be measured.
 - Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
   `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
   fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
@@ -271,8 +279,9 @@ Rules in short:
   one element at a time with its buckets walked. Evidence: with the one helper, 1,000 `int?` read into an existing
   set took 2.22-2.29 us against 4.35-4.58 (local Xeon, AVX-512, processes alternated, three rounds); `ReadSlots` grew
   from 348 to 413 bytes, no other listing changed.
-- Keep the element loop inside `NinoElements.Write`, never in a helper of its own, and call `Write` from the queue's
-  variable-size path: `BlockStride` is a constant of each instantiation, so the block check folds away. Why: where an
+- Keep the element loop inlined in the run write (`NinoRuns.WriteLoop`; `NinoElements.Write` when this was measured),
+  never in a helper of its own, and call `NinoRuns.Write` from the queue's variable-size path: the stride
+  (`NinoKind.Stride`) is a constant of each instantiation, so the block check folds away. Why: where an
   element writes a collection of its own type (a tree), the JIT did not inline the helper, and every level paid one
   more call. Evidence: e4064404's `WriteItems` showed in the Tier1 listings of `SelfTree` as a call from both `Write`
   and `ListFormatter.Serialize`; the runner A/B of the rc.10 review head against main measured SelfTree serialize at
@@ -310,7 +319,8 @@ Rules in short:
   2,445 bytes on x64 cross-JIT; the `DateTimeOffset` caller grew on Arm64 (2,236 to 2,284) and shrank on x64 (1,969 to
   1,934). The wire and 577 generated files matched. Arm64 only; x64 unmeasured.
 - Build a `BlockingCollection<T>`'s (and a `ConcurrentQueue<T>`'s) queue from a rented array through
-  `BclCollections.Run`, a sealed `ICollection<T>` that is its own enumerator, out of line with a local reader;
+  `RentedItems<T>`, a sealed `ICollection<T>` that is its own enumerator, out of line with a local reader
+  (`NinoGather.ReadStaged`);
   never through an `ArraySegment<T>` of it, nor inlined into the formatter. Why: the queue's constructor enumerates its
   argument through `IEnumerable<T>`, and a segment's enumerator is a boxed struct that checks its range per item;
   inlined, the try/finally and the constructor grew every caller. Evidence: 89738283 (segment, inlined) grew the read
@@ -333,10 +343,16 @@ Rules in short:
   Arm64 from 1,828 to 2,772 bytes and x64 from 1,584 to 2,770. The packed `SortedList<uint, uint>` SIMD entry is in
   [jit.md](jit.md), "Inlining budget" (keep singleton stores in the entry).
 
-- Read an `ImmutableStack` or `ImmutableQueue` into an array and `CreateRange` it; do not build its nodes through
-  mirrors. Why: allocating the nodes is the time, and both ways do it, so only the array is saved. Evidence: ints and
-  strings, 32 and 1,000 elements, best of six alternating rounds: built/base 0.84 to 1.01 for stacks, 0.91 to 1.19 for
-  queues (strings slower), with rounds spread wider than that; withdrawn (#355). Local Arm64 only; x64 unmeasured.
+- Pass an `ImmutableStack` or `ImmutableQueue`'s native, unchecked run straight to the BCL's `Create` span
+  overload on 64-bit .NET 8+. Keep the array for other layouts, checks and platforms (older Mono lacks the span
+  overload). Do not rebuild nodes through mirrors: the #355 trial on ints and strings at 32 and 1,000 elements
+  varied more between rounds than between builders. In #599, 1,000 ints took about 4.1 µs to allocate as linked
+  nodes alone or through either BCL constructor, 0.20 µs to decode as an array. Skipping the array saved 4,024 B,
+  matching LuminPack's 32,000 B for the stack and 32,040 B for the queue. Local Arm64 only; x64 unmeasured.
+- Pass only the decoded prefix of a rented legacy sequence to a range API. `ArrayList.SetRange` on a same-size
+  refill avoids `AddRange`'s temporary array. `StringCollection.AddRange` needs an exact array, not the pooled
+  tail. Check what the constructor does: `Stack(ICollection)` enumerates and pushes, taking 7.3 µs for a prefix
+  of 1,000 objects against 4.3 µs pushing into a presized stack (local Arm64, #599).
 
 ## PriorityQueue
 
@@ -387,8 +403,8 @@ Rules in short:
   linked them by heap index; the builder-only 1,000-item Arm64 test took 1.535x for integers and 1.481x for
   integer pairs compared with the BCL builder. x64 runner measurements pending.
 - Write a collection Nino can only reach through an interface from an array when it holds raw or fixed-size elements
-  (`BlockStride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
-  with `NinoCollections.RentCopied` (`ICollection<T>.CopyTo` into a pooled array) and write the span as one block.
+  (`NinoKind.Stride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
+  with `NinoGather.WriteCopied` (`ICollection<T>.CopyTo` into a gathered chunk) and write them through the run loops.
   `NinoCollections.WriteEnumerable` does it for every interface and `Collection<T>`-like formatter, `GroupingFormatter`
   for groupings (.NET's `Lookup` groupings are lists), out of line with a local writer; a `NinoGrouping` is
   written from its own array for any element type. Elements formatted one by one take the same path from
@@ -483,10 +499,14 @@ Rules in short:
   candidate passed that proof only from the dictionary formatter and left the scatter/add and hash checks
   in `NinoEntries.AddBlock`. #520 uses the shared checked block read and keeps cleanup for published tables.
 
-- Feed a fresh concurrent table's builder from a bounded read-only wire span when its raw pairs match memory
-  and need no value validation. This skips the intermediate gathered chunk. Use the same node builder and
-  bucket checks as the gathered path. The local 1,000-pair concurrent read improved while the scalar-key
-  gate kept user-defined hash code out of the borrowed-input path.
+- Make a fresh concurrent table's nodes as its pairs are read (`ConcurrentTables.Read`), never from a staged array
+  when a pair holds references: the array costs each one another barriered store and a load after the whole run, and
+  `ConcurrentDictionaryPolymorphic` read 12% slower (34.9 to 39.8 µs, local x64 Haswell, #599). Borrow a bounded wire
+  run for primitive or enum keys and native pairs needing no checks. Learn the node type outside the loop (from the
+  staged run of the first read), and walk and store
+  `_next` only on a collision (`runtime-internals`). For 1,000 int pairs the local Arm64 controls took 4.4 µs
+  for allocation and chaining, 4.8 µs with bucket stores instead, 5.0 µs with retyping too; the benchmark read
+  went from 9.8 to 8.5 µs over five alternating processes per build (#599). x64 unmeasured.
 
 - Keep the string dictionary's fill outlined to limit locals in string-heavy bodies. Pass the input
   reference and available byte count and return the consumed bytes. Allocate a fresh table in the same

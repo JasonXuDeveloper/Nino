@@ -41,15 +41,12 @@ namespace Nino.Core
             {
                 var map = _current ?? new StringDictionary();
                 var guard = LegacyHashGuard.ForStrings(map, count);
-                var keys = new HashSet<string>(StringComparer.Ordinal);
+                var keys = new HashSet<string>(count, StringComparer.Ordinal);
                 var entries = items.AsSpan(0, count);
                 new NinoGather.Adds<(LegacyHashGuard, HashSet<string>), StringEntry, CheckStringEntry>((guard, keys))
                     .Add(entries);
 
-                map.Clear();
-                new NinoGather.Adds<(StringDictionary, LegacyHashGuard), StringEntry, InsertStringEntry>((map, guard))
-                    .Add(entries);
-                guard?.UpdateBuckets();
+                LegacyItems.Publish(entries, new InsertStringEntry(map, guard), guard);
                 return map;
             }
         }
@@ -68,13 +65,19 @@ namespace Nino.Core
             }
         }
 
-        private readonly struct InsertStringEntry : INinoAdder<(StringDictionary Map, LegacyHashGuard Guard), StringEntry>
+        private readonly struct InsertStringEntry : LegacyItems.ITarget<StringEntry>
         {
+            private readonly StringDictionary _map;
+            private readonly LegacyHashGuard _guard;
+
+            public InsertStringEntry(StringDictionary map, LegacyHashGuard guard) => (_map, _guard) = (map, guard);
+            public void Clear() => _map.Clear();
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((StringDictionary Map, LegacyHashGuard Guard) target, StringEntry item)
+            public void Add(StringEntry item)
             {
-                target.Guard?.AddBucket(item.Key.ToLowerInvariant());
-                target.Map.Add(item.Key, item.Value);
+                _guard?.AddBucket(item.Key.ToLowerInvariant());
+                _map.Add(item.Key, item.Value);
             }
         }
 
@@ -150,10 +153,7 @@ namespace Nino.Core
                 var entries = items.AsSpan(0, count);
                 new NinoGather.Adds<LegacyHashGuard, NameEntry, CheckNameEntry>(guard).Add(entries);
 
-                names.Clear();
-                var target = new InsertNames(names, guard);
-                NinoGather.Deliver<NameEntry, InsertNames>(ref target, entries);
-                guard?.UpdateBuckets();
+                LegacyItems.Publish(entries, new InsertNames(names, guard), guard);
                 return names;
             }
         }
@@ -170,7 +170,7 @@ namespace Nino.Core
             }
         }
 
-        private struct InsertNames : NinoGather.INativeTarget<NameEntry>
+        private struct InsertNames : LegacyItems.ITarget<NameEntry>
         {
             private readonly NameValueCollection _names;
             private readonly LegacyHashGuard _guard;
@@ -182,6 +182,8 @@ namespace Nino.Core
                 _guard = guard;
                 _count = 0;
             }
+
+            public void Clear() => _names.Clear();
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(NameEntry entry)

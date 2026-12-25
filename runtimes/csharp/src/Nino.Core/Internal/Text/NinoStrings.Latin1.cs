@@ -328,8 +328,14 @@ namespace Nino.Core.Internal
 
         /// <summary>Four bytes as four UTF-16 chars.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong Spread4(uint bytes)
+        internal static ulong Spread4(uint bytes)
         {
+#if NET8_0_OR_GREATER
+            // x64: one widening in place of two shifts, two masks and their 64-bit constants. On Arm64 the vector form
+            // read whole objects no faster.
+            if (System.Runtime.Intrinsics.X86.Sse2.IsSupported)
+                return Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte()).AsUInt64().ToScalar();
+#endif
             ulong chars = bytes;
             chars = (chars | (chars << 16)) & 0x0000FFFF0000FFFF;
             return (chars | (chars << 8)) & 0x00FF00FF00FF00FF;
@@ -453,8 +459,8 @@ namespace Nino.Core.Internal
                 {
                     ulong bytes = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i));
                     ref byte at = ref Unsafe.Add(ref chars, i * 2);
-                    if (((bytes & high) | (Widen((uint)bytes) ^ Unsafe.ReadUnaligned<ulong>(ref at)) |
-                         (Widen((uint)(bytes >> 32)) ^ Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref at, 8)))) != 0)
+                    if (((bytes & high) | (Spread4((uint)bytes) ^ Unsafe.ReadUnaligned<ulong>(ref at)) |
+                         (Spread4((uint)(bytes >> 32)) ^ Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref at, 8)))) != 0)
                         return false;
                     if (i == length - 8)
                         return true;
@@ -470,15 +476,6 @@ namespace Nino.Core.Internal
             }
 
             return true;
-        }
-
-        /// <summary>Four bytes as the four chars they are in Latin-1 (little-endian).</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong Widen(uint bytes)
-        {
-            ulong x = bytes;
-            x = (x | x << 16) & 0x0000_FFFF_0000_FFFF;
-            return (x | x << 8) & 0x00FF_00FF_00FF_00FF;
         }
 
         /// <summary>Whether the UTF-16 chars at <paramref name="source"/> are those of <paramref name="value"/> (as long).</summary>

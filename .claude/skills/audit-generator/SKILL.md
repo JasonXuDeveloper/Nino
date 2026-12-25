@@ -14,7 +14,7 @@ map), built twice: `runtimes/csharp/src/Nino.Generator.Roslyn4.12` and `.Roslyn4
 ## Correct for every shape
 
 - A generator bug shows up as code that does not compile for one shape of type nobody tested (#203: every generic
-  abstract class or interface). Take a name the model may leave empty (`BaseFormatter`, `DispatchRootFormatter`,
+  abstract class or interface). Take a name the model may leave empty (`BaseFormatter`, `DispatchRoot`,
   `Construction.Creator`, ...) through `TypeModel.Need`, never by interpolating it directly. Decide what a type gets
   from the model's rules (`DispatchesSubtypes`, `IsDispatchRoot`, ...), not from a new check next to them.
 - A feature that adds a way to declare a type (a kind, an attribute option, a place) adds a dimension to
@@ -196,7 +196,7 @@ it the analyzers' time of the same code read 80 or 330 ms run by run, the previo
 it, and the edits after emit and the analysis read as a 2x regression that was not one (#262: at 1,100 types main's
 member edit took 0.28-0.34 s and its comment edit 0.56-0.67 s, 1938da63's either 0.29-0.72 s; collected first, both
 sides 0.22-0.34 s, main on par or faster). Before blaming a stage for a slower edit, track the steps
-(`AddingAMemberReEmitsOnlyTheTypesThatHoldIt` is the member edit's assertion): there every collected stage stayed
+(`AddingAMemberReEmitsOnlyAffectedOutputs` is the member edit's assertion): there every collected stage stayed
 Cached, six formatter files of 1,103 were emitted, and the models' rebuild (one file holds all 1,100 types, so every
 model reruns at both commits) was no slower. Track with a Roslyn newer than 4.3 on large inputs: 4.3's
 `RecordStepTree` took over ten minutes recording one edit at 1,100 types. The analyzers'

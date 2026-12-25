@@ -109,9 +109,9 @@ NinoFlat.cs                  the generator seam of #355: INinoFlatLayout (constr
                              the element items of a class (NinoFlat.Sealed: presence byte, NinoFlat.Typed: type id
                              and exact type), which also make a flat body nested in another one item of its chain
                              (through the generated non-generic Nested struct; NinoFlatValues.Item for a struct)
-NinoDirect.cs                the top-level calls with the formatter the generator resolved (what interceptors call;
-                             ...Prefetched for arrays and lists of prefetching classes (PrefetchBytes); the sequence and
-                             Stream forms, the latter through NinoStreams)
+NinoDirect.cs                the top-level calls with the formatter the generator resolved (what interceptors call; the
+                             sequence and Stream forms, the latter through NinoStreams; ...Prefetched only for older
+                             generated interceptors, the ordinary run now picks the prefetch)
 NinoRun.cs                   NinoRun: the run cursor over any contiguous storage (first value, count, stride, the in-use
                              test of free entries; the key's offset and write only in the run of a pair's values) and the
                              one way a run of items is made (Items: a set's values, a pair's values with their keys), and
@@ -167,7 +167,7 @@ NinoFormatter.cs             INinoFormatter<T> (Serialize, Deserialize; capabili
                              read of a generic base's closed instance, HasReadRun, ReadRun; the flat kernels' runs of flat
                              classes: HasFlat, WriteFlat, ReadFlat; the prefetch of long collections of classes: PrefetchBytes,
                              HasMemberPrefetch, PrefetchMembers; internal
-                             HasSizedWrite, HasExternalWrite, HasCursor with WriteStrings, ReadStrings: a run of pairs
+                             HasSizedWrite, HasExternalWrite, HasCursorRun with WriteCursorRun, ReadCursorRun: a run of pairs
                              holding strings through the string run kernels; RecyclesItems);
                              NinoFormatterBase<T> and its struct wrappers (StructFormatter, FixedStructFormatter,
                              TopStructFormatter, NestingFormatter), RawFormatter, NinoSized, INinoRawArrayFormatter,
@@ -339,9 +339,9 @@ NinoRuns.cs                  the one write of a run (NinoRun) of any stride and 
                              <T, TFormatter> only (Write, Read: arrays, lists, spans, a ring in two segments, a set's or a
                              dictionary's entries, each the element), each kind by its kernel, the rest through the
                              one loop per direction (WriteLoop, ReadLoop; WriteEach, ReadEach out of line); strings and
-                             pairs holding them handed to the string run kernels, one call out of line (WriteStrings,
-                             ReadStrings); a polymorphic base's run loop (KeyOf: the keys a pair's run writes), a generic base's
-                             closed read loop (ReadRun, from ReadClasses); NinoPayload copies an already bounded
+                             pairs holding them handed to the string run kernels, one call out of line (WriteStringRun,
+                             WriteCursorRun, ReadCursorRun); a polymorphic base's run loop (KeyOf: the keys a pair's run writes), a generic base's
+                             closed read loop (ReadRun, from ReadClassElements); NinoPayload copies an already bounded
                              raw payload, with the checked copy for layouts that require validation
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
@@ -355,7 +355,7 @@ NinoEntries.cs               the one read of a set's and a dictionary's entries 
                              entry), over the collection's own layer (INinoHashTable: SetTable, MapTable; fallback
                              adds through the collection when a direct fill is unavailable)
 NinoCursor.cs                which values the string run kernels move (Own: strings by their formatter's type, pairs by
-                             INinoFormatter.HasCursor; Item: a value read as one or a slot's value) and the
+                             INinoFormatter.HasCursorRun; Item: a value read as one or a slot's value) and the
                              cursor read of one item through the string kernels' items (ReadAt: a dictionary's merge)
 NinoElements.cs              the read policies of array-like formatters (capacity budgets, ReadGrowing, EnsureLength,
                              NewOrSame/Publish; MinWireSize, CopiedWhole, ReadOverwrites from NinoKind), the one-block

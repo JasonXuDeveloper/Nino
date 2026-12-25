@@ -4,12 +4,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics.X86;
-#else
-using System.Runtime.InteropServices;
 #endif
 
 namespace Nino.Core.Internal
@@ -242,10 +241,8 @@ namespace Nino.Core.Internal
             public int Count { get; }
             public bool IsReadOnly => true;
 
-            public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
-            {
-                yield break;
-            }
+            public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() =>
+                ((IEnumerable<KeyValuePair<TKey, TValue>>)Array.Empty<KeyValuePair<TKey, TValue>>()).GetEnumerator();
 
             IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
             public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) { }
@@ -263,6 +260,69 @@ namespace Nino.Core.Internal
         private static int LocksOf(object dictionary) =>
             Unsafe.As<object[]>(ObjectFields.At<object>(TablesOf(dictionary), LocksAt)).Length;
 
+        /// <summary>Links a complete run into an unpublished table, in wire order.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ConcurrentDictionary<TKey, TValue> Build<TKey, TValue, TStorage>(
+            ref KeyValuePair<TKey, TValue> first, int count) where TStorage : struct =>
+            Build<TKey, TValue, TStorage>(ref first, count, ref Plan<TKey, TValue>.NodeType);
+
+        // The startup probe must not initialize Plan while its Builds flag is still being decided.
+        private static ConcurrentDictionary<TKey, TValue> Build<TKey, TValue, TStorage>(
+            ref KeyValuePair<TKey, TValue> first, int count, ref IntPtr cachedType) where TStorage : struct
+        {
+            var dictionary = Create<TKey, TValue>(count);
+            if (count == 0)
+                return dictionary;
+
+            var nodeType = cachedType;
+            if (nodeType == IntPtr.Zero)
+            {
+                nodeType = AddFirst<TKey, TValue, TStorage>(dictionary, ref first);
+                cachedType = nodeType;
+                first = ref Unsafe.Add(ref first, 1);
+                count--;
+            }
+
+            Link<TKey, TValue, TStorage>(dictionary, nodeType, ref first, count);
+            return dictionary;
+        }
+
+        /// <summary>
+        /// Reads pairs straight into the nodes of a new table. Staged first, a pair with references is stored once
+        /// more, with a write barrier, and loaded back after the whole run: polymorphic values read 12% slower.
+        /// The table's node type is known (<see cref="Plan{TKey,TValue}.NodeType"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static ConcurrentDictionary<TKey, TValue> Read<TKey, TValue, TKeyFormatter, TValueFormatter>(
+            int count, ref Reader reader)
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            var dictionary = Create<TKey, TValue>(count);
+            var builder = new Builder<TKey, TValue>(dictionary, Plan<TKey, TValue>.NodeType);
+            if (NinoKind<TKeyFormatter>.ReadRuns || NinoKind<TValueFormatter>.ReadRuns)
+            {
+                Reader local = default;
+                reader.CopyTo(ref local);
+                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter, Builder<TKey, TValue>>(
+                    ref builder, count, ref local);
+                local.CopyTo(ref reader);
+            }
+            else
+                NinoGather.ReadAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter,
+                    TValueFormatter>, Builder<TKey, TValue>>(ref builder, count, ref reader);
+            return dictionary;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Link<TKey, TValue, TStorage>(ConcurrentDictionary<TKey, TValue> dictionary, IntPtr nodeType,
+            ref KeyValuePair<TKey, TValue> first, int count) where TStorage : struct
+        {
+            var builder = new Builder<TKey, TValue>(dictionary, nodeType);
+            NinoGather.DeliverItems<KeyValuePair<TKey, TValue>, Builder<TKey, TValue>, TStorage>(
+                ref builder, ref first, count, reverse: false);
+        }
+
         /// <summary>
         /// Fills a new dictionary (<see cref="Create{TKey,TValue}"/>), not seen by any other thread, as its constructor
         /// from a collection fills it, without locks: each pair's node put at the head of its bucket and counted for its
@@ -270,7 +330,8 @@ namespace Nino.Core.Internal
         /// <see cref="NinoSettings.MaxHashCollisions"/> other keys: <see cref="NinoDataException"/>). The table is not
         /// grown: it has a bucket per pair; a lock over its budget makes the next add grow it, as after the constructor.
         /// </summary>
-        public readonly struct Builder<TKey, TValue>
+        private readonly struct Builder<TKey, TValue> : NinoGather.INativeTarget<KeyValuePair<TKey, TValue>>,
+            INinoGatherTarget<KeyValuePair<TKey, TValue>>, NinoGather.IPairTarget<TKey, TValue>
         {
             private readonly object _buckets;
             private readonly int[] _counts;
@@ -310,9 +371,26 @@ namespace Nino.Core.Internal
 #endif
             }
 
-            /// <summary>Adds the pair; false when the dictionary holds the key already.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool Add(TKey key, TValue value)
+            public void Add(KeyValuePair<TKey, TValue> pair) => Add(pair.Key, pair.Value);
+
+            public void Add(Span<KeyValuePair<TKey, TValue>> chunk)
+            {
+                var builder = this;
+                NinoGather.Deliver<KeyValuePair<TKey, TValue>, Builder<TKey, TValue>>(ref builder, chunk);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Add(TKey key, TValue value)
+            {
+                if (NinoUnsafe.IsNull(key))
+                    NinoThrow.NullKey(typeof(ConcurrentDictionary<TKey, TValue>));
+                if (!TryAdd(key, value))
+                    NinoThrow.DuplicateKey(typeof(ConcurrentDictionary<TKey, TValue>));
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool TryAdd(TKey key, TValue value)
             {
                 var comparer = _comparer;
                 int hash = comparer == null ? EqualityComparer<TKey>.Default.GetHashCode(key) : comparer.GetHashCode(key);
@@ -320,8 +398,31 @@ namespace Nino.Core.Internal
                     ? HashTables.Bucket((uint)(hash & Mask), _length, _lengthMultiplier)
                     : (uint)(hash & Mask) % _length;
                 ref object head = ref Unsafe.Add(ref ObjectFields.At<object>(_buckets, ElementsAt), (int)bucket);
+                object next = head;
+                if (next != null && !Unique(next, key, hash, comparer))
+                    return false;
+
+                var made = new Node<TKey, TValue> { _key = key, _value = value, _hashcode = hash };
+                // A new node already ends the chain. Only collisions need a write barrier for _next.
+                if (next != null)
+                    made._next = next;
+
+                if (FastMod)
+                    Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_counts),
+                        (int)HashTables.Bucket(bucket, (uint)_counts.Length, _countsMultiplier))++;
+                else
+                    _counts[(int)(bucket % (uint)_counts.Length)]++;
+
+                ObjectTypes.Retype(made, _nodeType);
+                head = made;
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool Unique(object node, TKey key, int hash, IEqualityComparer<TKey> comparer)
+            {
                 int count = 0;
-                for (object node = head; node != null; node = Unsafe.As<Node<TKey, TValue>>(node)._next)
+                do
                 {
                     var other = Unsafe.As<Node<TKey, TValue>>(node);
                     if (other._hashcode == hash && (comparer == null
@@ -329,18 +430,11 @@ namespace Nino.Core.Internal
                             : comparer.Equals(other._key, key)))
                         return false;
                     count++;
-                }
+                    node = other._next;
+                } while (node != null);
 
                 if (count > NinoLimits.MaxHashCollisions)
                     NinoThrow.HashFlood(typeof(ConcurrentDictionary<TKey, TValue>));
-                var made = new Node<TKey, TValue> { _key = key, _value = value, _next = head, _hashcode = hash };
-                ObjectTypes.Retype(made, _nodeType);
-                head = made;
-                if (FastMod)
-                    Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_counts),
-                        (int)HashTables.Bucket(bucket, (uint)_counts.Length, _countsMultiplier))++;
-                else
-                    _counts[(int)(bucket % (uint)_counts.Length)]++;
                 return true;
             }
         }
@@ -466,11 +560,22 @@ namespace Nino.Core.Internal
 #endif
 
         /// <summary>
-        /// The type word of the nodes of <paramref name="dictionary"/>, which holds only <paramref name="key"/>,
-        /// added through its public API.
+        /// Learn the closed node type from one public insertion, outside the linking loop.
         /// </summary>
-        public static IntPtr TypeOfNodes<TKey, TValue>(ConcurrentDictionary<TKey, TValue> dictionary, TKey key) =>
-            ObjectTypes.TypeOf(Head(dictionary, key));
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static IntPtr AddFirst<TKey, TValue, TStorage>(ConcurrentDictionary<TKey, TValue> dictionary,
+            ref KeyValuePair<TKey, TValue> source) where TStorage : struct
+        {
+            KeyValuePair<TKey, TValue> first;
+            if (typeof(TStorage) == typeof(NinoGather.Wire))
+                first = NinoUnsafe.Read<KeyValuePair<TKey, TValue>>(ref Unsafe.As<KeyValuePair<TKey, TValue>, byte>(ref source));
+            else
+                first = source;
+            if (NinoUnsafe.IsNull(first.Key))
+                NinoThrow.NullKey(dictionary);
+            dictionary.TryAdd(first.Key, first.Value);
+            return ObjectTypes.TypeOf(Head(dictionary, first.Key));
+        }
 
         /// <summary>
         /// After <paramref name="dictionary"/> added <paramref name="key"/>, read from the data: throws when more than

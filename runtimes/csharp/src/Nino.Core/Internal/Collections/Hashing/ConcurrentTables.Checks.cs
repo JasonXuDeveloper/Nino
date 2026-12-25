@@ -219,14 +219,20 @@ namespace Nino.Core.Internal
         {
             const int count = 300;
             var values = EqualityComparer<TValue>.Default;
-            var dictionary = Create<TKey, TValue>(count);
-            if (!dictionary.TryAdd(key(0), value(0)))
+            var pairs = new KeyValuePair<TKey, TValue>[count];
+            for (int i = 0; i < count; i++)
+                pairs[i] = new KeyValuePair<TKey, TValue>(key(i), value(i));
+            IntPtr nodeType = IntPtr.Zero;
+            var dictionary = Build<TKey, TValue, NinoGather.Decoded>(ref pairs[0], count, ref nodeType);
+            var builder = new Builder<TKey, TValue>(dictionary, nodeType);
+            if (builder.TryAdd(key(7), value(7)) || dictionary.Count != count)
                 return false;
-            var builder = new Builder<TKey, TValue>(dictionary, TypeOfNodes(dictionary, key(0)));
-            for (long i = 1; i < count; i++)
-                if (!builder.Add(key(i), value(i)))
-                    return false;
-            if (builder.Add(key(7), value(7)) || dictionary.Count != count)
+            // Distinct hashes in the same bucket. Removing its new head must expose the original node.
+            long collision = BucketsOf(dictionary).Length;
+            if (!ReferenceEquals(Head(dictionary, key(0)), Head(dictionary, key(collision))) ||
+                !builder.TryAdd(key(collision), value(collision)) ||
+                !dictionary.TryRemove(key(collision), out var head) || !values.Equals(head, value(collision)) ||
+                !dictionary.TryGetValue(key(0), out var original) || !values.Equals(original, value(0)))
                 return false;
             int seen = 0;
             foreach (var pair in dictionary)

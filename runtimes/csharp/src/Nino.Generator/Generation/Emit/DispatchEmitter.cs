@@ -498,21 +498,33 @@ internal static class DispatchEmitter
     {
         w.Line();
         w.Line(GeneratedCode.NoInline);
-        // Let each fixed body check its own width. A shared prefix check would also have to keep its result across the switch.
-        string read = cases.All(static c => c.RawCursorRead)
-            ? $"ReadRawRun<{t}, __Cases>(in run, ref reader, {string.Join(" && ", cases.Select(static c => c.FormatterName + ".__Check.Read"))})"
-            : $"ReadRun<{t}, __Cases>(in run, ref reader, {(cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0) ? "0" : "__MaxDispatchPrefix")})";
+        bool raw = cases.All(static c => c.RawCursorRead);
         var mapped = cases.Where(static c => c.CopyPlan && c.RawCursorRead).ToArray();
-        if (mapped.Length < 2)
-        {
-            w.Line($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => {services}NinoDispatch.{read};");
-            return;
-        }
-
         w.Open($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
-        w.Line($"if (!{services}NinoDispatch.TryReadMappedRun<{t}, __Cases>(__ReadTypes.Map, in run, ref reader))");
-        w.IndentedLine($"{services}NinoDispatch.{read};");
+        if (mapped.Length >= 2)
+        {
+            w.Line($"if ({services}NinoDispatch.TryReadMappedRun<{t}, __Cases>(__ReadTypes.Map, in run, ref reader))");
+            w.IndentedLine("return;");
+        }
+        if (raw)
+        {
+            // One check of the layouts for the run: a static read per element is a helper call where the check is not a constant.
+            w.Line($"if ({string.Join(" && ", cases.Select(static c => c.FormatterName + ".__Check.Read"))})");
+            w.IndentedLine($"{services}NinoDispatch.ReadRawRun<{t}, __Cases>(in run, ref reader, true);");
+            w.Line("else");
+            w.IndentedLine($"{services}NinoDispatch.ReadRawRun<{t}, __ScatteredCases>(in run, ref reader, true);");
+        }
+        else
+        {
+            // Let each fixed body check its own width. A shared prefix check would also have to keep its result across the switch.
+            string prefix = cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0) ? "0" : "__MaxDispatchPrefix";
+            w.Line($"{services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, {prefix});");
+        }
         w.Close();
+        if (raw)
+            EmitScatteredCases(w, t, services);
+        if (mapped.Length < 2)
+            return;
         w.Open("private static class __ReadTypes");
         w.Line($"internal static readonly {services}NinoDispatch.ReadMap<{t}> Map = new {services}NinoDispatch.ReadMap<{t}>(");
         w.Open("new (global::System.Type, int, int)[]");
@@ -520,6 +532,21 @@ internal static class DispatchEmitter
             w.Line($"(typeof({entry.TypeName}), {entry.TypeId.ToString(CultureInfo.InvariantCulture)}, " +
                    $"{entry.FormatterName}.__DispatchCopyPlan(0)),");
         w.Close(");");
+        w.Close();
+    }
+
+    // The cases of a run in which some layout is not contiguous: each body reads as a block or field by field.
+    private static void EmitScatteredCases(CodeWriter w, string t, string services)
+    {
+        w.Line();
+        w.Open($"private readonly struct __ScatteredCases : {services}INinoSubtypeCases<{t}>");
+        w.Line($"public bool TryWrite({t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) => false;");
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Line($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked) => default(__Cases).TryRead(id, ref reader, ref value, prefixChecked);");
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Line($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value) => __Cases.ReadRaw(id, ref source, available, ref value, contiguous: false);");
         w.Close();
     }
 
@@ -605,7 +632,10 @@ internal static class DispatchEmitter
         {
             w.Line();
             w.Line(GeneratedCode.Inline);
-            w.Open($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value)");
+            w.Line($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value) => ReadRaw(id, ref source, available, ref value, contiguous: true);");
+            w.Line();
+            w.Line(GeneratedCode.Inline);
+            w.Open($"internal static int ReadRaw(int id, ref byte source, int available, ref {t} value, bool contiguous)");
             w.Line("var existing = value;");
             w.Open("switch (id)");
             foreach (var subtype in subtypes)
@@ -615,7 +645,8 @@ internal static class DispatchEmitter
                 w.Line($"if (existing != null && !(existing is {subtype.TypeName})) return -1;");
                 w.Line($"return {subtype.FormatterName}.__ReadRawDispatch(ref source, available, " +
                        $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value), " +
-                       $"global::System.Runtime.CompilerServices.Unsafe.As<{subtype.TypeName}>(existing));");
+                       $"global::System.Runtime.CompilerServices.Unsafe.As<{subtype.TypeName}>(existing), " +
+                       $"contiguous || {subtype.FormatterName}.__Check.Read);");
             }
             w.Close();
             w.Line("return -1;");

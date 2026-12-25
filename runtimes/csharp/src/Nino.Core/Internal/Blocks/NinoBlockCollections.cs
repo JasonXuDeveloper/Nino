@@ -256,16 +256,33 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>Reads <paramref name="count"/> values from <paramref name="source"/>, <paramref name="size"/> bytes
-        /// apart.</summary>
+        /// <summary>
+        /// <see cref="ReadAll{T, TFormatter}"/> into storage the caller of the read can reach: values whose checks are
+        /// part of the copy are checked first, so that rejected data changes nothing.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadAll<T, TFormatter>(ref byte source, ref T first, int count, int size)
+        public static void ReadReachable<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (NinoBlockPlan<T, TFormatter>.Check == NinoReadCheck.Fused)
             {
                 Validate<T, TFormatter>(ref source, count, size);
                 ReadValidated<T, TFormatter>(ref source, ref first, count, size);
+                return;
+            }
+
+            ReadAll<T, TFormatter>(ref source, ref first, count, size);
+        }
+
+        /// <summary>Reads <paramref name="count"/> values from <paramref name="source"/>, <paramref name="size"/> bytes
+        /// apart, into storage that is dropped or emptied when the data is rejected part way.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadAll<T, TFormatter>(ref byte source, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (NinoBlockPlan<T, TFormatter>.Check == NinoReadCheck.Fused)
+            {
+                ReadPrivate<T, TFormatter>(ref source, ref first, count, size);
                 return;
             }
 

@@ -361,19 +361,22 @@ generator as well (linked files, `NINO_GENERATOR` switches their namespace):
   boundary would otherwise be written as one block, since splitting that block costs an extra reservation.
 * A class whose body is flat (`TypeModel.Flat`, built by `FlatRules`: untracked, raw members, bools, raw `T?`s,
   strings and other generated types whose body is flat (`TypeFacts.Flat`, memoized per compilation; a cycle is not
-  flat), at least one string, slot or nested body; [runtime.md](runtime.md), the flat kernels) gets no member-by-member
-  write body (`FlatEmitter`); a version-tolerant or keyed body, a struct, a generic type or one that nests a class body keeps
-  its member-by-member bodies and takes the chain for its runs only (`FlatModel.RunsOnly`), its members wrapped in the
-  region's leaves (keyed accessors also carry `INinoKey`'s literal key) and the run hooks passing the depth literal. It emits an accessor struct per member and per block of raw members, one line each
+  flat), at least one string, slot or nested body; [runtime.md](runtime.md), the flat kernels) writes its runs
+  through a chain of items (`FlatEmitter`). One value's write takes the chain too, with no member-by-member write body,
+  where `FlatModel.WriteSingle` holds: a class that nests no class body and whose body is not one raw block, either
+  positional and not generic, or with stable getters (a generic one over value-type arguments only, without a member
+  of a type parameter's raw value). Every other flat type keeps its member-by-member write. Version-tolerant and keyed
+  chains wrap the members in the region's leaves (keyed accessors also carry `INinoKey`'s literal key), and the run
+  hooks pass the depth literal. It emits an accessor struct per member and per block of raw members, one line each
   (`__M_<Member>`, `__B_<First>`: `Ref(object)` returns the field, `Size` is a literal), a `__Layout` struct, the chain
   of items once as the base class of `private sealed class __Flat`, and where a block or struct member needs the
   startup check, `__Fields` (one item per member) and `__Check`. `HasFlat`, `WriteFlat` and `ReadFlat` pick one chain
   once per call; a sealed class's `WriteBody` calls the chain of fields out of line whatever the body's size
   (inlined into a dispatch, the chain took the caller's inlining budget; its top-level writes have `__WriteTop`), a
   small one of a class that is not sealed inline, and `WriteMembers` inline. One value's read (`ReadBody`,
-  `ReadMembers`, the `__Top` twin's) is `BodyEmitter`'s member-by-member read, as for any class: the model's read facts
-  (`LocalReader`, `SplitFresh`, `ReadTop`, `ReadTopInline`) do not look at `Flat`. `FlatModel` is equatable, so an edit
-  elsewhere leaves it cached
+  `ReadMembers`, the `__Top` twin's) is `BodyEmitter`'s member-by-member read, as for any class, except a
+  version-tolerant or keyed class with `FlatModel.ReadSingle` (ordinary fields and auto-accessors), which reads through
+  the chain and has no `ReadTop` twin. `FlatModel` is equatable, so an edit elsewhere leaves it cached
   (`IncrementalGeneratorTests.FlatBodiesFollowTheirMembers`).
 * `[assembly: NinoTypeLayout(typeof(T), format, header, trackReferences, raw, typeId, "members", Deferrable = ...)]`
   publishes what the formatter writes (issue #197): whether a body nested past `NinoDepth.Inline` is deferred (the

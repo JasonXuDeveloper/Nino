@@ -386,6 +386,20 @@ namespace Nino.CodeGen
             foreach (int i in s.Items)
                 sb.Append($"                {s.BlockCall("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
             sb.Append("            }\n");
+            if (!s.Rest)
+            {
+                // Strings and fixed items: one local cursor, and one update of the reader's position in memory.
+                string items = string.Join(" && ", s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()"));
+                sb.Append($"            else if ({items})\n");
+                sb.Append("            {\n");
+                sb.Append("                ref byte source = ref reader.Peek();\n");
+                sb.Append("                int available = reader.Remaining, read = 0;\n");
+                foreach (int i in s.Items)
+                    sb.Append($"                read += NinoCursor.ReadAt<{s.Type(i)}, TF{i}>(ref Unsafe.Add(ref source, read), available - read, ref item{i});\n");
+                sb.Append("                reader.UnsafeAdvance(read);\n");
+                sb.Append("            }\n");
+            }
+
             sb.Append("            else\n");
             sb.Append("            {\n");
             foreach (int i in s.Items)

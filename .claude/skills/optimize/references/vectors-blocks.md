@@ -161,7 +161,7 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   group starts on one: the 234 / 162 ns modes. On a Xeon 8573C (run 41180010041, `TupleCostProbe`): 188 split 64-byte
   stores 142 ns against 59 aligned, 250 split loads 97 against 80, 188 `vpermt2d` 59, the clock 4.0 GHz scalar and 3.1
   under zmm code; Nino's own write 74 to 144 ns by the list's place (identical code both sides). On Ice Lake (Xeon
-  8370C) Nino's write groups therefore load from the line below each group (`NinoBlockCollections.WriteAligned`,
+  8370C) Nino's write groups therefore load from the line below each group (`NinoBlockCollections.WriteAligned` at the time,
   tables per place in the line, a second `vpermt2d` for the vector of blocks that spans three lines): 1,000 `(int,
   long)` serialized in 0.917 of the time (235 to 221 ns, every round 0.85-0.96, n=24, run 41181295487) and the
   `Dictionary<int, int>` entries in 0.809 (250 to 200 ns); other CPUs fold the gate (listings identical to main). Less

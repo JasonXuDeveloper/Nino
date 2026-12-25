@@ -60,6 +60,38 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        public void ConcurrentDictionaryDecodesTheRunBeforeHashingAndClearsAFailedCommit()
+        {
+            var comparer = new CountingComparer();
+            var map = new ConcurrentDictionary<int, string>(comparer);
+            var pairs = Enumerable.Range(0, 3000).Select(i => new KeyValuePair<int, string>(i, "v" + i)).ToArray();
+            byte[] data = NinoSerializer.Serialize(pairs);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data.AsSpan(0, data.Length - 1), ref map));
+            Assert.IsTrue(map.IsEmpty);
+            Assert.AreEqual(0, comparer.Hashes);
+
+            pairs[^1] = pairs[0];
+            byte[] duplicate = NinoSerializer.Serialize(pairs);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(duplicate, ref map));
+            Assert.IsTrue(map.IsEmpty);
+            Assert.IsTrue(comparer.Hashes > 0);
+            NinoDeserializer.Deserialize(data, ref map);
+            Assert.AreEqual(pairs.Length, map.Count);
+            Assert.AreEqual("v2999", map[2999]);
+        }
+
+        private sealed class CountingComparer : IEqualityComparer<int>
+        {
+            public int Hashes;
+            public bool Equals(int x, int y) => x == y;
+            public int GetHashCode(int obj)
+            {
+                Hashes++;
+                return obj;
+            }
+        }
+
+        [TestMethod]
         public void PolymorphicPairsStayUnpublishedOnTruncation()
         {
             var pairs = Enumerable.Range(0, 8).Select(i => new KeyValuePair<int, DispatchRoot>(i, Root(i))).ToArray();
@@ -324,6 +356,23 @@ namespace Nino.UnitTests
             Pairs(i => "v" + i);
             Pairs(i => i % 3 == 0 ? null : (int?)i);
             Pairs(Root);
+        }
+
+        [TestMethod]
+        public void ImmutableSequencesOwnTheItemsOfAnUnalignedRunAndRejectInvalidValues()
+        {
+            long[] items = { long.MinValue, 42, long.MaxValue };
+            byte[] bytes = new byte[] { 0 }.Concat(NinoSerializer.Serialize(items)).ToArray();
+            var stack = NinoDeserializer.Deserialize<ImmutableStack<long>>(bytes.AsSpan(1));
+            var queue = NinoDeserializer.Deserialize<IImmutableQueue<long>>(bytes.AsSpan(1));
+            Array.Clear(bytes, 0, bytes.Length);
+            CollectionAssert.AreEqual(items.Reverse().ToArray(), stack.ToArray());
+            CollectionAssert.AreEqual(items, queue.ToArray());
+
+            var invalid = NinoSerializer.Serialize(new[] { true, false, true });
+            invalid[^1] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<IImmutableStack<bool>>(invalid));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ImmutableQueue<bool>>(invalid));
         }
 
         [TestMethod]

@@ -62,7 +62,14 @@ namespace Nino.Core
 
             if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
-                NinoRuns.ReadClassArray<T, TFormatter>(ref value, length, ref reader);
+                // As ListFormatter.Fill: a new array is made here, where the JIT knows T, and only the run is a call.
+                T[] array;
+                if (value == null)
+                    value = array = new T[length];
+                else
+                    array = NinoElements.Reopen<T, TFormatter>(ref value, length);
+                if (length != 0)
+                    NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length, ref reader);
                 return;
             }
 

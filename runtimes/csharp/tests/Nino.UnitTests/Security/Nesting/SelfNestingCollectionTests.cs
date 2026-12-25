@@ -140,8 +140,9 @@ public class SelfNestingCollectionTests
     public void SelfHoldingCollectionsAsTheTopLevelType()
     {
         var tree = Nest<SelfTree>(Legal, (outer, inner) => outer.Add(inner));
-        Assert.AreEqual(Legal, Depth(NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(tree)),
-            t => t.FirstOrDefault()));
+        OnSmallStack(() => Assert.AreEqual(Legal, Depth(
+            NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(tree)),
+            t => t.FirstOrDefault())), DepthLimitStack);
         var hostile = new byte[4 * Hostile + 4];
         for (int i = 0; i < Hostile; i++)
             hostile[4 * i] = 1;
@@ -153,9 +154,9 @@ public class SelfNestingCollectionTests
         });
 
         var runtimeOnly = Nest<SelfRuntimeOnly>(Legal, (outer, inner) => outer.Add(inner));
-        var read = (SelfRuntimeOnly)NinoDeserializer.DeserializeBoxed(
-            NinoSerializer.SerializeBoxed(runtimeOnly, typeof(SelfRuntimeOnly)), typeof(SelfRuntimeOnly));
-        Assert.AreEqual(Legal, Depth(read, t => t.FirstOrDefault()));
+        OnSmallStack(() => Assert.AreEqual(Legal, Depth((SelfRuntimeOnly)NinoDeserializer.DeserializeBoxed(
+            NinoSerializer.SerializeBoxed(runtimeOnly, typeof(SelfRuntimeOnly)), typeof(SelfRuntimeOnly)),
+            t => t.FirstOrDefault())), DepthLimitStack);
     }
 
     /// <summary>
