@@ -299,7 +299,7 @@ CollectionViews.cs           field layouts of List, Stack, Queue, LinkedList, Ha
 CollectionViews.Mirrors.cs   the candidates: mirror classes per runtime, the fields by name (UnsafeAccessor, net10.0)
 CollectionViews.Checks.cs    the startup checks of each candidate against an instance with known contents
 OrderedStorage.cs            a .NET 10+ OrderedDictionary's entries written as one run of pairs, filled by a read and
-                             then linked and published; the public API where the layout check fails
+                             linked by HashTables.Link; the public API where the layout check fails
 ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots, startup-checked for each element layout
 ConcurrentBagQueues.cs       fixed-width writes from CoreLib's frozen work-stealing rings
 ConcurrentQueueSegments.cs   fixed-width writes from CoreLib's preserved snapshot segments
@@ -309,7 +309,9 @@ PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs,
                              order); verified offsets
                              on .NET 8/9, typed accessors on .NET 10+
 SortedSetNodes.cs            SortedSet<T> red-black trees built in one pass (SortedSetTrees, node layouts), and walked in
-                             order a chunk at a time for the gather (Items, through NinoTreeWalk)
+                             order a chunk at a time for the gather (Items, through NinoTreeWalk); whether keys ascend
+                             (InOrder), also for the sorted dictionaries' keys and pairs; DefaultOrder and CustomOrder,
+                             which comparer an order check calls (PriorityQueueHeap's too)
 NinoCollectionViews.cs       reads into the backing storage shared by Queue and Stack formatters
 ```
 
@@ -319,9 +321,11 @@ NinoCollectionViews.cs       reads into the backing storage shared by Queue and 
 ConcurrentTables.cs          the same for ConcurrentDictionary (mirror classes per runtime, Builder), and its pairs walked
                              along its buckets' chains for the gather's write (Pairs, where Plan.Chained)
 ConcurrentTables.Checks.cs   its startup checks (the layout, the hash mask, chains, a built table)
-HashTables.cs                links the entries a read filled into a new HashSet / Dictionary (Link, Unlink on a
-                             rejected read), counting collisions against MaxHashCollisions; Plan, Insert, Added, Walk; one
-                             core for both tables over the entry mirrors (Fields, the null-key policy)
+HashTables.cs                links the entries a read filled into a new HashSet, Dictionary or OrderedDictionary (Link,
+                             and its forms for a set's values, raw values and guarded strings), one step per entry
+                             (LinkEntry), counting collisions against MaxHashCollisions; Unlink, which empties a table
+                             whose fill was rejected (NinoFill in NinoEntries.cs); Plan, Insert, Added, Walk; one core
+                             for every table over the entry mirrors, a dictionary's null key invalid data
 HashTables.Checks.cs         its startup checks (the hashing of each implementation, chains, references and strings)
 ```
 
@@ -353,7 +357,9 @@ NinoItems.cs                 what a composite of any number of items (a KeyValue
 NinoEntries.cs               the one read of a set's and a dictionary's entries (NinoEntries: a block scattered into new
                              entries, or value by value through NinoRuns.ReadLoop, filled then linked from the first
                              entry), over the collection's own layer (INinoHashTable: SetTable, MapTable; fallback
-                             adds through the collection when a direct fill is unavailable)
+                             adds through the collection when a direct fill is unavailable); NinoFill, the one guard
+                             that empties a reachable table when its fill ends early; Replay, a filled map's pairs added
+                             one by one where the runtime has to randomize its strings' hashing
 NinoCursor.cs                which values the string run kernels move (Own: strings by their formatter's type, pairs by
                              INinoFormatter.HasCursorRun; Item: a value read as one or a slot's value) and the
                              cursor read of one item through the string kernels' items (ReadAt: a dictionary's merge)
@@ -367,7 +373,7 @@ NinoPrefetch.cs              software prefetch for long top-level collections of
 NinoDictionary.Write.cs      raw and formatted entry runs and enumeration fallback
 NinoDictionary.Refill.cs     existing keys, value overwrites, stale entries and recycling
 NinoDictionary.Read.cs       new maps, table fills and publication
-NinoDictionary.Cursor.cs     raw and string cursor reads, entry offsets and linking
+NinoDictionary.Cursor.cs     raw and string cursor reads into new and emptied maps: fill and link, or guarded adds
 NinoDictionary.cs            the dictionary's top layer: reaches the entries, fills and links fresh maps, or merges
                              existing values by key. NinoEntries handles blocks and value runs, NinoItems reads
                              pairs at the entry's field offsets, and ReadNewGuardedPairs handles string-key cursors

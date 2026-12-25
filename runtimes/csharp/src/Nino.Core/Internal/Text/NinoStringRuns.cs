@@ -340,87 +340,52 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads <paramref name="length"/> strings (not 0) into <paramref name="set"/>, new or emptied, from the data
-        /// at <paramref name="data"/> (<paramref name="end"/> bytes), as UTF-8 where <paramref name="utf8"/>: the steps
-        /// of the string run kernels through <see cref="SetCursor"/>. Returns the
+        /// at <paramref name="data"/> (<paramref name="end"/> bytes), as UTF-8 where <paramref name="utf8"/>. Returns the
         /// bytes read. Not generic: a set of strings is code shared over its element, and this is its one call.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static int ReadSet(HashSet<string> set, int length, ref byte data, int end, bool utf8)
         {
-            var table = new SetTable<string>(set);
-            var cursor = new SetCursor(utf8);
             bool guarded = HashTables.CanFillStringSet(set, length);
-            if (guarded || table.CanInsert(length))
-                return FillStringSet(table, length, ref data, end, cursor, guarded);
+            if (guarded || HashTables.CanInsert(set, length))
+                return FillStringSet(set, length, ref data, end, utf8, guarded);
 
-            return cursor.Add(table, length, ref data, end, table.Walks);
+            return utf8
+                ? AddStrings<Utf8StringFormatter>(set, length, ref data, end)
+                : AddStrings<StringFormatter>(set, length, ref data, end);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int FillStringSet(SetTable<string> table, int count, ref byte data, int end, SetCursor cursor,
-            bool guarded)
+        private static int FillStringSet(HashSet<string> set, int count, ref byte data, int end, bool utf8, bool guarded)
         {
-            var entries = CollectionFields.Run(HashTables.Entries(table.Set), count)
+            var entries = CollectionFields.Run(HashTables.Entries(set), count)
                 .Items(CollectionFields.SetEntry<string>.ValueOffset);
-            int read;
-            bool unique;
-            try
-            {
-                read = cursor.Fill(in entries, ref data, end);
-                unique = true;
-                if (guarded)
-                    unique = HashTables.LinkStringSet(table.Set, count);
-                else
-                    table.Link(count);
-            }
-            catch
-            {
-                table.Unlink();
-                throw;
-            }
-
+            using var fill = new NinoFill<SetTable<string>>(new SetTable<string>(set));
+            StringFormatter text = default;
+            Utf8StringFormatter utf8Text = default;
+            int read = utf8
+                ? ReadInPlace(in entries, ref utf8Text, ref data, end, default(FreshEntries))
+                : ReadInPlace(in entries, ref text, ref data, end, default(FreshEntries));
+            bool unique = true;
+            if (guarded)
+                unique = HashTables.LinkStringSet(set, count);
+            else
+                HashTables.Link(set, count);
+            fill.Keep();
+            // The strings before the first duplicate stay, as Add would have left them.
             if (!unique)
-                NinoThrow.DuplicateKey(table.Set.GetType());
+                NinoThrow.DuplicateKey(set.GetType());
             return read;
         }
 
-        /// <summary>Routes both set insert policies through the cursor read.</summary>
-        private readonly struct SetCursor
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int AddStrings<TFormatter>(HashSet<string> set, int length, ref byte data, int end)
+            where TFormatter : struct, INinoFormatter
         {
-            private readonly bool _utf8;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal SetCursor(bool utf8) => _utf8 = utf8;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Fill(scoped in NinoRun run, ref byte data, int end)
-            {
-                if (_utf8)
-                {
-                    Utf8StringFormatter item = default;
-                    return ReadInPlace(run, ref item, ref data, end, default(FreshEntries));
-                }
-
-                StringFormatter text = default;
-                return ReadInPlace(run, ref text, ref data, end, default(FreshEntries));
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int Add(SetTable<string> table, int length, ref byte data, int end, bool walk)
-            {
-                var set = table.Set;
-                var run = new NinoRun(ref data, length, 0, NinoRun.NoKey, NinoRun.AllInUse);
-                return _utf8
-                    ? Add<Utf8StringFormatter>(set, run, ref data, end, walk)
-                    : Add<StringFormatter>(set, run, ref data, end, walk);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static int Add<TFormatter>(HashSet<string> set, scoped in NinoRun run, ref byte data, int end,
-                bool walk) where TFormatter : struct, INinoFormatter =>
-                !walk
-                    ? Read(run, default(TFormatter), ref data, end, new GuardedSetAdds(set), default(string))
-                    : Read(run, default(TFormatter), ref data, end, new SetAdds(set), default(string));
+            var run = new NinoRun(ref data, length, 0, NinoRun.NoKey, NinoRun.AllInUse);
+            return HashTables.Plan<string>.Walks
+                ? Read(run, default(TFormatter), ref data, end, new SetAdds(set), default(string))
+                : Read(run, default(TFormatter), ref data, end, new GuardedSetAdds(set), default(string));
         }
 
         private readonly struct GuardedSetAdds : INinoRunStore
@@ -431,11 +396,8 @@ namespace Nino.Core.Internal
             public bool OneSlot => true;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Stored(ref byte element)
-            {
-                if (!_set.Add(Unsafe.As<byte, string>(ref element)))
-                    NinoThrow.DuplicateKey(_set.GetType());
-            }
+            public void Stored(ref byte element) =>
+                SetTable<string>.Add(_set, Unsafe.As<byte, string>(ref element), walk: false);
         }
 
         /// <summary>The elements read in place (an array's, a list's, a new set's or dictionary's entries, filled then

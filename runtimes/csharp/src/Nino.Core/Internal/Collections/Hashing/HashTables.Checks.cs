@@ -105,7 +105,7 @@ namespace Nino.Core.Internal
         private static IEqualityComparer<string> FindGuardedMapComparer()
         {
             IEqualityComparer<string> comparer = null;
-            return GuardsStringMaps && MapReferences && MapAt.Value.Comparer >= 0 &&
+            return GuardsStringMaps && MapReferences && MapFields.Comparer >= 0 &&
                    ObjectTypes.Passes(() => CheckGuardedMapStrings(out comparer)) ? comparer : null;
         }
 
@@ -114,7 +114,7 @@ namespace Nino.Core.Internal
             actual = null;
             var comparer = StringComparer.InvariantCulture;
             var marker = new Dictionary<string, string>(comparer);
-            if (!ObjectFields.Holds(marker, MapAt.Value.Comparer, comparer))
+            if (!ObjectFields.Holds(marker, MapFields.Comparer, comparer))
                 return false;
 
             // Use the runtime's own entries as the oracle, independent of the configured collision limit.
@@ -122,12 +122,12 @@ namespace Nino.Core.Internal
             var dictionary = new Dictionary<string, string>(keys.Length);
             foreach (string key in keys)
                 dictionary.Add(key, key);
-            actual = ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer);
+            actual = ObjectFields.At<IEqualityComparer<string>>(dictionary, MapFields.Comparer);
             if (actual == null)
                 return false;
             var fresh = new Dictionary<string, string>(keys.Length, actual);
             if (!ReferenceEquals(fresh.Comparer, EqualityComparer<string>.Default) ||
-                !ObjectFields.Holds(fresh, MapAt.Value.Comparer, actual) || !Empty(fresh, keys.Length))
+                !ObjectFields.Holds(fresh, MapFields.Comparer, actual) || !Empty(fresh, keys.Length))
                 return false;
             var entries = Entries(dictionary);
             var buckets = ObjectFields.At<int[]>(dictionary, MapFields.Buckets);
@@ -196,7 +196,7 @@ namespace Nino.Core.Internal
         private static IEqualityComparer<string> FindGuardedSetComparer()
         {
             IEqualityComparer<string> comparer = null;
-            return GuardsStringSets && SetReferenceChains && SetAt.Value.Comparer >= 0 &&
+            return GuardsStringSets && SetReferenceChains && SetFields.Comparer >= 0 &&
                    ObjectTypes.Passes(() => CheckGuardedSetStrings(out comparer)) ? comparer : null;
         }
 
@@ -205,18 +205,18 @@ namespace Nino.Core.Internal
             bclComparer = null;
             var comparer = StringComparer.InvariantCulture;
             var marker = new HashSet<string>(comparer);
-            if (!ObjectFields.Holds(marker, SetAt.Value.Comparer, comparer))
+            if (!ObjectFields.Holds(marker, SetFields.Comparer, comparer))
                 return false;
 
             var keys = StringKeys();
             keys[5] = null;
             var set = new HashSet<string>(keys);
-            bclComparer = ObjectFields.At<IEqualityComparer<string>>(set, SetAt.Value.Comparer);
+            bclComparer = ObjectFields.At<IEqualityComparer<string>>(set, SetFields.Comparer);
             if (bclComparer == null)
                 return false;
             var fresh = new HashSet<string>(keys.Length, bclComparer);
             if (!ReferenceEquals(fresh.Comparer, EqualityComparer<string>.Default) ||
-                !ObjectFields.Holds(fresh, SetAt.Value.Comparer, bclComparer) || !Empty(fresh, keys.Length))
+                !ObjectFields.Holds(fresh, SetFields.Comparer, bclComparer) || !Empty(fresh, keys.Length))
                 return false;
             var entries = Entries(set);
             var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);

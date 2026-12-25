@@ -224,9 +224,6 @@ namespace Nino.Codegen.Targets
 
         private RustMember? _elements;
 
-        /// <summary>Whether reading its elements or a member may defer a class body.</summary>
-        public bool ReadsMayDefer => MayDefer || ElementsMember?.Shape.MayDefer == true;
-
         /// <summary>A class written behind reference headers (trackReferences): held as a <c>nino::Shared</c>.</summary>
         public bool Tracked => Model.TrackReferences;
 

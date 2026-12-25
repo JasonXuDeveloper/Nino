@@ -390,8 +390,6 @@ namespace Nino.Codegen.Targets
             _ => TypeNames.Camel(name),
         };
 
-        internal IReadOnlyList<string> ExtraTags => _options.Tags;
-
         /// <summary>A Go string literal.</summary>
         private static string GoString(string text)
         {

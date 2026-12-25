@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
+using HashOffsets = Nino.Core.Internal.CollectionViews.HashOffsets;
 
 namespace Nino.Core.Internal
 {
@@ -55,6 +56,13 @@ namespace Nino.Core.Internal
                    Fields<TKey, int>.Buckets(map).AsSpan().SequenceEqual(Fields<TKey, int>.Buckets(expected));
         }
 
+        /// <summary>Where <see cref="HashTables"/> finds a map's fields: at the same offsets in every closed type, none
+        /// of whose own fields is a key or a value (<see cref="Fields{TKey,TValue}.Check"/> compares them).</summary>
+        private static class Layout
+        {
+            internal static readonly HashOffsets At = Fields<int, int>.Find();
+        }
+
         /// <summary>
         /// The fields of the map, by name and exact type where they can be named. The runtime's entry holds its link
         /// before its hash code: in the <see cref="CollectionFields.MapEntry{TKey,TValue}"/> it is read through, only
@@ -70,9 +78,6 @@ namespace Nino.Core.Internal
             private static readonly FieldInfo EntriesField =
                 typeof(OrderedDictionary<TKey, TValue>).GetField("_entries", Instance);
 
-            private static readonly int EntriesAt =
-                ObjectFields.OffsetOfField<object>(new OrderedDictionary<TKey, TValue>(), EntriesField);
-
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_count")]
             internal static extern ref int Count(OrderedDictionary<TKey, TValue> map);
 
@@ -82,19 +87,31 @@ namespace Nino.Core.Internal
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_buckets")]
             internal static extern ref int[] Buckets(OrderedDictionary<TKey, TValue> map);
 
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_fastModMultiplier")]
+            private static extern ref ulong Multiplier(OrderedDictionary<TKey, TValue> map);
+
             [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_comparer")]
             internal static extern ref IEqualityComparer<TKey> Comparer(OrderedDictionary<TKey, TValue> map);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static CollectionFields.MapEntry<TKey, TValue>[] Entries(OrderedDictionary<TKey, TValue> map) =>
-                Unsafe.As<CollectionFields.MapEntry<TKey, TValue>[]>(ObjectFields.At<object>(map, EntriesAt));
+                Unsafe.As<CollectionFields.MapEntry<TKey, TValue>[]>(ObjectFields.At<object>(map, Layout.At.Entries));
+
+            internal static HashOffsets Find()
+            {
+                var map = new OrderedDictionary<TKey, TValue>();
+                int count = ObjectFields.OffsetOf(map, ref Count(map));
+                return new HashOffsets(ObjectFields.OffsetOfField<object>(map, EntriesField), count,
+                    ObjectFields.OffsetOf(map, ref Version(map)), ObjectFields.OffsetOf(map, ref Buckets(map)),
+                    ObjectFields.OffsetOf(map, ref Multiplier(map)), count);
+            }
 
             [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Missing metadata declines the probe.")]
             internal static bool Check()
             {
                 var map = new OrderedDictionary<TKey, TValue>(3);
                 if (EntriesField.GetValue(map) is not Array array || array.Length != map.EnsureCapacity(0) ||
-                    !ObjectFields.Holds(map, EntriesAt, array) || Count(map) != 0 ||
+                    !Find().Equals(Layout.At) || !ObjectFields.Holds(map, Layout.At.Entries, array) || Count(map) != 0 ||
                     Buckets(map).Length != array.Length)
                     return false;
 
@@ -177,35 +194,21 @@ namespace Nino.Core.Internal
             where TValueFormatter : struct, INinoFormatter<TValue>
         {
             var table = new Table<TKey, TValue>(map, count);
-            if (NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>())
-                reader.UnsafeAdvance(ReadCursor<TKey, TValue, TKeyFormatter, TValueFormatter>(table, count,
-                    ref reader.Peek(), reader.Remaining));
-            else
+            if (!NinoItems.Pair<TKey, TValue, TKeyFormatter, TValueFormatter>())
+            {
                 NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter,
                     TValueFormatter>, Table<TKey, TValue>>.Read(table, count, ref reader);
-        }
+                return;
+            }
 
-        private static int ReadCursor<TKey, TValue, TKeyFormatter, TValueFormatter>(Table<TKey, TValue> table, int count,
-            ref byte data, int available)
-            where TKeyFormatter : struct, INinoFormatter<TKey>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-        {
-            bool linked = false;
-            try
-            {
-                var run = table.Run(count);
-                int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
-                    in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
-                    CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref data, available, default);
-                table.Link(count);
-                linked = true;
-                return read;
-            }
-            finally
-            {
-                if (!linked)
-                    table.Unlink();
-            }
+            using var fill = new NinoFill<Table<TKey, TValue>>(table);
+            var run = table.Run(count);
+            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
+                CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref reader.Peek(), reader.Remaining, default);
+            table.Link(count);
+            fill.Keep();
+            reader.UnsafeAdvance(read);
         }
 
         /// <summary>The map's own layer under <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>: an empty map with
@@ -213,14 +216,12 @@ namespace Nino.Core.Internal
         private readonly struct Table<TKey, TValue> : INinoHashTable<CollectionFields.MapEntry<TKey, TValue>>
         {
             private readonly OrderedDictionary<TKey, TValue> _map;
-            private readonly CollectionFields.MapEntry<TKey, TValue>[] _entries;
             private readonly int _version;
 
             internal Table(OrderedDictionary<TKey, TValue> map, int count)
             {
                 map.EnsureCapacity(count);
                 _map = map;
-                _entries = Fields<TKey, TValue>.Entries(map);
                 _version = Fields<TKey, TValue>.Version(map);
             }
 
@@ -229,7 +230,7 @@ namespace Nino.Core.Internal
             public bool Walks => false;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public NinoRun Run(int count) => CollectionFields.Run(_entries, count);
+            public NinoRun Run(int count) => CollectionFields.Run(Fields<TKey, TValue>.Entries(_map), count);
 
             /// <summary>
             /// Hashes and links the entries, then counts them. A key twice is invalid data, and so is a map that a
@@ -240,70 +241,21 @@ namespace Nino.Core.Internal
             {
                 if (Fields<TKey, TValue>.Version(_map) != _version)
                     NinoThrow.DuplicateKey(_map.GetType());
-                if (!TryLink(_entries.AsSpan(0, count)))
+                // The map stores no comparer for a value type's default one, and for strings the runtime's own, which
+                // hashes as no public comparer does.
+                var comparer = typeof(TKey).IsValueType ? null : Fields<TKey, TValue>.Comparer(_map);
+                // Strings by their exact type: code shared by reference types looks the link step up for every key.
+                if (typeof(TKey) != typeof(string))
+                    HashTables.Link<TKey, TValue>(_map, in Layout.At, set: false, count, mask: -1, bias: 1, comparer,
+                        linkFirst: true);
+                else if (!HashTables.Link<string, TValue>(_map, in Layout.At, set: false, count, mask: -1, bias: 1,
+                             Unsafe.As<IEqualityComparer<string>>(comparer), retryOnFlood: true, linkFirst: true))
                 {
-                    if (typeof(TKey) != typeof(string))
-                        NinoThrow.HashFlood(_map.GetType());
-                    AddEach(count);
+                    NinoEntries.Replay(this, Fields<TKey, TValue>.Entries(_map), count);
                     return;
                 }
 
-                Fields<TKey, TValue>.Count(_map) = count;
                 Fields<TKey, TValue>.Version(_map) += count;
-            }
-
-            private bool TryLink(Span<CollectionFields.MapEntry<TKey, TValue>> entries)
-            {
-                var buckets = Fields<TKey, TValue>.Buckets(_map);
-                // Null for a value type's default comparer; for strings the runtime's own, which hashes as no public
-                // comparer does.
-                var comparer = Fields<TKey, TValue>.Comparer(_map);
-                ulong multiplier = HashTables.FastModMultiplier((uint)buckets.Length);
-                // As HashTables does: the runtime gives up on a string's hashing after 100 collisions.
-                int limit = typeof(TKey) == typeof(string)
-                    ? Math.Min(NinoLimits.MaxHashCollisions, 100)
-                    : NinoLimits.MaxHashCollisions;
-                for (int i = 0; i < entries.Length; i++)
-                {
-                    ref var entry = ref entries[i];
-                    TKey key = entry.Key;
-                    if (NinoUnsafe.IsNull(key))
-                        NinoThrow.NullKey(_map);
-                    int hash = comparer == null
-                        ? EqualityComparer<TKey>.Default.GetHashCode(key)
-                        : comparer.GetHashCode(key);
-                    // A bucket holds its first entry's index + 1; -1 ends a chain.
-                    ref int bucket = ref buckets[HashTables.Bucket((uint)hash, (uint)buckets.Length, multiplier)];
-                    int head = bucket - 1;
-                    int left = limit;
-                    for (int other = head; other >= 0; other = entries[other].HashCode)
-                    {
-                        if (--left < 0)
-                            return false;
-                        ref var linked = ref entries[other];
-                        if (linked.Next == hash && (comparer == null
-                                ? EqualityComparer<TKey>.Default.Equals(linked.Key, key)
-                                : comparer.Equals(linked.Key, key)))
-                            NinoThrow.DuplicateKey(_map.GetType());
-                    }
-
-                    // The mirror's names, the other way round (Fields).
-                    entry.HashCode = head;
-                    entry.Next = hash;
-                    bucket = i + 1;
-                }
-
-                return true;
-            }
-
-            // The entries are complete, their buckets are not: replayed in order through the map.
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private void AddEach(int count)
-            {
-                var entries = _entries.AsSpan(0, count).ToArray();
-                Unlink();
-                foreach (ref var entry in entries.AsSpan())
-                    Add(ref entry, walk: false);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -313,18 +265,11 @@ namespace Nino.Core.Internal
                 where TFormatter : struct, INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>
             {
                 NinoBlockCollections.ReadAll<CollectionFields.MapEntry<TKey, TValue>, TFormatter>(ref source,
-                    ref _entries[0], count, size);
+                    ref Fields<TKey, TValue>.Entries(_map)[0], count, size);
                 Link(count);
             }
 
-            /// <summary>Leaves the map empty, whatever a nested read or a replay added to it.</summary>
-            public void Unlink()
-            {
-                Array.Clear(_entries);
-                _map.Clear();
-                // The map clears its buckets only when it counts entries.
-                Array.Clear(Fields<TKey, TValue>.Buckets(_map));
-            }
+            public void Unlink() => HashTables.Unlink(_map, in Layout.At);
 
             public void Add(ref CollectionFields.MapEntry<TKey, TValue> entry, bool walk) =>
                 NinoCollections.AddUnique(_map, entry.Key, entry.Value, _map.Count);

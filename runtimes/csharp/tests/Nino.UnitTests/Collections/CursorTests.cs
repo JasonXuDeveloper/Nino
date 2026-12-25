@@ -833,6 +833,45 @@ namespace Nino.UnitTests
         }
 
         /// <summary>
+        /// An emptied map of string keys is filled up to 16 pairs and added to beyond that. Both reject cut data, a key
+        /// twice and a null key; the fill leaves no pair behind, and either way the map reads the valid data after.
+        /// </summary>
+        [TestMethod]
+        [DataRow(8)]
+        [DataRow(17)]
+        public void RejectedRefillOfAnEmptiedStringMapLeavesItUsable(int count)
+        {
+            Check(i => i);
+            Check(i => "value" + i);
+
+            void Check<TValue>(Func<int, TValue> value)
+            {
+                var source = Enumerable.Range(0, count)
+                    .Select(i => new KeyValuePair<string, TValue>("key" + i, value(i))).ToArray();
+                byte[] bytes = NinoSerializer.Serialize(source);
+                Rejected(bytes.AsSpan(0, bytes.Length - 1).ToArray(), "");
+                Rejected(EndingIn(source[0].Key), "twice");
+                Rejected(EndingIn(null), "null key");
+
+                byte[] EndingIn(string key) => NinoSerializer.Serialize(source.Take(count - 1)
+                    .Append(new KeyValuePair<string, TValue>(key, value(count))).ToArray());
+
+                void Rejected(byte[] data, string message)
+                {
+                    var map = new Dictionary<string, TValue>(count) { ["old"] = value(-1) };
+                    map.Clear();
+                    bool fills = HashTables.CanRefillStringMap(map, count);
+                    StringAssert.Contains(Assert.ThrowsExactly<NinoDataException>(() =>
+                        NinoDeserializer.Deserialize(data, ref map)).Message, message);
+                    if (fills)
+                        Assert.AreEqual(0, map.Count);
+                    NinoDeserializer.Deserialize(bytes, ref map);
+                    CollectionAssert.AreEqual(source, map.ToArray());
+                }
+            }
+        }
+
+        /// <summary>
         /// Hostile pairs are rejected per pair as before: a null key (in the fill, the adds and the merge), a key twice,
         /// and a string whose length runs past the data, before anything is allocated for it.
         /// </summary>

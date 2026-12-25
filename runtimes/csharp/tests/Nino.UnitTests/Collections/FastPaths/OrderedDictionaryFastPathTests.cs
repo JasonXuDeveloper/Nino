@@ -194,15 +194,21 @@ public class OrderedDictionaryFastPathTests
         return Enumerable.Range(1, count).Select(i => KeyValuePair.Create(i * buckets, "v" + i)).ToArray();
     }
 
-    /// <summary>The runtime hashes strings again, randomized, once too many collide: so does a read of them.</summary>
+    /// <summary>
+    /// The runtime hashes strings again, randomized, once too many collide (more than 100 others in a bucket): so does a
+    /// read of them, and a key it then finds twice leaves the map it reads into empty.
+    /// </summary>
     [TestMethod]
     [DataRow(50)]
+    [DataRow(101)]
+    [DataRow(102)]
     [DataRow(5000)]
     public void CollidingStringsAreHashedAgain(int count)
     {
         var pairs = Enumerable.Range(0, count)
             .Select(i => KeyValuePair.Create(CollidingString(i), "v" + i)).ToArray();
-        var map = NinoDeserializer.Deserialize<OrderedDictionary<string, string>>(NinoSerializer.Serialize(pairs));
+        var bytes = NinoSerializer.Serialize(pairs);
+        var map = NinoDeserializer.Deserialize<OrderedDictionary<string, string>>(bytes);
         CollectionAssert.AreEqual(pairs, map.ToArray());
         for (int i = 0; i < count; i++)
             Assert.AreEqual(i, map.IndexOf(pairs[i].Key));
@@ -212,6 +218,14 @@ public class OrderedDictionaryFastPathTests
         var error = Assert.ThrowsExactly<NinoDataException>(() =>
             NinoDeserializer.Deserialize<OrderedDictionary<string, string>>(twice));
         StringAssert.Contains(error.Message, "twice");
+
+        var existing = new OrderedDictionary<string, string> { ["old"] = "value" };
+        error = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(twice, ref existing));
+        StringAssert.Contains(error.Message, "twice");
+        Assert.AreEqual(0, existing.Count);
+        Assert.IsFalse(existing.ContainsKey(pairs[0].Key));
+        NinoDeserializer.Deserialize(bytes, ref existing);
+        CollectionAssert.AreEqual(map.ToArray(), existing.ToArray());
     }
 
     [TestMethod]

@@ -57,12 +57,13 @@ the fallback (the enumerator) out of line.
   after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
 - Check the owner of `PriorityQueue.UnorderedItems` against the queue that produced the view before sharing the
   heap writer (`PriorityQueueHeap.Items`).
-- Fill an `OrderedDictionary`'s entries as every map's (`NinoEntries`), then link its chains and publish the count
-  and version last (`OrderedStorage`), and empty the entries in a `finally` with a flag when the read ends early. Its
-  entry holds `Next` before the hash code, buckets are one-based and -1 ends a chain, so check the closed entry's
+- Fill an `OrderedDictionary`'s entries as every map's (`NinoEntries`), link them as every map's (`HashTables.Link`),
+  move the version last (`OrderedStorage`), and guard the fill as every reachable table's (`NinoFill`). Its entry holds
+  `Next` before the hash code (`linkFirst`), buckets are one-based and -1 ends a chain, so check the closed entry's
   offsets per key and value (`OrderedStorage.Plan`), not only one probe type: the `FastPaths` string pair caught a
   probe that assumed the first bucket field at offset zero. Hash a string key with the comparer the map stores, and
-  past the collision limit replay the pairs through the public `Add`, which switches the map to randomized hashes.
+  past the collision limit replay the pairs through the public `Add` (`NinoEntries.Replay`), which switches the map to
+  randomized hashes.
 - Write an immutable builder from the root (or the array) it holds, through mirrors that compare the root's address
   with its collection's before reading it as a reference, and check the version after the write (`BuilderFields`).
   Never call `ToImmutable()` on a write: it freezes the builder's nodes, and every later change of the builder copies
@@ -137,9 +138,10 @@ What works everywhere so far:
   `Dictionary` that `HashTables.CanInsert` accepts reads its values into the entries with `NinoEntries` (each entry
   the element, a storage element: raw items and blocks scattered by the block kernels at the offsets
   `CollectionFields.EntryBlocks` proves at startup (a `FastPaths` row),
-  others value by value) and `HashTables.Link` hashes and links them in one pass, with `Unlink` on any exception;
-  the startup checks (`CheckSet`, `CheckMap`) fill and link the same way, so the hashing they find is the one the
-  reads use. Never add a fill of its own for one element kind. Why: the raw-only `TryFill`/`TryRefill` and
+  others value by value) and `HashTables.Link` hashes and links them in one pass, each entry by the one step
+  (`LinkEntry`), and `NinoFill` empties a table the caller can reach when either ends early; the startup checks
+  (`CheckSet`, `CheckMap`) fill and link the same way, so the hashing they find is the one the reads use. Never add a
+  fill, a link step or a cleanup of its own for one element kind or table. Why: the raw-only `TryFill`/`TryRefill` and
   `NinoDictionary.ReadEntries` were three fills of one table with the same checks; one fill keeps one place for the
   collision count, the duplicate rejection and the cleanup. Evidence: `HashTableFillTests` (sets of tuples with
   strings, blocks, `DateTimeOffset`; dictionaries of blocks; a bad bool in a scattered block leaves the set or

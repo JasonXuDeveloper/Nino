@@ -210,13 +210,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int Size(TList value) =>
-            NinoLayout<T>.IsCanonical ? SizedBytes(value?.Count ?? 0) : -1;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int SizedBytes(int count) =>
-            (long)count * Unsafe.SizeOf<T>() + NinoWire.LengthSize is var size && size <= int.MaxValue
-                ? (int)size
-                : -1;
+            NinoElements.SizedBytes<T, UnmanagedFormatter<T>>(value == null ? -1 : value.Count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer) =>
@@ -230,7 +224,7 @@ namespace Nino.Core
 
             // GetSpan calls user code. Keep the span and its count together across that call.
             var values = value == null ? default : ListAccess.AsSpan<T>(value);
-            int size = SizedBytes(values.Length);
+            int size = NinoElements.SizedBytes<T, UnmanagedFormatter<T>>(values.Length);
             if (size < 0)
                 return false;
 

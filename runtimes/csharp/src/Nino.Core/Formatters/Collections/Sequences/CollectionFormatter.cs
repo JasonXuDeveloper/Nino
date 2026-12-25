@@ -106,7 +106,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
         // These built-in readers have no user callbacks of their own. A registered recycler still can.
         private static readonly bool CallbackFreeObservableReader =
-            typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+            NinoKind<TFormatter>.Strings ||
             typeof(TFormatter).IsGenericType && typeof(TFormatter).GetGenericTypeDefinition() is { } raw &&
             (raw == typeof(UnmanagedFormatter<>) || raw == typeof(RawValueFormatter<>));
 

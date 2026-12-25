@@ -184,11 +184,6 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadGuardedStrings(Dictionary<string, string> dictionary,
-            int count, ref byte data, int end) =>
-            ReadGuardedPairs<string, StringFormatter>(dictionary, count, ref data, end);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadGuardedPairs<TValue, TItem>(Dictionary<string, TValue> dictionary,
             int count, ref byte data, int end) where TItem : struct, INinoItem
         {
@@ -199,14 +194,6 @@ namespace Nino.Core.Internal
             return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds<TValue>(dictionary),
                 default(NinoStringRuns.StringPair<TValue>));
         }
-
-        /// <summary>The chain of a pair: <typeparamref name="TItemA"/> at <paramref name="a"/>, then
-        /// <typeparamref name="TItemB"/> at <paramref name="b"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static NinoItemAt<NinoOffset, TItemA, NinoItemAt<NinoOffset, TItemB>> Of<TItemA, TItemB>(int a, int b)
-            where TItemA : struct, INinoItem
-            where TItemB : struct, INinoItem =>
-            new(new NinoOffset(a), new(new NinoOffset(b)));
 
         /// <summary>The chain of a pair over a run rebased to its first item: <typeparamref name="TItemA"/> at the
         /// element's start, then <typeparamref name="TItemB"/> <paramref name="b"/> bytes from it.</summary>
