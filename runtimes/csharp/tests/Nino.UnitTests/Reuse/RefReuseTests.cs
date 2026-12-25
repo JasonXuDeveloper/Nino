@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -17,6 +18,10 @@ public class ReuseItem
 {
     public int Value;
     public List<int> Data;
+}
+
+public class ReuseItemList : List<ReuseItem>
+{
 }
 
 /// <summary>Reuse deserialization reuses dictionaries in place, merging by key.</summary>
@@ -208,6 +213,58 @@ public class RefReuseTests
         Assert.AreNotSame(dropped, list[2]);
         Assert.AreEqual(6, list[2].Value);
         Assert.AreEqual(3, dropped.Value);
+    }
+
+    [TestMethod]
+    public void ReferenceRunsOfEveryShortLengthKeepTheirObjects()
+    {
+        static ReuseItem[] Items(int count, int seed) =>
+            Enumerable.Range(0, count).Select(i => i % 5 == 3 ? null : new ReuseItem { Value = seed + i }).ToArray();
+
+        static void Check(ReuseItem[] expected, IReadOnlyList<ReuseItem> before, IReadOnlyList<ReuseItem> read, string message)
+        {
+            Assert.AreEqual(expected.Length, read.Count, message);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.AreEqual(expected[i]?.Value, read[i]?.Value, $"{message} [{i}]");
+                if (expected[i] != null && i < before.Count && before[i] != null)
+                    Assert.AreSame(before[i], read[i], $"{message} [{i}]");
+            }
+        }
+
+        int[] lengths = { 0, 1, 2, 4, 9 };
+        foreach (int length in lengths)
+        {
+            var expected = Items(length, 100);
+            byte[] bytes = NinoSerializer.Serialize(expected);
+            var none = new List<ReuseItem>();
+            Check(expected, none, NinoDeserializer.Deserialize<ReuseItem[]>(bytes), $"new array of {length}");
+            var fresh = NinoDeserializer.Deserialize<List<ReuseItem>>(bytes);
+            Check(expected, none, fresh, $"new list of {length}");
+            fresh.Add(new ReuseItem());
+            Assert.AreEqual(length + 1, fresh.Count);
+            Check(expected, none, NinoDeserializer.Deserialize<ReuseItemList>(bytes), $"new derived list of {length}");
+
+            foreach (int existing in lengths)
+            {
+                string message = $"{length} into {existing}";
+                var before = Items(existing, 1);
+                var array = (ReuseItem[])before.Clone();
+                NinoDeserializer.Deserialize(bytes, ref array);
+                Check(expected, before, array, $"array: {message}");
+                var list = before.ToList();
+                var sameList = list;
+                NinoDeserializer.Deserialize(bytes, ref list);
+                Assert.AreSame(sameList, list, message);
+                Check(expected, before, list, $"list: {message}");
+                var derived = new ReuseItemList();
+                derived.AddRange(before);
+                var sameDerived = derived;
+                NinoDeserializer.Deserialize(bytes, ref derived);
+                Assert.AreSame(sameDerived, derived, message);
+                Check(expected, before, derived, $"derived list: {message}");
+            }
+        }
     }
 
     [TestMethod]

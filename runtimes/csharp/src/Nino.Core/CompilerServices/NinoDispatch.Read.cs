@@ -41,6 +41,7 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>Tries the exact read table for a dense refill. Fresh, keyed and deep runs use the normal path.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryReadMappedRun<TBase, TCases>(ReadMap<TBase> map, in NinoRun run, ref Reader reader)
             where TBase : class
             where TCases : struct, INinoSubtypeCases<TBase>
@@ -49,13 +50,22 @@ namespace Nino.Core.CompilerServices
                 NinoRun.Value<TBase>(ref run.First) == null)
                 return false;
 
+            ReadMappedRun<TBase, TCases>(map, in run, ref reader);
+            return true;
+        }
+
+        // Out of line: inlined into the generated run, the three loops give its fresh reads their frame.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadMappedRun<TBase, TCases>(ReadMap<TBase> map, in NinoRun run, ref Reader reader)
+            where TBase : class
+            where TCases : struct, INinoSubtypeCases<TBase>
+        {
             if (BodyLength(map.Lookup.UniformPlan) == sizeof(int))
                 ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: true, overlap: false);
             else if (NinoUnsafe.Is64Bit && map.Lookup.OverlappingWords)
                 ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false, overlap: true);
             else
                 ReadMappedRun<TBase, TCases>(in map.Lookup, in run, ref reader, word: false, overlap: false);
-            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -121,7 +131,10 @@ namespace Nino.Core.CompilerServices
                 ReadBodyRun<TBase, TCases>(in run, ref reader, prefixSize, keyed: false);
         }
 
-        /// <summary>Reads a raw run with the cursor local for the duration of its fixed bodies.</summary>
+        /// <summary>
+        /// Reads a raw run with the cursor local for the duration of its fixed bodies, when
+        /// <paramref name="checkedLayouts"/> says that the cases fit the layouts of their types.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadRawRun<TBase, TCases>(in NinoRun run, ref Reader reader, bool checkedLayouts)
             where TBase : class

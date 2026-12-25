@@ -35,6 +35,13 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   was on par on local Arm64 (92.22–93.79 µs for PolymorphicClassArray versus 93.19–93.58 µs). The #587 split
   moved the nullable polymorphic list from 5.75 to 5.38 µs on local Arm64. Keep body depth and deferred-work
   checks for open hierarchies, and keep the middle slot's assignability check.
+- Ask once per run whether every raw case is laid out as on the wire, and test each case only in the other loop (#587).
+  A raw body with a hole in its fields (`short; int; short`) has a constant size on the wire, so one length check still
+  covers it and its fields are read at constant offsets from the run's cursor. One such case used to send the whole
+  run to the loop that moves the reader in memory per field. `__Check.Read` folds only in Tier1. In FullOpts without
+  tiering and in NativeAOT it is a static-base helper call, so a test per element costs a call per element: `__Cases`
+  is told the layouts match and `__ScatteredCases` asks. Local Arm64: 64 commands of random types took 0.89 of the
+  base, StateSnapshot 0.74 (with the shorter run entry of `jit-collections.md`).
 - Keep the signed type-id switch and the current run cases. At a29e8dcf5 on local Arm64, an unsigned switch kept
   `PolymorphicClassArray` at 93.27 µs against 93.30 µs on the base. Routing flat-case type mismatches to the run's
   shared fallback took 101.16 µs against 93.98 µs on its base. LuminPack 2.0.0-rc.3 took 88.42–89.03 µs in those

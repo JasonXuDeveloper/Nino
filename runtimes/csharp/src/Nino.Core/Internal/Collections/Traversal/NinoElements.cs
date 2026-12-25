@@ -372,6 +372,11 @@ namespace Nino.Core.Internal
             return resized;
         }
 
+        /// <summary><see cref="EnsureLength{T,TFormatter}"/> for an existing array of references, out of line.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static T[] Reopen<T, TFormatter>(ref T[] array, int length) where TFormatter : struct, INinoFormatter<T> =>
+            EnsureLength<T, TFormatter>(ref array, length);
+
         /// <summary>
         /// The array a read of <paramref name="length"/> unmanaged elements that writes every one of them fills:
         /// <paramref name="current"/> when it has that length, else a new one allocated uninitialized

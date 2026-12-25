@@ -831,8 +831,8 @@ namespace Nino.Core.Internal
             nint last = (nint)(length - 4);
             ref byte head = ref Unsafe.As<ushort, byte>(ref chars);
             ref byte tail = ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, last));
-            var first = WidenFour(NinoUnsafe.Read<uint>(ref source)) ^ NinoUnsafe.Read<ulong>(ref head);
-            var end = WidenFour(NinoUnsafe.Read<uint>(ref Unsafe.Add(ref source, last))) ^ NinoUnsafe.Read<ulong>(ref tail);
+            var first = NinoStrings.Spread4(NinoUnsafe.Read<uint>(ref source)) ^ NinoUnsafe.Read<ulong>(ref head);
+            var end = NinoStrings.Spread4(NinoUnsafe.Read<uint>(ref Unsafe.Add(ref source, last))) ^ NinoUnsafe.Read<ulong>(ref tail);
             return (first | end) == 0;
         }
 
@@ -869,15 +869,6 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<ushort> WidenEight(ref byte source) =>
             Vector128.WidenLower(Vector128.CreateScalarUnsafe(NinoUnsafe.Read<ulong>(ref source)).AsByte());
-
-        /// <summary>Four bytes as the four chars they are in Latin-1 (little-endian).</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong WidenFour(uint bytes)
-        {
-            ulong x = bytes;
-            x = (x | x << 16) & 0x0000_FFFF_0000_FFFF;
-            return (x | x << 8) & 0x00FF_00FF_00FF_00FF;
-        }
 
         // 8 to 16 chars (most names and ids), inline: the first eight and the last eight. A method of its own, so that
         // no part of Narrow is large for the JIT's inlining budget (see NinoUnsafe.Copy).

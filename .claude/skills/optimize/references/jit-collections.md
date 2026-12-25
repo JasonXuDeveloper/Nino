@@ -214,11 +214,19 @@ Rules in short:
   reference at outlined boundaries and use a local for the loop. SysV x64 passes structs larger than 16 bytes
   on the stack. Check callers that construct their own reader for address exposure when changing this boundary.
   Check SimpleClass's Arm64 `__ReadTop` when outlining the dictionary formatter's string refill: an earlier
-  ref-reader shape moved it from 30 to 98 stack accesses. Keep the nonempty reference-array read's allocation,
-  reuse and run together behind one call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, the
-  inlined array preparation duplicated the run call at four sites. The #355 x64 listing split the pooled leaf and log-event loops out of
-  `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
+  ref-reader shape moved it from 30 to 98 stack accesses. The #355 x64 listing split the pooled leaf and log-event
+  loops out of `ReadClasses` into a second `ReadLoop` call that took the reader by ref and the stride as an argument. Check that
   `ReadClassElements` inlines the loop with a constant stride and that flat and polymorphic runs still take their kernels.
+- Make a new list or array of classes in the formatter and call only the run, with the reader by reference
+  (`NinoRuns.ReadReferences`, #587). The formatter knows the element type, so both allocations take constant type
+  handles. In a method shared over every class they are dictionary lookups, and a reader or a `NinoRun` copied into it
+  is zeroed and written back per collection, which a list of one or two items pays in full. Keep one run call per path:
+  in the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560` an inlined array preparation duplicated it at four sites,
+  so reopening an existing collection stays one cold call (`OpenReferences`, `NinoElements.Reopen`) before the same run
+  call. x64 listings: the class run of a list went from 1,112 to 524 bytes, `ICommandFormatter.__ReadRun` from 2,317 to
+  1,881 with nothing zeroed, `LockstepFrameFormatter.ReadBody` from 607 to 426. Local Arm64 minima: LockstepFrames 0.94
+  of the base, polymorphic lists of 0, 1, 2, 8 and 64 items 0.90, 0.94, 0.95, 0.96 and 0.96, SimpleClasses and
+  MediaContent on par. The x64 timing is still to be measured.
 - Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
   `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
   fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded

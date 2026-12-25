@@ -30,7 +30,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>Reads a known type id's body into its slot, or returns false without reading.</summary>
         bool TryRead(int id, ref Reader reader, ref TBase value, bool prefixChecked);
 
-        /// <summary>Reads a fixed body whose layout was checked before the run, or returns -1 to leave the item.</summary>
+        /// <summary>Reads a fixed body at the cursor and returns its size, or returns -1 to leave the item.</summary>
         int TryReadRaw(int id, ref byte source, int available, ref TBase value) => -1;
     }
 

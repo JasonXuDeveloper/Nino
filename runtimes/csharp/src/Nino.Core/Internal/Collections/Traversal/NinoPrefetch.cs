@@ -129,6 +129,13 @@ namespace Nino.Core.Internal
             return true;
         }
 
+        // As TryWriteRow: a short class run zeroed the slot for a run it never built.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool TryReadRow<T, TFormatter>(scoped ref byte first, int count, int stride, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T> =>
+            TryRead<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, stride,
+                NinoRun.NoKey, NinoRun.AllInUse)), ref reader);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryRead<T, TFormatter>(scoped in NinoRun run, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>

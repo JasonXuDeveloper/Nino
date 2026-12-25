@@ -325,7 +325,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   took LuminPack/Nino from 1.33–1.35 to 1.40–1.42 with matching exported bytes.
 - Keep the scalar widening of 4 to 7 Latin-1 chars on Arm64. Widening two overlapping 4-byte loads in one vector
   and storing its halves gave Zoos 53.8 and 57.1 µs in two alternated local probes against 55.5 and 55.4 µs on the
-  base. The vector form did not deliver a repeatable whole-read gain (#355).
+  base. The vector form did not deliver a repeatable whole-read gain (#355). On x64 `NinoStrings.Spread4` widens each
+  word with `vpmovzxbw` (#587): 8 instructions for the pair against about 26 and four 64-bit constants, and
+  `NinoStringRuns.ReadDense` went from 1,503 to 1,288 bytes, `NinoUtf16Item.ReadAt` from 853 to 713. Both forms agree
+  on all 2^32 words. The x64 timing is still to be measured.
 - Keep the mask-based range check in the narrowing loop. A direct unsigned vector comparison emitted `cmhi` on Arm64
   and slowed the 64-character probe. An Arm64-only maximum reduction emitted `umaxv` and shrank the hot writer from
   836 to 824 bytes, but the ASCII control was slower in all four reversed-order rounds. Its x64 composite helper also
