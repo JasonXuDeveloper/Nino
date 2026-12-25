@@ -578,6 +578,11 @@ Rules in short:
   directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
   on fallback. Keep the checked link until a native result distinguishes a candidate.
 
+- Compile the decode loop of a map's fill as a method of its own that builds its run (`NinoDictionary.ReadCursorEntries`),
+  apart from the allocation and the link. Inlined next to them it lost the constant stride and shared their registers:
+  values that are structs with references read 8 to 15 % slower on native x64 (`FlatEntriesManagedMap` 23.2 to 27.3 us).
+- Do not skip the modulo of a bucket where the hash is already below the bucket count: it helps keys that count up from
+  0, as benchmarks have them, and is a branch no predictor can learn on others. Tried and taken out, not measured on x64.
 - Fill every eligible nonempty map or set from its first entry (#587). Check layout, capacity,
   comparer and emptiness once, then decode into the entries and link the buckets. Keep the null-key,
   duplicate and collision checks. Publish a fresh dictionary only on success. On a reachable table,

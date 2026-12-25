@@ -248,11 +248,11 @@ namespace Nino.Core.Internal
         internal static bool CanRefillStringMap<TValue>(Dictionary<string, TValue> map, int count) =>
             count <= 16 && count <= NinoLimits.MaxHashCollisions && CanFillStringMap(map, count);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        // A new map was constructed with this comparer; a cleared map passed the identity check above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryLinkStringMap<TValue>(Dictionary<string, TValue> dictionary, int count) =>
             Link<string, TValue, byte, UnmanagedFormatter<byte>>(dictionary, MapFields, false, count, MapMask, MapBias,
-                ref Unsafe.NullRef<byte>(), 0, 0, decode: false,
-                ObjectFields.At<IEqualityComparer<string>>(dictionary, MapAt.Value.Comparer), retryOnFlood: true);
+                ref Unsafe.NullRef<byte>(), 0, 0, decode: false, GuardedMapComparer, retryOnFlood: true);
 
         // Empty, never filled, with the default comparer and sized for count (the flags are checked by the caller:
         // the startup checks use this before the flags are set).

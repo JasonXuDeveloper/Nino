@@ -116,13 +116,6 @@ namespace Nino.Core.Internal
                     ref destination, available);
         }
 
-        // The two string offsets are known in the closed entry layout. Keeping the long run
-        // in the cursor kernel also keeps the link's locals out of its decoder frame.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadStringEntries(scoped in NinoRun run, ref byte data, int end) =>
-            NinoStringRuns.Read(run, default(NinoItemAt<StringMapKey, StringFormatter,
-                NinoItemAt<StringMapValue, StringFormatter>>), ref data, end, default(NinoStringRuns.FreshEntries));
-
         private readonly struct StringMapKey : INinoMember
         {
             public int Size => IntPtr.Size;
@@ -153,10 +146,16 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStore : struct, INinoRunStore
         {
-            return NinoCursor.FormatterItem<TFormatterA>()
-                ? ReadSecond<TFormatterA, TB, TFormatterB, TStore>(run, a, b, ref data, end, store)
-                : ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
+            if (NinoCursor.FormatterItem<TFormatterA>())
+                return ReadSecond<TFormatterA, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
+
+            // A fresh dictionary has already passed Pair: a scalar key implies a formatter value.
+            // A mixed in-place run can instead have two scalars.
+            if (typeof(TStore) == typeof(NinoStringRuns.FreshEntries))
+                return ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, TStore>(
                     run, a, b, ref data, end, store);
+            return ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
+                run, a, b, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -181,9 +180,7 @@ namespace Nino.Core.Internal
         {
             var items = run.Items(a);
             var pairItems = From<TItemA, TItemB>(b - a);
-            return typeof(TStore) == typeof(NinoStringRuns.InPlace) || typeof(TStore) == typeof(NinoStringRuns.FreshEntries)
-                ? NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store)
-                : NinoStringRuns.Read(items, pairItems, ref data, end, store);
+            return NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

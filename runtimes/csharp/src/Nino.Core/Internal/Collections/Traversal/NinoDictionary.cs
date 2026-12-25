@@ -212,7 +212,8 @@ namespace Nino.Core
             int read = 0;
             if (HashTables.CanFillNewStringMap(length, capacity))
             {
-                read = ReadGuardedEntries<TValue, TKeyFormatter, TValueFormatter>(map, length, ref data, available);
+                read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
+                    map, length, ref data, available);
                 if (!HashTables.TryLinkStringMap(map, length))
                     map = RetryStringMap(map, length);
             }
@@ -236,20 +237,6 @@ namespace Nino.Core
             return read;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadGuardedEntries<TValue, TKeyFormatter, TValueFormatter>(Dictionary<string, TValue> map, int length,
-            ref byte data, int available)
-            where TKeyFormatter : struct, INinoFormatter<string>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-        {
-            var run = CollectionFields.Run(HashTables.Entries(map), length);
-            if (NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString && length > 16)
-                return NinoItems.ReadStringEntries(in run, ref data, available);
-            return NinoItems.Read<string, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
-                in run, CollectionFields.MapEntry<string, TValue>.KeyOffset,
-                CollectionFields.MapEntry<string, TValue>.ValueOffset, ref data, available, default);
-        }
-
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int RefillGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(Dictionary<string, TValue> map, int length,
             ref byte data, int available)
@@ -258,7 +245,8 @@ namespace Nino.Core
         {
             try
             {
-                int read = ReadGuardedEntries<TValue, TKeyFormatter, TValueFormatter>(map, length, ref data, available);
+                int read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
+                    map, length, ref data, available);
                 if (!HashTables.TryLinkStringMap(map, length))
                     NinoThrow.HashFlood(map.GetType());
                 return read;
