@@ -59,6 +59,12 @@ namespace Nino.Fuzz
             Triples = new() { ("x", 1, "y"), (null, 2, "日本"), ("", -3, null) },
             Mixed = new[] { ((int?)1, "m", 2L, new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(2))),
                 (null, null, -1L, default) },
+            TupleText = Tuple.Create(1, "日本", true, "t"),
+            TupleFixed = Tuple.Create(true, new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(-3))),
+            TupleList = new() { Tuple.Create("a", (int?)1), null, Tuple.Create((string)null, (int?)null) },
+            TupleMap = new() { [1] = Tuple.Create("ü", new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")), [2] = null },
+            TupleSet = new() { Tuple.Create(1, "x"), Tuple.Create(2, "ÿĀ"), Tuple.Create(3, (string)null) },
+            TupleBlocks = new[] { Tuple.Create(1, 2L), null, Tuple.Create(-3, -4L) },
         };
 
         public static RawRoot RawRoot() => new()

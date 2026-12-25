@@ -26,7 +26,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<TList, ListFormatter<TList, T, TFormatter>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<TList, ListFormatter<TList, T, TFormatter>>(ref run.First, run.Count, Unsafe.SizeOf<TList>(), ref reader);
+            NinoRuns.ReadLoop<TList, ListFormatter<TList, T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
 
         bool INinoFormatter.HasSizedWrite => true;
 
@@ -198,7 +198,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<TList, UnmanagedListFormatter<TList, T>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<TList, UnmanagedListFormatter<TList, T>>(ref run.First, run.Count, Unsafe.SizeOf<TList>(), ref reader);
+            NinoRuns.ReadLoop<TList, UnmanagedListFormatter<TList, T>>(ref run.First, run.Count, run.Stride, ref reader);
 
         bool INinoFormatter.HasSizedWrite => true;
 
@@ -301,7 +301,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<TList, NullableListFormatter<TList, T>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<TList, NullableListFormatter<TList, T>>(ref run.First, run.Count, Unsafe.SizeOf<TList>(), ref reader);
+            NinoRuns.ReadLoop<TList, NullableListFormatter<TList, T>>(ref run.First, run.Count, run.Stride, ref reader);
 
         public void Serialize(TList value, ref Writer writer)
         {
@@ -337,7 +337,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<List<T>, ListFormatter<T, TFormatter>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<List<T>, ListFormatter<T, TFormatter>>(ref run.First, run.Count, Unsafe.SizeOf<List<T>>(), ref reader);
+            NinoRuns.ReadLoop<List<T>, ListFormatter<T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
 
         bool INinoFormatter.HasSizedWrite => true;
 
@@ -369,7 +369,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<List<T>, UnmanagedListFormatter<T>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<List<T>, UnmanagedListFormatter<T>>(ref run.First, run.Count, Unsafe.SizeOf<List<T>>(), ref reader);
+            NinoRuns.ReadLoop<List<T>, UnmanagedListFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
 
         bool INinoFormatter.HasSizedWrite => true;
         bool INinoFormatter.HasExternalWrite => true;
@@ -405,7 +405,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<List<T?>, NullableListFormatter<T>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<List<T?>, NullableListFormatter<T>>(ref run.First, run.Count, Unsafe.SizeOf<List<T?>>(), ref reader);
+            NinoRuns.ReadLoop<List<T?>, NullableListFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(List<T?> value, ref Writer writer) =>

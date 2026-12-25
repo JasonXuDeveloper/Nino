@@ -91,7 +91,8 @@ namespace Nino.Core
         /// Whether <see cref="ReadRun"/> reads the values of a run in one loop (false, the default): generated formatters
         /// of non-generic polymorphic roots (the switch inline in the loop), and of generic polymorphic bases over a
         /// closed instance whose code is shared (a type argument holding a class), whose loop lies in that instance's
-        /// own dispatch. Built-in groups also use it to bring the inner read into the outer loop. Called once.
+        /// own dispatch, as a <c>Tuple</c> over a class reads its run in its own code. Built-in groups also use it to
+        /// bring the inner read into the outer loop. Called once.
         /// </summary>
         bool HasReadRun => false;
 
@@ -155,9 +156,11 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Whether <see cref="INinoFormatter{T}.Size"/> and <see cref="INinoFormatter{T}.WriteSized"/> may know a
-        /// value's bytes before writing it (false, the default): collections whose elements are written as one block.
-        /// Nino.Core's alone. Called once.
+        /// Whether a value's bytes may be known before it is written (false, the default), so that a top-level call
+        /// writes it into an array of exactly that size (<see cref="NinoSized"/>): a value of fixed size
+        /// (<see cref="INinoFormatter{T}.FixedSize"/>), or one that answers <see cref="INinoFormatter{T}.Size"/> and
+        /// has <see cref="INinoFormatter{T}.WriteSized"/> (a collection whose elements are written as one block, a
+        /// <c>Tuple</c> of fixed items). Nino.Core's alone. Called once.
         /// </summary>
         internal bool HasSizedWrite => false;
 
@@ -364,9 +367,10 @@ namespace Nino.Core
         /// <summary>
         /// The bytes <paramref name="value"/> is written as, or -1 when they are not known up front (for a given element
         /// type, a JIT-time constant decides which): collections whose elements are written as one block (a count
-        /// times a fixed size). The top-level calls then allocate the result at that size and write the value straight
-        /// into it, without the scratch buffer and the copy out of it (<see cref="NinoSized"/>). Called only where
-        /// <see cref="INinoFormatter.HasSizedWrite"/> is true.
+        /// times a fixed size), and a <c>Tuple</c> of fixed items (its flag alone where it is null). The top-level calls
+        /// then allocate the result at that size and write the value straight into it, without the scratch buffer and
+        /// the copy out of it (<see cref="NinoSized"/>). Called only where <see cref="INinoFormatter.HasSizedWrite"/> is
+        /// true and <see cref="FixedSize"/> does not answer already.
         /// </summary>
         internal int Size(T value)
         {
@@ -390,7 +394,10 @@ namespace Nino.Core
         }
     }
 
-    /// <summary>Top-level serialization of a value whose size its formatter knows (<see cref="INinoFormatter{T}.Size"/>).</summary>
+    /// <summary>
+    /// Top-level serialization of a value whose size its formatter knows (<see cref="INinoFormatter{T}.FixedSize"/>,
+    /// <see cref="INinoFormatter{T}.Size"/>).
+    /// </summary>
     internal static class NinoSized
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -430,11 +437,19 @@ namespace Nino.Core
         /// <summary>
         /// <paramref name="value"/> as a new array of exactly its bytes, written straight into it; null when its size is
         /// not known up front. The same bytes as a writer writes. Only where
-        /// <see cref="NinoKind{TFormatter}.SizedWrite"/>.
+        /// <see cref="NinoKind{TFormatter}.SizedWrite"/> or the value is a block
+        /// (<see cref="StructFormatter{T,TFormatter}.Sized"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] Serialize<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
         {
+            // A block (a tuple, a pair, a DateTimeOffset, a closed generic struct): a constant. The type first: it folds
+            // before the JIT inlines the branch, whose address of the parameter would keep a list's on the stack and
+            // whose calls would take the budget of the caller's scratch write where this method returns null.
+            if (typeof(T).IsValueType && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoBlockCollections.FixedSize<T, TFormatter>() >= 0)
+                return NinoDirect.WriteFixed<T, TFormatter>(value);
+
             int size = default(TFormatter).Size(value);
             if (size < 0)
                 return null;
@@ -513,8 +528,8 @@ namespace Nino.Core
         internal virtual byte[] SerializeFixed(T value) => null;
 
         /// <summary>
-        /// Whether <see cref="SerializeSized"/> may apply (<see cref="INinoFormatter.HasSizedWrite"/>). Read through
-        /// <see cref="NinoTopFormatter{T}.Formatter"/>, as <see cref="FixedSize"/>, so a constant.
+        /// Whether <see cref="SerializeSized"/> may apply (<see cref="INinoFormatter.HasSizedWrite"/>, or a value that is
+        /// a block). Read through <see cref="NinoTopFormatter{T}.Formatter"/>, as <see cref="FixedSize"/>, so a constant.
         /// </summary>
         internal virtual bool Sized => false;
 
@@ -678,7 +693,13 @@ namespace Nino.Core
         internal override INinoRawArrayFormatter RawArray =>
             default(TFormatter) is INinoRawArrayFormatter raw && raw.ElementSize != 0 ? raw : null;
 
-        internal override bool Sized => NinoKind<TFormatter>.SizedWrite;
+        // A block too: DateTimeOffset, a closed generic struct (their formatters are not asked HasSizedWrite, and
+        // NinoSerializer.GetFixedSize, which FixedSize answers, stays -1 for them). Asked once: in code shared over a
+        // class .NET 8 does not inline a property that calls a generic method, a call for every tuple with a string.
+        private static readonly bool IsSized =
+            NinoKind<TFormatter>.SizedWrite || NinoBlockCollections.FixedSize<T, TFormatter>() >= 0;
+
+        internal override bool Sized => IsSized;
 
         internal override byte[] SerializeSized(T value) => NinoSized.Serialize<T, TFormatter>(value);
 

@@ -45,6 +45,7 @@ partial class CoverageCollectionsTest
     private static readonly byte[][] SerializedObservableStrings1000;
     private static readonly byte[][] SerializedIntMatrix1000;
     private static readonly byte[][] SerializedReferenceTupleArray1000;
+    private static readonly byte[][] SerializedReferenceTupleDictionary;
     private static readonly byte[][] SerializedStringValueTupleArray1000;
     private static readonly byte[][] SerializedIntStringPairArray1000;
 
@@ -140,6 +141,11 @@ partial class CoverageCollectionsTest
         SerializedReferenceTupleArray1000[2] = NinoSerializer.Serialize(ReferenceTupleArray1000);
         SerializedReferenceTupleArray1000[9] = LuminPackBuffers.Bytes(ReferenceTupleArray1000, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SerializedReferenceTupleDictionary = new byte[10][];
+        SerializedReferenceTupleDictionary[1] = MemoryPackSerializer.Serialize(ReferenceTupleDictionary);
+        SerializedReferenceTupleDictionary[2] = NinoSerializer.Serialize(ReferenceTupleDictionary);
+        SerializedReferenceTupleDictionary[9] = LuminPackBuffers.Bytes(ReferenceTupleDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         SerializedStringValueTupleArray1000 = new byte[10][];
         SerializedStringValueTupleArray1000[1] = MemoryPackSerializer.Serialize(StringValueTupleArray1000);
         SerializedStringValueTupleArray1000[2] = NinoSerializer.Serialize(StringValueTupleArray1000);
@@ -168,6 +174,7 @@ partial class CoverageCollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeObservableStrings1000), SerializedObservableStrings1000[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeIntMatrix1000), SerializedIntMatrix1000[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReferenceTupleArray1000), SerializedReferenceTupleArray1000[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReferenceTupleDictionary), SerializedReferenceTupleDictionary[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeStringValueTupleArray1000), SerializedStringValueTupleArray1000[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeIntStringPairArray1000), SerializedIntStringPairArray1000[2].Length);
 
@@ -189,6 +196,7 @@ partial class CoverageCollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeObservableStrings1000), SerializedObservableStrings1000[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeIntMatrix1000), SerializedIntMatrix1000[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeReferenceTupleArray1000), SerializedReferenceTupleArray1000[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeReferenceTupleDictionary), SerializedReferenceTupleDictionary[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeStringValueTupleArray1000), SerializedStringValueTupleArray1000[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeIntStringPairArray1000), SerializedIntStringPairArray1000[1].Length);
 
@@ -210,6 +218,7 @@ partial class CoverageCollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeObservableStrings1000), SerializedObservableStrings1000[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeIntMatrix1000), SerializedIntMatrix1000[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeReferenceTupleArray1000), SerializedReferenceTupleArray1000[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeReferenceTupleDictionary), SerializedReferenceTupleDictionary[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeStringValueTupleArray1000), SerializedStringValueTupleArray1000[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeIntStringPairArray1000), SerializedIntStringPairArray1000[9].Length);
     }
@@ -1015,6 +1024,50 @@ partial class CoverageCollectionsTest
     {
         Tuple<int, string, Guid>[] result = default;
         LuminPackSerializer.Deserialize(SerializedReferenceTupleArray1000[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ReferenceTupleDictionarySerialize")]
+    public int NinoSerializeReferenceTupleDictionary()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ReferenceTupleDictionary, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ReferenceTupleDictionarySerialize")]
+    public int MemoryPackSerializeReferenceTupleDictionary()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, ReferenceTupleDictionary);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ReferenceTupleDictionarySerialize")]
+    public int LuminPackSerializeReferenceTupleDictionary()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(ReferenceTupleDictionary, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ReferenceTupleDictionaryDeserialize")]
+    public Dictionary<int, Tuple<int, string>> NinoDeserializeReferenceTupleDictionary()
+    {
+        return NinoDeserializer.Deserialize<Dictionary<int, Tuple<int, string>>>(SerializedReferenceTupleDictionary[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("ReferenceTupleDictionaryDeserialize")]
+    public Dictionary<int, Tuple<int, string>> MemoryPackDeserializeReferenceTupleDictionary()
+    {
+        return MemoryPackSerializer.Deserialize<Dictionary<int, Tuple<int, string>>>(SerializedReferenceTupleDictionary[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("ReferenceTupleDictionaryDeserialize")]
+    public Dictionary<int, Tuple<int, string>> LuminPackDeserializeReferenceTupleDictionary()
+    {
+        Dictionary<int, Tuple<int, string>> result = default;
+        LuminPackSerializer.Deserialize(SerializedReferenceTupleDictionary[9], ref result);
         return result;
     }
 
