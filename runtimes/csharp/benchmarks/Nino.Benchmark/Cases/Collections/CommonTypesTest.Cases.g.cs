@@ -32,6 +32,9 @@ partial class CommonTypesTest
     private static readonly byte[] MemoryPackTreeBytes;
     private static readonly byte[] MessagePackTreeBytes;
     private static readonly byte[] LuminPackTreeBytes;
+    private static readonly byte[] NinoDeepTreeBytes;
+    private static readonly byte[] MemoryPackDeepTreeBytes;
+    private static readonly byte[] LuminPackDeepTreeBytes;
     private static readonly byte[] NinoInventoryBytes;
     private static readonly byte[] MemoryPackInventoryBytes;
     private static readonly byte[] MessagePackInventoryBytes;
@@ -55,6 +58,10 @@ partial class CommonTypesTest
         MessagePackTreeBytes = MessagePackSerializer.Serialize(Tree);
         LuminPackTreeBytes = LuminPackBuffers.Bytes(Tree, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoDeepTreeBytes = NinoSerializer.Serialize(DeepTree);
+        MemoryPackDeepTreeBytes = MemoryPackSerializer.Serialize(DeepTree);
+        LuminPackDeepTreeBytes = LuminPackBuffers.Bytes(DeepTree, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoInventoryBytes = NinoSerializer.Serialize(Inventory);
         MemoryPackInventoryBytes = MemoryPackSerializer.Serialize(Inventory);
         MessagePackInventoryBytes = MessagePackSerializer.Serialize(Inventory);
@@ -74,11 +81,13 @@ partial class CommonTypesTest
         LuminPackStringDictionaryBytes = LuminPackBuffers.Bytes(Strings, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTree), NinoTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDeepTree), NinoDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeInventory), NinoInventoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeWaypoints), NinoWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeStringDictionary), NinoStringDictionaryBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeTree), MemoryPackTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeDeepTree), MemoryPackDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeInventory), MemoryPackInventoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeWaypoints), MemoryPackWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeStringDictionary), MemoryPackStringDictionaryBytes);
@@ -93,6 +102,7 @@ partial class CommonTypesTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeStringDictionary), ProtobufStringDictionaryBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTree), LuminPackTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeDeepTree), LuminPackDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeInventory), LuminPackInventoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeWaypoints), LuminPackWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeStringDictionary), LuminPackStringDictionaryBytes);
@@ -167,6 +177,50 @@ partial class CommonTypesTest
     {
         TreeNode result = default;
         LuminPackSerializer.Deserialize(LuminPackTreeBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DeepTreeSerialize")]
+    public int NinoSerializeDeepTree()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DeepTree, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeSerialize")]
+    public int MemoryPackSerializeDeepTree()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, DeepTree);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeSerialize")]
+    public int LuminPackSerializeDeepTree()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(DeepTree, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode NinoDeserializeDeepTree()
+    {
+        return NinoDeserializer.Deserialize<TreeNode>(NinoDeepTreeBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode MemoryPackDeserializeDeepTree()
+    {
+        return MemoryPackSerializer.Deserialize<TreeNode>(MemoryPackDeepTreeBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode LuminPackDeserializeDeepTree()
+    {
+        TreeNode result = default;
+        LuminPackSerializer.Deserialize(LuminPackDeepTreeBytes, ref result);
         return result;
     }
 

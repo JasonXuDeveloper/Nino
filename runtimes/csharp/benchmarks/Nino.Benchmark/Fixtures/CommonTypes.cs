@@ -88,13 +88,13 @@ namespace Nino.Benchmark
         [Key(1)] public string Label;
         [Key(2)] public List<TreeNode> Children;
 
-        public static TreeNode Create(Random r, int depth) => new()
+        public static TreeNode Create(Random r, int depth, int children = 4) => new()
         {
             Value = r.Next(),
             Label = "node" + r.Next(1000),
             Children = depth == 0
                 ? new List<TreeNode>()
-                : Enumerable.Range(0, 4).Select(_ => Create(r, depth - 1)).ToList()
+                : Enumerable.Range(0, children).Select(_ => Create(r, depth - 1, children)).ToList()
         };
     }
 }
