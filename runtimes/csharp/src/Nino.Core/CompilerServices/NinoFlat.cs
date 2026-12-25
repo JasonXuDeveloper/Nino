@@ -79,6 +79,10 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (run.Count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer, flat: true))
+                return;
+
             // The JIT knows the block type even when its layout class has not been initialized.
             bool fixedRunBody =
 #if NET8_0_OR_GREATER
@@ -102,6 +106,10 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (run.Count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer, flat: true))
+                return;
+
             // Nested class chains already have an outlined payload loop. Keep that chain out of this short path
             // so the JIT can inline the cursor operations for small exact bodies.
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) != 0)

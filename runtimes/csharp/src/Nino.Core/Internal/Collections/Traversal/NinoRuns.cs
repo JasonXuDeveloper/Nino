@@ -174,10 +174,10 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            if (row && (NinoKind<TFormatter>.Traits & NinoBodyTraits.CursorRow) != 0)
+            if (row && NinoKind<TFormatter>.OutlineRow)
             {
                 writer.UnsafeSetPosition(WriteCursorRow<T, TFormatter>(ref run.First, count,
-                    counted ? length : NoLength, writer.UnsafeBuffer, writer.Position));
+                    counted ? length : NoLength, ref writer));
                 return;
             }
 
@@ -203,13 +203,24 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int WriteCursorRow<T, TFormatter>(scoped ref byte first, int count, int length,
-            NinoArrayBufferWriter buffer, int position)
+            ref Writer target)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
+            // Only cursor-native formatters may discard the calling writer's context.
+            if ((NinoKind<TFormatter>.Traits & NinoBodyTraits.CursorRow) == 0)
+            {
+                WriteEach<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse)), length, ref target);
+                return target.Position;
+            }
+            var writer = new Writer(target.UnsafeBuffer);
+            writer.UnsafeSetPosition(target.Position);
             if (length != NoLength)
                 writer.WriteLength(length);
+            if (count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref writer))
+                return writer.Position;
+
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);
             return writer.Position;
         }
@@ -224,6 +235,9 @@ namespace Nino.Core.Internal
         {
             if (length != NoLength)
                 writer.WriteLength(length);
+            if (!typeof(T).IsValueType && run.Count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer))
+                return;
             WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, NinoRun.NoKey, run.InUse, ref writer);
         }
 
@@ -862,6 +876,10 @@ namespace Nino.Core.Internal
         private static void ReadClassCore<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (count > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.TryRead<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
+                    NinoRun.NoKey, NinoRun.AllInUse)), ref reader))
+                return;
             bool flat = UseFlatClassRead<TFormatter>(count);
             if (flat || NinoKind<TFormatter>.ReadRuns)
             {

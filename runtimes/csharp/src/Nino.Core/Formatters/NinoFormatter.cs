@@ -131,11 +131,8 @@ namespace Nino.Core
         /// <summary>
         /// The bytes an element of a long array or list brings into the cache (a constant: its object, and a line of
         /// each object its reference members point to), or 0 (the default): generated formatters of non-generic
-        /// classes whose collections prefetch, in a project built with <c>NinoPrefetchLargeCollections</c>. An array or
-        /// a list of their objects larger than a quarter of the last-level cache, whose first objects are not in
-        /// allocation order, written by a top-level call or read into its existing objects by one
-        /// (<c>NinoDirect.SerializePrefetched</c>, <c>DeserializePrefetched</c>), is walked in runs of 16 elements, each
-        /// run prefetching the objects of the runs ahead (x64 and Arm64 on .NET 8 and later). Called once.
+        /// classes whose collections prefetch. The run estimates its footprint once from this count and
+        /// samples allocation order only past the cache threshold. A zero estimate disables prefetching.
         /// </summary>
         int PrefetchBytes => 0;
 

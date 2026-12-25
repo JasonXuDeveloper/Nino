@@ -36,7 +36,8 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool OutlineWriteEach<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() || !typeof(T).IsValueType &&
-            (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && WriteType<T>.IsSealed;
+            (NinoKind<TFormatter>.OutlineRow ||
+             (NinoKind<TFormatter>.Traits & NinoBodyTraits.Nests) == 0 && WriteType<T>.IsSealed);
 
         private static class WriteType<T>
         {

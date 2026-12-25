@@ -114,6 +114,7 @@ internal static partial class ModelBuilder
             PublishesDeferrable: facts.Symbols.LayoutDeferrable,
             RawLayout: rawStruct ? RawLayout.Describe(type) : "",
             PrefetchBytes: prefetchBytes,
+            PrefetchWrite: prefetchBytes != 0 && !facts.HasFixedClassBody(type),
             PrefetchMembers: prefetchBytes != 0
                 ? PrefetchRules.Members(built.Models, built.Symbols, ct)
                 : EquatableArray<string>.Empty,

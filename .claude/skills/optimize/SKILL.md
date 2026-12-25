@@ -646,7 +646,7 @@ says which CPUs and cases moved.
   build only the mask a call needs; where the WebGL kernels pay; what an IL2CPP class read costs.
 - **Prefetch, every runtime** ([references/prefetch.md](references/prefetch.md)): decided at generation time for
   references in contiguous containers, how each platform prefetches, and every attempt in .NET, Go and Rust with why it
-  did or did not land (.NET as the opt-in `NinoPrefetchLargeCollections`, Rust gated on the last-level cache, Go not
+  did or did not land (.NET selected per run, Rust gated on the last-level cache, Go not
   landed).
 
 ## Recording a technique

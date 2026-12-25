@@ -121,15 +121,9 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
             })
             .WithTrackingName("InheritedNinoType");
 
-        // NinoPrefetchLargeCollections (an MSBuild property): only then do classes' formatters report
-        // INinoFormatter.PrefetchBytes and the interceptors of their arrays and lists prefetch; otherwise the models carry
-        // no prefetch, and the generated code is what it is without the property.
-        var prefetching = context.AnalyzerConfigOptionsProvider.Select(static (o, _) =>
-            o.GlobalOptions.TryGetValue("build_property." + PrefetchProperty, out var value) &&
-            string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
         return new[]
         {
-            Gate(marked.Select(static (m, _) => m.Model), enabled, prefetching), Gate(inherited, enabled, prefetching),
+            Gate(marked.Select(static (m, _) => m.Model), enabled), Gate(inherited, enabled),
         };
     }
 
@@ -315,16 +309,14 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         // (see DepthModel.Shallow).
         var top = NamesWhere(models, static m => m.HasTop).WithTrackingName("TopTwins");
         var shallow = NamesWhere(models, static m => m.Depth.Shallow).WithTrackingName("ShallowTwins");
-        // Formatters whose arrays and lists prefetch at the top level (see TypeModel.PrefetchBytes).
-        var prefetch = NamesWhere(models, static m => m.PrefetchBytes > 0).WithTrackingName("Prefetchers");
         context.RegisterImplementationSourceOutput(
-            intercepted.Combine(fileLocal).Combine(enabled).Combine(top).Combine(shallow).Combine(prefetch),
+            intercepted.Combine(fileLocal).Combine(enabled).Combine(top).Combine(shallow),
             static (spc, x) =>
             {
-                var (((((calls, local), on), tops), twins), prefetchers) = x;
+                var ((((calls, local), on), tops), twins) = x;
                 if (on && calls.Length != 0)
                     spc.AddSource("NinoGen.Interceptors.g.cs",
-                        Interceptors.Emit(calls, local, tops, twins, prefetchers));
+                        Interceptors.Emit(calls, local, tops, twins));
             });
     }
 #endif
@@ -353,7 +345,8 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         RawCursorRead: BodyEmitter.CanReadRawDispatch(m),
                         BoundedRead: m.BoundedEntry ? m.Depth.Bound : -1,
                         CopyPlanBytes: m.HasDispatchCopyPlan ? m.Members.Sum(static member => member.Raw!.Bytes) : 0,
-                        BoundedWrite: BodyEmitter.HasBoundedDispatch(m))
+                        BoundedWrite: BodyEmitter.HasBoundedDispatch(m),
+                        PrefetchWrite: !m.RawBody && m.PrefetchWrite)
                     : null;
             })
             .Select(static (x, _) => new EquatableArray<DispatchEntry>(
@@ -362,11 +355,17 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         var closed = generics.Select(static (all, _) => new EquatableArray<DispatchEntry>(
                 all.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct()))
             .WithTrackingName("ClosedDispatch");
-        context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped), static (spc, x) =>
+        // A net8.0 project can reference the netstandard2.1 Core. Detect the actual
+        // compiler services instead of inferring their API from the consumer's TFM.
+        var prefetch = context.CompilationProvider.Select(static (c, _) =>
+            c.GetTypeByMetadataName("Nino.Core.CompilerServices.NinoPrefetched") is { } helpers &&
+            helpers.GetMembers("TryWrite").Length != 0 && helpers.GetMembers("TryWriteRow").OfType<IMethodSymbol>().Any(static m => m.Parameters.Length == 4));
+        context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped)
+            .Combine(prefetch), static (spc, x) =>
         {
-            var (((entries, closedTargets), on), scoped) = x;
+            var ((((entries, closedTargets), on), scoped), canPrefetch) = x;
             if (on)
-                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped));
+                spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped, canPrefetch));
         });
     }
 
@@ -417,20 +416,11 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
 
     /// <summary>The models of a stream, in compilations that reference Nino.Core.</summary>
     private static IncrementalValuesProvider<TypeModel> Gate(IncrementalValuesProvider<TypeModel?> models,
-        IncrementalValueProvider<bool> enabled, IncrementalValueProvider<bool> prefetching) =>
+        IncrementalValueProvider<bool> enabled) =>
         models.Where(static m => m != null)
-            .Combine(enabled.Combine(prefetching))
-            .Where(static x => x.Right.Left)
-            .Select(static (x, _) =>
-            {
-                var model = x.Left!;
-                return model.PrefetchBytes == 0 || x.Right.Right
-                    ? model
-                    : model with { PrefetchBytes = 0, PrefetchMembers = EquatableArray<string>.Empty };
-            });
-
-    /// <summary>The MSBuild property a project sets to true to prefetch its long top-level collections.</summary>
-    public const string PrefetchProperty = "NinoPrefetchLargeCollections";
+            .Combine(enabled)
+            .Where(static x => x.Right)
+            .Select(static (x, _) => x.Left!);
 
     /// <summary><paramref name="select"/> of every model of every stream, collected.</summary>
     private static IncrementalValueProvider<ImmutableArray<T>> CollectAll<T>(

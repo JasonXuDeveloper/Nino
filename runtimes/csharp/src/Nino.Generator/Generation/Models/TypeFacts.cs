@@ -319,6 +319,11 @@ internal sealed class TypeFacts
         return _fixedSize.GetOrAdd(type, _computeFixedSize);
     }
 
+    // An exact subtype's body can be fixed even where its public formatter cannot
+    // advertise a fixed size for arbitrary derived values.
+    public bool HasFixedClassBody(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Class && (!type.IsGenericType || !type.IsDefinition) && ComputeIsFixedSize(type);
+
     private bool ComputeIsFixedSize(INamedTypeSymbol type)
     {
         if (Shape(type) is not { GeneratedHere: true, Keyed: false, Tolerant: false } shape ||

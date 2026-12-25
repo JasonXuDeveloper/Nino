@@ -278,6 +278,8 @@ internal sealed record TypeModel(
     // The bytes an element of an array or list of this class brings into the cache (PrefetchRules), for the loop that
     // prefetches long ones (the formatter reports it as INinoFormatter.PrefetchBytes); 0 for none.
     int PrefetchBytes,
+    // A dispatch target's exact body may benefit from lookahead. The base's read estimate is independent.
+    bool PrefetchWrite,
     // The members (C# names, read as value.Member) whose objects those loops prefetch too, once the element's object is
     // in the cache (PrefetchRules.Members).
     EquatableArray<string> PrefetchMembers,
@@ -687,7 +689,7 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
     int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
-    int BoundedRead = -1, int CopyPlanBytes = 0, bool BoundedWrite = false)
+    int BoundedRead = -1, int CopyPlanBytes = 0, bool BoundedWrite = false, bool PrefetchWrite = false)
 {
     public bool CopyPlan => CopyPlanBytes > 0;
 

@@ -39,12 +39,6 @@
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
     </PropertyGroup>
 
-    <!-- The intercepted top-level calls of long arrays and lists of classes prefetch (PrefetchTests): the bytes are
-         the same, so every test here runs them too. Nino.UnitTests.Subset is built without it. -->
-    <PropertyGroup>
-      <NinoPrefetchLargeCollections>true</NinoPrefetchLargeCollections>
-    </PropertyGroup>
-
     <!-- The netstandard2.1 build of Nino.Core has no PriorityQueue formatter (netstandard has no PriorityQueue). -->
     <PropertyGroup Condition="'$(NinoCoreTfm)' != ''">
       <DefineConstants>$(DefineConstants);NINO_CORE_NETSTANDARD</DefineConstants>

@@ -387,7 +387,6 @@ namespace Nino.Core
         // (vectors-nullable.md, Writes). The final slot always stays within the reserved run.
         private static readonly bool PieceRunsAhead = PieceTail != 0 && PieceWidth - PieceTail <= 12;
         private static readonly bool Grouped20 = Pieces && Stride == 20 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported);
-        private static readonly bool HeaderAndPayload = Grouped20 && Offset == 4 && !NinoLayout<T>.HasPadding;
 
         private static readonly byte[] PieceKeeps = Pieces ? PieceKeepTable() : null;
 
