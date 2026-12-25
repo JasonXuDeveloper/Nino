@@ -58,13 +58,14 @@ namespace Nino.Core.Internal
             : Size > 0 && (Map == null || Description.Bools != null) ? NinoReadCheck.Separate : NinoReadCheck.None;
 #if NET8_0_OR_GREATER
         /// <summary>The bytes of a value and of its block matched, which every table below is read from.</summary>
-        private static readonly NinoBlockBytes Bytes = Map != null
+        internal static readonly NinoBlockBytes Bytes = Map != null
             ? new NinoBlockBytes(Map, Size, Unsafe.SizeOf<T>())
             : null;
 
-        internal static readonly NinoSignedLanePlan SignedLanes = Check == NinoReadCheck.Fused && Map != null
-            ? new NinoSignedLanePlan(Bytes, Description.SignedFields)
-            : null;
+        internal static readonly NinoSignedLanePlan SignedLanes =
+            Check == NinoReadCheck.Fused && Map != null && Bytes.HoldsSigned(Description.SignedFields)
+                ? new NinoSignedLanePlan(Bytes, Description.SignedFields)
+                : null;
         internal static readonly bool WholeSignedLane = SignedLanes?.WholeLane == true;
 #endif
 

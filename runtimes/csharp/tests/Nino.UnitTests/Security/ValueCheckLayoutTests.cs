@@ -221,6 +221,118 @@ public class ValueCheckLayoutTests
         public DateTimeOffset Stamp;
     }
 
+    /// <summary>The ticks between which the vector check, which looks at a value's top 16 bits, accepts every offset.</summary>
+    private const long FirstVectorTicks = 1L << 48, LastVectorTicks = (0x2BCAL << 48) - 1;
+
+    // The dates it leaves to the scalar read are valid; the others are not.
+    private static readonly long[] TicksTheVectorsRefuse =
+    {
+        0, FirstVectorTicks - 1, LastVectorTicks + 1, DateTime.MaxValue.Ticks, DateTime.MaxValue.Ticks + 1, -1,
+        long.MinValue, long.MaxValue,
+    };
+
+    private static void WriteOffset(Span<byte> field, long ticks, short minutes)
+    {
+        BinaryPrimitives.WriteInt64LittleEndian(field, ticks);
+        BinaryPrimitives.WriteInt16LittleEndian(field[8..], minutes);
+    }
+
+    /// <summary>
+    /// Entries are filled and checked in one pass, in the collection's own storage: invalid data anywhere leaves a
+    /// new collection without items (a set is published before its fill, a dictionary after) and one the caller holds
+    /// usable, empty or (a dictionary whose keys match is refilled value by value) with the values it had.
+    /// </summary>
+    [TestMethod]
+    public void DateTimeOffsetEntriesRejectEveryPositionAndLeaveNoPartialCollection()
+    {
+        foreach (int count in new[] { 1, 5, 8, 9, 13, 32, 65 })
+        {
+            var map = new Dictionary<int, (int, DateTimeOffset)>();
+            var set = new HashSet<DateTimeOffset>();
+            for (int i = 0; i < count; i++)
+            {
+                map.Add(i, (~i, DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes((i % 3 - 1) * 840))));
+                set.Add(DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes(i)));
+            }
+
+            CheckEntries<Dictionary<int, (int, DateTimeOffset)>, KeyValuePair<int, (int, DateTimeOffset)>>(map, count, 18, 8,
+                refills: true);
+            CheckEntries<HashSet<DateTimeOffset>, DateTimeOffset>(set, count, 10, 0, refills: false);
+        }
+    }
+
+    private static void CheckEntries<TCollection, TItem>(TCollection values, int count, int stride, int offset, bool refills)
+        where TCollection : class, ICollection<TItem>, new()
+    {
+        byte[] wire = NinoSerializer.Serialize(values), original = (byte[])wire.Clone();
+        var items = new List<TItem>(values);
+        Assert.AreEqual(sizeof(int) + count * stride, wire.Length);
+        for (int i = 0; i < count; i++)
+        {
+            var field = wire.AsSpan(sizeof(int) + i * stride + offset, 10);
+            byte[] valid = field.ToArray();
+            foreach (var (ticks, minutes) in new (long, short)[]
+                     {
+                         (DateTime.UnixEpoch.Ticks, 841), (DateTime.UnixEpoch.Ticks, -841), (-1, 0), (0, -1),
+                         (DateTime.MaxValue.Ticks, 1), (DateTime.MaxValue.Ticks + 1, 0), (long.MinValue, 0),
+                     })
+            {
+                WriteOffset(field, ticks, minutes);
+                TCollection fresh = null;
+                AssertRejectsDateTimeOffset(wire, ref fresh);
+                Assert.AreEqual(0, fresh?.Count ?? 0);
+                foreach (var held in new[] { new TCollection(), NinoDeserializer.Deserialize<TCollection>(original) })
+                {
+                    var kept = refills && held.Count != 0 ? items : new List<TItem>();
+                    var existing = held;
+                    AssertRejectsDateTimeOffset(wire, ref existing);
+                    Assert.AreSame(held, existing);
+                    CollectionAssert.AreEqual(kept, new List<TItem>(existing));
+                    NinoDeserializer.Deserialize(original, ref existing);
+                    CollectionAssert.AreEqual(items, new List<TItem>(existing));
+                }
+            }
+            valid.CopyTo(field);
+        }
+    }
+
+    /// <summary>The first and last dates, which the vector check leaves to the scalar read, among others it takes.</summary>
+    [TestMethod]
+    public void DateTimeOffsetRunsKeepBothEndsOfTheCalendar()
+    {
+        long max = DateTime.MaxValue.Ticks;
+        var ends = new (long Ticks, short Minutes)[]
+        {
+            (0, 0), (0, 840), (1, 840), (504_000_000_000, -840), (FirstVectorTicks - 1, -840), (FirstVectorTicks, -840),
+            (LastVectorTicks, 840), (LastVectorTicks + 1, 840), (max - 504_000_000_000, 840), (max, -840), (max, 0),
+        };
+        const int count = 21;
+        foreach (var (ticks, minutes) in ends)
+            for (int at = 0; at < count; at++)
+            {
+                var values = new DateTimeOffset[count];
+                var map = new Dictionary<int, (int, DateTimeOffset)>();
+                for (int i = 0; i < count; i++)
+                {
+                    values[i] = i == at
+                        ? new DateTimeOffset(ticks, TimeSpan.Zero).ToOffset(TimeSpan.FromMinutes(minutes))
+                        : DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes(-i));
+                    map.Add(i, (i, values[i]));
+                }
+
+                var array = NinoDeserializer.Deserialize<DateTimeOffset[]>(NinoSerializer.Serialize(values));
+                var tuples = NinoDeserializer.Deserialize<(int, DateTimeOffset)[]>(
+                    NinoSerializer.Serialize(Array.ConvertAll(values, value => (1, value))));
+                var entries = NinoDeserializer.Deserialize<Dictionary<int, (int, DateTimeOffset)>>(NinoSerializer.Serialize(map));
+                for (int i = 0; i < count; i++)
+                {
+                    Assert.IsTrue(array[i].EqualsExact(values[i]));
+                    Assert.IsTrue(tuples[i].Item2.EqualsExact(values[i]));
+                    Assert.IsTrue(entries[i].Item2.EqualsExact(values[i]));
+                }
+            }
+    }
+
     [TestMethod]
     public void FixedArrayEntryChecksThePayloadAndAppendsAfterAnExistingPrefix()
     {
@@ -377,7 +489,7 @@ public class ValueCheckLayoutTests
         }
     }
 
-    private delegate bool ReadSignedLanes(ref byte source, ref byte target, int count, int stride);
+    private delegate bool ReadSignedLanes(ref byte source, ref byte target, int count);
 
     [TestMethod, DoNotParallelize]
     public void DateTimeOffsetFusedChecksCoverEveryLaneAtEachWidth()
@@ -409,7 +521,7 @@ public class ValueCheckLayoutTests
             var guarded = GuardedMemory.AtEnd(bytes);
             if (guarded.IsEmpty)
                 Assert.Inconclusive("Guard pages are unavailable.");
-            Assert.IsTrue(read(ref guarded[0], ref target[0], count, 10));
+            Assert.IsTrue(read(ref guarded[0], ref target[0], count));
             for (int i = 0; i < count; i++)
             {
                 Assert.AreEqual(DateTime.UnixEpoch.Ticks + i,
@@ -418,14 +530,166 @@ public class ValueCheckLayoutTests
                 foreach (short minutes in new[] { short.MinValue, (short)-841, (short)841, short.MaxValue })
                 {
                     BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], minutes);
-                    Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                    Assert.IsFalse(read(ref guarded[0], ref target[0], count));
+                }
+                foreach (short minutes in new short[] { -840, 840 })
+                {
+                    BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], minutes);
+                    Assert.IsTrue(read(ref guarded[0], ref target[0], count));
+                    Assert.AreEqual(minutes, BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(i * 16 + 8 - wordAt)));
                 }
                 BinaryPrimitives.WriteInt16LittleEndian(guarded[(i * 10 + 8)..], (short)(i - 840));
-                BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], -1);
-                Assert.IsFalse(read(ref guarded[0], ref target[0], count, 10));
+                foreach (long ticks in TicksTheVectorsRefuse)
+                {
+                    BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], ticks);
+                    Assert.IsFalse(read(ref guarded[0], ref target[0], count));
+                }
+                foreach (long ticks in new[] { FirstVectorTicks, LastVectorTicks })
+                {
+                    BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], ticks);
+                    Assert.IsTrue(read(ref guarded[0], ref target[0], count));
+                    Assert.AreEqual(ticks, BinaryPrimitives.ReadInt64LittleEndian(target.AsSpan(i * 16 + wordAt)));
+                }
                 BinaryPrimitives.WriteInt64LittleEndian(guarded[(i * 10)..], DateTime.UnixEpoch.Ticks + i);
             }
             Assert.AreEqual((byte)0xA5, target[^1]);
+        }
+    }
+
+    /// <summary>
+    /// The groups of values that hold an offset next to other fields, as each instruction set solves them: a process
+    /// runs only its own, so the shuffles are done here, and the check, the widening and the loop are the library's.
+    /// </summary>
+    [TestMethod]
+    public void MappedOffsetGroupsCheckEveryLaneAtEachWidth()
+    {
+        int solved =
+            CheckMappedGroups<(int, DateTimeOffset),
+                ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>, DateTimeOffsetFormatter>>(4) +
+            CheckMappedGroups<(DateTimeOffset, DateTimeOffset),
+                ValueTupleFormatter<DateTimeOffset, DateTimeOffset, DateTimeOffsetFormatter, DateTimeOffsetFormatter>>(0, 10) +
+            CheckMappedGroups<CollectionFields.MapEntry<int, (int, DateTimeOffset)>,
+                NinoMapEntryFormatter<int, (int, DateTimeOffset), UnmanagedFormatter<int>,
+                    ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>, DateTimeOffsetFormatter>>>(8);
+        // Vector shuffles or not, the solver has plans for these.
+        Assert.IsTrue(solved >= 4, $"{solved} plans");
+    }
+
+    private static int CheckMappedGroups<T, TFormatter>(params int[] offsets)
+        where T : struct
+        where TFormatter : struct, INinoFormatter<T> =>
+        CheckMappedGroups<T, TFormatter, Vector128<byte>, NinoVectors128>(offsets) +
+        CheckMappedGroups<T, TFormatter, Vector256<byte>, NinoVectors256>(offsets);
+
+    private static int CheckMappedGroups<T, TFormatter, TVector, TOps>(int[] offsets)
+        where T : struct
+        where TFormatter : struct, INinoFormatter<T>
+        where TVector : struct
+        where TOps : struct, INinoVectors<TVector>
+    {
+        var bytes = NinoBlockPlan<T, TFormatter>.Bytes;
+        Assert.IsTrue(bytes.HoldsSigned(NinoBlockPlan<T, TFormatter>.Description.SignedFields));
+        var plan = NinoLanes.Solve(Unsafe.SizeOf<TVector>(), bytes, writes: false, tables: false, partial: true);
+        if (plan == null)
+            return 0;
+
+        int size = bytes.Size, memory = Unsafe.SizeOf<T>();
+        var window = new SolvedWindow<T, TFormatter, TVector, TOps>(plan);
+        foreach (int count in new[] { plan.Group, plan.Group + 1, 2 * plan.Group, 2 * plan.Group + 1, 5 * plan.Group + 1 })
+        {
+            int total = plan.Start + count + plan.End / size + 1;
+            var wire = new byte[total * size];
+            for (int i = 0; i < wire.Length; i++)
+                wire[i] = (byte)(i * 37);
+            for (int i = 0; i < total; i++)
+            for (int k = 0; k < offsets.Length; k++)
+                WriteOffset(wire.AsSpan(i * size + offsets[k]), DateTime.UnixEpoch.Ticks + i, (short)(i * 7 - 3 * k - 20));
+
+            var expected = new T[total + 1];
+            for (int i = plan.Start; i < plan.Start + count; i++)
+                default(TFormatter).ReadBlock(ref expected[i], ref wire[i * size]);
+            var read = new T[total + 1];
+            Assert.IsTrue(Move(read));
+            Assert.IsTrue(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(read.AsSpan())),
+                $"{typeof(T)}, {Unsafe.SizeOf<TVector>()}-byte vectors, {count} values");
+
+            for (int i = plan.Start; i < plan.Start + count; i++)
+            foreach (int offset in offsets)
+            {
+                var field = wire.AsSpan(i * size + offset, 10);
+                byte[] valid = field.ToArray();
+                foreach (short minutes in new short[] { short.MinValue, -841, 841, short.MaxValue })
+                {
+                    BinaryPrimitives.WriteInt16LittleEndian(field[8..], minutes);
+                    Assert.IsFalse(Move(read), $"{typeof(T)}, value {i} of {count}, {minutes} minutes");
+                }
+                foreach (long ticks in TicksTheVectorsRefuse)
+                {
+                    WriteOffset(field, ticks, 0);
+                    Assert.IsFalse(Move(read), $"{typeof(T)}, value {i} of {count}, {ticks} ticks");
+                }
+                WriteOffset(field, FirstVectorTicks, -840);
+                Assert.IsTrue(Move(read));
+                WriteOffset(field, LastVectorTicks, 840);
+                Assert.IsTrue(Move(read));
+                valid.CopyTo(field);
+            }
+
+            bool Move(T[] target) => NinoSignedLanePlan.Move<SolvedWindow<T, TFormatter, TVector, TOps>, TVector, TOps>(
+                window, ref wire[plan.Start * size], ref Unsafe.As<T, byte>(ref target[plan.Start]), count, plan.Group,
+                size, memory);
+        }
+
+        return 1;
+    }
+
+    private readonly struct SolvedWindow<T, TFormatter, TVector, TOps> : NinoSignedLanePlan.IWindow<TVector>
+        where TFormatter : struct, INinoFormatter<T>
+        where TVector : struct
+        where TOps : struct, INinoVectors<TVector>
+    {
+        private readonly NinoLanes _plan;
+        private readonly byte[] _masks;
+
+        public SolvedWindow(NinoLanes plan)
+        {
+            _plan = plan;
+            _masks = Unsafe.SizeOf<TVector>() == 32
+                ? MemoryMarshal.AsBytes(plan.Masks32().AsSpan()).ToArray()
+                : MemoryMarshal.AsBytes(plan.Masks16().AsSpan()).ToArray();
+        }
+
+        public int Checked => _plan.Vectors;
+
+        public NinoSignedLanePlan.Peaks<TVector> Limits
+        {
+            get
+            {
+                var checks = NinoBlockCollections.SignedChecks<T, TFormatter, TVector>.Masks;
+                return new() { A = checks[0].Limit, B = checks[1].Limit, C = checks[2].Limit, D = checks[3].Limit };
+            }
+        }
+
+        public NinoSignedLanePlan.Peaks<TVector> Read(ref byte source, ref byte target)
+        {
+            int width = Unsafe.SizeOf<TVector>();
+            var biased = new TVector[4];
+            Span<byte> lanes = stackalloc byte[width];
+            for (int v = 0; v < _plan.Vectors; v++)
+            {
+                lanes.Clear();
+                for (int load = 0; load < 2; load++)
+                for (int i = 0; i < width; i++)
+                {
+                    int window = _plan.Windows[v * 4 + load * 2 + i / 16], index = _masks[(v * 2 + load) * width + i];
+                    if (window != NinoLanes.None && index < 16)
+                        lanes[i] |= Unsafe.Add(ref source, window + index);
+                }
+                biased[v] = NinoSignedLanePlan.Widen<NinoSignedLanePlan.CheckedCopy, TVector, TOps>(
+                    MemoryMarshal.Read<TVector>(lanes),
+                    NinoBlockCollections.SignedChecks<T, TFormatter, TVector>.Masks[v].Bias, ref target, (nuint)(v * width));
+            }
+            return new() { A = biased[0], B = biased[1], C = biased[2], D = biased[3] };
         }
     }
 

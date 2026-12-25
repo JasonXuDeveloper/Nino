@@ -512,8 +512,8 @@ namespace Nino.Core.Internal
                 int block = NinoBlockCollections.ReadSize<T, TFormatter>();
                 if (block > 0)
                 {
-                    NinoBlockCollections.ReadAll<T, TFormatter>(ref TakeElements(ref reader, count, block, prechecked),
-                        ref first, count, block);
+                    NinoBlockCollections.ReadReachable<T, TFormatter>(
+                        ref TakeElements(ref reader, count, block, prechecked), ref first, count, block);
                     return;
                 }
             }
@@ -678,8 +678,6 @@ namespace Nino.Core.Internal
             ref T first = ref NinoUnsafe.GetArrayDataReference(value);
             if (raw)
                 NinoPayload.ReadRaw<T>(ref Unsafe.As<T, byte>(ref first), ref source, count, fresh: true, mayOverlap: false);
-            else if (NinoKind<T, TFormatter>.Check == NinoReadCheck.Fused)
-                NinoBlockCollections.ReadPrivate<T, TFormatter>(ref source, ref first, count, stride);
             else
                 NinoBlockCollections.ReadAll<T, TFormatter>(ref source, ref first, count, stride);
             return value;
