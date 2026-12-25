@@ -20,7 +20,7 @@ namespace Nino.Core
             NinoRuns.WriteNested<T[], ArrayFormatter<T, TFormatter>>(run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoRuns.ReadLoop<T[], ArrayFormatter<T, TFormatter>>(ref run.First, run.Count, Unsafe.SizeOf<T[]>(), ref reader);
+            NinoRuns.ReadLoop<T[], ArrayFormatter<T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
 
         bool INinoFormatter.HasSizedWrite => true;
 

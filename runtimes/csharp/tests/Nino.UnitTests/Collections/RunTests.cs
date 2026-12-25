@@ -786,5 +786,38 @@ namespace Nino.UnitTests
             var formatter = (INinoFormatter)Activator.CreateInstance(open.MakeGenericType(item, itemFormatter))!;
             return formatter.BodyTraits;
         }
+
+        // A set's entries are wider than a reference: a run read in steps of one wrote every second list over the next
+        // entry's hash and link.
+        private static void SetOf<TItem>(Func<int, TItem> make, Func<TItem, string> text) where TItem : class
+        {
+            foreach (int count in new[] { 0, 1, 2, 8, 9, 10, 40, 300 })
+            {
+                var set = new HashSet<TItem>(Enumerable.Range(0, count).Select(make));
+                byte[] bytes = NinoSerializer.Serialize(set);
+                var expected = set.Select(text).ToList();
+                var read = NinoDeserializer.Deserialize<HashSet<TItem>>(bytes);
+                CollectionAssert.AreEqual(expected, read.Select(text).ToList(), $"{typeof(TItem)}, {count}");
+                Assert.IsTrue(read.All(read.Contains), $"{typeof(TItem)}, {count}: linked");
+                var target = new HashSet<TItem> { make(1000) };
+                NinoDeserializer.Deserialize(bytes, ref target);
+                CollectionAssert.AreEqual(expected, target.Select(text).ToList(), $"{typeof(TItem)}, {count}, refill");
+                GC.Collect();
+                CollectionAssert.AreEqual(expected, read.Select(text).ToList(), $"{typeof(TItem)}, {count}, collected");
+            }
+        }
+
+        [TestMethod]
+        public void SetsOfCollectionsReadEveryEntry()
+        {
+            static string Join<T>(IEnumerable<T> items) => string.Join(",", items);
+            SetOf(i => new List<int> { i, i + 1 }, Join);
+            SetOf(i => new List<string> { "s" + i }, Join);
+            SetOf(i => new List<int?> { i, null }, Join);
+            SetOf(i => new[] { i, i + 1 }, Join);
+            SetOf(i => new[] { "s" + i, null }, Join);
+            SetOf(i => new int?[] { i, null }, Join);
+            SetOf(i => Tuple.Create(i, "s" + i), item => item.ToString());
+        }
     }
 }
