@@ -14,6 +14,7 @@ namespace Nino.Benchmark;
 /// runtimes/csharp/tools/BenchGen); the v3 build times Nino 3.3.13 and MemoryPack on the same values.
 /// </summary>
 [BenchCase("Tree", Quick = true, Without = "Protobuf")]
+[BenchCase("DeepTree", Libraries = "Nino MemoryPack LuminPack", Builds = "v4", Export = false)]
 [BenchCase("Inventory", Quick = true)]
 [BenchCase("Waypoints")]
 [BenchCase("StringDictionary", Value = "Strings")]
@@ -22,6 +23,8 @@ namespace Nino.Benchmark;
 public partial class CommonTypesTest
 {
     private static readonly TreeNode Tree = TreeNode.Create(new Random(7), 5);
+    // 2,047 nodes, seven in eight of them below the eighth level, where each body also asks about the stack.
+    private static readonly TreeNode DeepTree = TreeNode.Create(new Random(7), 10, 2);
     private static readonly InventoryItem[] Inventory = Enumerable.Range(0, 1000)
         .Select(i => new InventoryItem { ItemId = i, Count = (short)(i % 100), Bound = i % 3 == 0 }).ToArray();
     private static readonly Waypoint[] Waypoints = Enumerable.Range(0, 1000)
