@@ -392,8 +392,8 @@ says which CPUs and cases moved.
   entries in use, or `StridedFlat`); (6) `OutlineRow` rows and sparse runs out of line (`WriteCursorRow`,
   `WriteEach`); (7) the general loop (`WriteLoop`), which stays in that method. Read (`NinoRuns.Read`): (1) raw, as a
   block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2) slots; (3) a block (`ReadSize > 0`); then empty
-  returns; (4) the string run kernels; (5) value types through `ReadEachValue`, classes through `ReadClassElements` /
-  `ReadClassCore`: prefetch for long runs, then `ReadFlat` (`UseFlatClassRead`) or a polymorphic root's `ReadRun`,
+  returns; (4) the string run kernels; (5) value types through `ReadEachValue`, classes through `ReadClassElements`:
+  prefetch for long runs, then `ReadFlat` (`UseFlatClassRead`) or a polymorphic root's `ReadRun`,
   then `ReadLoop`. A flat struct's run shorter than `NinoFlatRuns.MinRun` skips the cursor and flat steps
   (`ShortFlatValues`). Prefetch is a gated layer inside a step and never replaces an eligible flat, cursor or
   polymorphic run. Why: each test sits where
@@ -482,7 +482,7 @@ says which CPUs and cases moved.
   string): one body inlined into a polymorphic dispatch went 14 to 61 stack accesses; compare out of line
   (`Reader.ReadStringAt`, as `ReadString(current)` does). (4) Passing the reader by value, then by reference, to the
   run hook from `NinoRuns.Read`, inlined into every collection, kept it in memory even for short runs (8 to 27);
-  put the branch in the out-of-line call those runs already make (`ReadClassElements` / `ReadClassCore` today). On the write side the branch goes after the block, run-loop and string branches (read first, `NinoKind<TFormatter>.Flat` in code shared over classes is no constant: a string array's write 4 to 29 stack accesses, a polymorphic base's `WriteRun` 86 to 234) but before the general loops, which sealed flat classes take too (behind it the kernels went unused, the same bytes: ScatteredTest's write 1.33x); bytes cannot tell which path ran: `FlatTests.RunsGoThroughTheKernels` looks for the kernels' drivers on the stack (a pool behind a one-byte buffer records each growth; a cut run's exception), and failed with the branch moved back. (5) The chain inlined as one body into
+  put the branch in the out-of-line call those runs already make (`ReadClassElements` today). On the write side the branch goes after the block, run-loop and string branches (read first, `NinoKind<TFormatter>.Flat` in code shared over classes is no constant: a string array's write 4 to 29 stack accesses, a polymorphic base's `WriteRun` 86 to 234) but before the general loops, which sealed flat classes take too (behind it the kernels went unused, the same bytes: ScatteredTest's write 1.33x); bytes cannot tell which path ran: `FlatTests.RunsGoThroughTheKernels` looks for the kernels' drivers on the stack (a pool behind a one-byte buffer records each growth; a cut run's exception), and failed with the branch moved back. (5) The chain inlined as one body into
   a union's or a base's dispatch took the caller's budget and left the accessors as calls (UnionArray write 1.08x);
   one body's write is always out of line, a small one's read inline (out of line it read 1.13x). (6) A string item
   kept the field's address and old value live across the string's allocation (UnionItem's inline read 7 to 29 stack

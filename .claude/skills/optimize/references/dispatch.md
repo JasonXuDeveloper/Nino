@@ -370,7 +370,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   dispatch through the method's generic context per element, before the case's `ReadBody` call (four calls per
   element against one for a non-generic base). Read such a run in the closed instance's own dispatch class instead
   (#441): `INinoFormatter.HasReadRun` / `ReadRun` (non-generic, as `WriteRun`), asked once per collection by
-  `NinoRuns.ReadClassCore`; the generic base's formatter selects `__NinoDispatch<n>.__ReadRun` by `typeof` once, and that
+  `NinoRuns.ReadClassElements`; the generic base's formatter selects `__NinoDispatch<n>.__ReadRun` by `typeof` once, and that
   loop, in a non-generic class, reads each id and runs the switch with every case's `NinoObject.ReadExactShallow`
   inline, so a value costs one call, its body's `ReadBody`. Local x64, Tier1, LuminPack 2.0.0-rc.2 in the same
   processes, Nino and LuminPack sampled alternately, base `feat/storage-layer` 1d74935d and head alternated, 8 rounds:

@@ -341,7 +341,7 @@ NinoRuns.cs                  the one write of a run (NinoRun) of any stride and 
                              one loop per direction (WriteLoop, ReadLoop; WriteEach, ReadEach out of line); strings and
                              pairs holding them handed to the string run kernels, one call out of line (WriteStringRun,
                              WriteCursorRun, ReadCursorRun); a polymorphic base's run loop (KeyOf: the keys a pair's run writes), a generic base's
-                             closed read loop (ReadRun, from ReadClassCore); NinoPayload copies an already bounded
+                             closed read loop (ReadRun, from ReadClassElements); NinoPayload copies an already bounded
                              raw payload, with the checked copy for layouts that require validation
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
