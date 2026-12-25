@@ -673,6 +673,8 @@ namespace Nino.Core.Internal
         {
             if (!Reader.TryReadFixedCount(data, stride, out int count))
                 return null;
+            if (count == 0)
+                return Array.Empty<T>();
             bool raw = NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw;
             var value = NinoUnsafe.NewArray<T>(count, raw || NinoBlockPlan<T, TFormatter>.Mapped);
             ref byte source = ref Unsafe.Add(ref MemoryMarshal.GetReference(data), NinoWire.LengthSize);

@@ -611,7 +611,7 @@ namespace Nino.UnitTests
             Hostile(Enumerable.Range(0, 20).ToDictionary(i => i, i => "v" + i), 3, k => k);
             Hostile(Enumerable.Range(0, 20).ToDictionary(i => "k" + i, Root), 3, k => "k" + k);
             Hostile(Enumerable.Range(0, 20).ToDictionary(i => i, i => (int?)i), 3, k => k);
-            // Two pairs: below HashTables.FillFrom, added one at a time.
+            // Two pairs exercise duplicate rejection in a short run.
             Hostile(Enumerable.Range(0, 2).ToDictionary(i => "k" + i, i => "v" + i), 1, k => "k" + k);
         }
 
@@ -636,7 +636,7 @@ namespace Nino.UnitTests
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(twice, ref into));
             // Filled then linked here: left empty; added by the dictionary itself (string keys on .NET, which guards
             // them): the pairs before the rejected one, never it.
-            if (HashTables.Plan<TKey, TValue>.Inserts && dictionary.Count >= HashTables.FillFrom)
+            if (HashTables.Plan<TKey, TValue>.Inserts)
                 Assert.AreEqual(0, into.Count, typeof(TKey).Name + "/" + typeof(TValue).Name);
             else
                 Assert.IsTrue(into.Count <= at, typeof(TKey).Name + "/" + typeof(TValue).Name);

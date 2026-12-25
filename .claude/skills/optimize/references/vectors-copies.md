@@ -182,6 +182,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   int>` 0.844 (head 128 ns in 22 of 24 rounds; base 105, 151 or 182; floor median 1.006), `Queue<int>` 0.690 (head 74
   or 43, base 93-109 or 58; floor 0.999). Not on other CPUs: AMD's rep movsb lost to the loop 2-30 times up to 16 KB,
   and other C runtimes' memmove was not measured.
+- Test for 4K aliasing only from 1 KB on (`NinoUnsafe.MinAliasing`), on every CPU. #597 took out the vendor check that
+  had kept the test to AMD, and reads of 32 values (some 256 to 512 bytes) fell to 0.93 to 0.95 on three Xeons (runs
+  51621729218, 51661330168, 51669500182). With the minimum they are back: medians of `T?` and `NinoNullable<T>` reads
+  0.98 to 1.01 on Xeon 6975P and a second Xeon, 1.06 and 1.07 on EPYC 9V74, 1.00 on Neoverse-N2, runs of 1,000 level
+  (51680843550). The gain below was measured at 8,000 bytes only: measure a test at the sizes that pay for it too.
 - Copy downward for 64-byte vectors when the destination lies fewer than 2,048 bytes past the source modulo 4 KB
   (`NinoUnsafe.Aliases`, `CopyVectorsDown`, 64-byte vectors up to 32 KB): copying forward, each load then matches the
   low 12 bits of a store still pending and waits for it (4K aliasing), and where a serializer's buffer falls against the

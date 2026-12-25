@@ -333,6 +333,11 @@ Rules in short:
   Arm64 from 1,828 to 2,772 bytes and x64 from 1,584 to 2,770. The packed `SortedList<uint, uint>` SIMD entry is in
   [jit.md](jit.md), "Inlining budget" (keep singleton stores in the entry).
 
+- Read an `ImmutableStack` or `ImmutableQueue` into an array and `CreateRange` it; do not build its nodes through
+  mirrors. Why: allocating the nodes is the time, and both ways do it, so only the array is saved. Evidence: ints and
+  strings, 32 and 1,000 elements, best of six alternating rounds: built/base 0.84 to 1.01 for stacks, 0.91 to 1.19 for
+  queues (strings slower), with rounds spread wider than that; withdrawn (#355). Local Arm64 only; x64 unmeasured.
+
 ## PriorityQueue
 
 - Reserve the raw `PriorityQueue` count and pairs together inside its existing out-of-line writer helper, and keep the
@@ -361,6 +366,9 @@ Rules in short:
   input and output and for short heaps varied. Wire inputs matched, decoded heap order matched and steady allocation
   was zero. Adoption grew from 397 to 661 IL bytes and from 452 to 572 Arm64 FullOpts bytes; the emulated x64 listing
   stayed identical at 341 B (`d7efda09`). Arm64 only (the path is Arm64's).
+
+- Write `PriorityQueue.UnorderedItems` from the queue's node array, as the queue itself. Evidence: head/base 0.29 and
+  0.16 for 32 and 1,000 int pairs, 0.29 and 0.26 with string elements (#355). Local Arm64 only; x64 unmeasured.
 
 ## Lookups, sorted sets and linked lists
 
@@ -434,6 +442,18 @@ Rules in short:
   MinOpts and the raw helper was 284 B in FullOpts; entry IL was 172 to 177 B with a 104 B helper. Wire bytes and
   allocation matched and the .NET 8/10 targeted suites passed. Both trials were withdrawn. Arm64 only; x64 unmeasured.
 
+- Write every element kind of a .NET `Lookup` from its grouping's own array, not only the kinds copied as a block.
+  Evidence (head/base, four groups): 0.82 and 0.61 for 32 and 1,000 ints, 0.52 and 0.86 for strings (#355). Local
+  Arm64 only; x64 unmeasured, where the lookup's writes have moved the other way before (the bullets above).
+- Read and write an `OrderedDictionary` through its entries, as a `Dictionary` (`OrderedStorage`). Evidence (head/base,
+  32 and 1,000 entries): reads 0.39 and 0.19 for int pairs, 0.67 and 0.61 for string keys and values; writes 0.48 and 0.22, 0.39
+  and 0.22 (#355). Local Arm64 only; x64 unmeasured.
+- Read an immutable builder as its collection and take `ToBuilder()`, and write it from the root or the array it holds
+  (`BuilderFields`), changed or not. Evidence (head/base over the five tree builders, 32 and 1,000 elements): reads
+  0.12 to 0.56; writes 0.07 to 0.15 for ints, 0.14 to 0.59 for strings, except the sorted dictionary's string writes,
+  0.49 to 1.16 over two noisy runs; the array builder read in 0.13 to 0.76 and written in 0.06 to 0.33 (#355). About
+  the same after changes to the builder, where a cached snapshot would be gone. Local Arm64 only; x64 unmeasured.
+
 ## New dictionaries of objects
 
 - Treat a concurrent dictionary's per-lock counts as a capacity hint. Nodes can come or go during the
@@ -476,8 +496,8 @@ Rules in short:
   stack accesses (main 13). Passing the cursor alone did not establish a throughput gain in run
   47572269015, and the local 1,000-pair allocation-and-fill control stayed on par. The variant that
   combined eligibility and linking into one guarded block call slowed the short raw dictionary probe.
-  Close the fresh, guarded default-string map over `Dictionary<string, string>`. Use the existing single-slot
-  cursor and guarded add. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
+  Close the fresh, guarded default-string map over the actual string key type. Keep the single-slot cursor
+  and guarded add for the fallback. On local Arm64, removing the generic scratch offsets gave LogBatch 91.10 µs
   (0.624), and closing allocation too gave 89.12 µs (0.612), against `d1e5a66c` at 94.03 µs (0.646).
   The final alternating pair was 93.57 to 91.54 µs; MemoryPack moved from 145.57 to 155.18 µs, so use the
   direct times to qualify the size of the observed gain.
@@ -578,23 +598,36 @@ Rules in short:
   directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
   on fallback. Keep the checked link until a native result distinguishes a candidate.
 
-- Read the pairs of a new dictionary Nino may fill (`HashTables.CanInsert`: default comparer, empty, sized) straight
-  into its entries with only the formatters in the loop (`NinoRuns.ReadPairs`' per-value loop; larger runs of raw or
-  block pairs scattered as one block, #355 step 4), then build the buckets in one pass (`HashTables.Link`, which keeps every
-  check `Insert` made: null key, repeated key, `MaxHashCollisions`), and clear entries and buckets on any exception
-  (`HashTables.Unlink`) in a method of its own (`NinoDictionary.FillGuarded`; sets: `HashSetFormatter.FillGuarded`);
-  below four pairs keep the one-at-a-time insert loop. Why: `HashTables.Insert` per pair is a call that loads the
-  table's fields again each time, and LuminPack's entries fill read `Dictionary<int, IFoo>` faster; the fill adds two
-  calls, which one pair does not repay, and a try/catch left in the method that holds the small loop slowed that loop
-  too, though its code was main's. Evidence (#320, PolyDictProbe, against main): run 44243147222 (fill for every
-  size) one int-keyed pair 0.91–0.96x on Xeon 6975P-C and Neoverse-N2; run 44246428900 (threshold, try/catch still
-  in ReadGuarded) one pair 0.93–0.95x on N2; run 44248647739 (final) one pair 1.07x Intel x64 and 1.00x N2, four
-  pairs on par (0.95–1.10x), 12 to 100 int-keyed pairs 1.01–1.14x x64 and 1.02–1.18x N2, string keys on par
-  (hashing and comparing strings dominate). Nino then leads LuminPack at every size with both key types, one
-  int-keyed pair on par.
-- Keep the staged cursor fill from four pairs on until the actual class read wins with a different cutoff. Moving
-  runs from 4 to 15 pairs to guarded, one-pass insertion shortened a local 10-pair integer-key/string-value
-  member probe, but the Arm64 Quick `SimpleClass` read took longer. The one-pass variant was withdrawn.
+- Compile the decode loop of a map's fill as a method of its own that builds its run (`NinoDictionary.ReadCursorEntries`),
+  apart from the allocation and the link. Inlined next to them it lost the constant stride and shared their registers:
+  values that are structs with references read 8 to 15 % slower on native x64 (`FlatEntriesManagedMap` 23.2 to 27.3 us).
+- Do not skip the modulo of a bucket where the hash is already below the bucket count: it helps keys that count up from
+  0, as benchmarks have them, and is a branch no predictor can learn on others. Tried and taken out, not measured on x64.
+- Fill every eligible nonempty map or set from its first entry (#587). Check layout, capacity,
+  comparer and emptiness once, then decode into the entries and link the buckets. Keep the null-key,
+  duplicate and collision checks. Publish a fresh dictionary only on success. On a reachable table,
+  clear both entries and buckets on failure. Use the collection's own add when direct fill is unavailable.
+  A short block decodes while linking. The per-value run and link share the same caller, without a
+  separate insert loop for short counts. The old #320 split cost two calls at one pair (run 44243147222,
+  0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill.
+
+- Fill a new default string map from one entry on when the startup probe verifies its internal comparer,
+  the public comparer and the layout, and the allocation reserved the full count. Pass that comparer into
+  the constructor. In #587 the Arm64 Tier1 listing of the two-entry map in Players at da211fc7c showed
+  CHKCASTANY in the BCL constructor's implicit comparer conversion. The closed string-key entry in
+  `NinoDictionary.ReadNewGuardedPairs` inlined the checked cursor read and link in 1,608 bytes, with no
+  cast on the hot path, no `ReadRemaining` and no per-pair guarded add. Keep the checked insertion for
+  unverified layouts, clamped capacity and Untrusted mode. On a collision retry replay the privately
+  staged pairs through Add. For a cleared map require the same comparer and enough capacity, and fit the
+  whole run under the collision bound so no replay can replace the caller's map. Existing values merge by
+  key as before. The native x64 samples for Players put roughly 30% of the time in the dictionary path.
+  Keep two string decoders in the outlined cursor loop for runs over 16. With the link in the same method
+  the Arm64 listing for the 1,000-pair StringDictionary spilled cursor state across allocations. Using the
+  closed entry offsets and the table's stored comparer at link time gave mixed local medians of 18.7 to 19.1,
+  20.5 to 19.3 and 19.3 to 21.4 µs. The separate decoder alone still took 13.9 µs against 13.0. The final
+  Players pairs were 74.1 to 69.0, 87.9 to 88.3 and 102.4 to 95.8 µs. Check the long case independently
+  on a quiet runner. For a string set, reuse the verified comparer and the exact-type proof for the new
+  destination. This removed both casts in the Arm64 listing, with local StringSet medians of 8.29 to 8.34 µs.
 
 ## Dictionary refill (reading into an existing dictionary)
 

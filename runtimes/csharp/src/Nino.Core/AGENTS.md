@@ -298,12 +298,15 @@ CollectionViews.cs           field layouts of List, Stack, Queue, LinkedList, Ha
                              how a set and a dictionary mark free entries (SetFree, MapFree)
 CollectionViews.Mirrors.cs   the candidates: mirror classes per runtime, the fields by name (UnsafeAccessor, net10.0)
 CollectionViews.Checks.cs    the startup checks of each candidate against an instance with known contents
+OrderedStorage.cs            a .NET 10+ OrderedDictionary's entries written as one run of pairs, filled by a read and
+                             then linked and published; the public API where the layout check fails
 ConcurrentStackNodes.cs      read-only CoreLib ConcurrentStack node snapshots, startup-checked for each element layout
 ConcurrentBagQueues.cs       fixed-width writes from CoreLib's frozen work-stealing rings
 ConcurrentQueueSegments.cs   fixed-width writes from CoreLib's preserved snapshot segments
 ListAccess.cs                a List<T>'s elements as a span (CollectionsMarshal, its fields, or copies)
-PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs, written and read in place for any
-                             element and priority (Write, Adopt: published once in heap order); verified offsets
+PriorityQueueHeap.cs         a .NET 8+ PriorityQueue's heap as one run of pairs, written also through its items view
+                             and read in place for any element and priority (Write, Adopt: published once in heap
+                             order); verified offsets
                              on .NET 8/9, typed accessors on .NET 10+
 SortedSetNodes.cs            SortedSet<T> red-black trees built in one pass (SortedSetTrees, node layouts), and walked in
                              order a chunk at a time for the gather (Items, through NinoTreeWalk)
@@ -348,10 +351,9 @@ NinoItems.cs                 what a composite of any number of items (a KeyValue
                              NinoItemPlanEnd, declared last item first) and the run loop of a polymorphic second item
                              (RunLoop, WriteRun); recycling is NinoRecycler's per item
 NinoEntries.cs               the one read of a set's and a dictionary's entries (NinoEntries: a block scattered into new
-                             entries, or value by value through NinoRuns.ReadLoop, filled then linked, or each added
-                             through one store, NinoTableAdds, by the gather's read loops), over the collection's own
-                             layer (INinoHashTable: SetTable, MapTable; their static Add, which the string kernels'
-                             stores call)
+                             entries, or value by value through NinoRuns.ReadLoop, filled then linked from the first
+                             entry), over the collection's own layer (INinoHashTable: SetTable, MapTable; fallback
+                             adds through the collection when a direct fill is unavailable)
 NinoCursor.cs                which values the string run kernels move (Own: strings by their formatter's type, pairs by
                              INinoFormatter.HasCursor; Item: a value read as one or a slot's value) and the
                              cursor read of one item through the string kernels' items (ReadAt: a dictionary's merge)
@@ -366,10 +368,9 @@ NinoDictionary.Write.cs      raw and formatted entry runs and enumeration fallba
 NinoDictionary.Refill.cs     existing keys, value overwrites, stale entries and recycling
 NinoDictionary.Read.cs       new maps, table fills and publication
 NinoDictionary.Cursor.cs     raw and string cursor reads, entry offsets and linking
-NinoDictionary.cs            the dictionary's top layer: its entries reached and written, read through NinoEntries
-                             (pairs holding strings through the string run kernels at the key's and value's offsets
-                             in the entry: ReadStrings, FillStrings), or pairs merged one at a time into an existing
-                             one; at the bottom its entries are elements of NinoRuns' loops (NinoMapEntryFormatter)
+NinoDictionary.cs            the dictionary's top layer: reaches the entries, fills and links fresh maps, or merges
+                             existing values by key. NinoEntries handles blocks and value runs, NinoItems reads
+                             pairs at the entry's field offsets, and ReadNewGuardedPairs handles string-key cursors
 NinoNullables.Spread.cs      flag shuffles, word copies and Arm64 paired slots
 NinoNullables.Pieces.cs      masked wide slots, overlapping pieces and grouped payloads
 NinoNullables.Lanes.cs       vector-width kernels and alignment for tiled slots

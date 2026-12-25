@@ -386,6 +386,9 @@ namespace Nino.UnitTests
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
                 var queue = new PriorityQueue<T, int>(items.Select((item, i) => (item, i % 17)));
                 Same(NinoSerializer.Serialize(queue.UnorderedItems.ToArray()), queue, name);
+                if (queue.TryDequeue(out _, out _))
+                    queue.TryDequeue(out _, out _); // Fewer nodes than its array holds.
+                Same(NinoSerializer.Serialize(queue.UnorderedItems.ToArray()), queue.UnorderedItems, name);
                 if (sorted)
                 {
                     var byItem = new PriorityQueue<int, T>(items.Select((item, i) => (i, item)));
@@ -424,6 +427,23 @@ namespace Nino.UnitTests
             Same(NinoSerializer.Serialize(keyed.ToArray()), keyed, name, reads: hashedAlike);
             var byIndex = ImmutableDictionary.CreateRange(items.Select((item, i) => new KeyValuePair<int, T>(i * 3, item)));
             Same(NinoSerializer.Serialize(byIndex.ToArray()), byIndex, name);
+            var array = ImmutableArray.CreateBuilder<T>(items.Length + 7); // Room past its count.
+            array.AddRange(items);
+            Same(NinoSerializer.Serialize(items), array, name);
+            // Builders whose trees are half their collection's frozen nodes, half nodes of their own.
+            var list = ImmutableList.CreateRange(items).ToBuilder();
+            list.AddRange(items.Take(3));
+            if (items.Length > 4)
+                list.RemoveAt(items.Length / 2);
+            Same(NinoSerializer.Serialize(list.ToArray()), list, name);
+            var set = hashed.ToBuilder();
+            if (items.Length > 4)
+                set.Remove(items.First(item => item != null));
+            Same(NinoSerializer.Serialize(set.ToArray()), set, name, reads: hashedAlike);
+            var map = byIndex.ToBuilder();
+            map.Remove(3);
+            map.Add(-1, items.FirstOrDefault());
+            Same(NinoSerializer.Serialize(map.ToArray()), map, name);
             if (!sorted)
                 return;
             var ordered = ImmutableSortedSet.CreateRange(items);
@@ -431,6 +451,15 @@ namespace Nino.UnitTests
             var sortedPairs = ImmutableSortedDictionary.CreateRange(items.Distinct().Where(item => item != null)
                 .Select((item, i) => new KeyValuePair<T, string>(item, "v" + i)));
             Same(NinoSerializer.Serialize(sortedPairs.ToArray()), sortedPairs, name);
+            var orderedBuilder = ordered.ToBuilder();
+            var pairsBuilder = sortedPairs.ToBuilder();
+            if (items.Length > 4)
+            {
+                orderedBuilder.Remove(items[items.Length / 2]);
+                pairsBuilder.Remove(items.First(item => item != null));
+            }
+            Same(NinoSerializer.Serialize(orderedBuilder.ToArray()), orderedBuilder, name);
+            Same(NinoSerializer.Serialize(pairsBuilder.ToArray()), pairsBuilder, name);
         }
 
         [TestMethod]
@@ -522,6 +551,11 @@ namespace Nino.UnitTests
                 byte[] expected = NinoSerializer.Serialize(pairs);
                 Same(expected, new SortedDictionary<int, T>(pairs.ToDictionary(p => p.Key, p => p.Value)), name);
                 Same(expected, new SortedList<int, T>(pairs.ToDictionary(p => p.Key, p => p.Value)), name);
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+                Same(expected, new OrderedDictionary<int, T>(pairs), name);
+                var named = pairs.Select(p => new KeyValuePair<string, T>("k" + p.Key, p.Value)).ToArray();
+                Same(NinoSerializer.Serialize(named), new OrderedDictionary<string, T>(named), name + " by string");
+#endif
                 // Read back into a table of another size, whose enumeration order may differ: the same pairs.
                 var concurrent = new ConcurrentDictionary<int, T>(pairs);
                 byte[] bytes = NinoSerializer.Serialize(concurrent);

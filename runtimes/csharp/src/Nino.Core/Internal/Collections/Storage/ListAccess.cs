@@ -77,6 +77,8 @@ namespace Nino.Core.Internal
         {
             if (plain && CollectionViews.List)
             {
+                if (count == 0)
+                    return Unsafe.As<TList>(new List<T>());
 #if NET8_0_OR_GREATER
                 var created = uninitialized ? new List<T>() : new List<T>(count);
                 if (uninitialized)

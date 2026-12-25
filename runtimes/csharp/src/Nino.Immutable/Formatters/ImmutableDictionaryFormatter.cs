@@ -31,24 +31,36 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue> value, ref Writer writer)
         {
-            bool direct = false;
-#if NET8_0_OR_GREATER
-            direct = NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>();
-            if (HashTrees.Usable && NinoGathered.WritesNodes<TValueFormatter>() &&
-                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
-            {
-                var walk = DictionaryTree<TKey, TValue>.NodeWalk(value, valueOffset);
-                NinoGathered.WriteNodes<TValueFormatter, NinoHashNodeTree>(walk, value.Count, key, ref writer);
-                return;
-            }
-#endif
-            if (HashTrees.Usable && !direct)
-                DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
-                    value, ref writer);
-            else
+            if (!HashTrees.Usable ||
+                !TryWriteTree(DictionaryTree<TKey, TValue>.ViewOf(value)._root, value.Count, ref writer))
                 NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, ImmutableDictionary<TKey, TValue>.Enumerator>
                     .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
-                        value.GetEnumerator(), value.Count, ref writer, direct);
+                        value.GetEnumerator(), value.Count, ref writer,
+                        NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>());
+        }
+
+        /// <summary>
+        /// Writes the <paramref name="count"/> pairs under <paramref name="root"/>, a dictionary's or its builder's
+        /// (<see cref="HashTrees.Usable"/>); false for pairs its enumerator gives one at a time.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryWriteTree(HashTree<KeyValuePair<TKey, TValue>>.Node root, int count, ref Writer writer)
+        {
+#if NET8_0_OR_GREATER
+            if (NinoGathered.WritesNodes<TValueFormatter>() &&
+                NinoGathered.NodePair<TKey, TValue, TKeyFormatter>(out int key, out int valueOffset))
+            {
+                NinoGathered.WriteNodes<TValueFormatter, NinoHashNodeTree>(
+                    DictionaryTree<TKey, TValue>.NodeWalk(root, valueOffset), count, key, ref writer);
+                return true;
+            }
+
+            if (NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>())
+                return false;
+#endif
+            DictionaryTree<TKey, TValue>.Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                root, count, ref writer);
+            return true;
         }
 
         public void Deserialize(ref Reader reader, ref ImmutableDictionary<TKey, TValue> value) =>

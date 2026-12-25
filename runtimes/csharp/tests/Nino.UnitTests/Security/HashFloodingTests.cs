@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -46,6 +47,86 @@ public class HashFloodingTests
     /// <summary><paramref name="count"/> longs that all hash to <paramref name="hash"/> (long's hash: low ^ high).</summary>
     private static IEnumerable<long> Colliding(int count, int hash = 0) =>
         Enumerable.Range(1, count).Select(i => (long)i << 32 | (uint)(i ^ hash));
+
+    // CoreCLR's ordinal string hash mixes alternating UTF-16 word pairs into two accumulators.
+    // Vary the first word and cancel its effect on the third. The second accumulator stays fixed.
+    private static string CollidingString(int index)
+    {
+        static uint Mix(uint value) => unchecked(((value << 5) | (value >> 27)) + value);
+        const uint seed = (5381u << 16) + 5381u;
+        uint first = (uint)index;
+        uint third = Mix(Mix(seed) ^ first) ^ Mix(Mix(seed));
+        return new string(MemoryMarshal.Cast<uint, char>(new uint[] { first, 0, third, 0 }));
+    }
+
+    private static IEqualityComparer<string> StoredComparer<T>(Dictionary<string, T> map) =>
+        ObjectFields.At<IEqualityComparer<string>>(map, CollectionViews.DictionaryOffsets.Value.Comparer);
+
+    [TestMethod]
+    [DataRow(50)]
+    [DataRow(101)]
+    [DataRow(500)]
+    [DataRow(5000)]
+    public void StringMapsSwitchToRuntimeInsertionOnCollisions(int count)
+    {
+        CheckStringMap(count, i => i);
+        CheckStringMap(count, i => "value" + i);
+    }
+
+    private static void CheckStringMap<T>(int count, Func<int, T> value)
+    {
+        var expected = new Dictionary<string, T>(count);
+        if (!HashTables.CanFillStringMap(expected, count))
+            Assert.Inconclusive("This runtime uses guarded insertion from the first key.");
+        var comparer = StoredComparer(expected);
+        var keys = Enumerable.Range(0, count).Select(CollidingString).ToArray();
+        int hash = comparer.GetHashCode(keys[0]);
+        Assert.IsTrue(keys.All(k => comparer.GetHashCode(k) == hash));
+        for (int i = 0; i < count; i++)
+            expected.Add(keys[i], value(i));
+
+        var data = NinoSerializer.Serialize(expected);
+        var watch = Stopwatch.StartNew();
+        var actual = NinoDeserializer.Deserialize<Dictionary<string, T>>(data);
+        Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(2), $"{count} keys in {watch.Elapsed}");
+        Assert.AreEqual(expected.Comparer.GetType(), actual.Comparer.GetType());
+        Assert.AreEqual(StoredComparer(expected).GetType(), StoredComparer(actual).GetType());
+        CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray());
+        for (int i = count; i < count + 128; i++)
+        {
+            string key = CollidingString(i);
+            expected.Add(key, value(i));
+            actual.Add(key, value(i));
+        }
+        Assert.AreEqual(StoredComparer(expected).GetType(), StoredComparer(actual).GetType());
+        CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray());
+        foreach (var pair in expected)
+            Assert.AreEqual(pair.Value, actual[pair.Key]);
+    }
+
+    [TestMethod]
+    [DataRow(50)]
+    [DataRow(500)]
+    public void StringMapErrorsNeverPublishTheStagedEntries(int count)
+    {
+        var pairs = Enumerable.Range(0, count)
+            .Select(i => new KeyValuePair<string, int>(CollidingString(i), i)).ToArray();
+        foreach (string key in new[] { pairs[0].Key, null })
+        {
+            pairs[count - 1] = new KeyValuePair<string, int>(key, -1);
+            var bytes = NinoSerializer.Serialize(pairs);
+            Dictionary<string, int> result = null;
+            var error = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref result));
+            StringAssert.Contains(error.Message, key == null ? "null key" : "twice");
+            Assert.IsNull(result);
+            var previous = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(
+                new Dictionary<string, int> { ["old"] = 1 });
+            var wrapper = previous;
+            var wrappedError = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(bytes, ref wrapper));
+            Assert.AreEqual(error.Message, wrappedError.Message);
+            Assert.AreSame(previous, wrapper);
+        }
+    }
 
     internal static HashSet<int> CollidingInts(int count)
     {

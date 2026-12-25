@@ -176,7 +176,7 @@ namespace Nino.Core.CompilerServices
                     // Keep the widest loop for cache-sized copies. The longer loop uses 32-byte loads.
                     if (Vector512.IsHardwareAccelerated && size <= MaxVectorCopy)
                     {
-                        if (Aliases(ref destination, ref source))
+                        if (size >= MinAliasing && Aliases(ref destination, ref source))
                             CopyVectorsDown(ref destination, ref source, size);
                         else
                             CopyVectors<Vector512<byte>>(ref destination, ref source, size);
@@ -328,6 +328,12 @@ namespace Nino.Core.CompilerServices
         /// 24 KB moved by 17 to 31 % between builds on the 9V45 with where the arrays fell.
         /// </summary>
         private const nuint AliasWindow = 2048;
+
+        /// <summary>
+        /// The smallest copy tested for <see cref="Aliases"/>. The gain was measured at 8,000 bytes; a copy of a few
+        /// hundred is over before its stores hold up many loads, and paid for the test and the second call.
+        /// </summary>
+        private const uint MinAliasing = 1024;
 
         /// <summary>
         /// <see cref="CopyVectors{TVector}"/> with 64-byte vectors from the end down, on AMD where a forward copy

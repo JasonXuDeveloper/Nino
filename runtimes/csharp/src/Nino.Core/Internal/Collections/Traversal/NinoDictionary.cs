@@ -200,15 +200,74 @@ namespace Nino.Core
 
     internal static class NinoDictionary
     {
-        // Close the allocation and fill over the types established by the two string formatters.
+        // A fresh string map can fill its private entries before linking the buckets.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int ReadNewGuardedStrings(ref Dictionary<string, string> dictionary, int count, ref byte data,
-            int available)
+        internal static int ReadNewGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(ref Dictionary<string, TValue> value,
+            int length, ref byte data, int available)
+            where TKeyFormatter : struct, INinoFormatter<string>
+            where TValueFormatter : struct, INinoFormatter<TValue>
         {
-            var created = NinoDictionary<string, string, StringFormatter, StringFormatter>.Create(count, available);
-            int read = count == 0 ? 0 : NinoItems.ReadGuardedStrings(created, count, ref data, available);
-            dictionary = created;
+            int capacity = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, available);
+            var map = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.CreateWithCapacity(capacity);
+            int read = 0;
+            if (HashTables.CanFillNewStringMap(length, capacity))
+            {
+                read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
+                    map, length, ref data, available);
+                if (!HashTables.TryLinkStringMap(map, length))
+                    map = RetryStringMap(map, length);
+            }
+            else if (length != 0)
+            {
+                if (NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString)
+                    read = NinoItems.ReadGuardedStrings(Unsafe.As<Dictionary<string, string>>(map), length,
+                        ref data, available);
+                else if (NinoKind<TKeyFormatter>.IsString &&
+                         NinoKind.Of<TValue, TValueFormatter>() == NinoElementKind.Raw && NinoLayout<TValue>.CopiesAsIs)
+                    read = NinoItems.ReadGuardedPairs<TValue, NinoStructItem<TValue>>(map, length, ref data, available);
+                else
+                {
+                    var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
+                    NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadPairs(map, length, ref reader,
+                        walk: false);
+                    read = available - reader.Remaining;
+                }
+            }
+            value = map;
             return read;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int RefillGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(Dictionary<string, TValue> map, int length,
+            ref byte data, int available)
+            where TKeyFormatter : struct, INinoFormatter<string>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            try
+            {
+                int read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
+                    map, length, ref data, available);
+                if (!HashTables.TryLinkStringMap(map, length))
+                    NinoThrow.HashFlood(map.GetType());
+                return read;
+            }
+            catch
+            {
+                HashTables.Unlink(map);
+                throw;
+            }
+        }
+
+        // The entries are complete, but the buckets are only partially linked. Replay the pairs in
+        // their original order into a new table so the runtime can randomize its string comparer.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static Dictionary<string, TValue> RetryStringMap<TValue>(Dictionary<string, TValue> staged, int length)
+        {
+            var entries = HashTables.Entries(staged);
+            var result = new Dictionary<string, TValue>(length);
+            for (int i = 0; i < length; i++)
+                MapTable<string, TValue>.AddChecked(result, entries[i].Key, entries[i].Value, walk: false);
+            return result;
         }
     }
 }

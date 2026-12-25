@@ -20,7 +20,10 @@ Formatters/                  one formatter per collection, each written through 
                              patched), ImmutableStackFormatter.cs (its nodes, written reversed),
                              ImmutableDictionaryFormatter.cs, ImmutableSortedDictionaryFormatter.cs
                              ImmutableInterfaceFormatters.cs (canonical concrete destinations) and
-                             ImmutableBuilderFormatters.cs (staged sequence and map snapshots)
+                             ImmutableBuilderFormatters.cs (written from the array or the tree the builder holds, read as
+                             the immutable collection is built, then its builder)
+BuilderFields.cs             the builders' roots, versions and array through mirror classes, checked at startup; their
+                             enumerators and AddRange otherwise
 HashTrees.cs                 ImmutableDictionary / ImmutableHashSet built directly as their tree through mirror classes
                              (DictionaryTree, SetTree), checked at startup, the builder's Add otherwise; walked for a
                              write in the enumerator's order, each bucket's first item then the further ones of keys that
@@ -49,4 +52,5 @@ Properties.cs                [module: SkipLocalsInit]
   against, which Mono's lacks, and the check then fails there with `MissingMethodException`.
 - The mirror classes must match the fields of every System.Collections.Immutable version users may have (1.5 to
   10.0 share them); `Usable` falls back to the builders when the layout check fails, and `runtimes/csharp/tests/Nino.RuntimeTests`
-  has a `FastPaths` row for `HashTrees.Usable`, `SortedTrees.Usable` and `StackNodes.Usable`, so a runtime that falls back fails there.
+  has a `FastPaths` row for `HashTrees.Usable`, `SortedTrees.Usable`, `StackNodes.Usable`, `BuilderFields.Usable` and
+  `BuilderFields.ArrayUsable`, so a runtime that falls back fails there.

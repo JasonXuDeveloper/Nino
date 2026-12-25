@@ -173,8 +173,9 @@ namespace Nino.Immutable
             var dictionary = ImmutableDictionary<long, int>.Empty.AddRange(set.Select(item => new KeyValuePair<long, int>(item, (int)item + 1)));
             var built = SetTree<long>.Create(new NinoTreeInput<long>(set.ToArray()));
             return built.SequenceEqual(set) && built.Remove(0).SequenceEqual(set.Remove(0)) &&
-                   ObjectTypes.MatchesWalk(SetTree<long>.ItemsOf(set), set, set.Count) &&
-                   ObjectTypes.MatchesWalk(DictionaryTree<long, int>.PairsOf(dictionary), dictionary, dictionary.Count);
+                   ObjectTypes.MatchesWalk(SetTree<long>.ItemsOf(SetTree<long>.ViewOf(set)._root), set, set.Count) &&
+                   ObjectTypes.MatchesWalk(DictionaryTree<long, int>.PairsOf(
+                       DictionaryTree<long, int>.ViewOf(dictionary)._root), dictionary, dictionary.Count);
         }
 
         private static bool CheckDictionary()
@@ -593,18 +594,18 @@ namespace Nino.Immutable
         private static readonly HashTree<KeyValuePair<TKey, TValue>>.Node End =
             ViewOf(ImmutableDictionary<TKey, TValue>.Empty)._root;
 
-        /// <summary>The pairs of <paramref name="dictionary"/> in its enumerator's order, a chunk at a time.</summary>
-        public static HashTree<KeyValuePair<TKey, TValue>>.Items PairsOf(ImmutableDictionary<TKey, TValue> dictionary) =>
-            HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(ViewOf(dictionary)._root, End);
+        /// <summary>The pairs under a dictionary's or its builder's root in the enumerator's order, a chunk at a time.</summary>
+        public static HashTree<KeyValuePair<TKey, TValue>>.Items PairsOf(HashTree<KeyValuePair<TKey, TValue>>.Node root) =>
+            HashTree<KeyValuePair<TKey, TValue>>.ItemsOf(root, End);
 
 #if NET8_0_OR_GREATER
-        internal static NinoHashNodeTree NodeWalk(ImmutableDictionary<TKey, TValue> dictionary, int value) =>
-            HashTree<KeyValuePair<TKey, TValue>>.NodeWalk(ViewOf(dictionary)._root, End, value);
+        internal static NinoHashNodeTree NodeWalk(HashTree<KeyValuePair<TKey, TValue>>.Node root, int value) =>
+            HashTree<KeyValuePair<TKey, TValue>>.NodeWalk(root, End, value);
 #endif
 
-        internal static void Write<TFormatter>(ImmutableDictionary<TKey, TValue> dictionary, ref Writer writer)
+        internal static void Write<TFormatter>(HashTree<KeyValuePair<TKey, TValue>>.Node root, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>> =>
-            HashTree<KeyValuePair<TKey, TValue>>.Write<TFormatter, BucketEnd>(ViewOf(dictionary)._root, dictionary.Count, ref writer);
+            HashTree<KeyValuePair<TKey, TValue>>.Write<TFormatter, BucketEnd>(root, count, ref writer);
 
         private readonly struct BucketEnd : HashTree<KeyValuePair<TKey, TValue>>.IEnd
         {
@@ -664,12 +665,12 @@ namespace Nino.Immutable
 
         private static readonly HashTree<T>.Node End = ViewOf(ImmutableHashSet<T>.Empty)._root;
 
-        /// <summary>The items of <paramref name="set"/> in its enumerator's order, a chunk at a time.</summary>
-        public static HashTree<T>.Items ItemsOf(ImmutableHashSet<T> set) => HashTree<T>.ItemsOf(ViewOf(set)._root, End);
+        /// <summary>The items under a set's or its builder's root in the enumerator's order, a chunk at a time.</summary>
+        public static HashTree<T>.Items ItemsOf(HashTree<T>.Node root) => HashTree<T>.ItemsOf(root, End);
 
-        internal static void Write<TFormatter>(ImmutableHashSet<T> set, ref Writer writer)
+        internal static void Write<TFormatter>(HashTree<T>.Node root, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T> =>
-            HashTree<T>.Write<TFormatter, BucketEnd>(ViewOf(set)._root, set.Count, ref writer);
+            HashTree<T>.Write<TFormatter, BucketEnd>(root, count, ref writer);
 
         private readonly struct BucketEnd : HashTree<T>.IEnd
         {

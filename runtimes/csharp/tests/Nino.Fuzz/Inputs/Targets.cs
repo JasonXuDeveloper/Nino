@@ -46,7 +46,7 @@ namespace Nino.Fuzz
         public static readonly IReadOnlyList<Target> All = new List<Target>
         {
             Golden(),
-            Make("Prims", "primitives, enums, BCL value types, Nullable, BigInteger, Uri, Version, CultureInfo, StringBuilder, BitArray, Lazy, Half, Int128, Rune",
+            Make("Prims", "primitives, enums, BCL value types, Nullable, BigInteger, Uri, Version, CultureInfo, TimeZoneInfo, StringBuilder, BitArray, Lazy, Half, Int128, Rune",
                 Samples.Prims, Samples.PrimsSparse),
             Make("Strings", "ASCII, Latin-1, UTF-16 and [NinoUtf8] strings, string collections, chars", Samples.Strings),
             Make("LegacyNames", "NameValueCollection with a null name, repeated values and a null value", Samples.LegacyNames),

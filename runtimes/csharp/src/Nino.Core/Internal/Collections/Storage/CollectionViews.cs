@@ -365,13 +365,13 @@ namespace Nino.Core.Internal
             {
                 var m = new DictionaryCore64();
                 return new HashOffsets(At(m, ref m._entries), At(m, ref m._count), At(m, ref m._version),
-                    At(m, ref m._buckets), At(m, ref m._fastModMultiplier), At(m, ref m._count));
+                    At(m, ref m._buckets), At(m, ref m._fastModMultiplier), At(m, ref m._count), At(m, ref m._comparer));
             },
             () =>
             {
                 var m = new DictionaryCore32();
                 return new HashOffsets(At(m, ref m._entries), At(m, ref m._count), At(m, ref m._version),
-                    At(m, ref m._buckets), -1, At(m, ref m._count));
+                    At(m, ref m._buckets), -1, At(m, ref m._count), At(m, ref m._comparer));
             },
             () =>
             {

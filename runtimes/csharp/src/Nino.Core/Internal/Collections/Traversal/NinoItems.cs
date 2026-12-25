@@ -146,10 +146,16 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStore : struct, INinoRunStore
         {
-            return NinoCursor.FormatterItem<TFormatterA>()
-                ? ReadSecond<TFormatterA, TB, TFormatterB, TStore>(run, a, b, ref data, end, store)
-                : ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
+            if (NinoCursor.FormatterItem<TFormatterA>())
+                return ReadSecond<TFormatterA, TB, TFormatterB, TStore>(run, a, b, ref data, end, store);
+
+            // A fresh dictionary has already passed Pair: a scalar key implies a formatter value.
+            // A mixed in-place run can instead have two scalars.
+            if (typeof(TStore) == typeof(NinoStringRuns.FreshEntries))
+                return ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, TStore>(
                     run, a, b, ref data, end, store);
+            return ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
+                run, a, b, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -174,21 +180,24 @@ namespace Nino.Core.Internal
         {
             var items = run.Items(a);
             var pairItems = From<TItemA, TItemB>(b - a);
-            return typeof(TStore) == typeof(NinoStringRuns.InPlace)
-                ? NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end)
-                : NinoStringRuns.Read(items, pairItems, ref data, end, store);
+            return NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadGuardedStrings(Dictionary<string, string> dictionary,
-            int count, ref byte data, int end)
+            int count, ref byte data, int end) =>
+            ReadGuardedPairs<string, StringFormatter>(dictionary, count, ref data, end);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadGuardedPairs<TValue, TItem>(Dictionary<string, TValue> dictionary,
+            int count, ref byte data, int end) where TItem : struct, INinoItem
         {
             // The cursor loop uses its own typed scratch pair. This run only supplies the count.
             var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var pair = default(NinoItemAt<NinoStringRuns.StringPair.KeyMember, StringFormatter,
-                NinoItemAt<NinoStringRuns.StringPair.ValueMember, StringFormatter>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds(dictionary),
-                default(NinoStringRuns.StringPair));
+            var pair = default(NinoItemAt<NinoStringRuns.StringPair<TValue>.KeyMember, StringFormatter,
+                NinoItemAt<NinoStringRuns.StringPair<TValue>.ValueMember, TItem>>);
+            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds<TValue>(dictionary),
+                default(NinoStringRuns.StringPair<TValue>));
         }
 
         /// <summary>The chain of a pair: <typeparamref name="TItemA"/> at <paramref name="a"/>, then
@@ -362,6 +371,13 @@ namespace Nino.Core.Internal
             if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
             {
                 // Fresh pairs hold no object that a null value could leave for the recycler.
+                if (ownsReader)
+                {
+                    reader.UnsafeAdvance(ReadFreshSealedValue<TA, TFormatterA, TFormatterB>(
+                        in run, a, b, ref reader.Peek(), reader.Remaining));
+                    return;
+                }
+
                 var items = run.Items(a);
                 int read = NinoCursor.FormatterItem<TFormatterA>()
                     ? NinoStringRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
@@ -404,7 +420,18 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+        internal static int ReadFreshSealedValue<TA, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+            ref byte data, int end)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter =>
+            NinoCursor.FormatterItem<TFormatterA>()
+                ? ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
+                    in run, a, b, ref data, end, default)
+                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoStringRuns.FreshEntries>(
+                    in run, a, b, ref data, end, default);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
             ref Reader reader)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>

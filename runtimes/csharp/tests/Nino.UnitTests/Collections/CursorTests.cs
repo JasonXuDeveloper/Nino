@@ -293,8 +293,8 @@ namespace Nino.UnitTests
         /// <summary>
         /// Every pairing of strings (both encodings), raw values and blocks: the four string and raw pairings
         /// (<c>Dictionary&lt;string, int&gt;</c> among them, which the string loops left to the general one), UTF-8,
-        /// a block (<see cref="DateTimeOffset"/>), sizes that take the read's fill (from HashTables.FillFrom pairs) and
-        /// its adds, and strings long enough to grow the buffer while the loop writes.
+        /// a block (<see cref="DateTimeOffset"/>), short and long fills, and strings long enough to grow the buffer
+        /// while the loop writes.
         /// </summary>
         [TestMethod]
         public void EveryStringAndRawPairingRoundTrips()

@@ -16,6 +16,8 @@ public sealed class SelfMap : Dictionary<string, SelfMap> { }
 
 public sealed class SelfSet : HashSet<SelfSet> { }
 
+public sealed class SelfIntMap : Dictionary<int, SelfIntMap> { }
+
 public sealed class SelfQueue : Queue<SelfQueue> { }
 
 public sealed class SelfStack : Stack<SelfStack> { }
@@ -106,6 +108,27 @@ public class SelfNestingCollectionTests
         var read = (SelfRuntimeOnly)NinoDeserializer.DeserializeBoxed(
             NinoSerializer.SerializeBoxed(runtimeOnly, typeof(SelfRuntimeOnly)), typeof(SelfRuntimeOnly));
         Assert.AreEqual(Legal, Depth(read, t => t.FirstOrDefault()));
+    }
+
+    /// <summary>
+    /// Levels of several entries, the first of them the next level: each level has a table to empty when the data is
+    /// rejected. A catch that rethrows at every level piles its dispatches up on the stack and ends the process.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(5)]
+    [DataRow(40)]
+    public void HashedLevelsOfSeveralEntriesThrowPastTheLimit(int count)
+    {
+        var sets = new byte[4 * Hostile + 4 * count];
+        var maps = new byte[8 * Hostile + 8 * count];
+        for (int i = 0; i < Hostile; i++)
+            sets[4 * i] = maps[8 * i] = (byte)count;
+        OnSmallStack(() =>
+        {
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SelfSet>(sets));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SelfIntMap>(maps));
+        });
     }
 
     [TestMethod]

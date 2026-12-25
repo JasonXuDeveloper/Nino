@@ -46,19 +46,58 @@ namespace Nino.Core
         {
             var table = new MapTable<TKey, TValue>(dictionary);
             bool guarded = HashTables.GuardsStringMaps && typeof(TKey) == typeof(string);
-            bool insert = !guarded && table.CanInsert(length);
-            if (NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
-                .TryFillEach(table, length, ref reader, insert, unpublished))
-                return;
+            if (!guarded && CanFill(table, length, unpublished && Capacity(length, reader.Remaining) == length))
+            {
+                if (unpublished)
+                {
+                    // A sealed item can use the cursor directly. Commit it only after linking succeeds.
+                    if (NinoKind<TValueFormatter>.SealedRunItem && NinoCursor.Item<TKey, TKeyFormatter>() &&
+                        reader.Depth < NinoDepth.Inline)
+                    {
+                        var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
+                        int read = NinoItems.ReadFreshSealedValue<TKey, TKeyFormatter, TValueFormatter>(
+                            in run, KeyOffset, ValueOffset, ref reader.Peek(), reader.Remaining);
+                        table.Link(length);
+                        reader.UnsafeAdvance(read);
+                        return;
+                    }
 
-            ReadPairs(dictionary, length, ref reader, insert, !guarded && table.Walks);
+                    Reader local = reader;
+                    ReadEntries(table, length, ref local);
+                    table.Link(length);
+                    reader = local;
+                }
+                else
+                    NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
+                        .ReadEach(table, length, ref reader, canFill: true);
+                return;
+            }
+
+            ReadPairs(dictionary, length, ref reader, !guarded && table.Walks);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadEntries(MapTable<TKey, TValue> table, int length, ref Reader reader)
+        {
+            // Plain pairs can bind both formatters here. Going through the shared entry formatter
+            // costs a generic method lookup and indirect call for every pair holding a class.
+            if (typeof(TKey).IsValueType && !typeof(TValue).IsValueType &&
+                !NinoKind<TKeyFormatter>.Flat && !NinoKind<TValueFormatter>.Flat &&
+                !NinoKind<TValueFormatter>.ReadRuns && default(TKey) is not null)
+            {
+                var run = table.Run(length);
+                NinoItems.ReadMixedItems<TKey, TValue, TKeyFormatter, TValueFormatter>(
+                    in run, KeyOffset, ValueOffset, ref reader);
+                return;
+            }
+
+            NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
+                .ReadRun(table, length, ref reader);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadPairs(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader, bool insert,
-            bool walk)
+        internal static void ReadPairs(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader, bool walk)
         {
-            bool guarded = HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.Strings;
             Reader local = reader;
             for (int i = 0; i < length; i++)
             {
@@ -66,10 +105,7 @@ namespace Nino.Core
                 TValue value = default;
                 default(TKeyFormatter).Deserialize(ref local, ref key);
                 default(TValueFormatter).Deserialize(ref local, ref value);
-                if (!guarded && insert)
-                    HashTables.Insert(dictionary, key, value);
-                else
-                    MapTable<TKey, TValue>.AddChecked(dictionary, key, value, !guarded && walk);
+                MapTable<TKey, TValue>.AddChecked(dictionary, key, value, walk);
             }
 
             reader = local;
@@ -92,6 +128,12 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public TDictionary Create(int length, ref Reader reader, out bool filled)
             {
+                if (_plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
+                {
+                    filled = true;
+                    return Unsafe.As<TDictionary>(ReadNewStringValues(length, ref reader));
+                }
+
                 filled = false;
                 return _plain
                     ? Unsafe.As<TDictionary>(NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.Create(
@@ -119,6 +161,28 @@ namespace Nino.Core
                 Refill(map, length, ref copy);
                 reader = copy;
             }
+        }
+
+        // A value that needs the reader (including nested objects) must retain the caller's context.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Dictionary<TKey, TValue> ReadNewStringValues(int length, ref Reader reader)
+        {
+            int capacity = Capacity(length, reader.Remaining);
+            var map = CreateWithCapacity(capacity);
+            if (!HashTables.CanFillNewStringMap(length, capacity))
+            {
+                Read(map, length, ref reader, unpublished: true);
+                return map;
+            }
+
+            Reader local = reader;
+            NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
+                .ReadRun(new MapTable<TKey, TValue>(map), length, ref local);
+            var strings = Unsafe.As<Dictionary<string, TValue>>(map);
+            if (!HashTables.TryLinkStringMap(strings, length))
+                map = Unsafe.As<Dictionary<TKey, TValue>>(NinoDictionary.RetryStringMap(strings, length));
+            reader = local;
+            return map;
         }
 
         /// <summary>Other mutable maps are cleared before filling, with each runtime keeping its own commit policy.</summary>
@@ -163,9 +227,13 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Dictionary<TKey, TValue> CreateWithCapacity(int capacity) =>
-            NinoLimits.Untrusted
-                ? NinoSeededHash.NewDictionary<TKey, TValue>(capacity)
-                : new Dictionary<TKey, TValue>(capacity);
+        internal static Dictionary<TKey, TValue> CreateWithCapacity(int capacity)
+        {
+            if (NinoLimits.Untrusted)
+                return NinoSeededHash.NewDictionary<TKey, TValue>(capacity);
+            if (NinoKind<TKeyFormatter>.Strings)
+                return new Dictionary<TKey, TValue>(capacity, Unsafe.As<IEqualityComparer<TKey>>(HashTables.GuardedMapComparer));
+            return new Dictionary<TKey, TValue>(capacity);
+        }
     }
 }

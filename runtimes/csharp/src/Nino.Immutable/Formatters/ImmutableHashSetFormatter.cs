@@ -31,7 +31,7 @@ namespace Nino.Immutable
         private static void Write(ImmutableHashSet<T> value, ref Writer writer)
         {
             if (HashTrees.Usable)
-                SetTree<T>.Write<TFormatter>(value, ref writer);
+                SetTree<T>.Write<TFormatter>(SetTree<T>.ViewOf(value)._root, value.Count, ref writer);
             else
                 NinoGathered.Enumerated<T, ImmutableHashSet<T>.Enumerator>.Write<TFormatter>(
                     value.GetEnumerator(), value.Count, ref writer);

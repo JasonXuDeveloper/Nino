@@ -42,8 +42,28 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TimeZoneInfo value)
         {
-            // An id is never one char: read without the shared one-char strings' branch: with it, TimeZoneInfo reads were
-            // 2.4% slower on Neoverse-N2, and 7.5% (13% on x64) with both strings read in one call out of line.
+#if NET8_0_OR_GREATER
+            // UTC survives ClearCachedData. Its short Latin-1 header and three characters fit one
+            // little-endian load. The rules byte must still be null, even for this exact id.
+            const uint utc = 7u | (uint)'U' << 8 | (uint)'T' << 16 | (uint)'C' << 24;
+            if (reader.Remaining >= 5 && NinoUnsafe.Read<uint>(ref reader.Peek()) == utc &&
+                Unsafe.Add(ref reader.Peek(), 4) == NinoStrings.NullHeader)
+            {
+                reader.UnsafeAdvance(5);
+                value = TimeZoneInfo.Utc;
+                return;
+            }
+
+            // A custom zone can have a system id. Match the null rules header as well as the full id.
+            if (NinoNameCache<TimeZoneInfo>.TryGet(ref reader, out var known, out int size, out int slot) &&
+                size < reader.Remaining && Unsafe.Add(ref reader.Peek(), size) == NinoStrings.NullHeader &&
+                ReferenceEquals(_local, TimeZoneInfo.Local))
+            {
+                reader.UnsafeAdvance(size + 1);
+                value = known;
+                return;
+            }
+#endif
             string id = reader.ReadStringUnshared();
             if (id == null)
             {
@@ -55,16 +75,49 @@ namespace Nino.Core
             // inline do not spend the caller's inlining budget (which left Reader.Skip as a call and the reader in
             // memory).
             string rules = reader.ReadStringOutOfLine();
+#if NET8_0_OR_GREATER
+            value = Find(id, rules, slot);
+#else
             value = Find(id, rules);
+#endif
         }
+
+#if NET8_0_OR_GREATER
+        // ClearCachedData replaces the runtime's Local instance along with its system zone table.
+        [ThreadStatic] private static TimeZoneInfo _local;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Remember(int slot, TimeZoneInfo zone, TimeZoneInfo local)
+        {
+            if (!ReferenceEquals(local, TimeZoneInfo.Local))
+                return;
+            if (!ReferenceEquals(_local, local))
+            {
+                NinoNameCache<TimeZoneInfo>.Clear();
+                _local = local;
+            }
+            NinoNameCache<TimeZoneInfo>.Remember(slot, zone.Id, zone);
+        }
+#endif
 
         // A zone this machine does not have, or rules the runtime cannot parse, is invalid data.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static TimeZoneInfo Find(string id, string rules)
+        private static TimeZoneInfo Find(string id, string rules, int slot = -1)
         {
             try
             {
-                return rules == null ? TimeZoneInfo.FindSystemTimeZoneById(id) : TimeZoneInfo.FromSerializedString(rules);
+                if (rules != null)
+                    return TimeZoneInfo.FromSerializedString(rules);
+#if NET8_0_OR_GREATER
+                // A clear can race the lookup. Only keep a result from the same table on both sides.
+                TimeZoneInfo local = slot >= 0 ? TimeZoneInfo.Local : null;
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(id);
+                if (local != null && id == zone.Id)
+                    Remember(slot, zone, local);
+                return zone;
+#else
+                return TimeZoneInfo.FindSystemTimeZoneById(id);
+#endif
             }
             catch (Exception e) when (e is TimeZoneNotFoundException || e is InvalidTimeZoneException ||
                                       e is System.Runtime.Serialization.SerializationException ||

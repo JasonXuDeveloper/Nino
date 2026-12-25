@@ -41,6 +41,13 @@ namespace Nino.Core
             if (value is NinoGrouping<TKey, TElement> stored)
                 WriteElements(stored.Key, stored.Elements, ref writer);
 #if NET8_0_OR_GREATER
+            else if (value is ICollection<TElement> known && GroupStorage.TryOpen(value, out var elements))
+            {
+                int count = known.Count;
+                if ((uint)count > (uint)elements.Length)
+                    NinoThrow.ModifiedDuringWrite();
+                WriteElements(value.Key, elements.AsSpan(0, count), ref writer);
+            }
             else if (NinoGathered.WritesNodes<TElementFormatter>())
                 WritePolymorphic(value, ref writer);
 #endif
@@ -53,14 +60,6 @@ namespace Nino.Core
         private static void WritePolymorphic(IGrouping<TKey, TElement> value, ref Writer writer)
         {
             int count = value is ICollection<TElement> known ? known.Count : -1;
-            if (count >= 0 && GroupStorage.TryOpen(value, out var elements))
-            {
-                if ((uint)count > (uint)elements.Length)
-                    NinoThrow.ModifiedDuringWrite();
-                WriteElements(value.Key, elements.AsSpan(0, count), ref writer);
-                return;
-            }
-
             int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
             default(TKeyFormatter).Serialize(value.Key, ref writer);
             var items = value.GetEnumerator();
@@ -81,7 +80,7 @@ namespace Nino.Core
         {
             private static int _elements;
             private static Type _type;
-            private static readonly bool Usable = ObjectTypes.Passes(Check);
+            internal static readonly bool Usable = ObjectTypes.Passes(Check);
 
             [UnconditionalSuppressMessage("Trimming", "IL2075",
                 Justification = "The optional layout probe declines the fast path if the runtime field is unavailable.")]

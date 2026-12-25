@@ -410,6 +410,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void ReadUnmanagedRaw<T>(Span<T> destination, bool fresh) where T : unmanaged
         {
+            if (destination.IsEmpty)
+                return;
             if (!NinoLayout<T>.CopiesAsIs)
             {
                 ReadUnmanagedOther(destination, ref this, fresh);

@@ -32,13 +32,18 @@ namespace Nino.Fuzz
             Ts = TimeSpan.FromHours(5), Ch = 'x', D = 3.5, NI = 5, Raw = new RawS { A = 1, B = true, C = Color.Green, D = 99 },
             Str = "hello wörld", U8 = "héllo 😀", BI = BigInteger.Parse("123456789012345678901234567890"),
             Uri = new Uri("https://example.com/a?b=c"), Ver = new Version(1, 2, 3, 4),
-            Cul = System.Globalization.CultureInfo.InvariantCulture, SB = new StringBuilder("sb text ✓"),
+            Cul = System.Globalization.CultureInfo.GetCultureInfo("en-US"), SB = new StringBuilder("sb text ✓"),
+            Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"),
             Bits = new System.Collections.BitArray(new[] { true, false, true }), Tup = (7, "seven"), Kvp = new(8, "eight"),
             Lz = new Lazy<int>(() => 42), H = (Half)1.5, I128 = Int128.MaxValue, DO = new DateOnly(2020, 1, 2),
             TO = new TimeOnly(10, 11), Ru = new Rune('A'),
         };
 
-        public static Prims PrimsSparse() => new() { Str = "", NI = null, Dec = decimal.MinValue, Ver = new Version(0, 1) };
+        public static Prims PrimsSparse() => new()
+        {
+            Str = "", NI = null, Dec = decimal.MinValue, Ver = new Version(0, 1),
+            Zone = TimeZoneInfo.CreateCustomTimeZone("Europe/Berlin", TimeSpan.FromHours(3), "Custom", "Custom"),
+        };
 
         public static Strings Strings() => new()
         {

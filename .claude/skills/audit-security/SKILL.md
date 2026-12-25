@@ -105,6 +105,12 @@ the runtime it targets.
   (`en-US-x-<n>`: 31 MB per 50,000), so `CultureInfoFormatter` reads shipped cultures only, by names without one
   (`CultureNamesFromTheDataCannotGrowTheProcess`, round 103). A check that asks the runtime on every read (`predefinedOnly` asks ICU each call: 544 ns a CultureInfo read against rc.7's 164) gets a cache of the names it accepted, keyed as the runtime compares them (case ignored), filled only after the check, with a hard cap (`CultureInfoFormatter.MaxAccepted`): rejected names never enter it, so the data can grow it no further than the runtime's own cache (round 123). Checked and bounded: `TimeZoneInfo.FindSystemTimeZoneById`
   (keeps found zones only; 20,000 unknown ids and case variants kept under 20 KB), `NinoUnknownIds` (1,024 ids).
+- A `catch { clean up; throw; }` on a read that can nest: every level rethrows on top of the last dispatch, and the stack
+  runs out before the depth error reaches the caller. Clean up in a `finally` with a flag instead
+  (`NinoEntries.ReadEach`, `BclCollections.ReadBuilder`). A `HashSet` of itself with five entries a level ended the
+  process on a 512 KB stack at 512 levels, while the nesting tests, one entry a level, passed: nest hostile levels of
+  several entries too (`HashedLevelsOfSeveralEntriesThrowPastTheLimit`). A crashed host still prints `Passed!` for the
+  tests before it: compare the total, and look for "Test Run Aborted".
 - A recursive path without depth counting (a struct holding a collection of itself, polymorphic slots, tuples,
   `object` members, reference tracking's back references).
 - A loop whose work grows faster than the input (nested lengths, quadratic rehashing, deferred sections re-read).

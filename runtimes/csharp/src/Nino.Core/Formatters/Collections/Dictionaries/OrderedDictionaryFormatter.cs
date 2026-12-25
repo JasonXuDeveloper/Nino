@@ -13,7 +13,13 @@ namespace Nino.Core
     {
         public void Serialize(OrderedDictionary<TKey, TValue> value, ref Writer writer)
         {
-            if (!writer.TryWriteNullLength(value))
+            if (writer.TryWriteNullLength(value))
+                return;
+            if (value.Count == 0)
+                writer.WriteLength(0);
+            else if (OrderedStorage.Plan<TKey, TValue>.Usable)
+                OrderedStorage.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(value, ref writer);
+            else
                 NinoGather.Write<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue, TKeyFormatter,
                     TValueFormatter>, NinoGathered.Enumerated<KeyValuePair<TKey, TValue>,
                     OrderedDictionary<TKey, TValue>.Enumerator>>(new(value.GetEnumerator()), value.Count, ref writer);
@@ -42,6 +48,12 @@ namespace Nino.Core
                     NinoRecycler.DiscardAll<KeyValuePair<TKey, TValue>, KeyValuePairFormatter<TKey, TValue,
                         TKeyFormatter, TValueFormatter>>(map);
                     map.Clear();
+                }
+
+                if (length != 0 && OrderedStorage.CanFill(map, length, reader.Remaining))
+                {
+                    OrderedStorage.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(map, length, ref reader);
+                    return;
                 }
 
                 // A comparer can reject or observe one insertion before the following pair is read.
