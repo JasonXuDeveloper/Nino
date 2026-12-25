@@ -194,11 +194,9 @@ namespace Nino.Core.Internal
             try
             {
                 var run = table.Run(count);
-                int read = NinoKind<TKeyFormatter>.IsString && NinoKind<TValueFormatter>.IsString
-                    ? NinoItems.ReadStringEntries(in run, ref data, available)
-                    : NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(in run,
-                        CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
-                        CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref data, available, default);
+                int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                    in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
+                    CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref data, available, default);
                 table.Link(count);
                 linked = true;
                 return read;

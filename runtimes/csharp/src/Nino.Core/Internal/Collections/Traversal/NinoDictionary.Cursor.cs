@@ -127,27 +127,32 @@ namespace Nino.Core
             if (typeof(TValueFormatter) == typeof(Utf8StringFormatter))
                 return FillAndLinkStringValues(table.Dictionary, length, ref data, end, utf8: true);
 
-            var run = table.Run(length);
-            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
-                in run, KeyOffset, ValueOffset, ref data, end, default);
+            int read = ReadCursorEntries(table.Dictionary, length, ref data, end);
             table.Link(length);
             return read;
+        }
+
+        // Build the run here so the decoder sees a constant stride and offsets, without the
+        // allocation, link or refill cleanup sharing registers with the cursor.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int ReadCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
+        {
+            var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
+            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+                in run, KeyOffset, ValueOffset, ref data, end, default);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int FillAndLinkStringValues(Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int end, bool utf8)
         {
-            var table = new MapTable<TKey, string>(Unsafe.As<Dictionary<TKey, string>>(dictionary));
-            var run = table.Run(length);
-            int keyOffset = CollectionFields.MapEntry<TKey, string>.KeyOffset;
-            int valueOffset = CollectionFields.MapEntry<TKey, string>.ValueOffset;
+            var map = Unsafe.As<Dictionary<TKey, string>>(dictionary);
             int read = utf8
-                ? NinoItems.Read<TKey, string, TKeyFormatter, Utf8StringFormatter, NinoStringRuns.FreshEntries>(
-                    in run, keyOffset, valueOffset, ref data, end, default)
-                : NinoItems.Read<TKey, string, TKeyFormatter, StringFormatter, NinoStringRuns.FreshEntries>(
-                    in run, keyOffset, valueOffset, ref data, end, default);
-            table.Link(length);
+                ? NinoDictionary<TKey, string, TKeyFormatter, Utf8StringFormatter>.ReadCursorEntries(
+                    map, length, ref data, end)
+                : NinoDictionary<TKey, string, TKeyFormatter, StringFormatter>.ReadCursorEntries(
+                    map, length, ref data, end);
+            HashTables.Link(map, length);
             return read;
         }
 
