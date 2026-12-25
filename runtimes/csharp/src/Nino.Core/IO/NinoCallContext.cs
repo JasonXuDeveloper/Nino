@@ -117,7 +117,7 @@ namespace Nino.Core
             if (depth >= NinoDepth.Inline)
                 return null;
             context ??= Rent();
-            return context.Asks(at, NinoDepth.BelowLine(depth)) ? context : null;
+            return context.Asks(at, NinoDepth.BelowLine) ? context : null;
         }
 
         public static void Return(NinoReadContext context)
@@ -167,7 +167,7 @@ namespace Nino.Core
             if (depth >= NinoDepth.Inline)
                 return null;
             context ??= Rent();
-            return context.Asks(at, NinoDepth.BelowLine(depth)) ? context : null;
+            return context.Asks(at, NinoDepth.BelowLine) ? context : null;
         }
 
         public static void Return(NinoWriteContext context)

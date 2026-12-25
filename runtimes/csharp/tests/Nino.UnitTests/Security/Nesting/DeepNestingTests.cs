@@ -777,7 +777,10 @@ public class DeepNestingTests
                 }
                 catch (Exception error)
                 {
-                    Assert.AreEqual(typeof(TError), error.GetType(), name + ": " + error);
+                    // As a caller that logs it does. The frames that threw are still on the stack here (.NET 9 on), and
+                    // formatting the trace takes tens of KB more.
+                    string logged = error.ToString();
+                    Assert.AreEqual(typeof(TError), error.GetType(), name + ": " + logged);
                     StringAssert.Contains(error.Message, "deep", name);
                 }
             }

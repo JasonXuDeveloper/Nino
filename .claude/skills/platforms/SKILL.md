@@ -103,6 +103,11 @@ about to run or change: most of these cost a session before they were written do
   code on Arm64 compiled `Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue)` to all ones (Release and .NET 10 are
   right), and only CI's "net8.0 on Arm64" job saw the valid `DateTimeOffset`s it rejected (#594). Write such a mask as
   `uint` elements.
+- **Leave stack for the caller's `catch`, not only for the throw**: from .NET 9 on a `catch` block runs on top of the
+  frames that threw, and `Exception.ToString()` in it took about 40 KB on macOS Arm64 and more on Windows, where a
+  read that threw with 40 KB left ended the process while a test formatted the exception (#605). So a class body uses
+  at most 32 KB of the runtime's 128 KB margin (`NinoDepth.BelowLine`), and a test of the limit formats what it
+  catches.
 - **Stacks on macOS** (#470): when nesting is refused on a Mac, look at the thread before the check. .NET 8 gives every
   thread but the main one 512 KB there (.NET 10 1.5 MB; the main thread has 8 MB), and the runtime's own check, which
   `NinoDepth` asks, refuses in the last 128 KB of any thread: 395 KB are usable. A level of the nesting tests' types

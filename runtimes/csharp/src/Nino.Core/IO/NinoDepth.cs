@@ -50,14 +50,18 @@ namespace Nino.Core
         public const int Checked = 8;
 
         /// <summary>
-        /// How much of the stack that the runtime keeps back a class body opened below <paramref name="depth"/> others
-        /// may use, on 64-bit 64 KB to 88 KB of its 128 KB (32-bit: half of each). It has no other place to go before
-        /// <see cref="Inline"/>, and a graph that fits is not refused for the runtime's margin. The deeper it is, the
-        /// fewer can follow, so the more it may use; what is left holds a wide level and the exception that ends the
-        /// call. Without a JIT it may use none of it (<see cref="NinoCallContext"/>).
+        /// How much of the stack that the runtime keeps back a class body above <see cref="Inline"/> may use, on 64-bit
+        /// 32 KB of its 128 KB (32-bit: half of each): such a body has no other place to go, and a graph that nearly
+        /// fits is not refused for the margin. The rest is for the exception that ends the call and for the caller's
+        /// <c>catch</c>: from .NET 9 on its block runs on top of the frames that threw, and there a log line's
+        /// <c>Exception.ToString()</c> took about 40 KB (macOS Arm64), more on Windows, where leaving 40 KB ended the
+        /// process. Without a JIT it may use none of it (<see cref="NinoCallContext"/>).
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static nuint BelowLine(int depth) => (nuint)((8 * 1024 + 24 * depth) * IntPtr.Size);
+        public static nuint BelowLine
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => (nuint)(4 * 1024 * IntPtr.Size);
+        }
 
         /// <summary>
         /// Whether the stack has room for more nesting (the runtime's own check, which keeps about 64 KB, 128 KB on
