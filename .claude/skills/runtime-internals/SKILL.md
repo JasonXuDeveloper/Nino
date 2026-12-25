@@ -81,7 +81,9 @@ the fallback (the enumerator) out of line.
 
 `Nino.Immutable/HashTrees.cs` (an `ImmutableDictionary` or `ImmutableHashSet` built as its tree, instead of one
 builder `Add` at a time); `SortedSetNodes` in Nino.Core (a `SortedSet<T>`'s red-black tree); `ReadLinked` (a
-`LinkedList<T>`'s ring of nodes); `ConcurrentTables.Builder` (a `ConcurrentDictionary`'s bucket chains). One way for
+`LinkedList<T>`'s ring of nodes); `ConcurrentTables.Builder` (a `ConcurrentDictionary`'s bucket chains);
+`ConcurrentStackNodes`, and on .NET 10+ `ConcurrentQueueSegments` (a queue's snapshot segments) and
+`ConcurrentBagQueues` (a bag's frozen work-stealing rings), for writes. One way for
 every runtime where one works, and a separate way per runtime (behind `#if` or a startup check) only where none does.
 What works everywhere so far:
 

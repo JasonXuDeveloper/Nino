@@ -37,6 +37,18 @@ namespace Nino.Core.Internal
         /// <summary>Whether <paramref name="bits"/> has a bit set where <paramref name="mask"/>, repeated every 16 bytes, has one.</summary>
         bool HasMaskedBits(TVector bits, Vector128<ulong> mask);
 
+        /// <summary>The sums of the 16-bit lanes, wrapping.</summary>
+        TVector AddShorts(TVector left, TVector right);
+
+        /// <summary>The differences of the 32-bit lanes, wrapping.</summary>
+        TVector SubtractInts(TVector left, TVector right);
+
+        /// <summary>The larger of each pair of 32-bit lanes, unsigned.</summary>
+        TVector MaxInts(TVector left, TVector right);
+
+        /// <summary>Whether no 32-bit lane of <paramref name="values"/> is above that of <paramref name="limits"/>, unsigned.</summary>
+        bool Within(TVector values, TVector limits);
+
         /// <summary>
         /// Noncanonical bits in 16-byte slots: flag/padding bits other than bit zero, and absent values.
         /// A narrow header shares its first word with the value, so only the flag bit determines absence.
@@ -90,6 +102,21 @@ namespace Nino.Core.Internal
             (bits.AsUInt64() & mask) != Vector128<ulong>.Zero;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> AddShorts(Vector128<byte> left, Vector128<byte> right) =>
+            (left.AsUInt16() + right.AsUInt16()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> SubtractInts(Vector128<byte> left, Vector128<byte> right) =>
+            (left.AsUInt32() - right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> MaxInts(Vector128<byte> left, Vector128<byte> right) =>
+            Vector128.Max(left.AsUInt32(), right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Within(Vector128<byte> values, Vector128<byte> limits) => MaxInts(values, limits) == limits;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<byte> InvalidSlots16(Vector128<byte> slots, Vector128<byte> header, Vector128<byte> zero,
             Vector128<byte> one, bool narrow)
         {
@@ -134,6 +161,21 @@ namespace Nino.Core.Internal
             (bits.AsUInt64() & Vector256.Create(mask, mask)) != Vector256<ulong>.Zero;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> AddShorts(Vector256<byte> left, Vector256<byte> right) =>
+            (left.AsUInt16() + right.AsUInt16()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> SubtractInts(Vector256<byte> left, Vector256<byte> right) =>
+            (left.AsUInt32() - right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> MaxInts(Vector256<byte> left, Vector256<byte> right) =>
+            Vector256.Max(left.AsUInt32(), right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Within(Vector256<byte> values, Vector256<byte> limits) => MaxInts(values, limits) == limits;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> InvalidSlots16(Vector256<byte> slots, Vector256<byte> header, Vector256<byte> zero,
             Vector256<byte> one, bool narrow)
         {
@@ -169,6 +211,21 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool HasMaskedBits(Vector512<byte> bits, Vector128<ulong> mask) =>
             (bits.AsUInt64() & NinoSimd.Broadcast128To512(mask)) != Vector512<ulong>.Zero;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> AddShorts(Vector512<byte> left, Vector512<byte> right) =>
+            (left.AsUInt16() + right.AsUInt16()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> SubtractInts(Vector512<byte> left, Vector512<byte> right) =>
+            (left.AsUInt32() - right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> MaxInts(Vector512<byte> left, Vector512<byte> right) =>
+            Vector512.Max(left.AsUInt32(), right.AsUInt32()).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Within(Vector512<byte> values, Vector512<byte> limits) => MaxInts(values, limits) == limits;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> InvalidSlots16(Vector512<byte> slots, Vector512<byte> header, Vector512<byte> zero,

@@ -79,8 +79,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   the other way: the JIT sizes a method's whole inlining budget from its IL size (estimate 60 + 3 per IL byte, times
   10), dead branches included, so a folded test in a root that is otherwise one call (an interceptor) raises the budget
   and changes what is inlined under it. Never add an option to the default path as a run-time branch, not even a `static
-  readonly` one: decide it at generation time (an MSBuild property the generator reads, `NinoRegularCalls`,
-  `NinoPrefetchLargeCollections`). Evidence: an interceptor `NinoPrefetched.Enabled ? SerializePrefetched(...) :
+  readonly` one: decide it at generation time (from the source, or from an MSBuild property as
+  `NinoPrefetchLargeCollections`, now without effect, once did). Evidence: an interceptor `NinoPrefetched.Enabled ? SerializePrefetched(...) :
   Serialize(...)`, folded at Tier1, made PolymorphicClassArray's `Serialize(in PolymorphicClassBase[], IBufferWriter)`
   1,060 bytes instead of main's 770 (single-block inlinees 142 to 155; `DOTNET_TieredPGO=0` dumps), while
   NonGenericBase's 1,112 methods stayed identical.
@@ -259,7 +259,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   copies its `Reader` and the refill probes that were withdrawn: [jit-collections.md](jit-collections.md),
   "Dictionary refill".
 - Compare an unchanged short string read into an existing object inside the out-of-line `ReadStringOver`, never in
-  the inlined `Reader.ReadString(current)` nor in a loop: `NinoStrings.Same` (one-byte Latin-1 header, length, the chars
+  the inlined `Reader.ReadString(current)` nor in a loop: `NinoStrings.TryReuseShortLatin1` (one-byte Latin-1 header, length, the chars
   widened eight at a time and compared) before `NinoStrings.Read` saves `SameLatin1`'s call (`Ascii.Equals`); 1,000
   objects with a short name read into existing ones took 6.9-7.5 us against main's 11.1-11.5 and rc.7's 9.9-11.4,
   `NinoDeserializePooled` 223-271 ns against main's 251-268 and rc.7's 224-273 (in-process timing, `benchmark`); on
@@ -318,7 +318,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   (`GetValueOrDefault`, `value = item`) kept `NullableTest.NinoDeserializeNullableStruct` (12-byte `SimpleStruct`,
   Pack 4) at 9.2 ns on a Xeon (Emerald Rapids) with the read itself in two registers; with the test folded at import,
   the case is two loads, a shift and `rax`/`rdx` (1.0 ns; MemoryPack 1.3). Any other field access of the `T?`
-  promotes it too: a null read passes the value held to an out-of-line `Reader.Recycle` (which reads `HasValue`) only
+  promotes it too: a null read passes the value held to an out-of-line recycle helper (`NinoRecycler.DiscardNullable`
+  today, which reads `HasValue`) only
   when `NinoRecycler<T?>.Handler` is set, copying it only there (copied before the test, every null `Guid?` field
   was loaded and stored to the stack), and the end-of-data path throws instead of calling the `Nullable` constructor.
   Keep `Reader.ReadNullableRaw` small: inlined into every nullable member, its first form (a `MayRecycle` test of

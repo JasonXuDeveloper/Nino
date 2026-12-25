@@ -107,9 +107,8 @@ ranges](#value-ranges).
 - Keep wire fields that must be validated in every mode on a checked lane plan. For a packed
   `DateTimeOffset` run, the write map describes the UTC word and the narrow signed minutes.
   Tuples, pairs and generated blocks merge the byte map and rebase each signed-field descriptor.
-  Solve the read windows from a copy of that map with the signed shorts moved to the high half
-  of their destination dwords. Check the ranges in registers and widen those dwords with a
-  variable arithmetic shift, using zero shifts for other fields. Use one window loop for both
+  Solve the read windows from that map as it is. Check the ranges and widen the shorts in registers with one
+  bias (the next bullet). Use one window loop for both
   layouts. For one whole lane, the map supplies two overlapping loads, or a quartet with VBMI.
   Other blocks use the solver's bounded window offsets. Never advance a destination in check-only
   mode. The last overlapping window must fit both runs. Use the plan's read policy to distinguish
@@ -121,6 +120,25 @@ ranges](#value-ranges).
   On local Arm64, the original 1,000-element array benchmark went from
   910 to 585 ns on read and 505 to 154 ns on write. The competitors' payloads use 16 bytes
   per value while this map uses 10.
+  - Check and sign-extend a narrow field with one bias, and test the vectors' running maximum once after the loop.
+    The shuffle zero-extends the short into its 32-bit lane. Adding the bias to the 16-bit lanes moves every valid
+    range down to zero (840 for the minutes; for the ticks the negated lowest top word, so 48 bits need no 64-bit
+    compare), and subtracting the same bias from the 32-bit lanes restores the word and leaves the short
+    sign-extended. A `max` per vector on top of the widening is the whole check, where the two range checks and the
+    variable shift took nine operations. The loop takes four operations of Haswell's shuffle and vector-integer ports
+    per two values, which bounds it at one cycle a value; a 16-byte memmove takes half of that. The top word turns
+    away the ends of the calendar too (the first 326 days of year 1, the last 51 of 9999), which the exact scalar
+    reader then takes, as it takes every rejection. Local Arm64, kernel only, 1,000 values, checked against unchecked:
+    `DateTimeOffset` 439 against 195 ns before, 259-284 against 257-285 after; `(int, DateTimeOffset)` 563 against 233
+    before, 378 against 289 after. The unchecked copy alone is dearer, since the widening goes through the bias (#587).
+  - Give the whole-lane loop its strides as constants, a countdown of pairs, and the second read of an iteration at a
+    displacement. The strides fold into the addresses, and the loop needs one compare-and-branch per four values (#587).
+  - Fill the entries of a set or a dictionary in one checked pass (`NinoBlockCollections.ReadAll`): their storage is
+    unlinked or dropped when the data is rejected, so a separate check pass bought nothing. A run the caller can already see
+    (`NinoRuns.Read`, a refilled array or list) is still checked before the first store (`ReadReachable`) (#587).
+  - Leave a value that already takes one load and one store alone. The five-field tuple (29 bytes on the wire, 32 in
+    memory) is read with a load folded into one `vpand` and a store per value, the store count of the competitors'
+    memmove: one cycle a value on Haswell, which stores once a cycle. The rest of the case is the allocation (#587).
   - Keep the proven private read separate from the refill overlap check. On local Arm64, allocating an
     uninitialized 1,000-element array took about 138 ns, versus 349 ns for a zeroed array. The old code already
     used the uninitialized allocation. At 32 elements, both allocation APIs took about 15 ns.
@@ -248,3 +266,9 @@ ranges](#value-ranges).
   instead of 433, since Debug code reserves the locals of every branch at every level, and the test's 512 KB ran out
   on Windows (#594). As a method called from the branch it is back at 433, and Release code inlines it as before.
   Measure such a change with the `stackSize` of `Rt.OnSmallStack`; `DOTNET_DefaultStackSize` does not reach those threads.
+- Fold each group's result into the running one as soon as it is read, field by field through a `ref`, and never
+  return the accumulating struct of vectors by value. Why: `peaks = Max(peaks, Max(a, b))` over a struct of four
+  vectors held two groups at once and copied the field a three-vector group never uses, which the JIT stored to the
+  stack and loaded back every round: with fewer instructions than the old loop, `DateTimeOffsetTupleArray` read in
+  2,972 ns against 2,047; folded at once (`NinoSignedLanePlan.Raise`) the loop touches no stack and takes 1,850 (local
+  x64 Haswell). Arm64, with 32 registers, showed a gain for both: read the x64 listing of a kernel tuned on Arm64.

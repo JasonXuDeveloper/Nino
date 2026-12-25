@@ -113,9 +113,21 @@ namespace Nino.Core
             }
 
 #if NET8_0_OR_GREATER
-            if (!typeof(T).IsValueType && length != 0)
+            if (!typeof(T).IsValueType)
             {
-                FillReferences(ref value, length, plain, recursive, ref reader);
+                // A new list is made here, where the JIT knows T and both allocations take constant type handles;
+                // shared over every class they are dictionary lookups. Only the run is a call.
+                ref T first = ref Unsafe.NullRef<T>();
+                if (value == null && !recursive && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
+                {
+                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                    value = created;
+                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
+                }
+                else
+                    first = ref OpenReferences(ref value, length, plain, recursive);
+                if (length != 0)
+                    NinoRuns.ReadReferences<T, TFormatter>(ref first, length, ref reader);
                 return;
             }
 #endif
@@ -137,33 +149,14 @@ namespace Nino.Core
         }
 
 #if NET8_0_OR_GREATER
-        // Open a fresh plain list's backing array while building it. Existing lists still keep their live slots
-        // for reuse and clear the dropped tail through SetCount.
+        // Existing lists keep their live slots for reuse and clear the dropped tail through SetCount.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void FillReferences(ref TList value, int length, bool plain, bool recursive, ref Reader reader)
+        private static ref T OpenReferences(scoped ref TList value, int length, bool plain, bool recursive)
         {
-            ref T first = ref Unsafe.NullRef<T>();
-            if (value == null)
-            {
-                bool exact = !recursive && (plain || typeof(TList) == typeof(List<T>));
-                if (exact && CollectionViews.List)
-                {
-                    value = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
-                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(value));
-                }
-                else if (!exact)
-                    first = ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
-                else
-                    first = ref OpenReferenceFallback(ref value, length, plain: true);
-            }
-            else
-                first = ref OpenReferenceFallback(ref value, length, plain);
-            NinoRuns.Read<T, TFormatter>(ref first, length, ref reader, prechecked: true, ownsReader: true);
+            if (value == null && (recursive || !plain && typeof(TList) != typeof(List<T>)))
+                return ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
+            return ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
         }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ref T OpenReferenceFallback(scoped ref TList value, int length, bool plain) =>
-            ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
 #endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

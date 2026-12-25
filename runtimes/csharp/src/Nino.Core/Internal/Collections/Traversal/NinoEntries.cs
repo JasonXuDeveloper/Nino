@@ -229,14 +229,11 @@ namespace Nino.Core.Internal
 #endif
 
         /// <summary>
-        /// Reads <paramref name="length"/> entries (not 0) value by value: in place into the entries of a collection
-        /// that takes them and linked, else each read into one entry and added. The outlined fill
-        /// owns its working copy so the caller commits the cursor only if the fill succeeds.
-        /// </summary>
-        /// <summary>
-        /// Reads each entry into its slot, then links them. A rejected read empties the table in a finally, not a
-        /// catch that rethrows: levels of tables inside tables would each start a new dispatch on top of the last one,
-        /// and 512 of them ended the process on a 512 KB stack (HashedLevelsOfSeveralEntriesThrowPastTheLimit).
+        /// Reads <paramref name="length"/> entries (not 0) value by value: each into its slot, then linked, where the
+        /// table takes them (<paramref name="canFill"/>: the caller checked), else each read into one entry and added.
+        /// The reader moves only if the read succeeds. A rejected fill empties the table in a finally, not a catch
+        /// that rethrows: levels of tables inside tables would each start a new dispatch on top of the last one, and
+        /// 512 of them ended the process on a 512 KB stack (HashedLevelsOfSeveralEntriesThrowPastTheLimit).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadEach(TTable table, int length, ref Reader reader, bool canFill = false)

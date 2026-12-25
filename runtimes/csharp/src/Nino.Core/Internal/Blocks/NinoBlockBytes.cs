@@ -22,6 +22,35 @@ namespace Nino.Core.Internal
         }
 
         public NinoSignedField Rebase(int offset) => new(Word + offset, Signed + offset, Lower, Range, Limit);
+
+        // The word's top 16 bits between which every value of the other 48 is in range. The rest of the range (for
+        // DateTimeOffset the first 326 days of year 1 and the last 51 of 9999) takes the exact scalar read.
+        private ulong LowestTop => (ulong)(Lower + 0xFFFF_FFFF_FFFFL) >> 48;
+        private ulong HighestTop => (((ulong)Lower + Range + 1) >> 48) - 1;
+
+        /// <summary>Whether <see cref="Check"/> accepts any word at all.</summary>
+        public bool Fits => Lower >= 0 && LowestTop <= HighestTop && HighestTop < ushort.MaxValue && 2 * Limit <= ushort.MaxValue;
+
+        /// <summary>
+        /// What a vector adds to the 16-bit lanes of the eight bytes <paramref name="at"/> of a value, and the most
+        /// each of their 32-bit lanes may then hold (see <see cref="NinoSignedLanePlan"/>).
+        /// </summary>
+        public static void Check(IReadOnlyList<NinoSignedField> fields, int at, out ulong bias, out ulong limit)
+        {
+            bias = 0;
+            limit = ulong.MaxValue;
+            foreach (var field in fields)
+                if (at == field.Word)
+                {
+                    bias = (0x1_0000 - field.LowestTop) << 48;
+                    limit = (field.HighestTop - field.LowestTop) << 48 | 0xFFFF_FFFF_FFFF;
+                }
+                else if (at == field.Signed)
+                {
+                    bias = (ulong)field.Limit;
+                    limit = 0xFFFF_FFFF_0000_0000 | (ulong)(2 * field.Limit);
+                }
+        }
     }
 
     /// <summary>
@@ -58,36 +87,27 @@ namespace Nino.Core.Internal
             }
         }
 
-        private NinoBlockBytes(NinoBlockBytes original)
-        {
-            Size = original.Size;
-            MemorySize = original.MemorySize;
-            _memoryOf = original._memoryOf;
-            _wireOf = (int[])original._wireOf.Clone();
-        }
-
-        // The read shuffle puts the signed short into the high half of its int lane.
-        // Arithmetic right shift then widens it, and the enclosing ulong lane still has zero padding.
-        internal NinoBlockBytes ForSignedReads(IReadOnlyList<NinoSignedField> fields)
+        /// <summary>
+        /// Whether a byte shuffle leaves each signed short alone in its eight bytes, zeros after it, for
+        /// <see cref="NinoSignedLanePlan"/> to check and widen there.
+        /// </summary>
+        internal bool HoldsSigned(IReadOnlyList<NinoSignedField> fields)
         {
             if (fields == null || MemorySize % 8 != 0)
-                return null;
-            var result = new NinoBlockBytes(this);
+                return false;
             foreach (var field in fields)
             {
                 int at = field.Signed;
-                if (((at | field.Word) & 7) != 0 || (uint)at > (uint)(MemorySize - 8) ||
+                if (!field.Fits || ((at | field.Word) & 7) != 0 || (uint)at > (uint)(MemorySize - 8) ||
                     (uint)field.Word > (uint)(MemorySize - 8) ||
                     _wireOf[at] < 0 || _wireOf[at + 1] < 0)
-                    return null;
+                    return false;
                 for (int i = 2; i < 8; i++)
                     if (_wireOf[at + i] >= 0)
-                        return null;
-                result._wireOf[at + 2] = _wireOf[at];
-                result._wireOf[at + 3] = _wireOf[at + 1];
-                result._wireOf[at] = result._wireOf[at + 1] = -1;
+                        return false;
             }
-            return result;
+
+            return true;
         }
 
         /// <summary>

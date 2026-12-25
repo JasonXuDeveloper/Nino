@@ -243,6 +243,114 @@ namespace Nino.UnitTests
         }
 #endif
 
+        // Fixed bodies whose fields the runtime reorders in memory, so no body but Move's is one block of its object.
+        [NinoType] public abstract class ScatterRoot { }
+        [NinoType] public sealed class ScatterMove : ScatterRoot { public int X; public int Y; }
+        [NinoType] public sealed class ScatterCast : ScatterRoot { public short Skill; public int Target; public short Slot; public bool Aimed; }
+        [NinoType] public sealed class ScatterWait : ScatterRoot { public byte Frames; public long Until; public DayOfWeek Day; }
+
+        [NinoType]
+        public sealed class ScatterChain
+        {
+            public ScatterRoot[] Run;
+            public ScatterChain Next;
+        }
+
+        private static ScatterRoot Scattered(int kind, int seed) => kind switch
+        {
+            0 => null,
+            1 => new ScatterMove { X = seed, Y = -seed },
+            2 => new ScatterCast { Skill = (short)~seed, Target = seed * 65_537, Slot = (short)(seed * 257), Aimed = seed % 2 == 0 },
+            _ => new ScatterWait { Frames = (byte)seed, Until = seed * -4_294_967_311L, Day = (DayOfWeek)(seed % 7) }
+        };
+
+        private static ScatterRoot[] ScatteredRun(int count, int seed)
+        {
+            var random = new Random(seed);
+            return Enumerable.Range(1, count).Select(i => Scattered(random.Next(4), i * 31 + seed)).ToArray();
+        }
+
+        private static void AssertScattered(ScatterRoot[] expected, IReadOnlyList<ScatterRoot> actual, string message)
+        {
+            Assert.AreEqual(expected.Length, actual.Count, message);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.AreEqual(expected[i]?.GetType(), actual[i]?.GetType(), $"{message} [{i}]");
+                switch (expected[i])
+                {
+                    case ScatterMove move:
+                        Assert.AreEqual((move.X, move.Y), (((ScatterMove)actual[i]).X, ((ScatterMove)actual[i]).Y), $"{message} [{i}]");
+                        break;
+                    case ScatterCast cast:
+                        var other = (ScatterCast)actual[i];
+                        Assert.AreEqual((cast.Skill, cast.Target, cast.Slot, cast.Aimed),
+                            (other.Skill, other.Target, other.Slot, other.Aimed), $"{message} [{i}]");
+                        break;
+                    case ScatterWait wait:
+                        var read = (ScatterWait)actual[i];
+                        Assert.AreEqual((wait.Frames, wait.Until, wait.Day), (read.Frames, read.Until, read.Day), $"{message} [{i}]");
+                        break;
+                }
+            }
+        }
+
+        [TestMethod]
+        public void ScatteredBodiesReadIntoNewAndExistingRuns()
+        {
+            foreach (int count in new[] { 0, 1, 2, 3, 40 })
+            for (int seed = 0; seed < 8; seed++)
+            {
+                var expected = ScatteredRun(count, seed);
+                var bytes = NinoSerializer.Serialize(expected);
+                AssertScattered(expected, NinoDeserializer.Deserialize<ScatterRoot[]>(bytes), $"array of {count}, {seed}");
+                AssertScattered(expected, NinoDeserializer.Deserialize<List<ScatterRoot>>(bytes), $"list of {count}, {seed}");
+
+                // A slot of the same type keeps its object; another type or none is replaced.
+                var target = ScatteredRun(count, seed + 100);
+                var before = (ScatterRoot[])target.Clone();
+                NinoDeserializer.Deserialize(bytes, ref target);
+                AssertScattered(expected, target, $"refill of {count}, {seed}");
+                for (int i = 0; i < count; i++)
+                    if (expected[i] != null)
+                        Assert.AreEqual(before[i]?.GetType() == expected[i].GetType(), ReferenceEquals(before[i], target[i]), $"[{i}]");
+            }
+        }
+
+        [TestMethod]
+        public void ScatteredBodiesRejectInvalidData()
+        {
+            ScatterRoot[] values = { Scattered(1, 5), Scattered(2, 6), null, Scattered(3, 7), Scattered(2, 8) };
+            var bytes = NinoSerializer.Serialize(values);
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                var cut = bytes.AsSpan(0, length).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ScatterRoot[]>(cut), $"{length} bytes");
+                var target = ScatteredRun(values.Length, 3);
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref target), $"{length} bytes, refill");
+            }
+
+            var invalidBool = (byte[])bytes.Clone();
+            Assert.AreEqual(1, invalidBool[^1], "the last cast's Aimed");
+            invalidBool[^1] = 2;
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ScatterRoot[]>(invalidBool));
+
+            var unknown = (byte[])bytes.Clone();
+            BitConverter.GetBytes(int.MaxValue).CopyTo(unknown, sizeof(int));
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<ScatterRoot[]>(unknown));
+        }
+
+        [TestMethod]
+        public void ScatteredBodiesReadPastTheInlineDepth()
+        {
+            ScatterChain chain = null;
+            for (int i = 0; i < 140; i++)
+                chain = new ScatterChain { Run = ScatteredRun(3, i), Next = chain };
+            var read = NinoDeserializer.Deserialize<ScatterChain>(NinoSerializer.Serialize(chain));
+            for (int i = 139; i >= 0; i--, read = read.Next)
+                AssertScattered(ScatteredRun(3, i), read.Run, $"level {i}");
+            Assert.IsNull(read);
+        }
+
         [NinoType] public abstract class CopyWriteRoot { public int Inherited; }
         [NinoType] public sealed class CopyWriteA : CopyWriteRoot { public int Number; }
         [NinoType] public sealed class CopyWriteB : CopyWriteRoot { public int First; public int Second; }

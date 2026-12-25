@@ -8,22 +8,27 @@ https://nino.xgamedev.net/en/docs/v4/types.md and https://nino.xgamedev.net/en/d
 ## Supported
 
 - Primitives, enums, `decimal`, `DateTime`, `TimeSpan`, `Guid`, unmanaged structs (Unity and `System.Numerics`
-  vectors, `Vector64<T>` to `Vector512<T>`), `string`, `T?`, `ValueTuple`/`Tuple` (1-7), `KeyValuePair`,
+  vectors, `Vector64<T>` to `Vector512<T>`), `string`, `T?`, `ValueTuple`, `Tuple` (1-8), `KeyValuePair`,
   `DateTimeOffset`, `nint`, `BigInteger`, `Version`, `Uri`, `StringBuilder`, `BitArray`, `CultureInfo`,
   `TimeZoneInfo`, `Lazy<T>`.
-- `T[]`, `T[,]` to `T[,,,]`, `ArraySegment<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ReadOnlySequence<T>`, `List<T>`,
-  `HashSet<T>`, `Queue<T>`, `Stack<T>`, `LinkedList<T>`, `SortedSet<T>`, `Dictionary`, `SortedDictionary`,
+- `T[]`, arrays of rank 2 to 32, `ArraySegment<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ReadOnlySequence<T>`,
+  `List<T>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `LinkedList<T>`, `SortedSet<T>`, `Dictionary`, `SortedDictionary`,
   `SortedList`, the concurrent collections, `BlockingCollection<T>`, `PriorityQueue` (.NET 8+ builds only, not Unity),
-  `ILookup`, `IGrouping`, read-only wrappers, immutable collections (with `Nino.Immutable`), and any class with a
-  public parameterless constructor (or `[NinoFactory]`) implementing `ICollection<T>`, `IDictionary<K,V>` or
-  `IProducerConsumerCollection<T>`. Members declared as interfaces read back as `List<T>`, `HashSet<T>`,
-  `Dictionary<K,V>`.
+  `FrozenSet`/`FrozenDictionary` (.NET 8+), `OrderedDictionary<K,V>`/`ReadOnlySet<T>` (.NET 10+), `ILookup`,
+  `IGrouping`, read-only wrappers, immutable collections, their interfaces and builders (with `Nino.Immutable`), and
+  any class with a public parameterless constructor (or `[NinoFactory]`) implementing `ICollection<T>`,
+  `IDictionary<K,V>` or `IProducerConsumerCollection<T>`. Members declared as interfaces read back as `List<T>`,
+  `HashSet<T>`, `Dictionary<K,V>`.
+- Non-generic collections (`ArrayList`, `Hashtable`, `Queue`, `Stack`, `SortedList`, `IList`, `IDictionary`, the
+  `Specialized` ones, `CollectionBase`/`DictionaryBase` subclasses): items are `object`, so `[NinoType]` values or
+  null, except `StringCollection`, `StringDictionary` and `NameValueCollection` (strings).
 - `object` members hold any `[NinoType]` (by type id), nothing else.
 
 ## Not supported (NINO007: the member is skipped, silently at run time)
 
 Delegates, `Task`, pointers and function pointers (`delegate*`) as members, `Span<T>`, `System.Type` (on purpose:
-store your own id), non-generic collections, abstract or struct collections, Unity/Godot engine classes except
+store your own id), your own classes that only implement non-generic collection interfaces or derive from
+`ArrayList` and the like, abstract or struct collections, Unity/Godot engine classes except
 Unity's `AnimationCurve`, `Gradient`, `RectOffset`. Fix with `[NinoIgnore]` (say it is meant) or a custom formatter.
 A generic `[NinoType]` closed over such a type (`Box<Action>`) compiles, but writing a value throws.
 

@@ -473,13 +473,21 @@ This covers:
 
 - `T[]`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, `LinkedList<T>`, `Queue<T>`, `Stack<T>`;
 - the concurrent collections (`ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag`, `BlockingCollection`);
-- `ObservableCollection<T>`, `ReadOnlyCollection<T>`, `Collection<T>`;
+- `ObservableCollection<T>`, `ReadOnlyCollection<T>`, `ReadOnlyObservableCollection<T>`, `Collection<T>`;
 - the interfaces `IEnumerable<T>`, `ICollection<T>`, `IList<T>`, `IReadOnlyCollection<T>`, `IReadOnlyList<T>`,
-  `ISet<T>`, `IReadOnlySet<T>`;
+  `ISet<T>`, `IReadOnlySet<T>`, `IProducerConsumerCollection<T>`;
+- `FrozenSet<T>` (.NET 8+) and `ReadOnlySet<T>` (.NET 10+);
 - `Memory<T>`, `ReadOnlyMemory<T>`, `ReadOnlySequence<T>`, `ArraySegment<T>`;
 - the immutable sequences (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`,
-  `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`);
+  `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`), their interfaces (`IImmutableList<T>`, ...) and the builders of
+  `ImmutableArray`, `ImmutableList`, `ImmutableHashSet` and `ImmutableSortedSet`;
+- a dictionary's `KeyCollection` (read into a new dictionary with default values) and `ValueCollection` (written
+  only);
 - user classes that derive from or implement these collections.
+
+The BCL's non-generic collections use it too, with every element an `object` (§7.8): `IEnumerable`, `ICollection`,
+`IList`, `ArrayList`, `Queue`, `Stack` and subclasses of `CollectionBase`. `StringCollection` is a sequence of strings,
+and `NameValueCollection` one of pairs `(string, sequence of strings)`.
 
 When the elements are raw (§5), the elements follow as one contiguous block of `count × size` bytes. This produces
 the same bytes as writing them one by one. When they are `T?` of a raw `T`, each is a slot of a fixed size (§6.2),
@@ -490,9 +498,9 @@ Element order:
 | Collection | Order |
 | --- | --- |
 | arrays, lists, `LinkedList`, `Queue`, `ConcurrentQueue`, `ImmutableQueue` | index order / head to tail |
-| `Stack<T>`, `ConcurrentStack<T>`, `ImmutableStack<T>` | **bottom to top** (the first pushed comes first) |
+| `Stack<T>`, `ConcurrentStack<T>`, `ImmutableStack<T>`, `Stack` | **bottom to top** (the first pushed comes first) |
 | `SortedSet`, `ImmutableSortedSet` | sorted order |
-| `HashSet`, `ImmutableHashSet`, `ConcurrentBag`, interfaces | enumeration order (unspecified; readers MUST NOT depend on it) |
+| `HashSet`, `ImmutableHashSet`, `FrozenSet`, `ReadOnlySet`, `ConcurrentBag`, interfaces | enumeration order (unspecified; readers MUST NOT depend on it) |
 | `PriorityQueue<TElement, TPriority>` | the heap's array order, as `(element, priority)` pairs (§6.4) |
 
 Null and empty values:
@@ -558,9 +566,14 @@ i32 count        -1 = null
 (key, value) × count
 ```
 
-This covers `Dictionary`, `SortedDictionary`, `SortedList`, `ConcurrentDictionary`, `IDictionary`,
-`IReadOnlyDictionary`, `ImmutableDictionary` and `ImmutableSortedDictionary`, and their user subclasses. Sorted maps
-are written in key order. Hash maps are written in enumeration order, which is unspecified.
+This covers `Dictionary`, `SortedDictionary`, `SortedList`, `ConcurrentDictionary`, `OrderedDictionary<TKey, TValue>`
+(.NET 10+, insertion order), `FrozenDictionary` (.NET 8+), `ReadOnlyDictionary`, `IDictionary`, `IReadOnlyDictionary`,
+`ImmutableDictionary`, `ImmutableSortedDictionary`, `IImmutableDictionary`, the two immutable builders, and user
+subclasses. Sorted maps are written in key order. Hash maps are written in enumeration order, which is unspecified.
+
+The non-generic maps have `object` keys and values (§7.8): `IDictionary`, `IOrderedDictionary`, `Hashtable`, the
+non-generic `SortedList`, `OrderedDictionary`, `HybridDictionary`, `ListDictionary` and subclasses of
+`DictionaryBase`. `StringDictionary` is a map of strings.
 
 "Key order" is the order of the collection's comparer, and the default comparer of a .NET sorted collection
 (`Comparer<T>.Default`) is culture-sensitive for `string` keys (`string.CompareTo`, the current culture's
@@ -584,8 +597,8 @@ SortedDictionary<string,int> {b:2, a:1}    02 00 00 00 | 03 61 01 00 00 00 | 03 
 - `IGrouping<TKey, TElement>`: `i32 count` (`-1` = null), then the key, then `count` elements.
 - `ILookup<TKey, TElement>`: `i32 groupCount` (`-1` = null), then for each group `i32 count`, the key and the
   elements. The count comes before the key.
-- `PriorityQueue<TElement, TPriority>`: `i32 count` (`-1` = null), then `count` pairs `(element, priority)` in the
-  heap's internal order.
+- `PriorityQueue<TElement, TPriority>` and its `UnorderedItems`: `i32 count` (`-1` = null), then `count` pairs
+  `(element, priority)` in the heap's internal order.
 
 ```
 ILookup<int,int> {1:[1,3], 2:[2]}   02 00 00 00 | 02 00 00 00 01 00 00 00 01 00 00 00 03 00 00 00 | 01 00 00 00 02 00 00 00 02 00 00 00
@@ -598,7 +611,8 @@ PriorityQueue {("a",2), ("b",1)}    02 00 00 00 | 03 62 01 00 00 00 | 03 61 02 0
   appears: members, the keys and values of maps, the items of pairs and tuples. The exceptions, where `T` is raw, are
   the places a `T?` is copied as memory: the elements of a sequence (§6.2) and the fields of a raw struct (§5.1).
 - `Lazy<T>`: the same as `T?`, holding the lazy's `Value`.
-- `Tuple<T1, ...>` (a class): a presence byte, then the items in order.
+- `Tuple<T1, ...>` (a class): a presence byte, then the items in order. The eighth item of an 8-tuple is its rest,
+  itself a `Tuple` with a presence byte; a null rest is rejected.
 
 ```
 int? null         00
@@ -620,16 +634,18 @@ List<(byte,int)> {(1,2)}          01 00 00 00 | 01 02 00 00 00
 KeyValuePair<int,string> (1,"a")  01 00 00 00 03 61
 ```
 
+A `DictionaryEntry` is a pair of `object`s.
+
 ### 6.7 Multi-dimensional arrays
 
 ```
 i32 len0         -1 = null; nothing follows
-i32 len1 [, len2 [, len3]]
+i32 length × (rank - 1)
 elements × (len0 × len1 × ...), row-major (last index varies fastest)
 ```
 
-Ranks 2, 3 and 4 are supported. Only `len0` may be `-1`. The other lengths, and `len0` when it is not null, MUST be
-`>= 0`.
+Ranks 2 to 32 are supported. Lower bounds are not written. Only `len0` may be `-1`. The other lengths, and `len0` when
+it is not null, MUST be `>= 0`.
 
 ```
 int[2,3] {{1,2,3},{4,5,6}}   02 00 00 00 03 00 00 00 | 01.. 02.. 03.. 04.. 05.. 06..
@@ -864,7 +880,7 @@ When a class body is about to open while `D >= 128` (`NinoDepth.Inline`):
 - If the runtime type is **deferrable**, the header (presence byte, type id or reference header) is written as
   usual, **but the body is not**. The object is queued instead.
 - Otherwise the body is written inline. Writers and readers MUST fail when a body would open at `D >= 512`
-  (`NinoDepth.Max`). **.NET:** the limit is `NinoSettings.MaxDepth` (512 by default, at least 128); it may also fail
+  (the default `MaxDepth`). **.NET:** the limit is `NinoSettings.MaxDepth` (512 by default, at least 128); it may also fail
   earlier, when its thread runs low on stack.
 
 **Deferrable**: a class that Nino creates before reading its members. That excludes:
@@ -1058,7 +1074,7 @@ encoding      = raw_encoding
               | "tuple(" , encoding , { "," , encoding } , ")"
               | "group(" , encoding , "," , encoding , ")"
               | "union(" , union_case , { "," , union_case } , ")"
-              | "grid(" , digit , "," , encoding , ")"
+              | "grid(" , size , "," , encoding , ")"            (* rank, element *)
               | "datetimeoffset" | "bigint" | "version" | "bits" | "timezone"
               | "formatter(" , type , ")" ;
 union_case    = "type(" , type , ")" ;

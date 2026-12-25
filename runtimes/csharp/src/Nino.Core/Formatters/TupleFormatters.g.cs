@@ -185,6 +185,13 @@ namespace Nino.Core
                 ref byte source = ref reader.ReadBlock(Size);
                 NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
             }
+            else if (NinoCursor.Item<T1, TF1>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                reader.UnsafeAdvance(read);
+            }
             else
             {
                 default(TF1).Deserialize(ref reader, ref item1);
@@ -406,6 +413,14 @@ namespace Nino.Core
                 ref byte source = ref reader.ReadBlock(Size);
                 NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
                 NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                reader.UnsafeAdvance(read);
             }
             else
             {
@@ -662,6 +677,15 @@ namespace Nino.Core
                 NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
                 NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
                 NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>() && NinoCursor.Item<T3, TF3>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                read += NinoCursor.ReadAt<T3, TF3>(ref Unsafe.Add(ref source, read), available - read, ref item3);
+                reader.UnsafeAdvance(read);
             }
             else
             {
@@ -949,6 +973,16 @@ namespace Nino.Core
                 NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
                 NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
                 NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>() && NinoCursor.Item<T3, TF3>() && NinoCursor.Item<T4, TF4>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                read += NinoCursor.ReadAt<T3, TF3>(ref Unsafe.Add(ref source, read), available - read, ref item3);
+                read += NinoCursor.ReadAt<T4, TF4>(ref Unsafe.Add(ref source, read), available - read, ref item4);
+                reader.UnsafeAdvance(read);
             }
             else
             {
@@ -1267,6 +1301,17 @@ namespace Nino.Core
                 NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
                 NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
                 NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>() && NinoCursor.Item<T3, TF3>() && NinoCursor.Item<T4, TF4>() && NinoCursor.Item<T5, TF5>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                read += NinoCursor.ReadAt<T3, TF3>(ref Unsafe.Add(ref source, read), available - read, ref item3);
+                read += NinoCursor.ReadAt<T4, TF4>(ref Unsafe.Add(ref source, read), available - read, ref item4);
+                read += NinoCursor.ReadAt<T5, TF5>(ref Unsafe.Add(ref source, read), available - read, ref item5);
+                reader.UnsafeAdvance(read);
             }
             else
             {
@@ -1616,6 +1661,18 @@ namespace Nino.Core
                 NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
                 NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
                 NinoBlocks.ReadItem<T6, TF6>(ref item6, ref Unsafe.Add(ref source, At6));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>() && NinoCursor.Item<T3, TF3>() && NinoCursor.Item<T4, TF4>() && NinoCursor.Item<T5, TF5>() && NinoCursor.Item<T6, TF6>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                read += NinoCursor.ReadAt<T3, TF3>(ref Unsafe.Add(ref source, read), available - read, ref item3);
+                read += NinoCursor.ReadAt<T4, TF4>(ref Unsafe.Add(ref source, read), available - read, ref item4);
+                read += NinoCursor.ReadAt<T5, TF5>(ref Unsafe.Add(ref source, read), available - read, ref item5);
+                read += NinoCursor.ReadAt<T6, TF6>(ref Unsafe.Add(ref source, read), available - read, ref item6);
+                reader.UnsafeAdvance(read);
             }
             else
             {
@@ -1996,6 +2053,19 @@ namespace Nino.Core
                 NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
                 NinoBlocks.ReadItem<T6, TF6>(ref item6, ref Unsafe.Add(ref source, At6));
                 NinoBlocks.ReadItem<T7, TF7>(ref item7, ref Unsafe.Add(ref source, At7));
+            }
+            else if (NinoCursor.Item<T1, TF1>() && NinoCursor.Item<T2, TF2>() && NinoCursor.Item<T3, TF3>() && NinoCursor.Item<T4, TF4>() && NinoCursor.Item<T5, TF5>() && NinoCursor.Item<T6, TF6>() && NinoCursor.Item<T7, TF7>())
+            {
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining, read = 0;
+                read += NinoCursor.ReadAt<T1, TF1>(ref Unsafe.Add(ref source, read), available - read, ref item1);
+                read += NinoCursor.ReadAt<T2, TF2>(ref Unsafe.Add(ref source, read), available - read, ref item2);
+                read += NinoCursor.ReadAt<T3, TF3>(ref Unsafe.Add(ref source, read), available - read, ref item3);
+                read += NinoCursor.ReadAt<T4, TF4>(ref Unsafe.Add(ref source, read), available - read, ref item4);
+                read += NinoCursor.ReadAt<T5, TF5>(ref Unsafe.Add(ref source, read), available - read, ref item5);
+                read += NinoCursor.ReadAt<T6, TF6>(ref Unsafe.Add(ref source, read), available - read, ref item6);
+                read += NinoCursor.ReadAt<T7, TF7>(ref Unsafe.Add(ref source, read), available - read, ref item7);
+                reader.UnsafeAdvance(read);
             }
             else
             {

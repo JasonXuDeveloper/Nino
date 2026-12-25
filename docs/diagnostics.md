@@ -133,8 +133,10 @@ this compilation (a closed generic base, a base in another assembly). NINO029 fo
 
 User collections end up here when Nino cannot create or fill them: an abstract collection, one without a public
 constructor callable without arguments (and no public static `[NinoFactory]` factory), one whose C# 11
-`required` members that constructor does not set, a struct implementing `ICollection<T>`, a non-generic collection
-(`ArrayList`) or a type implementing `ICollection<T>` for two different `T`.
+`required` members that constructor does not set, a struct implementing `ICollection<T>`, a class that only implements
+a non-generic collection interface or derives from one such as `ArrayList` (the BCL's non-generic collections
+themselves, and `CollectionBase` and `DictionaryBase` subclasses, work), or a type implementing `ICollection<T>` for
+two different `T`.
 
 It is also reported for a generic `[NinoType]` closed over a type Nino has no formatter for, where a member of the
 generic type uses that type parameter (`Box<Action>`, also inside `List<Box<Action>>`, `Box<Action>[]` or another

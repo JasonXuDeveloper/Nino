@@ -193,12 +193,12 @@ says which CPUs and cases moved.
   collection where the JIT allows it: a set or dictionary fills and links every eligible nonempty run
   (`NinoEntries`, [jit-collections.md](references/jit-collections.md)). Fallback adds use the table's own
   comparer and walk the bucket where required. A `ConcurrentDictionary`'s adds go through an
-  `INinoAdder` of `NinoGather.Adds`; the string kernels keep their own inline adds (`SetAdds`, `KeyAdds`, ...: a store
+  `INinoAdder` of `NinoGather.Adds`; the string kernels keep their own inline adds (`SetAdds`, `GuardedSetAdds`, ...: a store
   generic over the table is an indirect call per entry in code shared over a class, and the set's measured 1.1 times
   as long through one). The dictionary's
   out-of-line write computes the key and value offsets from `MapEntry` and calls the loops on its own writer, a
   copy of the caller's cursor (`CopyCursorTo` in and out; the store-forwarding rule below): the shared
-  `NinoRuns.WriteEntries` inlined its loop on that method's writer parameter, which then lived in memory
+  `NinoRuns.WriteEntries` of the time inlined its loop on that method's writer parameter, which then lived in memory
   (`Dictionary<string, int>` WriteEntries 36 to 54 stack accesses; by value 36 to 30). Compute an in-use test from the entry's own fields' distances
   (`CollectionFields.InUse`), never from a static of a generic class: one not initialized when Tier1 compiles the caller
   is a helper call that spilled the set's write (`HashSet<int>` serialize 958 to 1,120 bytes, 40 to 57 stack accesses).
@@ -266,7 +266,7 @@ says which CPUs and cases moved.
   (local quick runs, three per side in both orders, Xeon 2.10 GHz). What a node holds is the collection's
   `INinoTreeNodes<T>` struct (an element at an offset, a key and value made a pair, a hash bucket's first item that
   ends the fill when the bucket holds more). Walk a tree of class elements over a struct holding one reference
-  (`NinoTreeWalk.Reference` and `ReferenceAt`; Nino.Immutable's `ItemReference` and `BucketReferences`, a node read as
+  (`ItemAt<NinoTreeWalk.Reference, int>`; Nino.Immutable's `ItemReference` and `BucketReferences`, a node read as
   `HashTree<object>`'s), never over the class `T` itself: over a class the walk and its `INinoTreeNodes<T>` struct are
   code shared over every class, and each element's `Take` is a dictionary lookup and an indirect call (and a generic
   static such as a hash tree's `NoMore` a lookup per element: pass it in the struct, read once per fill, which is also
@@ -301,8 +301,8 @@ says which CPUs and cases moved.
   formatter does (`NinoBlocks.Dispatches`: pairs, tuples, generated generic structs). Strings, UTF-8 strings and composites
   holding them are a bottom-layer kind with kernels of their own, one per direction (#355: `NinoStringRuns.Write`,
   `Read`), as raw values have the block kernels, never a string loop in a top layer: the top layers call them once per
-  run under `NinoKind<TFormatter>.Strings` (`NinoRuns.WriteStrings`/`ReadStrings`, `HashSetFormatter`,
-  `NinoDictionary`, `KeyValuePairFormatter`'s `WriteStrings`/`ReadStrings`). Their items (`INinoItem`, the one item interface over `ref byte item`:
+  run under `NinoKind<TFormatter>.Strings` (`NinoRuns`, `HashSetFormatter`,
+  `NinoDictionary`, `KeyValuePairFormatter`'s `WriteCursorRun`/`ReadCursorRun`). Their items (`INinoItem`, the one item interface over `ref byte item`:
   `NinoUtf16Item`, `NinoUtf8Item`, `NinoValueItem`, `NinoSlotItem`; `MaxSize` a long, `WriteAt`, `ReadAt` returning
   byte counts) are not generic over a class and a composite's element is the chain of them (`NinoItemAt` over
   `NinoOffset`), so the kernels are never shared code. Narrow the long bound to an `int` out of line where a driver
@@ -341,7 +341,7 @@ says which CPUs and cases moved.
   `NinoRun`, whose five fields the JIT does not fold (every kind's path compiled into every array's write); the
   import folds only intrinsics (`IsReferenceOrContainsReferences<T>()`), constant arguments and initialized `static
   readonly` fields read directly, never the result of an inlined call (`NinoKind.Stride`, `NinoCursor.Own`,
-  `WritesOnLocal`), so a branch behind such a call is imported and an address of the writer taken there exposes it;
+  `NinoElements.OutlineWriteEach`), so a branch behind such a call is imported and an address of the writer taken there exposes it;
   write the choice between two calls that return the writer, or two arguments of one, as `if`/`else` statements,
   never `?:` (a `KeyValuePair` array's top-level write 5 to 38 stack accesses for a path it never takes); in a
   loop, test each piece against the caller's constants before calling it (`if (key != NoKey) WriteKey(...)`,
@@ -386,15 +386,17 @@ says which CPUs and cases moved.
   for references and composite values as for raw values, with the reverse gather handling the nonraw runs.
 - **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
   unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
-  map's entries without references) as one block, one reservation; (2) a polymorphic base's generated `WriteRun`
-  (`NinoKind<TFormatter>.Runs`, elements with references); (3) the string run kernels (`NinoCursor.Own`, strings and
-  pairs holding them); (4) a flat class's `WriteFlat` (all entries in use); (5) values without references through a
-  local writer (`NinoElements.WritesOnLocal`); (6) the general loop, which stays in that method. Read (`NinoRuns.Read`):
-  (1) raw, as a block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2) slots; (3) a block (`ReadSize > 0`);
-  then empty returns; (4) the string run kernels; (5) value types through `ReadEach`, classes through `ReadClasses`:
-  `ReadFlat` (a run longer than one, or not `Forwards`), then a polymorphic root's `ReadRun`, then `ReadLoop`. A flat
-  struct's run shorter than `NinoFlatRuns.MinRun` skips the cursor and flat steps (`ShortFlatValues`). Prefetch is a
-  gated layer inside a step and never replaces an eligible flat, cursor or polymorphic run. Why: each test sits where
+  map's entries without references) as one block, one reservation; (2) strings and UTF-8 strings (`WriteStringRun`);
+  (3) a polymorphic base's generated `WriteRun` (`NinoKind<TFormatter>.Runs`); (4) values the string kernels move,
+  pairs holding strings and flat structs (`NinoCursor.Own`, `WriteCursorRun`); (5) a flat class's `WriteFlat` (all
+  entries in use, or `StridedFlat`); (6) `OutlineRow` rows and sparse runs out of line (`WriteCursorRow`,
+  `WriteEach`); (7) the general loop (`WriteLoop`), which stays in that method. Read (`NinoRuns.Read`): (1) raw, as a
+  block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2) slots; (3) a block (`ReadSize > 0`); then empty
+  returns; (4) the string run kernels; (5) value types through `ReadEachValue`, classes through `ReadClassElements`:
+  prefetch for long runs, then `ReadFlat` (`UseFlatClassRead`) or a polymorphic root's `ReadRun`,
+  then `ReadLoop`. A flat struct's run shorter than `NinoFlatRuns.MinRun` skips the cursor and flat steps
+  (`ShortFlatValues`). Prefetch is a gated layer inside a step and never replaces an eligible flat, cursor or
+  polymorphic run. Why: each test sits where
   the measured listings put it, and moving one changes which kernel a type reaches. Reading `NinoKind<TFormatter>.Flat`
   before the cursor test turned a string array's write from 4 to 29 stack accesses and a polymorphic base's from 86 to
   234 (asm.py); the flat check placed after the local writes left sealed flat classes on the loop, and ScatteredTest's
@@ -423,8 +425,8 @@ says which CPUs and cases moved.
   type's run hook on every type argument being a value type (`HasFlat => typeof(T).IsValueType`) and write its one value
   member by member: over a class argument the chain is code shared over it, where each accessor is a call (the rule on
   shared code above). Send a flat struct's runs through the public `HasFlat` hooks from the cursor branch
-  (`NinoCursor.Own`, `NinoRuns.WriteStrings`/`ReadStrings`, with the reader by reference out of line), not through the internal
-  `HasCursor` trio, whose `scoped` parameters generated code for Unity's C# 9 cannot implement. The prototype's v1 read each member's offset
+  (`NinoCursor.Own`, `NinoRuns.WriteCursorRun`/`ReadCursorRun`, with the reader by reference out of line), not through the internal
+  `HasCursorRun` trio, whose `scoped` parameters generated code for Unity's C# 9 cannot implement. The prototype's v1 read each member's offset
   and size from generic statics (`static readonly`, #436): B's write loop was 3,708 bytes with 165 stack operands and
   wrote in 1.08 times the base's time; v2's accessor structs made it 1,056 bytes and 31 operands, writes 0.85-0.90
   (local, alternated). An item's size follows the same rule: a block's is its formatter's `FixedSize` (a generated
@@ -448,7 +450,7 @@ says which CPUs and cases moved.
   0.49-0.89 and read in 0.79-0.93 from two, a non-flat polymorphic base's run loop wrote in 0.18-0.82 from two. Tell a
   single value apart: the run's construction, the forward and the kernels' entry cost it 1.06-1.19 times its virtual
   call (a write of one in `CachedFormatter.WriteFlat`, a read before the run is built, `NinoKind.Forwards` in
-  `NinoRuns.ReadClasses`). Send a flat base's runs to its kernels, not its run loop, through the forward
+  `NinoRuns.UseFlatClassRead`). Send a flat base's runs to its kernels, not its run loop, through the forward
   (`HasRunLoop => Runs && !Flat`): through the loop a run of one to three wrote in 1.5-2.0 times the time value by
   value. A flat base's own run loop hands a run of 16 or more to the kernels (`DispatchEmitter.EmitWriteFlat`) unless
   more than one of its first eight values is a subtype, out of line on a copy of the run: against the loop,
@@ -463,12 +465,13 @@ says which CPUs and cases moved.
   kernels showed that a class nested in a generic one wrote type id 0 in the typed kernels (its layout printed the
   model's id, not `s_typeId`). One body's write never takes the block chain (a block's copy
   pays off in runs) and keeps the sealed class's `__WriteTop` twin: without it one value wrote in 1.11 times the
-  base's time, with it 0.88. Read one body member by member (`BodyEmitter`), never through the chain: through it a
+  base's time, with it 0.88. Read one positional body member by member (`BodyEmitter`), never through the chain
+  (a version-tolerant or keyed body reads through it where `FlatModel.ReadSingle` holds): through it a
   body inlined into a polymorphic dispatch kept more on the stack (ChatMessage's `ReadBody` 14 to 33 stack accesses,
   UnionItem 8 to 13), and after three fixes to the chain UnionArray still read in 1.03-1.16 times the base's time;
   member by member the listings match the base's. Keep the flat branch out of the value-type read loop
-  (`NinoRuns.ReadEach`): folded away for a struct, it still made the JIT stop inlining a union's `ReadBody` there
-  (TaggedUnionArray, with no flat class at all, read in 1.06-1.09); classes go to `ReadClasses` on a constant `typeof`
+  (`NinoRuns.ReadEachValue`): folded away for a struct, it still made the JIT stop inlining a union's `ReadBody` there
+  (TaggedUnionArray, with no flat class at all, read in 1.06-1.09); classes take their own path on a constant `typeof`
   test, and both union reads came back to 1.00-1.03 (local, alternated). What did not move: reads of long runs stay on par (0.99-1.00 at 1,000 elements; the read is bound by
   the string allocations, which the member-by-member body pays too), while writes of 1,000 elements took 0.46
   (array) and 0.68 (list) for a class of four primitives and two strings. Six traps `asm.py compare` found in the
@@ -479,7 +482,7 @@ says which CPUs and cases moved.
   string): one body inlined into a polymorphic dispatch went 14 to 61 stack accesses; compare out of line
   (`Reader.ReadStringAt`, as `ReadString(current)` does). (4) Passing the reader by value, then by reference, to the
   run hook from `NinoRuns.Read`, inlined into every collection, kept it in memory even for short runs (8 to 27);
-  put the branch in `ReadEach`, the out-of-line call those runs already make. On the write side the branch goes after the block, run-loop and string branches (read first, `NinoKind<TFormatter>.Flat` in code shared over classes is no constant: a string array's write 4 to 29 stack accesses, a polymorphic base's `WriteRun` 86 to 234) but before `WritesOnLocal`, which sealed flat classes take too (behind it the kernels went unused, the same bytes: ScatteredTest's write 1.33x); bytes cannot tell which path ran: `FlatTests.RunsGoThroughTheKernels` looks for the kernels' drivers on the stack (a pool behind a one-byte buffer records each growth; a cut run's exception), and failed with the branch moved back. (5) The chain inlined as one body into
+  put the branch in the out-of-line call those runs already make (`ReadClassElements` today). On the write side the branch goes after the block, run-loop and string branches (read first, `NinoKind<TFormatter>.Flat` in code shared over classes is no constant: a string array's write 4 to 29 stack accesses, a polymorphic base's `WriteRun` 86 to 234) but before the general loops, which sealed flat classes take too (behind it the kernels went unused, the same bytes: ScatteredTest's write 1.33x); bytes cannot tell which path ran: `FlatTests.RunsGoThroughTheKernels` looks for the kernels' drivers on the stack (a pool behind a one-byte buffer records each growth; a cut run's exception), and failed with the branch moved back. (5) The chain inlined as one body into
   a union's or a base's dispatch took the caller's budget and left the accessors as calls (UnionArray write 1.08x);
   one body's write is always out of line, a small one's read inline (out of line it read 1.13x). (6) A string item
   kept the field's address and old value live across the string's allocation (UnionItem's inline read 7 to 29 stack

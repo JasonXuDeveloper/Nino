@@ -87,6 +87,17 @@ def prompt_skills(root, prompt):
     return [skill for _, skill in sorted(scored)[:MAX_PROMPT_SKILLS]]
 
 
+def tool_input(event):
+    """The tool's input as a dict. An apply_patch call (Codex, Copilot with a GPT model) passes the patch as text, or
+    under "input": the first file it names stands for the edit."""
+    data = event.get("tool_input") or {}
+    text = data if isinstance(data, str) else data.get("input") if isinstance(data, dict) else None
+    if isinstance(text, str):
+        file = re.search(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", text, re.M)
+        return {"file_path": file.group(1).strip()} if file else {}
+    return data if isinstance(data, dict) else {}
+
+
 def edit_hints(root, data):
     path = data.get("file_path") or data.get("notebook_path") or ""
     rel = os.path.relpath(os.path.abspath(path), root) if path else ""
@@ -115,11 +126,11 @@ def main():
     if name == "UserPromptSubmit":
         skills = prompt_skills(root, event.get("prompt", ""))
     elif event.get("tool_name") == "Bash":
-        command = (event.get("tool_input") or {}).get("command", "")
+        command = tool_input(event).get("command", "")
         if "git push" in command or "git commit" in command:
             skills = ["verify"]
     else:
-        skills, agents = edit_hints(root, event.get("tool_input") or {})
+        skills, agents = edit_hints(root, tool_input(event))
 
     seen_file = os.path.join(tempfile.gettempdir(), f"nino-skill-hints-{event.get('session_id', 'none')}")
     try:
@@ -135,8 +146,11 @@ def main():
         parts.append("Load these Nino skills with the Skill tool before continuing, if not loaded yet: " + ", ".join(new) + ".")
     if new_agents:
         parts.append(f"Read {new_agents} in full first: the file map and local rules of this directory.")
-    with open(seen_file, "a") as f:
-        f.write(" ".join(new + ([new_agents] if new_agents else [])) + " ")
+    try:
+        with open(seen_file, "a") as f:
+            f.write(" ".join(new + ([new_agents] if new_agents else [])) + " ")
+    except OSError:
+        pass  # a sandbox without the temporary directory: named again next time
     print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": " ".join(parts)}}))
 
 
