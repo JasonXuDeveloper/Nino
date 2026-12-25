@@ -233,6 +233,11 @@ namespace Nino.Core.Internal
         /// that takes them and linked, else each read into one entry and added. The outlined fill
         /// owns its working copy so the caller commits the cursor only if the fill succeeds.
         /// </summary>
+        /// <summary>
+        /// Reads each entry into its slot, then links them. A rejected read empties the table in a finally, not a
+        /// catch that rethrows: levels of tables inside tables would each start a new dispatch on top of the last one,
+        /// and 512 of them ended the process on a 512 KB stack (HashedLevelsOfSeveralEntriesThrowPastTheLimit).
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadEach(TTable table, int length, ref Reader reader, bool canFill = false)
         {
@@ -243,6 +248,7 @@ namespace Nino.Core.Internal
             }
 
             Reader local = reader;
+            bool linked = false;
             try
             {
                 if (typeof(TEntry).IsValueType || NinoKind<TFormatter>.ReadRuns || NinoKind<TFormatter>.StridedFlat)
@@ -258,11 +264,12 @@ namespace Nino.Core.Internal
                 }
 
                 table.LinkEach(length);
+                linked = true;
             }
-            catch
+            finally
             {
-                table.Unlink();
-                throw;
+                if (!linked)
+                    table.Unlink();
             }
 
             reader = local;

@@ -687,8 +687,10 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     EquatableArray<GenericAncestor> GenericAncestors, bool RawBody, bool Flat, bool Middle, bool FlatRuns,
     bool FlatWrite, bool Sealed,
     int DispatchPrefixSize, bool ClosedGeneric = false, bool RawCursorRead = false,
-    int BoundedRead = -1, bool CopyPlan = false, bool BoundedWrite = false)
+    int BoundedRead = -1, int CopyPlanBytes = 0, bool BoundedWrite = false)
 {
+    public bool CopyPlan => CopyPlanBytes > 0;
+
     /// <inheritdoc cref="TypeModel.Self"/>
     public string Self => TypeModel.SelfOf(FormatterName, TypeParameterList);
 

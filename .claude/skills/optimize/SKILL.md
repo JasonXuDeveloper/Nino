@@ -568,7 +568,7 @@ says which CPUs and cases moved.
   rest the transcoder: a seven-member flat class 179 to 26 ns to write and 223 to 73 ns to read at TC=0. A
   word-at-a-time scalar loop there was slower than the transcoder at Tier1 (a 32-char read 1.36x, a write 1.21x). Suspect this whenever a TC=0 case is several times its Tier1
   time and the order of members changes it.
-- **CPU policy in one place.** A choice of path tuned for a CPU family (Arm64, an x64 vendor or generation) reads
+- **CPU policy in one place.** Choose by instruction support and vector width. The shared ISA predicates live in
   `NinoSimd`'s properties (`HasArm64`, `Prefer512`), and a size band shared by several call sites is
   one named predicate with its constants and its evidence (`NinoUnsafe.IsArm64Short`); only an intrinsic call checks
   its own ISA's `IsSupported` (`AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.ZipLow(a, b) : Sse2.UnpackLow(a, b)`). Why:
@@ -632,10 +632,10 @@ says which CPUs and cases moved.
   measured exceptions); take `Vector128` parts out of the loop on Arm64; consecutive `tbl` registers; `Unsafe.As` for
   `Vector<T>` in the netstandard builds. By concern: [checks](references/vectors-checks.md) of strided bytes, bools
   and value ranges with accumulators and subtract-and-OR; [nullable slots](references/vectors-nullable.md);
-  [blocks](references/vectors-blocks.md): strided runtime entries through the block path, per-CPU gates by CPUID model
+  [blocks](references/vectors-blocks.md): strided runtime entries through the block path, ISA and vector-width gates
   (Ice Lake), Arm64 lane groups on the 16-byte grid, allocate uninitialized only when every byte is written, nothing
   added to `ArrayFormatter` / `ListFormatter.Deserialize`, research the microarchitecture before probing a gap on one
-  CPU, and the Ice Lake attempts not to retry; [copies](references/vectors-copies.md): per-vendor long copies, the
+  CPU, and the Ice Lake attempts not to retry; [copies](references/vectors-copies.md): long copies by width and destination, the
   Arm64 65-128-byte head and tail, the masked copy; [strings](references/vectors-strings.md);
   [collections](references/vectors-collections.md) (`SortedList`, pair interleave, `PriorityQueue`);
   [multidimensional arrays](references/vectors-multidim.md).

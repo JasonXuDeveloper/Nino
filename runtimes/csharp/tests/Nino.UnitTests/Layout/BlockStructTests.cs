@@ -216,25 +216,23 @@ public class BlockStructTests
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     /// <summary>
-    /// Ice Lake's write groups that load memory from 64-byte boundaries (NinoBlockCollections.WriteAligned), called
-    /// directly so that every CPU with AVX-512 runs them: from each place of the values in a line, the blocks they
-    /// write are those of the values one at a time, and they load nothing before the first value or past the last.
+    /// Exercise the ordinary group writer with each source placement and check the exact wire bounds.
     /// </summary>
     [TestMethod]
-    public void AlignedWriteGroups()
+    public void WriteGroupsAtEveryAlignment()
     {
         if (!System.Runtime.Intrinsics.X86.Avx512F.IsSupported)
             return;
-        AlignedGroups<(int, long), Nino.Core.ValueTupleFormatter<int, long, UnmanagedFormatter<int>,
+        WriteGroups<(int, long), Nino.Core.ValueTupleFormatter<int, long, UnmanagedFormatter<int>,
             UnmanagedFormatter<long>>>(i => (i * 7 - 3, (long)i << 36 | (uint)i));
-        AlignedGroups<(long, int), Nino.Core.ValueTupleFormatter<long, int, UnmanagedFormatter<long>,
+        WriteGroups<(long, int), Nino.Core.ValueTupleFormatter<long, int, UnmanagedFormatter<long>,
             UnmanagedFormatter<int>>>(i => (-((long)i << 33) - i, i ^ 0x5A5A));
     }
 
-    private static unsafe void AlignedGroups<T, TFormatter>(Func<int, T> create)
+    private static unsafe void WriteGroups<T, TFormatter>(Func<int, T> create)
         where T : unmanaged where TFormatter : struct, INinoFormatter<T>
     {
-        int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>(), group = Core.Internal.NinoBlockPlan<T, TFormatter>.Group;
+        int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>();
         Assert.AreEqual(12, size, typeof(T).Name);
         Assert.IsTrue(Core.Internal.NinoBlockPlan<T, TFormatter>.GroupWords, typeof(T).Name);
         foreach (int count in new[] { 0, 1, 16, 20, 21, 40, 100, 1000 })
@@ -243,30 +241,18 @@ public class BlockStructTests
             var expected = values.SelectMany(v => NinoSerializer.Serialize(v)).ToArray();
             for (int shift = 0; shift < 64; shift += 4)
             {
-                // The values shift bytes past a line, in memory longer than they are (a load past them would not fault,
-                // so the bounds are checked by address below).
+                // Keep every source placement independent of the managed array's address.
                 var memory = GC.AllocateArray<byte>(count * sizeof(T) + 256, pinned: true);
                 fixed (byte* pinned = memory)
                 {
                     byte* at = pinned + 64 + (64 - (nint)((nuint)pinned % 64) + shift) % 64;
                     values.CopyTo(new Span<T>(at, count));
-                    for (int start = 0; start < 2 * group; start += group / 4)
-                    {
-                        var blocks = new byte[count * size + 1];
-                        int end = Core.Internal.NinoBlockCollections.WriteAligned<T, TFormatter>(ref *at, ref blocks[0], start,
-                            count);
-                        string what = $"{typeof(T).Name}[{count}] at {shift} from {start}";
-                        Assert.IsTrue(end >= start && (end - start) % group == 0, what);
-                        if (end == start)
-                            continue;
-                        // Every group from start written; the aligned ones load inside the values.
-                        int first = (int)((nuint)(at + start * sizeof(T)) % 64);
-                        Assert.IsTrue((end - group) * sizeof(T) - first +
-                            Core.Internal.NinoBlockPlan<T, TFormatter>.Aligned.Reach <= count * sizeof(T), what);
-                        CollectionAssert.AreEqual(expected.AsSpan(start * size, (end - start) * size).ToArray(),
-                            blocks.AsSpan(start * size, (end - start) * size).ToArray(), what);
-                        Assert.IsTrue(blocks.AsSpan(0, start * size).IndexOfAnyExcept((byte)0) < 0, what);
-                    }
+                    var blocks = new byte[count * size + 1];
+                    blocks[^1] = 0xA5;
+                    Core.Internal.NinoBlockCollections.WriteAll<T, TFormatter>(ref blocks[0], ref *(T*)at, count, size);
+                    string what = $"{typeof(T).Name}[{count}] at {shift}";
+                    CollectionAssert.AreEqual(expected, blocks.AsSpan(0, count * size).ToArray(), what);
+                    Assert.AreEqual((byte)0xA5, blocks[^1], what);
                 }
             }
         }

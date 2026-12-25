@@ -200,15 +200,17 @@ namespace Nino.Core
                 builder.Capacity = length;
 
             var items = ObjectFields.At<T[]>(builder, CollectionViews.BuilderItems);
+            // A finally, not a catch that rethrows: see NinoEntries.ReadEach.
+            bool read = false;
             try
             {
                 NinoRuns.Read<T, TFormatter>(items.AsSpan(0, length), ref reader, prechecked: true);
+                read = true;
             }
-            catch
+            finally
             {
-                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                if (!read && RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                     Array.Clear(items, 0, length);
-                throw;
             }
 
             ObjectFields.At<int>(builder, CollectionViews.BuilderSize) = length;

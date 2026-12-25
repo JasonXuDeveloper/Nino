@@ -397,10 +397,21 @@ namespace Nino.Core
     internal static class NinoSized
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool TryWriteArray<T, TFormatter>(T value, NinoArrayBufferWriter buffer)
+        internal static void WriteArray<T, TFormatter>(T[] value, ref byte destination)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int size = default(TFormatter).Size(value);
+            if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw && value != null)
+                NinoLayout<T>.WriteLengthPrefixed(ref destination,
+                    ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(value)), value.Length);
+            else
+                NinoElements.WriteSized<T, TFormatter>(ref destination, value, value == null);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TryWriteArray<T, TFormatter>(T[] value, NinoArrayBufferWriter buffer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Length);
             if (size < 0 || (value is byte[] bytes && ReferenceEquals(bytes, buffer.Buffer)))
                 return false;
             if (!BitConverter.IsLittleEndian)
@@ -414,7 +425,7 @@ namespace Nino.Core
                     return false;
                 storage = buffer.Grow(size);
             }
-            default(TFormatter).WriteSized(value, ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(storage), index));
+            WriteArray<T, TFormatter>(value, ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(storage), index));
             buffer.Index = index + size;
             return true;
         }

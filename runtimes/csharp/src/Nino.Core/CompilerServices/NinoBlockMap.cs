@@ -48,7 +48,8 @@ namespace Nino.Core.CompilerServices
             // Carry validation metadata even when this runtime cannot use the composite's byte map.
             if (NinoBlockPlan<TItem, TFormatter>.Description is not { } inner)
                 return Fail();
-            HasSignedFields |= inner.HasSignedFields;
+            if (inner.Check == NinoReadCheck.Fused)
+                Check = NinoReadCheck.Fused;
 #if NET8_0_OR_GREATER
             if (inner.SignedFields != null)
                 foreach (var field in inner.SignedFields)
@@ -102,10 +103,9 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         internal bool Checked { get; private set; }
 
-        internal bool HasSignedFields { get; set; }
+        internal NinoReadCheck Check { get; set; }
 
 #if NET8_0_OR_GREATER
-        internal NinoSignedLanePlan SignedLanes { get; set; }
         private List<NinoSignedField> _signedFields;
         internal IReadOnlyList<NinoSignedField> SignedFields => _signedFields;
 

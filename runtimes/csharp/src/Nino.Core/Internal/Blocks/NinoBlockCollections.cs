@@ -61,7 +61,7 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
-            if (NinoBlockPlan<T, TFormatter>.SignedLanes != null && (uint)(count - 1) < 4)
+            if (NinoBlockPlan<T, TFormatter>.WholeSignedLane && (uint)(count - 1) < 4)
             {
                 do
                 {
@@ -262,7 +262,7 @@ namespace Nino.Core.Internal
         public static void ReadAll<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (NinoBlockPlan<T, TFormatter>.HasSignedFields)
+            if (NinoBlockPlan<T, TFormatter>.Check == NinoReadCheck.Fused)
             {
                 Validate<T, TFormatter>(ref source, count, size);
                 ReadValidated<T, TFormatter>(ref source, ref first, count, size);
@@ -643,7 +643,7 @@ namespace Nino.Core.Internal
         private static void ReadOne<T, TFormatter>(ref byte source, ref T value)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (NinoBlockPlan<T, TFormatter>.Size < Unsafe.SizeOf<T>() || NinoBlockPlan<T, TFormatter>.HasSignedFields)
+            if (NinoBlockPlan<T, TFormatter>.Size < Unsafe.SizeOf<T>() || NinoBlockPlan<T, TFormatter>.Check == NinoReadCheck.Fused)
                 Unsafe.InitBlockUnaligned(ref Unsafe.As<T, byte>(ref value), 0, (uint)Unsafe.SizeOf<T>());
             default(TFormatter).ReadBlock(ref value, ref source);
         }
@@ -673,25 +673,11 @@ namespace Nino.Core.Internal
 
         /// <summary>Fills a checked run whose storage is private and whose length has been validated.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadPrivate<T, TFormatter>(ref Reader reader, ref T first, int count)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (count == 0)
-                return;
-
-            int size = NinoBlockPlan<T, TFormatter>.Size;
-            ref byte source = ref reader.UnsafeAdvance(count * size);
-            ReadPrivate<T, TFormatter>(ref source, ref first, count, size);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadPrivate<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
 #if NET8_0_OR_GREATER
-            if (count >= 2 && (NinoBlockPlan<T, TFormatter>.SignedLanes is { } lanes
-                    ? lanes.TryReadPrivate(ref source, ref Unsafe.As<T, byte>(ref first), count, size)
-                    : TryMoveSigned<T, TFormatter, NinoSignedLanePlan.CheckedCopy>(ref source, ref first, count, size)))
+            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoSignedLanePlan.CheckedCopy>(ref source, ref first, count, size))
                 return;
 #endif
             ReadSignedTail<T, TFormatter>(ref source, ref first, count, size);
@@ -704,19 +690,7 @@ namespace Nino.Core.Internal
 
         /// <summary>Fills caller storage after <see cref="Validate{T, TFormatter}"/> accepted the whole run.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadValidated<T, TFormatter>(ref Reader reader, ref T first, int count)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (count == 0)
-                return;
-
-            int size = NinoBlockPlan<T, TFormatter>.Size;
-            ref byte source = ref reader.UnsafeAdvance(count * size);
-            ReadValidated<T, TFormatter>(ref source, ref first, count, size);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadValidated<T, TFormatter>(ref byte source, ref T first, int count, int size)
+        internal static void ReadValidated<T, TFormatter>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
         {
             ref byte target = ref Unsafe.As<T, byte>(ref first);
@@ -727,9 +701,7 @@ namespace Nino.Core.Internal
                 source = ref NinoUnsafe.GetArrayDataReference(copy);
             }
 #if NET8_0_OR_GREATER
-            if (count >= 2 && (NinoBlockPlan<T, TFormatter>.SignedLanes is { } lanes
-                    ? lanes.TryReadValidated(ref source, ref target, count, size)
-                    : TryMoveSigned<T, TFormatter, NinoSignedLanePlan.UncheckedCopy>(ref source, ref first, count, size)))
+            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoSignedLanePlan.UncheckedCopy>(ref source, ref first, count, size))
                 return;
 #endif
             ReadTail<T, TFormatter>(ref source, ref first, 0, count, size);
@@ -748,10 +720,8 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
 #if NET8_0_OR_GREATER
-            if (count >= 2 && (NinoBlockPlan<T, TFormatter>.SignedLanes is { } lanes
-                    ? lanes.TryValidate(ref source, count, stride)
-                    : TryMoveSigned<T, TFormatter, NinoSignedLanePlan.CheckOnly>(
-                        ref source, ref Unsafe.As<byte, T>(ref source), count, stride)))
+            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoSignedLanePlan.CheckOnly>(
+                    ref source, ref Unsafe.As<byte, T>(ref source), count, stride))
                 return;
 #endif
             T value = default;

@@ -25,8 +25,7 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   their storage (`StringBuilder.CopyTo` before .NET 8, `BitArray.CopyTo` before .NET 10).
 - Keep the existing copies for raw arrays of zero to two elements, the overlap-safe span copy where a caller-owned
   buffer overlaps the source (skip ClearPadding without padding) and the raw list writer (M4).
-- Copy long blocks per vendor and per destination; Ice Lake under Linux takes Memmove from 2,112 bytes to 32 KB
-  (runners).
+- Choose long copies by vector width, size and destination. Measure across source and destination phases.
 - Skip the copy of an empty growing writer; copy byte writer results up to 64 bytes inline (M4).
 - Keep per-segment reservations and the per-segment Writer for `ReadOnlySequence` writes (M4).
 - In the masked copy: full words in the scalar tail with the indexed loop and the predictable wrap branch; paired
@@ -170,11 +169,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   prologue, which also lost on N2. Apple tolerates the extra loop control; N2 does not. The x64 raw copy already
   aligns the destination to 32 or 64 bytes.
 
-- Copy long blocks per vendor and per destination: past 32 KB a 32-byte vector loop beats Memmove into a new zeroed
-  array on Intel (Xeon 8370C, 160,000 bytes: 3.18 µs instead of 3.51) and loses there on Zen 5 (EPYC 9V45: 1.81
-  against 1.67), while on AMD it beats Memmove into a new uninitialized array (9V45 and 9V74: 0.93 to 0.95 times the
-  time). `NinoUnsafe.CopyOver64` (zeroed or existing memory) takes it on Intel only, `CopyToNew` on AMD only. From
-  2,112 bytes to 32 KB, Ice Lake under Linux takes Memmove instead of the 64-byte loop (`NinoUnsafe.IceLakeMemmove`):
+- Use 64-byte vectors through 32 KiB and 32-byte vectors through 1 MiB for existing storage.
+  Use Memmove for fresh uninitialized arrays from the allocation threshold. Check the old vendor-specific
+  results on runners. At 160,000 bytes the 32-byte loop beat Memmove on Xeon 8370C (3.18 vs 3.51 µs)
+  and lost on EPYC 9V45 (1.81 vs 1.67 µs). On fresh uninitialized arrays the loop took 0.93–0.95 times
+  Memmove on EPYC 9V45 and 9V74. The old Linux Ice Lake gate used Memmove for 2,112 bytes to 32 KiB.
   glibc runs it as one rep movsb from an aligned destination (FSRM), while the loop's loads split two lines unless
   source and destination sit alike in a line. Xeon 8370C (run 41188054612, n=12): 1,000 `KeyValuePair<int, int>`
   serialize 151 -> 128 ns (median 0.846; head 60 or 128 ns by process, base 106, 151 or 181), a `Queue<int>` of 1,000
@@ -183,7 +182,7 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   int>` 0.844 (head 128 ns in 22 of 24 rounds; base 105, 151 or 182; floor median 1.006), `Queue<int>` 0.690 (head 74
   or 43, base 93-109 or 58; floor 0.999). Not on other CPUs: AMD's rep movsb lost to the loop 2-30 times up to 16 KB,
   and other C runtimes' memmove was not measured.
-- Copy downward on AMD when the destination lies fewer than 2,048 bytes past the source modulo 4 KB
+- Copy downward for 64-byte vectors when the destination lies fewer than 2,048 bytes past the source modulo 4 KB
   (`NinoUnsafe.Aliases`, `CopyVectorsDown`, 64-byte vectors up to 32 KB): copying forward, each load then matches the
   low 12 bits of a store still pending and waits for it (4K aliasing), and where a serializer's buffer falls against the
   array it writes changes from build to build and process to process. CopyGapProbe, run 43823366011, 8,000 bytes: on

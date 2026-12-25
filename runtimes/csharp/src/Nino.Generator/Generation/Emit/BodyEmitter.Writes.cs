@@ -419,7 +419,9 @@ internal sealed partial class BodyEmitter
             m.Flat is { WriteSingle: true } || m.Tolerant || m.Keyed)
             return false;
         var all = new MemberRange(m.Members, 0, m.Members.Length);
-        if (BoundedMemberCount(all, out bool variable) != all.Count || !variable)
+        // A single sequence already has a counted writer. Its snapshot and dispatch fallback
+        // consume the inline budget of the enclosing loop even on the other exact cases.
+        if (all.Count < 2 || BoundedMemberCount(all, out bool variable) != all.Count || !variable)
             return false;
         for (int i = 0; i < all.Count; i++)
             if (RawSequenceElement(all[i]) != null)

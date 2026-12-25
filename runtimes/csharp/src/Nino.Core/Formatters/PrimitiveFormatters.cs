@@ -78,7 +78,7 @@ namespace Nino.Core
 
         NinoBlockMap INinoFormatter<DateTimeOffset>.BlockMap()
         {
-            var map = new NinoBlockMap { HasSignedFields = true };
+            var map = new NinoBlockMap { Check = NinoReadCheck.Fused };
 #if NET8_0_OR_GREATER
             int ticks = ValueViews.DateTimeOffsetTicks;
             if (BitConverter.IsLittleEndian && ticks >= 0)
@@ -86,8 +86,6 @@ namespace Nino.Core
                 map.Bytes(ticks, 0, sizeof(long)).Bytes(8 - ticks, NinoWire.DateTimeOffsetMinutesPosition, sizeof(short));
                 map.AddSignedField(new NinoSignedField(ticks, 8 - ticks, MaxOffsetTicks,
                     MaxTicks - 2 * MaxOffsetTicks, MaxOffsetMinutes));
-                map.SignedLanes = new NinoSignedLanePlan(ticks, 0, NinoWire.DateTimeOffsetMinutesPosition,
-                    NinoWire.DateTimeOffsetSize, MaxOffsetTicks, MaxTicks - 2 * MaxOffsetTicks, MaxOffsetMinutes);
             }
 #endif
             return map;

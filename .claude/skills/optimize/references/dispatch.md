@@ -596,6 +596,38 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   in one pass.
 
 
+### Small hierarchies and short runs
+
+- Select the write strategy from the number of exact cases and the known body widths. For up to
+  eight cases, keep the exact comparisons and constant reservations for single values, nodes,
+  keyed entries and variable-width runs. Use the packed word loop for dense runs of at least
+  eight items when every candidate writes four bytes. A failed layout proof can use the same
+  exact chain as the short run. Wider hierarchies keep the existing table and ordinal plans.
+  The closed generic base has no generated write run, so its single-value selection matters
+  for every array element.
+- Inspect the caller as well as its callees. For Shape, #589 inlined the two exact comparisons
+  into the dense loop. #590 moved the hash, exact handle check, width and variable copy into
+  WriteMappedRun. The hash is imul, shrx and a mask on x64, mul, lsr and and on Arm64. The
+  loaded plan feeds the capacity check and the next cursor address. Two early header loads
+  help within a pair, but the following pair still waits for both widths. The keyed writer also
+  lost the fused key and body reservation. On the local FullOpts listings, the x64 Shape caller
+  went from 888 bytes to 700 plus a 4,656-byte mapped loop. Arm64 went from 1,136 to 820 plus
+  4,644. The keyed loop grew from 689 to 1,804 bytes on x64 and 672 to 1,584 on Arm64.
+- Check small runs separately from wide runs. In the local Arm64 crossover probe with one,
+  two, three, four, five and eight subtypes, a direct chain for four variable-width items
+  took 0.37–0.48 of the table time. With four-byte bodies, the chain won at four items
+  and lost at 16. At 50,000 shuffled variable-width items the chain could lose even for
+  two cases. The full-size scattered fixture has a different allocation order and a different
+  cost for a dependent lookup. Use all four suites listed in the benchmark skill. The
+  runner A/B 51441125605 caught the regression missed by the PolymorphicTest-only checks.
+
+- Keep the counted collection writer for a dispatch body consisting of a single raw sequence.
+  In StateSnapshot, the five-case component loop still paid for the bounded sequence snapshot
+  and its fallback in the BuffsComponent case after restoring direct comparisons. This also
+  changed inlining for the other cases. In three local Arm64 loop.sh pairs, the median of the
+  direct-chain runs was 1,493 ns against #589's 1,167. Keeping the single-member writer brought
+  the median to 1,162 ns against 1,158. The cases with several fields still share a reservation.
+
 ### Wide dispatch follow-up (#587)
 
 - Take the room check out of the uniform word copy loop. Reserve room for a bounded block, commit only the
@@ -650,7 +682,17 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   a copy of the table's entries, in the plan's place; in an array of their own they cost a second load an element.
 - For long, scattered ordinal runs, compute the candidate slots for 32 elements before writing.
   Keep only indices on the stack. Reload each object and recheck its exact header before using the
-  candidate. Retry the lookup on a mismatch. Use the direct loop below 4,096 or for nearby allocations.
+  candidate. Retry the lookup on a mismatch with the outlined ordinal lookup. Keep both the
+  direct and staged switches in their own loops. Merging the retry into the ordinary lookup
+  and sharing the body decision cost 488 → 541 µs on the shuffled mixed write, with both
+  tables collision-free (local Arm64). Reverting those changes brought the two orders back
+  to 478 → 479 and 479 → 482 µs against the baseline. Match the probe flags before timing
+  the uniform copy case. Two loads of the same binary took 2,679 and 622 ns for WideArray
+  with and without probing, respectively. Passing
+  the current slot by reference to a shared loop does not advance the caller's reference when that
+  loop rebinds its local. After fixing the block advance, the merged loop took 11.02 → 11.97 µs on
+  the cyclic mixed write and 1,461 → 1,475 µs on the 32,768-element shuffled write (local Arm64,
+  three process medians per version, tiering off). Use the direct loop below 4,096 or for nearby allocations.
   On local Arm64 the 50,000-element shuffled probe took 793 µs directly and 758 / 720 / 758 µs
   with 16 / 32 / 64 ahead. Unconditional staging made the 1,000-element cyclic run slower
   (3.70 → 4.97 µs at 32). The mixed-refill experiment lost at both lengths. Header warming for the
