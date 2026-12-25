@@ -24,20 +24,24 @@ namespace Nino.Core
         private static readonly FieldInfo NameTable = Field(typeof(NameObjectCollectionBase), "_entriesTable", "entriesTable");
         private static readonly FieldInfo StringTable = Field(typeof(StringDictionary), "contents", "_contents");
 
-        private readonly Dictionary<int, int> _counts = new Dictionary<int, int>(default(SaltedHashes));
-        private readonly List<int> _inserted = new List<int>();
+        private readonly Dictionary<int, int> _counts;
+        private readonly List<int> _inserted;
         private readonly IEqualityComparer _comparer;
         private readonly FieldInfo _tableField;
         private readonly object _owner;
         private int _capacity;
 
-        private LegacyHashGuard(object owner, IEqualityComparer comparer, FieldInfo tableField)
+        private LegacyHashGuard(object owner, IEqualityComparer comparer, FieldInfo tableField, int count)
         {
             _owner = owner;
             _comparer = comparer;
             _tableField = tableField;
+            // The run is fully decoded. Size only the scratch storage: changing the destination's capacity
+            // would change which initial buckets the collision check sees.
+            _counts = new Dictionary<int, int>(count, default(SaltedHashes));
             if (owner is ListDictionary)
                 return;
+            _inserted = new List<int>(count);
             if (Buckets == null || !Buckets.FieldType.IsArray ||
                 (tableField == null ? !(owner is Hashtable) : tableField.FieldType != typeof(Hashtable)))
                 NinoThrow.LegacyStorageUnavailable(owner.GetType());
@@ -60,22 +64,22 @@ namespace Nino.Core
                 return null;
 
             if (map is Hashtable table)
-                return new LegacyHashGuard(map, TableEquality(table), null);
+                return new LegacyHashGuard(map, TableEquality(table), null, count);
             if (map is OrderedMap ordered)
-                return new LegacyHashGuard(map, OrderedComparer(ordered), OrderedTable);
+                return new LegacyHashGuard(map, OrderedComparer(ordered), OrderedTable, count);
             if (map is HybridDictionary hybrid)
             {
                 if (HybridIgnoreCase?.FieldType != typeof(bool))
                     NinoThrow.LegacyStorageUnavailable(map.GetType());
                 bool ignoreCase = (bool)HybridIgnoreCase.GetValue(hybrid);
-                return new LegacyHashGuard(map, ignoreCase ? StringComparer.OrdinalIgnoreCase : null, HybridTable);
+                return new LegacyHashGuard(map, ignoreCase ? StringComparer.OrdinalIgnoreCase : null, HybridTable, count);
             }
             if (map is DictionaryBase)
             {
                 if (BaseTable?.FieldType != typeof(Hashtable))
                     NinoThrow.LegacyStorageUnavailable(map.GetType());
                 var inner = (Hashtable)BaseTable.GetValue(map);
-                return new LegacyHashGuard(map, inner == null ? null : TableEquality(inner), BaseTable);
+                return new LegacyHashGuard(map, inner == null ? null : TableEquality(inner), BaseTable, count);
             }
             // Large exact SortedList and ListDictionary runs were handled by LegacyOrderedStorage.
             NinoThrow.LegacyStorageUnavailable(map.GetType());
@@ -90,13 +94,13 @@ namespace Nino.Core
             return Equality(table, HashtableEquality);
         }
 
-        internal static LegacyHashGuard ForList(IDictionary list) => new LegacyHashGuard(list, null, null);
+        internal static LegacyHashGuard ForList(IDictionary list, int count) => new LegacyHashGuard(list, null, null, count);
 
         internal static LegacyHashGuard ForNames(NameValueCollection names, int count) =>
-            WithinBudget(count) ? null : new LegacyHashGuard(names, Equality(names, NameEquality), NameTable);
+            WithinBudget(count) ? null : new LegacyHashGuard(names, Equality(names, NameEquality), NameTable, count);
 
         internal static LegacyHashGuard ForStrings(StringDictionary strings, int count) =>
-            WithinBudget(count) ? null : new LegacyHashGuard(strings, null, StringTable);
+            WithinBudget(count) ? null : new LegacyHashGuard(strings, null, StringTable, count);
 
         private static bool WithinBudget(int count) => count - 1 <= NinoLimits.MaxHashCollisions;
 

@@ -99,6 +99,35 @@ namespace Nino.Immutable
             return array;
         }
 
+        // The span overloads of ImmutableStack.Create and ImmutableQueue.Create are absent on older Mono.
+#if NET8_0_OR_GREATER
+        internal static bool TryReadSequence<T, TFormatter>(ref Reader reader, out ReadOnlySpan<T> items)
+#else
+        internal static bool TryReadSequence<T, TFormatter>(ref Reader reader, out T[] items)
+#endif
+            where TFormatter : struct, INinoFormatter<T>
+        {
+#if NET8_0_OR_GREATER
+            // The input may start at an odd offset. Keep an aligned array on 32-bit targets.
+            if (IntPtr.Size == 8 && NinoTreeInput<T>.ReadsRaw<TFormatter>())
+            {
+                int count = reader.ReadLength(Unsafe.SizeOf<T>());
+                if (count <= 0)
+                {
+                    items = default;
+                    return count == 0;
+                }
+
+                var bytes = reader.ReadRaw(count * Unsafe.SizeOf<T>());
+                items = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(bytes)), count);
+                return true;
+            }
+#endif
+            var array = Read<T, TFormatter>(ref reader);
+            items = array;
+            return array != null;
+        }
+
         /// <summary>
         /// Returns <paramref name="collection"/>, or throws if it has fewer elements than were read: the data held an
         /// element or key twice, which a <c>HashSet&lt;T&gt;</c> or <c>Dictionary</c> member would not accept either.

@@ -35,11 +35,16 @@ namespace Nino.Immutable
                 return;
             }
 
-            var items = ImmutableCollections.Read<T, TFormatter>(ref reader);
-            object result = items == null ? null
-                : typeof(TInterface) == typeof(IImmutableStack<T>) ? ImmutableStack.CreateRange(items)
-                : typeof(TInterface) == typeof(IImmutableQueue<T>) ? ImmutableQueue.CreateRange(items)
-                : ImmutableList.CreateRange(items);
+            object result;
+            if (typeof(TInterface) == typeof(IImmutableStack<T>))
+                result = ImmutableStackFormatter<T, TFormatter>.Read(ref reader);
+            else if (typeof(TInterface) == typeof(IImmutableQueue<T>))
+                result = ImmutableQueueFormatter<T, TFormatter>.Read(ref reader);
+            else
+            {
+                var items = ImmutableCollections.Read<T, TFormatter>(ref reader);
+                result = items == null ? null : ImmutableList.CreateRange(items);
+            }
             NinoRecycler.Replace(ref value, (TInterface)result);
         }
     }

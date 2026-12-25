@@ -62,10 +62,10 @@ namespace Nino.Immutable
             public void Dispose() { }
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableQueue<T> value)
-        {
-            var array = ImmutableCollections.Read<T, TFormatter>(ref reader);
-            value = array == null ? null : ImmutableQueue.CreateRange(array);
-        }
+        public void Deserialize(ref Reader reader, ref ImmutableQueue<T> value) => value = Read(ref reader);
+
+        internal static ImmutableQueue<T> Read(ref Reader reader) =>
+            ImmutableCollections.TryReadSequence<T, TFormatter>(ref reader, out var items)
+                ? ImmutableQueue.Create<T>(items) : null;
     }
 }
