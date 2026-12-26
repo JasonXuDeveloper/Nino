@@ -226,7 +226,28 @@ Rules in short:
   call. x64 listings: the class run of a list went from 1,112 to 524 bytes, `ICommandFormatter.__ReadRun` from 2,317 to
   1,881 with nothing zeroed, `LockstepFrameFormatter.ReadBody` from 607 to 426. Local Arm64 minima: LockstepFrames 0.94
   of the base, polymorphic lists of 0, 1, 2, 8 and 64 items 0.90, 0.94, 0.95, 0.96 and 0.96, SimpleClasses and
-  MediaContent on par. The x64 timing is still to be measured.
+  MediaContent on par. On x64 the loop itself then paid for the reference: a Haswell read `LeavesInPlace` in 976 ns
+  against main's 861. So the run takes the cursor alone in a local where the bodies allow it
+  ([jit.md](jit.md), "Copy only the cursor"), which costs short lists nothing: local Arm64 reads of 1, 3, 32 and 1,000
+  leaves in place (each with up to 24 ints) went from 0.99, 0.89, 0.81 and 0.79 of main's speed to 1.06, 1.04, 1.13
+  and 1.05, and from 107 instructions a leaf to 71 (main 85).
+- Read the new objects of a flat class in a loop of their own with the body inline (`NinoFlatRuns.ReadRun`: `Held` for
+  slots that hold an object, `Made` for empty ones; the loop that meets the other kind of slot hands over to the
+  other). Why: one loop had the body inline only for held slots, so every new object was a call that saved eight
+  registers and spilled around its strings, and a new list has only empty slots. Evidence (`OrderBooks`, #587): a
+  Haswell read it in 299 us against main's 267; Linux x64 Tier1 per order now 166 instructions, 54 memory operands, 22
+  stores and 6 calls (main 157, 58, 25 and 6), where the one loop called a method of 324 instructions and 53 stack
+  accesses per order; local Arm64 cycles, 1,000 orders new from 0.95 to 0.98 of main's speed, 1,000 items in place
+  from 1.45 to 1.89. Slots filled and empty at random read 6 to 12 % slower than through the one loop, at main's speed
+  or above.
+  Tried and dropped: both bodies in one loop (87 stack accesses, 1.6 times the time on scattered items), a third body
+  for a run's leading empty slots only, one length check for the body's fixed-size parts (8 instructions for a new
+  public member); a test of the body's size before the store for a body that never leaves, and a branch per run,
+  neither faster.
+  Inside the body (`NinoItemChain`), take a string member's slot after its decoder returned (`ReadMember`): named
+  before, the address lives across the string's allocation, a store and a load per string on x64 and the last
+  callee-saved register on Arm64. Groups of three and four move the position in place; a group of two keeps the sums,
+  as a moving position is one value more across its second part (local Arm64 1 to 5 % slower).
 - Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
   `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
   fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
@@ -586,6 +607,15 @@ Rules in short:
   retained the register comparison for `int` and kept the local ratios near 1.02 and 1.15 without a
   type-specific gate. In the 1,000-element synthetic probes, `long` and a small equatable struct improved
   in both pairs. `Guid` and a long-backed enum were mixed.
+  That holds for integers and enums (`HashTables.Plan<T>.Pairs`, a field because .NET 8 does not fold the question,
+  [jit.md](jit.md)). Link every other value one at a time and test the hash before the values, as the BCL does.
+  `double` and `float` hash and compare through small BCL methods, which stay calls where the JIT compiled the pair
+  loop as cold ([jit.md](jit.md), "Give a loop that small collections skip"). A struct's comparison can be a call with
+  the value on the stack, and two structs at a time need about 17 live values against x64's 15 registers. The runners
+  read `HashSet<NinoNullable<int>>` in pairs at 0.74-0.89 of main's speed on four CPUs (run 51725228524). Linux x64
+  Tier1 instructions / memory operands / stores: main 38/13/7 or 32/9/5 a value (its two loops), in pairs
+  68-81/33-42/17-22 for two, now 29/8/5 a value (#587). The M4 hides this: there struct values in pairs still read 7
+  to 13 % faster than one at a time (both faster than main), so judge this loop by its x64 listing and the runners.
   Keep the high half of the FastMod products in the native-width bucket calculation. The shifts already
   zero-extend them. Reuse the original bucket head for the dictionary entry's next link so validation and linking
   share the load. The x64 cross-JIT empty-bucket paths dropped from 44 to 40 instructions per pair for

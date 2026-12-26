@@ -41,6 +41,19 @@ public class TimeZoneInfoTests
         }
     }
 
+    /// <summary>Ids that name a folder of the system's zone files, or no file it can open.</summary>
+    [TestMethod]
+    public void ACustomZoneWithAnUnreadableIdRoundTrips()
+    {
+        foreach (string id in new[] { "Europe", "America/Argentina", "../zoneinfo", "Europe/Berlin/x" })
+        {
+            var custom = TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.FromHours(3), "mine", "mine");
+            var read = RoundTrip(custom);
+            Assert.AreEqual(id, read.Id);
+            Assert.AreEqual(TimeSpan.FromHours(3), read.BaseUtcOffset, id);
+        }
+    }
+
     [TestMethod, DoNotParallelize]
     public void ClearCachedDataDropsRememberedZones()
     {

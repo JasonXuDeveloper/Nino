@@ -178,6 +178,13 @@ namespace Nino.Core.Internal
             /// <summary>Whether an element the set added has its bucket walked (<see cref="Walk{T}"/>).</summary>
             public static readonly bool Walks = Decides(true, typeof(T) == typeof(string),
                 RuntimeHelpers.IsReferenceOrContainsReferences<T>(), walks: true);
+
+            /// <summary>Whether <see cref="TryLinkRawSet{T}"/> links two values at a time: only integers. Two structs
+            /// leave no register for the table's state, and the hash and Equals of a float stay calls in a loop the
+            /// JIT compiled while it had only seen sets of one value. A field, as .NET 8's JIT calls for IsPrimitive.
+            /// </summary>
+            public static readonly bool Pairs = (typeof(T).IsPrimitive || typeof(T).IsEnum) &&
+                typeof(T) != typeof(float) && typeof(T) != typeof(double);
         }
 
         // The plan of a set's or a dictionary's entries: string keys of a table that protects itself (GuardsString*) are
@@ -350,33 +357,41 @@ namespace Nino.Core.Internal
             ref byte first = ref First(Entries(set)), entry = ref first;
             int size = Unsafe.SizeOf<T>(), stride = Stride<T, T>(set: true);
             int i = 0;
-            for (; i + 1 < count; i += 2)
+            if (Plan<T>.Pairs)
             {
-                T firstKey = NinoUnsafe.Read<T>(ref source);
-                T secondKey = NinoUnsafe.Read<T>(ref source, size);
-                source = ref Unsafe.Add(ref source, 2 * size);
-                int firstHash = Hash(firstKey) & mask;
-                int secondHash = Hash(secondKey) & mask;
-                // Compute both addresses before linking. The second add reads its head after the first add.
-                ref int firstHead = ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)firstHash, length, multiplier));
-                ref int secondHead = ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)secondHash, length, multiplier));
-                Key<T, T>(ref entry, set: true) = firstKey;
-                LinkEntry<T, T>(set, ref firstHead, ref entry, i, ref first, 0, firstKey, firstHash, bias, set: true,
-                    matchHash: false);
-                entry = ref Unsafe.Add(ref entry, stride);
-                Key<T, T>(ref entry, set: true) = secondKey;
-                LinkEntry<T, T>(set, ref secondHead, ref entry, i + 1, ref first, 0, secondKey, secondHash, bias,
-                    set: true, matchHash: false);
-                entry = ref Unsafe.Add(ref entry, stride);
+                for (; i + 1 < count; i += 2)
+                {
+                    T firstKey = NinoUnsafe.Read<T>(ref source);
+                    T secondKey = NinoUnsafe.Read<T>(ref source, size);
+                    source = ref Unsafe.Add(ref source, 2 * size);
+                    int firstHash = Hash(firstKey) & mask;
+                    int secondHash = Hash(secondKey) & mask;
+                    // Compute both addresses before linking. The second add reads its head after the first add.
+                    ref int firstHead = ref Unsafe.Add(ref firstBucket,
+                        (nint)FastBucket((uint)firstHash, length, multiplier));
+                    ref int secondHead = ref Unsafe.Add(ref firstBucket,
+                        (nint)FastBucket((uint)secondHash, length, multiplier));
+                    Key<T, T>(ref entry, set: true) = firstKey;
+                    LinkEntry<T, T>(null, ref firstHead, ref entry, i, ref first, 0, firstKey, firstHash, bias,
+                        set: true, owner: typeof(HashSet<T>), matchHash: false);
+                    entry = ref Unsafe.Add(ref entry, stride);
+                    Key<T, T>(ref entry, set: true) = secondKey;
+                    LinkEntry<T, T>(null, ref secondHead, ref entry, i + 1, ref first, 0, secondKey, secondHash, bias,
+                        set: true, owner: typeof(HashSet<T>), matchHash: false);
+                    entry = ref Unsafe.Add(ref entry, stride);
+                }
             }
 
-            if (i < count)
+            // The hash is compared first: a struct's Equals may be a call.
+            for (; i < count; i++)
             {
                 T key = NinoUnsafe.Read<T>(ref source);
+                source = ref Unsafe.Add(ref source, size);
                 int hash = Hash(key) & mask;
                 Key<T, T>(ref entry, set: true) = key;
-                LinkEntry<T, T>(set, ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)hash, length, multiplier)),
-                    ref entry, i, ref first, 0, key, hash, bias, set: true, matchHash: false);
+                LinkEntry<T, T>(null, ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)hash, length, multiplier)),
+                    ref entry, i, ref entry, i, key, hash, bias, set: true, owner: typeof(HashSet<T>));
+                entry = ref Unsafe.Add(ref entry, stride);
             }
 
             PublishCount(set, count, in SetFields);

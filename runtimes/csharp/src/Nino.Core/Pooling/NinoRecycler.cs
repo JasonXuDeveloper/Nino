@@ -147,7 +147,14 @@ namespace Nino.Core
         internal static void DiscardNullable<T>(ref T? value) where T : struct
         {
             if (NinoRecycler<T?>.Handler != null)
-                RecycleNullable(value);
+            {
+                // Cleared before the call: a slot needed after it is stored to the stack by every value a loop reads.
+                T? old = value;
+                value = null;
+                RecycleNullable(old);
+                return;
+            }
+
             value = null;
         }
 

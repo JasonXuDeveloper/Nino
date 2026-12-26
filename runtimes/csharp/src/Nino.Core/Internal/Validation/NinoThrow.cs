@@ -28,7 +28,9 @@ namespace Nino.Core.Internal
 
         [MethodImpl(Cold)]
         public static void EndOfData() =>
-            throw new NinoDataException("Nino: unexpected end of data.");
+            throw new NinoDataException(EndOfDataMessage);
+
+        private const string EndOfDataMessage = "Nino: unexpected end of data.";
 
         /// <summary>A payload larger than an array can hold (what a checked size computation throws).</summary>
         [MethodImpl(Cold)]
@@ -81,7 +83,10 @@ namespace Nino.Core.Internal
 
         [MethodImpl(Cold)]
         public static void InvalidPresence(int value) =>
-            throw new NinoDataException($"Nino: invalid presence byte {value} (only 0, null, and 1, a value).");
+            throw new NinoDataException(PresenceMessage(value));
+
+        private static string PresenceMessage(int value) =>
+            $"Nino: invalid presence byte {value} (only 0, null, and 1, a value).";
 
         [MethodImpl(Cold)]
         public static void InvalidSlot() =>
@@ -90,14 +95,12 @@ namespace Nino.Core.Internal
         /// <summary>
         /// A presence byte that is not null where only null fits: the end of the data (no byte, or a value's flag
         /// with fewer bytes after it than the value takes, <paramref name="presence"/> -1 or 1), else an invalid byte.
+        /// It throws by itself: calling the two helpers would make it a method that returns to the JIT (see
+        /// <see cref="Cold"/>).
         /// </summary>
         [MethodImpl(Cold)]
-        public static void NotNull(int presence)
-        {
-            if (presence is -1 or 1)
-                EndOfData();
-            InvalidPresence(presence);
-        }
+        public static void NotNull(int presence) =>
+            throw new NinoDataException(presence is -1 or 1 ? EndOfDataMessage : PresenceMessage(presence));
 
         /// <summary>A collection or member changed while it was being written.</summary>
         [MethodImpl(Cold)]

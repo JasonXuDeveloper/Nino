@@ -300,7 +300,6 @@ partial class CollectionsTest
     private static readonly byte[] NinoDirectSequenceBagSmallBytes;
     private static readonly byte[] MemoryPackDirectSequenceBagSmallBytes;
     private static readonly byte[] LuminPackDirectSequenceBagSmallBytes;
-    private static readonly byte[] NinoDirectSequenceArrayListBytes;
     private static readonly byte[] NinoSelfTreeBytes;
     private static readonly byte[] MemoryPackSelfTreeBytes;
     private static readonly byte[] NinoJaggedIntsBytes;
@@ -675,8 +674,6 @@ partial class CollectionsTest
         MemoryPackDirectSequenceBagSmallBytes = MemoryPackSerializer.Serialize(DirectSequenceBagSmall);
         LuminPackDirectSequenceBagSmallBytes = LuminPackBuffers.Bytes(DirectSequenceBagSmall, (v, w) => LuminPackSerializer.Serialize(v, w));
 
-        NinoDirectSequenceArrayListBytes = NinoSerializer.Serialize(DirectSequenceArrayList);
-
         NinoSelfTreeBytes = NinoSerializer.Serialize(SelfTree);
         MemoryPackSelfTreeBytes = MemoryPackSerializer.Serialize(SelfTree);
 
@@ -823,7 +820,6 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceQueueSmall), NinoDirectSequenceQueueSmallBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceStackSmall), NinoDirectSequenceStackSmallBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceBagSmall), NinoDirectSequenceBagSmallBytes.Length);
-        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDirectSequenceArrayList), NinoDirectSequenceArrayListBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSelfTree), NinoSelfTreeBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeJaggedInts), NinoJaggedIntsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNestedLists), NinoNestedListsBytes.Length);
@@ -4412,20 +4408,6 @@ partial class CollectionsTest
         ConcurrentBag<int> result = default;
         LuminPackSerializer.Deserialize(LuminPackDirectSequenceBagSmallBytes, ref result);
         return result;
-    }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceArrayListSerialize")]
-    public int NinoSerializeDirectSequenceArrayList()
-    {
-        _ninoBuffer.ResetWrittenCount();
-        NinoSerializer.Serialize(DirectSequenceArrayList, _ninoBuffer);
-        return _ninoBuffer.WrittenCount;
-    }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("DirectSequenceArrayListDeserialize")]
-    public object NinoDeserializeDirectSequenceArrayList()
-    {
-        return NinoDeserializer.Deserialize<System.Collections.ArrayList>(NinoDirectSequenceArrayListBytes);
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("SelfTreeSerialize")]

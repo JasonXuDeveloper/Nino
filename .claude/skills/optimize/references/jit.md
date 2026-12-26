@@ -170,6 +170,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   `SimpleClass`'s top-level writer through its `Dictionary<int,string>` member before the kind test folded.
   Giving that fallback a full state copy restored Arm64 Tier1 stack accesses from 181 to 24 in
   `__SerializeTop` and from 184 to 22 in `__WriteTop`.
+  A body that reads through a local reader needs the same for every call left out of line, even one that never runs
+  there: the JIT marks the address before it folds a property whose body has `||`, or a `static readonly` read
+  through an inlined method. Give the call a copy (`CopyTo` both ways), or write its test out in the `if` ("Tests that
+  must fold" below). One such call left is as bad as four: on Windows x64 `SimpleClass.__ReadBodyFresh` had 110 stack
+  accesses with `DictionaryFormatter.ReadCursor`, `MergeDestination.ReadRefill`, `NinoDictionary.ReadFormattedEntries`
+  and `ReadNewStringValues` taking the local (the last two dead there), no fewer with three of them out of the way, and
+  40 with all four (main 20, #587).
+  Count such a body along the blocks that run, not over the whole method: each copy sits in a cold block. On Linux x64
+  that body is 71 instructions longer than when it read through the caller's reader, yet a new value runs 5 more, with
+  64 memory operands and 26 stores instead of 75 and 33 (main 65 and 26).
   An instance method of `Reader` or `Writer` left out of line passes `this` the same way: `Reader.ReadString(current)`
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
@@ -225,6 +235,29 @@ where that is so, and its x64 sizes are listings, not throughput.
   `CombatEventLog.__WriteBody` 1,766 to 1,533 bytes and 57 to 25 stack accesses; LuminPack's `CharacterSaveData`
   serialize 0.89-0.92 of the base, a `List<ItemBase>` of 40 subtypes 0.88-0.91, `GuildInfo` 0.89, the whole read
   0.97. A region a flat body opens ends the same with the default fields (nothing was deferred inside it). Declare a formatter `Flat` (`[NinoFormatterTraits]`) only with a runner A/B of a class holding it: a raw value tuple declared Flat made ProbeTupA..H write their bodies inline and `__SerializeTop`, and PolymorphicTest's GenericUnmanagedTupleBase serialized at 0.84-0.90 of the base's speed on 9V74, 7763 and N2 (run 46354325994, #491); value tuples stay PreservesReadContext only.
+  Read a run of classes, and an out-of-line body whose members are all raw or flat, through such a local too
+  (`NinoRuns.ReadClassElements` for the formatters the generator marks `INinoCursorBody`; `TypeModel.LocalReadBody`),
+  and give back the position alone (`Reader.CopyPositionTo`). Why: through the caller's reader every member loads the
+  pointer and the bytes left and stores both, and a local whose other fields go back too keeps them alive over the
+  loop, which x64 has no registers for (`LeavesInPlace`: 266 instructions and 40 stack accesses, Windows x64). Test
+  `Depth` once, before the run: it is 0 in the local, so each body's own test folds away, and a deeper run takes the
+  same loop on the caller's reader. Evidence (#587, Linux x64 Tier1 listings, instructions / memory operands / stores
+  per element: main, through the caller's reader, through the local): `FixedClasses` 39/16/7, 41/20/9, 39/16/7;
+  `NullableFieldsArray` 45/22/10, 46/26/12, 45/22/10; `LeavesInPlace` 65/20/7 and a call to Memmove, 71/36/15,
+  77/27/11 with its list copied inline. With Linux's five callee-saved registers and a frame pointer the data pointer
+  still takes a stack slot per leaf there, as in main's loop. A Haswell read the second form in 1,513 ns against
+  main's 1,368, 2,480 against 2,382 and 976 against 861. Local Arm64, 1,000 `FixedClass` read in place: 1,535,
+  2,249 and 1,483 ns. .NET 10 gains the same (37, 45 and 34 Arm64 instructions each). .NET 8 gains nothing from the
+  run's local: its listing keeps `ReadLoop` a call that takes the local by address, 20 instructions more a run, and one
+  `FixedClass` read in place there at 0.86 of main's speed (0.93 through the caller's reader; 1,000 cost the same).
+  Fuzz a change to these readers with the targets `Cursor` and `CursorUntrusted`: a planted local reader that saw 4
+  bytes too many over a run of classes went unseen by the other 23 targets in 115 s.
+- Make a cold helper on a loop's path one that cannot return: the JIT treats code after a call to a method that only
+  throws as dead, but a helper that calls such a method has a `ret`, so whatever the loop needs after it stays on the
+  stack every round. Write the `throw` in the helper itself (`NinoThrow.NotNull(int)`), and let a helper that does
+  return be the last thing its path does (`NinoRecycler.DiscardNullable` stores null first, then recycles the old
+  value). Evidence: `Dictionary<int, int?>` stored each pair's slot address for its null path; the Linux x64 read loop
+  went from 29 instructions, 10 memory operands and 5 stores to 28, 9 and 4 (main 24, 7 and 4; #587).
 - Give a collection loop whose element formatter is a call (a dispatch, a body too large to inline) a generated loop
   of its own with that work inline and the writer or reader in a local, instead of a call per element with the cursor
   in memory. Why: the call and the cursor's round trip through memory cost more than the work they wrap. Evidence:
@@ -310,6 +343,32 @@ where that is so, and its x64 sizes are listings, not throughput.
   two `vmovups`; written `Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32` at each site, the x64
   listing was identical to main. A `|` of a constant and a field does not fold either: R2R x86 kept the field load
   and its class-init helper call.
+  In an argument of an inlined method, join two constants with `|`, never `&&` or `||`: those compile to branches,
+  so the argument is a temporary and the callee's test folds only after loop inversion. `HashTables.TryLinkRawSet`
+  passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined `NinoNullable<T>.Equals` its
+  Windows x64 loop went from 33-36 instructions and 9-10 stores a value to 28 and 5 (Linux 29 and 5; #587). A literal
+  is better still: ask once around the loop and pass `true` or `false` in each.
+- Ask `typeof(T).IsPrimitive` in a `static readonly` field read before the loop (`HashTables.Plan<T>.Pairs`), never in
+  the loop or once per collection, and list a loop that gains a question about its type on .NET 8 as well as on
+  .NET 11. .NET 11's JIT folds `IsPrimitive` and `IsEnum`; .NET 8's folds `IsEnum` only and calls
+  `RuntimeTypeHandle.GetCorElementType` for the other. Evidence (#587, Arm64): `TryLinkRawSet` asked per value had the
+  right .NET 11 listing and passed every test, and on .NET 8 raw sets of 32 to 1,000 values read at 0.25 to 0.58 of
+  main's speed (local). Asked once per set they were back at 1.00 to 1.34, but `int` sets of up to 16 values still
+  lost 2 to 8 ns; read from the field they lose nothing (`TryLinkRawSet<int>` 283 -> 260 instructions, one call
+  fewer), and the .NET 11 listing is the same. Native AOT folds no such field and keeps both loops.
+- Give a loop that small collections skip no small BCL method to call: .NET compiles what the first calls skipped as
+  cold, for good, and in cold code `double.GetHashCode` and `double.Equals` stay calls. Evidence (#587, M4, .NET 11,
+  main's cycles over ours, new; in place): `HashSet<double>` linked two values at a time read 32 to 1,000 values at
+  1.13 to 1.36 in a process that read only such sets, but 32 at 0.93; 0.86 and 1,000 at 0.80; 0.78 in one that read
+  sets of 1 to 8 first (about 55 instructions a value instead of 35). Linked one at a time, from the first value on,
+  it is at 1.01 to 1.17, and at 0.95 to 1.14 after small sets. Integers compare without a call and lose nothing. Time
+  such a loop in both kinds of process.
+- Tell a shared loop what a formatter's body does by a marker interface tested in the `if`
+  (`typeof(INinoCursorBody).IsAssignableFrom(typeof(TFormatter))`), not by a new flag in `NinoKind<TFormatter>.Traits`,
+  where the path not taken is a loop: Native AOT does not fold that `static readonly`, so it keeps both loops for
+  every type. And write a helper with one caller out in that caller when the code is generic over a class: ILC compiles
+  each generic method called there once more per type, even one it inlines or one behind a test that folds. The deep
+  run's loop as a helper added 50 and 56 KB to the benchmarks' AOT code in two forms, written out 17 KB (1.0 %, #587).
 - Choose a formatter's path on .NET 8+ by `default(TFormatter) is IMarker` (a struct's box tested against an
   interface, folded while the call is imported), not by a `static readonly` field read through an inlined method
   (`RawFormatter.Is<T, TFormatter>()`), when the path not taken touches a struct's fields: the dead path is imported,

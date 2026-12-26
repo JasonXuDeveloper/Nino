@@ -476,26 +476,20 @@ namespace Nino.Core.CompilerServices
         /// Memory over it); else <see cref="CopyToNew"/>. NinoRuns.Read writes these steps out, keeping only the
         /// overlapping copy of single bytes: it is inlined into every collection's read and the JIT prices its whole
         /// IL with the calls, and either this call or the Arm64 copy for any T left it out of line in IList&lt;int?&gt;'s
-        /// read (asm.py --inline: "inline exceeds budget", 16 to 24 stack accesses). Raw lists opt into fixed
-        /// 32- and 64-byte copies to avoid a call for short payloads nested in object reads.
+        /// read (asm.py --inline: "inline exceeds budget", 16 to 24 stack accesses). Raw lists pass
+        /// <paramref name="preferShortCopy"/> and copy up to 64 bytes inline, whatever the size: most lists inside
+        /// objects are that short, and a call for each costs more than the copy. Larger ones call, as Copy's vector
+        /// loops inlined into every read slowed the reads around them (<see cref="CopyToNew"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void CopyElements(ref byte destination, ref byte source, uint size, bool mayOverlap,
             bool preferShortCopy = false)
         {
-            if (preferShortCopy)
+            if (preferShortCopy && size <= 64)
             {
-                // Both helpers load the whole source before storing, even when existing list storage aliases it.
-                if (size == 32)
-                {
-                    Copy16To32(ref destination, ref source, 32);
-                    return;
-                }
-                if (size == 64)
-                {
-                    Copy33To64(ref destination, ref source, 64);
-                    return;
-                }
+                // Right where existing list storage aliases the source: these copies load all before they store any.
+                Copy(ref destination, ref source, size);
+                return;
             }
 #if NET8_0_OR_GREATER
             if (IsArm64Short(size))

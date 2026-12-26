@@ -642,6 +642,74 @@ namespace Nino.UnitTests
             Assert.AreSame(name, target.Name);
         }
 
+        /// <summary>
+        /// A run whose slots hold an object here and nothing there, which takes a loop for each kind (#587): an object
+        /// is read into, an empty slot gets a new one, null empties its slot, and bad data is rejected at either kind.
+        /// </summary>
+        [TestMethod]
+        public void RunsOverHeldAndEmptySlots()
+        {
+            ReadsOverSlots((count, seed) => Manys(count, false, seed));
+            ReadsOverSlots(Outers); // a subtype in one of its members leaves the run
+        }
+
+        private static void ReadsOverSlots<T>(Func<int, int, T[]> values) where T : class
+        {
+            var random = new Random(5);
+            var patterns = new (string Name, Func<int, int, bool> Holds)[]
+            {
+                ("none", (_, _) => false), ("all", (_, _) => true), ("every other", (i, _) => i % 2 == 1),
+                ("first half", (i, n) => i < n / 2), ("second half", (i, n) => i >= n / 2),
+                ("last", (i, n) => i == n - 1), ("random", (_, _) => random.Next(2) == 0),
+            };
+            foreach (int count in new[] { 1, 2, 3, 18, 100 })
+            foreach (bool nulls in new[] { false, true })
+            foreach (var (name, pattern) in patterns)
+            {
+                string what = $"{typeof(T).Name}, {count} over {name}{(nulls ? ", with nulls" : "")}";
+                var source = values(count, 1).Select(v => nulls && random.Next(3) == 0 ? null : v).ToArray();
+                var holds = Enumerable.Range(0, count).Select(i => pattern(i, count)).ToArray();
+                T[] Slots() => values(count, 2).Select((v, i) => holds[i] ? v : null).ToArray();
+                byte[] data = NinoSerializer.Serialize(source);
+
+                var array = Slots();
+                var before = (T[])array.Clone();
+                NinoDeserializer.Deserialize(data, ref array);
+                Check(array);
+                before = Slots();
+                var list = before.ToList();
+                NinoDeserializer.Deserialize(data, ref list);
+                Check(list);
+                // A list that grows: its new slots are empty, whatever the others hold.
+                list = before.Take(count / 2).ToList();
+                before = list.Concat(new T[count - list.Count]).ToArray();
+                NinoDeserializer.Deserialize(data, ref list);
+                Check(list);
+
+                for (int i = 0, end = 4; i < count && count < 100; i++)
+                {
+                    var bad = (byte[])data.Clone();
+                    bad[end] = 7;
+                    end += NinoSerializer.Serialize(source[i]).Length;
+                    byte[] cut = data.AsSpan(0, end - 1).ToArray();
+                    foreach (byte[] rejected in new[] { bad, cut })
+                    {
+                        array = Slots();
+                        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(rejected, ref array),
+                            $"{what}: element {i} {(rejected == bad ? "with presence 7" : "cut")}");
+                    }
+                }
+
+                void Check(IList<T> read)
+                {
+                    CollectionAssert.AreEqual(data, NinoSerializer.Serialize(read.ToArray()), what);
+                    for (int i = 0; i < count; i++)
+                        if (source[i] != null && before[i] != null)
+                            Assert.AreSame(before[i], read[i], $"{what}: element {i} kept");
+                }
+            }
+        }
+
         [TestMethod]
         public void FlatRunRetainsMatchingShortStrings()
         {
@@ -661,6 +729,66 @@ namespace Nino.UnitTests
                 if (i < 6)
                     Assert.AreSame(previous[i], target[i].Name);
             }
+        }
+
+        /// <summary>
+        /// A class body that reads on a local reader (#587) gets its position back from a dictionary filled out of
+        /// line: the members after it, and the elements after the body, start where they should.
+        /// </summary>
+        [TestMethod]
+        public void BodiesWithDictionariesKeepTheirPlace()
+        {
+            foreach (int count in new[] { 1, 2, 40 })
+            {
+                var values = Mapped(count, 1);
+                byte[] data = NinoSerializer.Serialize(values);
+                CollectionAssert.AreEqual(Describe(values), Describe(NinoDeserializer.Deserialize<FlatMaps[]>(data)));
+                CollectionAssert.AreEqual(Describe(values), Describe(NinoDeserializer.Deserialize<List<FlatMaps>>(data)));
+                // Other keys, more and fewer pairs, and null where the data has a dictionary.
+                var into = Mapped(count, 2);
+                NinoDeserializer.Deserialize(data, ref into);
+                CollectionAssert.AreEqual(Describe(values), Describe(into));
+
+                byte[] one = NinoSerializer.Serialize(values[0]);
+                CollectionAssert.AreEqual(Describe(values.Take(1)),
+                    Describe(new[] { NinoDeserializer.Deserialize<FlatMaps>(one) }));
+                var existing = Mapped(1, 2)[0];
+                NinoDeserializer.Deserialize(one, ref existing);
+                CollectionAssert.AreEqual(Describe(values.Take(1)), Describe(new[] { existing }));
+                for (int cut = 0; cut < one.Length; cut++)
+                {
+                    byte[] prefix = one.AsSpan(0, cut).ToArray();
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatMaps>(prefix), $"cut {cut}");
+                    var target = Mapped(1, 2)[0];
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(prefix, ref target),
+                        $"cut {cut} into an object");
+                }
+            }
+
+            static FlatMaps[] Mapped(int count, int seed)
+            {
+                var random = new Random(seed);
+                return Enumerable.Range(0, count).Select(i => i % 11 == 7 ? null : new FlatMaps
+                {
+                    Name = "name" + i,
+                    Names = Map(() => random.Next(3) == 0 ? null : "value" + random.Next(1000)),
+                    Counts = Map(() => random.Next()),
+                    Stamps = Map(() => random.Next() * 5L),
+                    Own = random.Next(4) == 0 ? null : new FlatNames(Map(() => "own" + random.Next(1000)) ?? new()),
+                    Items = Enumerable.Range(0, random.Next(5)).ToList(),
+                    Last = "last" + i,
+                }).ToArray();
+
+                Dictionary<int, TValue> Map<TValue>(Func<TValue> value) => random.Next(5) == 0 ? null
+                    : Enumerable.Range(0, random.Next(1, 12)).ToDictionary(k => k * random.Next(1, 3) * 100 + k, _ => value());
+            }
+
+            static string[] Describe(IEnumerable<FlatMaps> values) => values.Select(v => v == null ? "null" :
+                string.Join(" ", v.Name, Pairs(v.Names), Pairs(v.Counts), Pairs(v.Stamps), Pairs(v.Own),
+                    string.Join(",", v.Items), v.Last)).ToArray();
+
+            static string Pairs<TValue>(Dictionary<int, TValue> map) =>
+                map == null ? "null" : "{" + string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}:{p.Value}")) + "}";
         }
 
         [TestMethod]

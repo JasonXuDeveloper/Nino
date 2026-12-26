@@ -170,14 +170,21 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
-            int size = default(T1).ReadAt(ref source, available, ref item, fresh);
+            // The position moves in place, so no part adds up its start again. The second part of a group of two keeps
+            // only the size across its calls and would keep two values this way: that group adds the sizes.
+            int left = available;
+            int size = default(T1).ReadAt(ref source, left, ref item, fresh);
             if (size < 0 && default(T1).Leaves)
                 return size;
-            size += default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
+            source = ref Unsafe.Add(ref source, (nint)(uint)size);
+            left -= size;
+            size = default(T2).ReadAt(ref source, left, ref item, fresh);
             if (size < 0 && default(T2).Leaves)
                 return size;
-            return size + default(T3).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
-                fresh);
+            source = ref Unsafe.Add(ref source, (nint)(uint)size);
+            left -= size;
+            size = default(T3).ReadAt(ref source, left, ref item, fresh);
+            return available - left + size;
         }
     }
 
@@ -264,17 +271,25 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
-            int size = default(T1).ReadAt(ref source, available, ref item, fresh);
+            // As the group of three.
+            int left = available;
+            int size = default(T1).ReadAt(ref source, left, ref item, fresh);
             if (size < 0 && default(T1).Leaves)
                 return size;
-            size += default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
+            source = ref Unsafe.Add(ref source, (nint)(uint)size);
+            left -= size;
+            size = default(T2).ReadAt(ref source, left, ref item, fresh);
             if (size < 0 && default(T2).Leaves)
                 return size;
-            size += default(T3).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
+            source = ref Unsafe.Add(ref source, (nint)(uint)size);
+            left -= size;
+            size = default(T3).ReadAt(ref source, left, ref item, fresh);
             if (size < 0 && default(T3).Leaves)
                 return size;
-            return size + default(T4).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
-                fresh);
+            source = ref Unsafe.Add(ref source, (nint)(uint)size);
+            left -= size;
+            size = default(T4).ReadAt(ref source, left, ref item, fresh);
+            return available - left + size;
         }
     }
 }

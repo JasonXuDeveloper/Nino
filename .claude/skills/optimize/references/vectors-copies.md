@@ -8,7 +8,7 @@ were timed on a local Apple M4 (Arm64, default JIT) or, where they say so, on an
 evidence is listings only (Crossgen2, cross-JIT), and the rules lists mark them "M4". Measure on native x64 before
 carrying such a threshold or verdict there (`benchmark`).
 
-Contents: [Rules](#rules), [Short copies on Arm64](#short-copies-on-arm64), [Long copies and
+Contents: [Rules](#rules), [Short copies](#short-copies), [Long copies and
 writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#masked-copy).
 
 ## Rules
@@ -21,8 +21,9 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   reads on Arm64 are unmeasured since.
 - Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
   loop up to 16 KB. Test `Overlaps` first where source and destination could overlap and use the BCL move for
-  that case. Keep the measured BCL moves for up to 64 bytes in `ListFormatter` reads and for BCL types that hide
-  their storage (`StringBuilder.CopyTo` before .NET 8, `BitArray.CopyTo` before .NET 10).
+  that case. Keep the measured BCL moves for BCL types that hide their storage (`StringBuilder.CopyTo` before .NET 8,
+  `BitArray.CopyTo` before .NET 10).
+- Copy a raw list of up to 64 bytes inline whatever its size, and call for a longer one ("Short copies" below; M4).
 - Keep the existing copies for raw arrays of zero to two elements, the overlap-safe span copy where a caller-owned
   buffer overlaps the source (skip ClearPadding without padding) and the raw list writer (M4).
 - Choose long copies by vector width, size and destination. Measure across source and destination phases.
@@ -59,15 +60,29 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   and carrying flags between vectors failed to give a repeatable win. The five-vector Tier 1 loop went
   from five presence tests to four. The Neoverse-N2 gain is unmeasured.
 
-## Short copies on Arm64
+## Short copies
 
 - Call the common copy kernel directly after a raw array or list reader has established its layout and source
   bounds. The shared checked payload reader repeated the layout decision on those paths. The converted and
   checked reads still own their own validation before publishing the destination.
-- Keep the raw list's 32- and 64-byte reads in the fixed-width copy helpers. The Arm64 pooled-leaf listing
-  called `CopyToNew` for each short list after #295 moved that copy into the shared payload path. The fixed
-  helpers load the whole source before writing the destination, preserving overlap. A short span copy
-  was inconclusive in the local pooled graph probe. The fixed-width version improved all four alternating pairs.
+- Copy a raw list of up to 64 bytes inline whatever its size (`NinoUnsafe.CopyElements` with `preferShortCopy`, for
+  `UnmanagedListFormatter.Read`), and call `CopyToNew` above that. Why: most lists inside objects are that short, and
+  the call costs more than the copy. A test for exactly 32 and 64 bytes served those two sizes, which are the ones the
+  benchmark reads, and left a call for every other. Evidence (#587, M4, .NET 11, main's cycles over ours, 32 objects
+  with a list each read in place, a process per size):
+
+  | Ints per list | Exactly 32 or 64 bytes | Memmove to 64 bytes (main) | 16 to 64 inline, Memmove below | Inline |
+  |---|---|---|---|---|
+  | 0 to 6 | 0.81 to 0.88 | 1.01 to 1.05 | 0.94 to 1.20 | 1.05 to 1.20 |
+  | 8, 16 | 1.33, 1.26 | 1.03 | 1.20, 1.19 | 1.20, 1.19 |
+  | 10 to 48 | 0.91 to 1.13 | 1.03 to 1.13 | 1.05 to 1.17 | 1.04 to 1.17 |
+  | at random, 0 to 3 up to 0 to 64 | 0.86 to 1.04 | 0.96 to 1.04 | 0.98 to 1.09 | 1.03 to 1.10 |
+
+  It is 40 x64 instructions more per list member, with no stack access and no call; x64 is listed, not timed. Inline
+  only these sizes: with `Copy`'s vector loops inlined into every read as well, the runners read `LeavesInPlace` 26 %
+  slower on x64 and 41 % on Arm64 (6af50fa, undone in e02d23c96). Go through `Copy`, never its parts (`Copy16To32`,
+  `Copy33To64`): they load all before they store any, so storage that aliases the input stays right, but only `Copy`
+  asks whether a 32-bit process may move 16 bytes unaligned (`UnalignedWide32`), and the wire does not align a list.
 - Separate the fixed-class body copy from the raw-list copy when investigating CPU-specific changes.
   In 9V45 job 145960925660, FixedClass went from 5.51 to 5.35 ns, from 4.74 to 5.49 ns, and from 4.73
   to 5.35 ns across the three rounds. Its generated read copies a constant 40-byte body with `cpblk`;
