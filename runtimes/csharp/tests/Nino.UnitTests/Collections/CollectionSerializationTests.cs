@@ -4,6 +4,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -651,6 +653,50 @@ public class CollectionSerializationTests
         Assert.AreEqual(100, pairs.Length);
         foreach (var pair in pairs)
             Assert.AreEqual(-pair.Key, pair.Value);
+    }
+
+    [TestMethod]
+    [DoNotParallelize] // Forces process-wide compacting collections.
+    public void APairRunEndsAtItsLastEntryWhileTheHeapMoves()
+    {
+        // A pair's reference comes first, so the run starts at the key inside the entry, and the address one entry after
+        // the last key is the next object's: here one that stays where it is, while the pairs move into the room before.
+        string text = new string('v', 20);
+        Check(i => new KeyValuePair<DateTimeOffset, string>(new DateTimeOffset(i, TimeSpan.Zero), text));
+        Check(i => new KeyValuePair<int?, string>(i, text));
+
+        static void Check<T>(Func<int, T> pair)
+        {
+            const int count = 17;
+            _ = new T[count]; // the type is loaded: the two objects below are neighbors
+            LeaveRoom();
+            var pairs = new T[count];
+            var next = GCHandle.Alloc(new byte[64], GCHandleType.Pinned);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                    pairs[i] = pair(i);
+                byte[] expected = NinoSerializer.Serialize(pairs);
+                int growths = 0;
+                using var buffer = new NinoArrayBufferWriter(0, new RentCallbackPool(() =>
+                {
+                    Assert.IsLessThan(4, ++growths, "The run went past its last entry.");
+                    if (growths == 2)
+                        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                }));
+                NinoSerializer.Serialize(pairs, buffer);
+                CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray(), typeof(T).ToString());
+                Assert.IsGreaterThanOrEqualTo(2, growths);
+            }
+            finally
+            {
+                next.Free();
+            }
+        }
+
+        // Out of line: unoptimized code keeps what a method allocated until it returns.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void LeaveRoom() => GC.KeepAlive(new byte[1024]);
     }
 
     private sealed class RentCallbackPool : ArrayPool<byte>
