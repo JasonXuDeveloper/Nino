@@ -431,8 +431,66 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   direct and inlined. Step by `run.Stride`, never by `Unsafe.SizeOf<T>()`: a set's run is its entries. Evidence (local
   Arm64 cycles over main 94bbf9f15, .NET 10 / 11 / 8, 32 `Tuple<int, string>`): an array 0.89 / 0.85 / 0.75, a
   `LinkedList` 0.81 / 0.83 / 0.73, the values of a `ConcurrentDictionary` 0.78 / 0.80 / 0.66. The values of a
-  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94: `NinoDictionary.ReadEntries` takes its inlined `ReadMixedItems` only
-  where the value's formatter has no `ReadRun`.
+  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94 then, through a call per entry; since #587 the same `ReadRun` reads
+  them, each with its key in front (`INinoKeyedRuns`, `NinoKind<TFormatter>.KeyedReadRuns`).
+- Make a class that only holds its items (`Tuple`) one more item of the shared run loops (`NinoObjectItem<TItems>`,
+  which `NinoObjectPlanEnd` puts in front of the chain): exact item types at places proven at startup (`TupleFields1`
+  to `TupleFields7`, classes that mirror the fields, checked against a sample object). Write no loop per arity and
+  none generic over the class: code generic over the `Tuple` or its formatter is shared over the class, where each
+  item's constrained call stays an indirect call per element, on .NET 11 too. Keep the ends of a plan non-generic, so
+  that shared code calls and inlines them directly. Evidence (#587, `Dictionary<int, Tuple<int, string>>` of 1,000,
+  local Arm64, instructions per entry of its write): 150 through a call per value, 110 with the value written at a
+  cursor through its formatter (which took an array of pairs from 8,397 to 12,259 cycles), 98 as an item of the chain,
+  79 with the key's kind asked once (next bullet); 21,084 to 8,562 cycles (LuminPack 12,941). The x64 loop had 357
+  instructions, 24 stack accesses and 10 calls and has 144, 8 and 3 (the string's). Loops written out per arity by the
+  template wrote in 7,275 cycles but read in 37,258 against 33,405, for 3,000 generated lines and 39.9 KB of IL (all
+  of #587's changes now: 25.6 KB): kept for no arity.
+- Ask what kind of key a run has once, before the loop, and give each kind its own chain (`NinoKeyedPlanEnd`: four
+  bytes, a string, any other memory). Why: as data in the loop the kind took 16 instructions and 4 stack accesses an
+  entry, and the key's string encoder beside the items' own used up the JIT's inlining. Evidence (#587, values of
+  `Tuple<int, string>`, local Arm64 cycles, the kind as data against one chain per kind): a map of 1,000 written in
+  10,222 and 8,562, of one in 56 and 49, an array of 1,000 pairs in 9,806 and 7,821, for 512 bytes of IL. AOT builds
+  pay for it: a tuple type whose maps use all three kinds carries 5.0 KB of write loops and 3.8 KB of read loops
+  (x64).
+- Bind both formatters of a pair in the loop that walks the pairs (`NinoItems.WriteEach`, `ReadMixedItems`), never
+  through the entry's or the pair's own formatter: there an entry holding a class is copied (24 bytes) and passed down
+  two indirect calls. Evidence (#587, maps of 1,000 with `int` keys, local Arm64): an entry's write went from 150 to
+  108 instructions for `Tuple` values, from 88 to 49 and 14.1 to 6.3 cycles for `int[]`, from 80 to 43 and 12.9 to 5.2
+  for a fixed-size class; the map's read from 36,829 to 30,774 cycles for `int[]` values, 52,244 to 46,013 for
+  `List<int>`, 97,948 to 90,574 for `List<string>`.
+- Keep a branch that no caller can take out of a method shared over a class, value tuples and structs that hold a
+  reference included (their code is shared too): its test is no JIT-time constant there, and what it guards is
+  compiled into every caller. Evidence (#587, x64, `NinoDictionary.WriteEntries` for `<int, (int, string, long)>`):
+  1,217 instructions (5,594 bytes) where it called `NinoItems.WriteRun`, which also takes runs with a key of their own
+  in front, 938 (4,316) where it calls `WriteRunLoop`: a map's entries never have such a key.
+- Move value tuples and pairs that hold a string through that keyed chain too, as a map's values and as its keys. As
+  keys the chain is shifted by one item: on the wire the second item of a pair lies in front of the next pair's first,
+  so the first item's loop takes it as the key of its run (`WriteShifted` from 8 pairs, `ReadShifted` from 4, runs
+  without free entries, no loop of their own). Evidence (#587, 1,000 pairs, local Arm64 cycles; before, after,
+  LuminPack): `<int, (int, string)>` write 22,066, 8,100, 11,018, read 45,966, 32,750, 43,714; `<(int, string), int>`
+  write 22,339, 8,704, 14,174, read 73,227, 57,674, 67,262. `Tuple<int, string>` keys write in 11,147 instead of
+  17,264, `Tuple<int, long>` keys in 3,550 instead of 15,185; their reads take only 5 to 6 % fewer instructions, since
+  `Tuple.GetHashCode` boxes each item (about 450 of 600 instructions a pair).
+  Do not shift a first item whose loop writes the key by itself (`NinoRun.WriteKey`, `NinoWriteCursor.Key`): lists
+  took 97 cycles instead of 84 for 8 pairs, 6,952 instead of 6,124 for 1,000. A hierarchy gains only where all its
+  subtypes are raw and the second item has 4 or 8 bytes: 1,000 pairs in 0.56 (`int`) and 0.62 (`long`) of the time,
+  `MixedPairsPolymorphicKey` 9,562 to 4,519 (LuminPack 5,988), but `Guid`s 3.2 times as long. With a string in one
+  subtype `int` values took 0.63 to 0.89 where half the objects are of it and up to 1.17 where none is, `long` and
+  string values 1.4. Only the generator knows which hierarchy it is (`rawBodies` in `DispatchEmitter.EmitWriteRun`);
+  telling the loops, by a flag of `BodyTraits`, is still open.
+- Keep two loops that one run-time test chooses between in two methods, and share no inlined helper between them whose
+  branch goes the other way. Why: Tier1 lays out as cold code the one that had not run when the profile was taken.
+  Evidence (#587, local Arm64): keyed and plain runs of value tuples behind one test in one method took 18 to 46 %
+  more cycles at 2 to 3 % more instructions, one of them moved out of line 10 to 20 % more for small arrays, separate
+  hooks (`NinoItems.WriteRun` with a key in front, `Write` without) none. Still open: `NinoRun.Skips` is inlined in
+  the loops for runs with and without free entries, and a map with freed entries takes 12 % more cycles in a process
+  that also writes dense runs, none alone or with `DOTNET_TieredPGO=0`. Time such a case alone, after the other one,
+  and without the profile. Compare the listings before the times, and list each build twice: the cycles of equal code
+  differed by 28 % over three rounds (`SortedListIntLong` write, 645 and 826) and by 1 % over eight (662 to 669).
+- Tried for maps and pairs of tuples and not kept (#587, local Arm64 cycles): a rule for one pair (inside `WriteRun` a
+  map of one entry went from 68 to 63, but four `(int, (int, string))` from 55 to 68; in the map itself 64 to 59, but
+  eight entries 121 to 137); the items' offsets as data into one loop out of line (3 more instructions an entry); the
+  keyed read loop for tuples whose items all have a fixed size (a map of 1,000 `Tuple<int, long>` 21,579 to 26,812).
 - Write the deep path of a generated write dispatch through the registry (`NinoSubtypes<T>.SerializeDeep`, the
   writer by reference with a local copy, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
   chain was a copy of every subtype per base. Evidence (#355 switch step): same Tier1 code for every hot method

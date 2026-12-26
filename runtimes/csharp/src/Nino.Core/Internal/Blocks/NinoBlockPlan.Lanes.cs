@@ -268,6 +268,15 @@ namespace Nino.Core.Internal
 
             private static readonly int End = Plan?.End ?? 0;
 
+            // The values from a group's first one to the end of its loads or of its stores (Last). Worked out once:
+            // where the sizes are no constants to the JIT, Last took two divisions a call.
+            private static readonly int Reach = Plan == null ? 0 : typeof(TDirection) == typeof(NinoWrites)
+                ? Values(Unsafe.SizeOf<T>(), NinoBlockCollections.FixedSize<T, TFormatter>())
+                : Values(NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>());
+
+            private static int Values(int from, int to) =>
+                Math.Max((End + from - 1) / from, (Vectors * Plan.Width + to - 1) / to);
+
             /// <summary>Six five-byte blocks per 32-byte store, with all loads inside their six values.</summary>
             public static readonly bool SixValuesPerStore =
                 Plan is { Width: 32 } && Group == 6 && Vectors == 1 && Start == 0 && End <= 48;
@@ -344,12 +353,7 @@ namespace Nino.Core.Internal
             /// bytes a value).
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static int Last(int count, int from, int to)
-            {
-                long loads = ((long)count * from - End) / from;
-                long stores = ((long)count * to - Vectors * Plan.Width) / to;
-                return (int)Math.Min(loads, stores);
-            }
+            public static int Last(int count, int from, int to) => count - Reach;
 
             private static NinoLanes Solve()
             {

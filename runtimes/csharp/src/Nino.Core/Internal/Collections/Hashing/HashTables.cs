@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 using HashOffsets = Nino.Core.Internal.CollectionViews.HashOffsets;
-#if !NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics.Arm;
+#else
 using System.Runtime.InteropServices;
 #endif
 
@@ -42,10 +44,25 @@ namespace Nino.Core.Internal
     {
         /// <summary>The fields of a set's table where <see cref="CollectionViews"/> found them (0, and no multiplier or
         /// comparer, where it did not).</summary>
-        internal static readonly HashOffsets SetFields = CollectionViews.HashSetOffsets ?? new(0, 0, 0, 0, -1, 0);
+        internal static readonly HashOffsets SetFields = WithMultiplier(CollectionViews.HashSetOffsets, new HashSet<int>(3));
 
         /// <summary>As <see cref="SetFields"/>, for a dictionary.</summary>
-        internal static readonly HashOffsets MapFields = CollectionViews.DictionaryOffsets ?? new(0, 0, 0, 0, -1, 0);
+        internal static readonly HashOffsets MapFields =
+            WithMultiplier(CollectionViews.DictionaryOffsets, new Dictionary<int, int>(3));
+
+        /// <summary>
+        /// The layout <paramref name="found"/>, with <see cref="HashOffsets.FastMod"/> only where the runtime uses it: 0
+        /// in <paramref name="table"/>, which has buckets, means that it takes the remainder. Mono's dictionary has
+        /// another field there, and an ordered dictionary on 32 bits leaves its own 0.
+        /// </summary>
+        internal static HashOffsets WithMultiplier(HashOffsets? found, object table)
+        {
+            if (found is not { } at)
+                return new HashOffsets(0, 0, 0, 0, -1, 0);
+            return at.FastMod < 0 || ObjectFields.At<ulong>(table, at.FastMod) != 0
+                ? at
+                : new HashOffsets(at.Entries, at.Bound, at.Version, at.Buckets, -1, at.Count, at.Comparer);
+        }
 
         // The hashing (mask and bias) each passed its check with, -1 for none.
         private static readonly int SetHashing = CollectionViews.HashSet ? FindHashing(CheckSet) : -1;
@@ -351,7 +368,7 @@ namespace Nino.Core.Internal
 
             using var fill = new NinoFill<SetTable<T>>(new SetTable<T>(set));
             var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);
-            uint length = (uint)buckets.Length;
+            nuint length = (uint)buckets.Length;
             int mask = SetMask, bias = SetBias;
             ref int firstBucket = ref NinoUnsafe.GetArrayDataReference(buckets);
             ref byte first = ref First(Entries(set)), entry = ref first;
@@ -428,7 +445,7 @@ namespace Nino.Core.Internal
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
             ulong multiplier = at.FastMod >= 0 ? ObjectFields.At<ulong>(table, at.FastMod) : 0;
-            uint length = (uint)buckets.Length;
+            nuint length = (uint)buckets.Length;
             int stride = Stride<TKey, TValue>(set);
             ref int firstBucket = ref buckets[0];
             ref byte entry = ref First(ObjectFields.At<object>(table, at.Entries));
@@ -438,7 +455,7 @@ namespace Nino.Core.Internal
             {
                 if (decode)
                 {
-                    // A short wire block is decoded into its empty table entry as the bucket is linked.
+                    // Decoded into its empty entry as its bucket is linked, not in a pass of its own.
                     default(TFormatter).ReadBlock(ref Unsafe.As<byte, TEntry>(ref Unsafe.Add(ref entry, offset)),
                         ref source);
                     source = ref Unsafe.Add(ref source, size);
@@ -447,7 +464,7 @@ namespace Nino.Core.Internal
                     NinoThrow.NullKey(table);
                 TKey key = Key<TKey, TValue>(ref entry, set);
                 int hash = Hash(key, comparer) & mask;
-                if (!LinkEntry<TKey, TValue>(table, ref BucketAt(ref firstBucket, hash, length, multiplier),
+                if (!LinkEntry<TKey, TValue>(table, ref BucketAt(ref firstBucket, hash, length, multiplier, in at),
                         ref entry, i, ref entry, i, key, hash, bias, set, comparer, retryOnFlood: retryOnFlood,
                         linkFirst: linkFirst))
                     return false;
@@ -490,7 +507,7 @@ namespace Nino.Core.Internal
         {
             var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);
             ulong multiplier = SetFields.FastMod >= 0 ? ObjectFields.At<ulong>(set, SetFields.FastMod) : 0;
-            uint length = (uint)buckets.Length;
+            nuint length = (uint)buckets.Length;
             ref int firstBucket = ref buckets[0];
             ref byte entry = ref First(Entries(set));
             int stride = Stride<T, T>(set: true);
@@ -502,14 +519,14 @@ namespace Nino.Core.Internal
                 T a = Key<T, T>(ref entry, set: true), b = Key<T, T>(ref next, set: true);
                 int hashA = Hash(a, comparer) & mask;
                 int hashB = Hash(b, comparer) & mask;
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashA, length, multiplier), ref entry, i,
-                        ref entry, i, a, hashA, bias, true, comparer, checkCollisions: checkCollisions,
+                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashA, length, multiplier, in SetFields),
+                        ref entry, i, ref entry, i, a, hashA, bias, true, comparer, checkCollisions: checkCollisions,
                         failOnDuplicate: false))
                     return i;
                 // Walked from entry, so that next is not kept across the comparer's calls too.
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashB, length, multiplier), ref next, i + 1,
-                        ref entry, i, b, hashB, bias, true, comparer, checkCollisions: checkCollisions,
-                        failOnDuplicate: false))
+                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashB, length, multiplier, in SetFields),
+                        ref next, i + 1, ref entry, i, b, hashB, bias, true, comparer,
+                        checkCollisions: checkCollisions, failOnDuplicate: false))
                     return i + 1;
             }
 
@@ -517,8 +534,8 @@ namespace Nino.Core.Internal
             {
                 T key = Key<T, T>(ref entry, set: true);
                 int hash = Hash(key, comparer) & mask;
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hash, length, multiplier), ref entry, i,
-                        ref entry, i, key, hash, bias, true, comparer, checkCollisions: checkCollisions,
+                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hash, length, multiplier, in SetFields),
+                        ref entry, i, ref entry, i, key, hash, bias, true, comparer, checkCollisions: checkCollisions,
                         failOnDuplicate: false))
                     return i;
             }
@@ -588,6 +605,26 @@ namespace Nino.Core.Internal
 
             bucket = index + bias;
             return true;
+        }
+
+        /// <summary>
+        /// Whether a dictionary of <paramref name="count"/> pairs is known to keep to
+        /// <see cref="NinoSettings.MaxHashCollisions"/> without a walk of its buckets: together they hold as many keys
+        /// beyond their first as there are more pairs than buckets in use, so none holds more than that alone. False
+        /// proves nothing: random keys collide more often from some 270 pairs on, keys that count up hardly ever.
+        /// </summary>
+        internal static bool FewCollisions<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count)
+        {
+            int collisions = count - 1;
+#if NET8_0_OR_GREATER
+            if (collisions > NinoLimits.MaxHashCollisions && Map)
+            {
+                ReadOnlySpan<int> buckets = ObjectFields.At<int[]>(dictionary, MapFields.Buckets);
+                // An empty bucket holds the index before the first entry's.
+                collisions = count - (buckets.Length - buckets.Count(MapBias - 1));
+            }
+#endif
+            return collisions <= NinoLimits.MaxHashCollisions;
         }
 
         /// <summary>
@@ -666,14 +703,31 @@ namespace Nino.Core.Internal
         internal static uint Bucket(uint hash, uint length, ulong multiplier) =>
             multiplier != 0 ? (uint)FastBucket(hash, length, multiplier) : hash % length;
 
+        // For a loop: a table with the field has its multiplier once it has buckets (WithMultiplier), and where the field
+        // lies is a JIT-time constant, while the multiplier itself was tested for every entry.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref int BucketAt(ref int first, int hash, uint length, ulong multiplier) =>
-            ref Unsafe.Add(ref first, (IntPtr)Bucket((uint)hash, length, multiplier));
+        private static ref int BucketAt(ref int first, int hash, nuint length, ulong multiplier, in HashOffsets at) =>
+            ref Unsafe.Add(ref first, at.FastMod >= 0
+                ? (nint)FastBucket((uint)hash, length, multiplier)
+                : (nint)((uint)hash % (uint)length));
 
+        /// <summary>
+        /// The remainder of the hash by two multiplications: the multiplier is 2^64 / length, rounded up, so the low
+        /// half of its product with the hash is the remainder's share of length, and the high half of that times
+        /// length the remainder (exact for all 32-bit operands). Arm64 computes that half in one instruction. x64 does
+        /// in a fixed register (mulx reads rdx), for which the link loop kept a hash on the stack, so it takes .NET's
+        /// form as the others do: the upper 32 bits of the share, rounded up by the addition.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong FastBucket(uint hash, uint length, ulong multiplier) =>
+        private static ulong FastBucket(uint hash, nuint length, ulong multiplier)
+        {
+#if NET8_0_OR_GREATER
+            if (ArmBase.Arm64.IsSupported)
+                return ArmBase.Arm64.MultiplyHigh(multiplier * hash, length);
+#endif
             // The shifts already zero-extend. Express the last operation as a multiply-add for Arm64.
-            ((((multiplier * hash) >> 32) * length) + length) >> 32;
+            return ((((multiplier * hash) >> 32) * length) + length) >> 32;
+        }
 
         /// <summary>
         /// The multiplier of <see cref="Bucket"/> for <paramref name="length"/> (.NET's HashHelpers.GetFastModMultiplier)

@@ -6,6 +6,15 @@ using Nino.Core;
 #nullable disable
 namespace Nino.UnitTests;
 
+/// <summary>A fixed-size value with a member the data does not hold.</summary>
+[NinoType]
+public partial struct NotedValue
+{
+    public int Value;
+    public byte Flag;
+    [NinoIgnore] public int Note;
+}
+
 [NinoType(format: NinoFormat.VersionTolerant)]
 public struct PaddedItem
 {

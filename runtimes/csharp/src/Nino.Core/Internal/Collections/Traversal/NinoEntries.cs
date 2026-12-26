@@ -3,9 +3,6 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 using Nino.Core.CompilerServices;
-#if NET10_0_OR_GREATER
-using System.Runtime.Intrinsics.Arm;
-#endif
 
 namespace Nino.Core.Internal
 {
@@ -37,7 +34,7 @@ namespace Nino.Core.Internal
         /// <summary>Links entries decoded one at a time.</summary>
         void LinkEach(int count);
 
-        /// <summary>Decodes a short wire block into the empty entries as their buckets are linked.</summary>
+        /// <summary>Reads a wire block into the empty entries and links them.</summary>
         void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
             where TFormatter : struct, INinoFormatter<TEntry>;
 
@@ -116,26 +113,18 @@ namespace Nino.Core.Internal
             foreach (ref var entry in entries.AsSpan())
                 table.Add(ref entry, walk: false);
         }
-
-        /// <summary>Fills one column of validated fixed-width entries.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadRawColumn<T>(ref byte source, int sourceStride, ref byte destination,
-            int destinationStride, int count)
-        {
-            for (int i = 0; i < count; i++)
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, i * destinationStride),
-                    Unsafe.ReadUnaligned<T>(ref Unsafe.Add(ref source, i * sourceStride)));
-        }
     }
 
     /// <summary>
     /// The one read of a hashed collection's entries, a set's and a dictionary's alike (#355): its elements are its
     /// entries (<typeparamref name="TEntry"/>, written by <typeparamref name="TFormatter"/>, a storage element of the
     /// set's value or the dictionary's key and value), and the collection (<typeparamref name="TTable"/>) says only what
-    /// it does with them. Into a new collection sized for them, the entries are filled through
-    /// <see cref="NinoRuns"/>' loops and the block kernels and linked after (<see cref="HashTables.Link{T}"/>, the
-    /// collection left empty when the data is rejected part way). Every nonempty run fills from the first entry.
-    /// A table that cannot take a direct fill adds each entry through its own comparer.
+    /// it does with them. Into a new collection sized for them, the entries of a block are decoded as they are linked
+    /// (<see cref="INinoHashTable{TEntry}.LinkBlock{TFormatter}"/>) or, where that is cheaper, moved by the block
+    /// kernels first; others are filled through <see cref="NinoRuns"/>' loops and linked after
+    /// (<see cref="HashTables.Link{T}"/>). The collection is left empty when the data is rejected part way. Every
+    /// nonempty run fills from the first entry. A table that cannot take a direct fill adds each entry through its own
+    /// comparer.
     /// </summary>
     internal static class NinoEntries<TEntry, TFormatter, TTable>
         where TFormatter : struct, INinoFormatter<TEntry>
@@ -226,49 +215,39 @@ namespace Nino.Core.Internal
         private static void FillAndLinkBlock(TTable table, ref byte source, int length)
         {
             int size = NinoKind.Stride<TEntry, TFormatter>();
-            // A short block is decoded during linking. Larger blocks keep the vector scatter.
-            if ((long)length * size <= 128)
-                table.LinkBlock<TFormatter>(length, ref source, size);
-            else
+            if (Scatters && (long)length * size > 128)
                 ScatterAndLink(table, ref source, length, size);
+            else
+                table.LinkBlock<TFormatter>(length, ref source, size);
+        }
+
+        /// <summary>
+        /// Whether the block kernels move a longer block before its entries are linked: only where bytes are checked (a
+        /// <c>bool</c>, a date), which a vector does for several at once, and each vector stores more than half an entry.
+        /// Moving a plain entry costs less than the second pass over them all.
+        /// </summary>
+        private static bool Scatters
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get =>
+#if NET8_0_OR_GREATER
+                NinoBlockPlan<TEntry, TFormatter>.Rejects &&
+                (NinoBlockPlan<TEntry, TFormatter>.LanePlan<NinoReads>.Vectors <
+                 2 * NinoBlockPlan<TEntry, TFormatter>.LanePlan<NinoReads>.Group ||
+                 NinoBlockPlan<TEntry, TFormatter>.Check == NinoReadCheck.Separate &&
+                 NinoBlockPlan<TEntry, TFormatter>.ReadPlan<NinoPhase0>.Enabled);
+#else
+                NinoBlockPlan<TEntry, TFormatter>.Kernel && NinoKernelHook.HasPermute;
+#endif
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ScatterAndLink(TTable table, ref byte source, int length, int size)
         {
-            ref byte first = ref table.Run(length).First;
-#if NET10_0_OR_GREATER
-            if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<TEntry>() == 12 &&
-                !NinoBlockPlan<TEntry, TFormatter>.Rejects && NinoBlockPlan<TEntry, TFormatter>.TripletWord >= 0)
-            {
-                ref byte value = ref Unsafe.Add(ref first, NinoBlockPlan<TEntry, TFormatter>.TripletWord * sizeof(uint));
-                ScatterWords(ref source, ref value, length);
-            }
-            else
-#endif
-                NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source, ref Unsafe.As<byte, TEntry>(ref first),
-                    length, size);
+            NinoBlockCollections.ReadAll<TEntry, TFormatter>(ref source,
+                ref Unsafe.As<byte, TEntry>(ref table.Run(length).First), length, size);
             table.Link(length);
         }
-
-#if NET10_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ScatterWords(ref byte source, ref byte value, int count)
-        {
-            // Link initializes the other two words before exposing an entry.
-            while (count >= 4)
-            {
-                NinoUnsafe.Write(ref value, NinoUnsafe.Read<uint>(ref source));
-                NinoUnsafe.Write(ref value, 12, NinoUnsafe.Read<uint>(ref source, 4));
-                NinoUnsafe.Write(ref value, 24, NinoUnsafe.Read<uint>(ref source, 8));
-                NinoUnsafe.Write(ref value, 36, NinoUnsafe.Read<uint>(ref source, 12));
-                source = ref Unsafe.Add(ref source, 16);
-                value = ref Unsafe.Add(ref value, 48);
-                count -= 4;
-            }
-            NinoEntries.ReadRawColumn<uint>(ref source, sizeof(uint), ref value, 12, count);
-        }
-#endif
 
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) value by value: each into its slot, then linked, where the
