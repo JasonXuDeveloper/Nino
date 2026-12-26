@@ -225,6 +225,24 @@ public class StringEncodingTests
     
     }
 
+    [TestMethod]
+    public void RunsOfStringsRejectACutAnywhere()
+    {
+        for (int length = 1; length <= 70; length += length < 34 ? 1 : 4)
+        {
+            string[] values = { "a", new string('é', length), new string('z', length), "", new string('é', length) };
+            byte[] bytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(values, NinoDeserializer.Deserialize<string[]>(bytes));
+            for (int cut = 0; cut < bytes.Length; cut++)
+            {
+                byte[] data = bytes.AsSpan(0, cut).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<string[]>(data), $"{length}, {cut} bytes");
+                string[] current = { "b", new string('é', length), new string('y', length), "c", null };
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref current), $"{length}, {cut} bytes, refill");
+            }
+        }
+    }
+
 #if NET8_0_OR_GREATER
     [TestMethod]
     [DoNotParallelize]

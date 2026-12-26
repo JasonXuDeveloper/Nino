@@ -21,17 +21,19 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   ISA before an Arm64-only path for ReadyToRun; keep non-ASCII UTF-8 reuse separate (M4; native x64 unmeasured).
 - Compare long Latin-1 tail first in widened UTF-16 lanes, one loop for the three widths with
   `AggressiveOptimization`; Arm64 batches two 16-char comparisons from 128 chars (M4; x64 listings).
-- Widen full vectors then one final vector; keep the tuple form and the 128-bit Arm64 loop; align the middle stores of
-  long Arm64 reads behind the 512-char guard; fold the widening loads into `vpmovzxbw` on AVX2 and AVX-512BW (M4 and
-  AVX2 guest; native AVX-512 unmeasured).
-- Narrow after `Ascii.FromUtf16`; outline the 256-bit (32-63 chars) and 512-bit (128+) writers behind exact ISA tests;
-  full vectors with a checked overlapping tail; outline and eagerly optimize only the long remainder; keep the
-  mask-based range check (M4 and AVX2 guest).
+- Widen full vectors then one final vector, with one kernel for Latin-1 text and for UTF-8 text of a byte a char
+  (`NinoSimd.WidenText`); keep the tuple form and the 128-bit Arm64 loop; align the middle stores of long Arm64 reads
+  behind the 512-char guard; fold the widening loads into `vpmovzxbw` on AVX2 and AVX-512BW (M4 and AVX2 guest; native
+  AVX-512 unmeasured).
+- Narrow 64 chars and more with one kernel for both encodings (`NinoSimd.NarrowLong`: one range test per 64 chars,
+  aligned stores, an overlapping last group), 32-63 chars behind one outlined 256-bit writer; keep the mask-based
+  range check (M4; the long kernel's native x64 timing is still to be confirmed).
 - Write up to 16 chars inline as one AVX-512BW+VL path (pinned masked load, one plain 16-byte store into a reservation
   12 bytes wider), everything longer behind one call; keep pins out of shared out-of-line entries; never a masked
   store or a masked widening store into a new string (native Emerald Rapids, local).
-- Place long UTF-8 at its final offset; keep the fixed Arm64 head and tail for the 33-63-char UTF-16 fallback; copy
-  large `StringBuilder` values with `CopyTo`; compare bytes with chars eight at a time where no vectors are.
+- Choose a UTF-8 string's decoder by its two counts in the inlined caller; place long UTF-8 at its final offset; keep
+  the fixed Arm64 head and tail for the 33-63-char UTF-16 fallback; copy large `StringBuilder` values with `CopyTo`;
+  compare bytes with chars eight at a time where no vectors are.
 
 ## Short reuse
 
@@ -170,17 +172,18 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   version matched all 584 generated files. Retain the scratch patches when revisiting the caller timing or the x64
   AVX2 widen loads.
 - Align the middle stores of long Arm64 Latin-1 reads when the UTF-16 destination starts off a 16-byte boundary. Write
-  the head once and use its overlap to reach a 32-byte boundary. Keep the 512-character guard at the existing
-  long-header and builder-chunk callers. Putting it in the shared entry slowed the 16-character kernel by about 17%.
-  The unconditional paired-store version showed no repeatable gain when the source and destination placements were
-  swept independently. With alignment, at 4,096 characters and destination offset 2 in a 128-byte region, all four M4
-  pairs improved by 32–34%. A new string from offset seven improved by 16–22% at 21,844 characters and 3–21% at
-  21,846, either side of a 64 KiB live input/output budget. Builder refill timings around that boundary varied and its
-  steady allocation stayed zero. The isolated 31-character string comparison overlapped the controls. The 177-byte IL
-  and 104-byte Arm64 Tier 1 shared entry stayed the same. The guard adds 56 IL bytes and the new loop adds 85 IL and
-  120 Arm64 Tier 1 bytes. Offline x64 v2/v3/v4 kept the widening entry at 79/184/243 bytes and the v4 helper at 156.
-  The 5,598 direct alignment checks and 1,638 public wire and truncation checks matched, as did 584 real-project
-  generated files. The .NET 8/10, scalar and both netstandard suites passed (`585c22c6`).
+  the head once and use its overlap to reach a 32-byte boundary. Keep the 512-character guard: a test in the shared
+  entry slowed the 16-character kernel by about 17%, a constant of the one kernel's width (`IWidenWidth.MinAligned`,
+  #587) left reads of 8 to 40 chars level. The unconditional paired-store version showed no repeatable gain when the
+  source and destination placements were swept independently. With alignment, at 4,096 characters and destination
+  offset 2 in a 128-byte region, all four M4 pairs improved by 32–34%. A new string from offset seven improved by
+  16–22% at 21,844 characters and 3–21% at 21,846, either side of a 64 KiB live input/output budget. Builder refill
+  timings around that boundary varied and its steady allocation stayed zero. The isolated 31-character string
+  comparison overlapped the controls. The 177-byte IL and 104-byte Arm64 Tier 1 shared entry stayed the same. The
+  guard adds 56 IL bytes and the new loop adds 85 IL and 120 Arm64 Tier 1 bytes. Offline x64 v2/v3/v4 kept the
+  widening entry at 79/184/243 bytes and the v4 helper at 156. The 5,598 direct alignment checks and 1,638 public wire
+  and truncation checks matched, as did 584 real-project generated files. The .NET 8/10, scalar and both netstandard
+  suites passed (`585c22c6`).
 - For AVX-512BW, widen two 32-byte loads directly with the ISA's conversion and align the middle stores. A 64-byte
   load and tuple widening emitted a vector copy and half extraction. The direct conversion folds both loads into
   `vpmovzxbw` and reduced the v4 helper from 177 to 158 B. Gate the outlined call with the exact ISA intrinsic, then
@@ -204,25 +207,32 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   widening were within or mixed with A/A spread. Guest timing does not establish native x64 throughput. Both guest ISA
   configurations and Arm64 matched all direct and public checks, including same-low-byte mismatches and truncation.
   All 584 generated files and five targeted test configurations matched (`def92685`).
+- Do not look for time in string reads beyond the stores' alignment (#587, M4): 1,000 ASCII chars are the allocation
+  (176 of 272 cycles) plus one widening (a bare loop with aligned stores 261 in all, unaligned 292, CoreLib 296),
+  1,000 CJK chars the allocation plus one copy (298 against 268 with an aligned loop: `NinoUnsafe.CopyPairs` does not
+  align its stores on Arm64, `CopyVectors` does on x64). In runs of short strings allocation is 72 to 85 % of the
+  read.
+- In a loop over an allocation (x64: five callee-saved registers) return the rest in a register instead of an `out`,
+  take the chars' address after the allocation, and allocate text that needs a call inside that call (#587):
+  `NinoStringRuns` went from 4 stores and 5 loads of the stack per string to none and from 50 to 45 instructions; M4
+  `SimpleClasses` 1.04, `TolerantClasses` 1.03, runs of 33 to 63 ASCII chars 1.08, the rest level.
 
 ## Narrowing (writes)
 
-- For the default string encoding's x64 runs of 64–511 chars, use the unaligned ASCII prefix kernel before
-  the Latin-1 remainder. CoreLib's .NET 10 path already checks and packs in one pass: its entry compares the
-  span lengths, pins them and probes four chars, then selects a width. Its AVX2 and AVX-512 loops start with
-  one or two half-vector stores to align the destination before the steady loop and drain the tail afterwards.
-  Both loops have one rejection branch and one loop branch per complete output group. The Nino candidate
-  keeps those two branches, uses one bounded overlapping last group instead of a scalar drain, and reuses
-  the Latin-1 remainder from the failed group's start. AVX2 packs and fixes the four 64-bit lanes. AVX-512BW
-  under `Prefer512` fixes the eight lanes. At 512 or more chars use CoreLib. Runner 48956062772 showed the
-  all-length candidate helping StackOverflowPage while regressing 1,000 chars on two AMD runners and
-  100,000 chars on four x64 runners. In a bounded Arm64 proxy with unaligned output, the direct loop took
-  47% of CoreLib time at 64 chars, 79% at 512 and 94–98% at 768–1,000. The cutoff is conservative and the
-  proxy does not establish an x64 crossover. An aligned/unrolled replacement has no native data yet.
-  Keep the AVX-512BW+VL masked path for 1–16 chars. On SSE2, saturating pack is valid for both bounded
-  short load shapes (4–7 and 8–16) after the high-byte test, and writes the head and tail at their own offsets.
-  The test admits all Latin-1, including non-ASCII. With SSE2 alone a full speculative load is unsafe for
-  the shortest strings, and a 16-byte store cannot be assumed to fit those shorter reservations.
+- Narrow 64 chars and more with one kernel for both encodings (`NinoSimd.NarrowLong`, #587), which returns the chars
+  narrowed: Latin-1 text falls back to UTF-16, UTF-8 text goes on with the platform's encoder from there. One range
+  test per 64 chars (128 with 512-bit vectors), the first group where the text starts, the next from where the stores
+  are aligned, the last one up to the end; CoreLib's `Ascii.FromUtf16` tests once per vector it stores. Local Arm64:
+  the kernel alone 62 cycles and 482 instructions for 1,000 chars against 112 and 1,099; `SerializeAsciiString1000`
+  143 to 79 cycles (78 or 99 by where the buffers land), `SerializeUtf8AsciiString1000` 157 to 87; by length 65 chars
+  0.92, 200 to 500 1.13–1.51, 1,000 to 8,000 1.52–1.68, 100,000 on par. x64 AVX2 listing: 61 instructions, 21 per 64
+  chars, no stack access. Confirm it on runners: an all-length candidate with unaligned stores lost at 1,000 chars on
+  two AMD runners and at 100,000 on four x64 ones (48956062772), and on Haswell an aligned AVX2 loop of 64 took 69–84
+  ns at 1,000 chars where CoreLib took 75–76.
+- Keep the AVX-512BW+VL masked path for 1–16 chars. On SSE2, saturating pack is valid for both bounded short load
+  shapes (4–7 and 8–16) after the high-byte test, and writes the head and tail at their own offsets. The test admits
+  all Latin-1, including non-ASCII. With SSE2 alone a full speculative load is unsafe for the shortest strings, and a
+  16-byte store cannot be assumed to fit those shorter reservations.
 - Use one string load and one length for the default writer's capacity bound and the encoding. The default
   string-run kernel does the same without a second string getter or span construction. Leave the
   one-byte header and bounded 4–7 and 8–16 char load shapes in place. The checked AsciiWords fixture here
@@ -233,59 +243,24 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   2.05–2.06 to 2.00–2.01 µs and MixedStrings from 1.72–1.74 to 1.63 µs in two alternating Arm64 pairs.
   Native x64 measurements are still needed for the short path.
 
-- On Arm64, write the three-byte UTF-16 length record header directly when the char count is 64–32,767.
-  Keep the runtime's single-pass `Ascii.FromUtf16` and resume the Latin-1 check at its reported stop.
-  A unit above Latin-1 still takes the full UTF-16 copy. StackOverflowPage moved from 0.96–0.99 to
-  0.99–1.00 against LuminPack in two local pairs, with the 1,000-character ASCII control at 26.5 ns
-  against 27.0–27.6 ns. Inlining the general long-record dispatcher regressed the page. An Arm64
-  32-char Latin-1 loop won on the page, but regressed the 1,000- and 100,000-character ASCII controls
-  when warmed after it. Measurements of the 1,000-character case alone did not reproduce the same gap.
-
-- Continue Latin-1 narrowing at the prefix written by `Ascii.FromUtf16`, overlapping the final vector if needed. When
-  the first unwritten character exceeds Latin-1, take the UTF-16 path immediately. For 32–63 chars, call an outlined
-  256-bit writer directly without the ASCII setup. Check the first and last 32-char windows and write the header only
-  after both succeed. Inlining the wide work grew the x64 narrow entry from 208 to 363 B and regressed the 17–31-char
-  controls. Moving only the gate to the narrow entry also regressed the small Arm64 controls despite an unchanged
-  FullOpts code size. Dispatch from the caller and keep the narrow entry intact. After the range check, AVX2
+- For 32–63 chars, call an outlined 256-bit writer directly. Check the first and last 32-char windows and write the
+  header only after both succeed. Inlining the wide work grew the x64 narrow entry from 208 to 363 B and regressed the
+  17–31-char controls. Moving only the gate to the narrow entry also regressed the small Arm64 controls despite an
+  unchanged FullOpts code size. Dispatch from the caller and keep the narrow entry intact. After the range check, AVX2
   saturating pack needs no input masks. It reduced the new x64 helper from 167 to 142 B and the long writer from 563
   to 546 B. Four local x64 guest A/B pairs favored the wide path for most 32–63-char inputs. The 47-char ASCII case at
   offset one regressed in the guest. Arm64 controls showed no stable regression and the two 64 KiB cases were noisy.
   Wire bytes matched with AVX2 on and off, and all timed loops allocated 0 B. Do not extrapolate guest timings to
   native x64 (`2202f782`).
-- For a suffix of at least 128 chars, outline the 512-bit writer and keep CPU preference inside that entry. Keep the
-  AVX2 fallback loop intact. Sharing its loop with the wider path changed guest code shape and hurt some 64- and
-  127-char controls; splitting out the two ends also grew the v3 caller. With the separate wide entry, the x64 v3
-  caller's instructions match the baseline at 543 B and Arm64 stays at 476 B. The v4 caller is 639 B versus 561 B,
-  with a 260 B helper that emits two `vpmovwb` operations per 64 chars. Verify the portable kernel directly across
-  offsets and tails. The AVX2 guest and M4 exercise the fallbacks; neither executes native AVX-512. Their timed loops
-  allocated 0 B, and unstable guest timings around the threshold do not establish native throughput (`f9ce316e`).
-- Use the exact AVX-512BW support check at the write entry too. Arm64 instrumented Tier 0 `NarrowVector` fell from 928
-  to 776 B and Tier 1 from 748 to 712 B, with the same 218 B IL. The x64 cross-JIT MinOpts listing fell from 644 to
-  637 B. Four local timed pairs overlapped the controls at zero allocations, and the byte comparison passed with SIMD
-  enabled and disabled (`a74d9910`).
-- Apply the same full-vector and overlapping-tail loop to 128-bit Latin-1 narrowing, checking each vector before
-  writing it so UTF-16 fallback still works. The unaligned Arm64 writer probe improved at 64, 4,096 and 32,768 Latin-1
-  characters in all four rounds, with identical wire bytes and zero allocations. The x64 composite listing left the
-  vector helper out of line, so include its body when comparing offline size and do not infer x64 throughput.
-- Keep the ASCII prefix conversion in the small entry and outline its remainder. For a narrow remainder of at least
-  128 chars, validate and write the first block before checking the last character, then continue from the second
-  block. A tail-first vector trial hurt short writes, a scalar tail precheck hurt early non-Latin-1 input, and
-  changing the shared narrow loop hurt the 65-char ASCII control. With the split entry, four M4 pairs improved that
-  ASCII control by 2–11% and 257-char late-UTF-16 fallback by 43–46%. Near 64 KiB of UTF-16 input plus output, late
-  fallback improved 66–70% in most pairs; A/A had large outliers. Pure Latin-1 and early fallback controls varied by
-  small amounts, and first-use timing was on par. Wire matched at offsets zero and one with 0 B timed allocation.
-  Narrowing IL grew from 218 to 100 + 191 B. The Arm64 long writer went from 476 to 344 + 268 B; emulated x64 went
-  from 395 to 255 + 249 B without AVX2 and 546 to 255 + 396 B with it. Both .NET suites passed 44 tests, plus 14
-  scalar tests (`5dc7c91e`).
-- Eagerly optimize only the long 128-bit remainder loop. Applying AggressiveOptimization to the whole dispatcher
-  increased first-use serialization from about 13 to 17 ms and regressed fully warmed 65-char controls. Leaving
-  dispatcher tiering intact and outlining the long loop improved the early 257-char Latin-1 workload by 66–71% and
-  near-64-KiB Latin-1 writes by 53–56% in four M4 pairs. After allowing background Tier 1 compilation, timings were
-  mixed alongside noisy A/A controls; do not call these steady-state gains. With the registry warm, the first Latin-1
-  write took about 0.61 instead of 0.42 ms, versus 4.1 ms for the whole-method trial. Wire matched and timed
-  allocation stayed 0 B. IL grew from 191 to 142 + 58 B and Arm64 FullOpts from 268 to 208 + 252 B. Emulated x64 was
-  249 to 175 + 202 B without AVX2 and 396 to 329 B with it. Both .NET suites passed 44 tests and scalar passed 14
-  (`c7c82e56`).
+- What the one kernel replaced (CoreLib's ASCII prefix, then a Latin-1 remainder per width), and what of it still
+  holds: check each group before storing it, so that the UTF-16 fallback works; never test the tail first (a
+  tail-first vector hurt short writes, a scalar tail test early non-Latin-1 text); eagerly optimize a loop's own
+  method, never the dispatcher (`AggressiveOptimization` on it took first use from about 13 to 17 ms and slowed 65
+  chars, `c7c82e56`); test the exact ISA before the CPU's preference for 512 bits, which kept the entry's Arm64 Tier 0
+  at 776 B instead of 928 (`a74d9910`, `f9ce316e`). Writing the first block before the last char was checked made late
+  UTF-16 fallback 43–70 % faster (`5dc7c91e`). An Arm64 entry that wrote the three-byte header first took
+  StackOverflowPage from 0.96–0.99 to 0.99–1.00 of LuminPack; a 32-char Latin-1 loop behind it lost at 1,000 and
+  100,000 ASCII chars.
 - On AVX-512BW+VL (net10.0 build: `Avx512BW.VL.MaskLoad`/`MaskStore` first exist in .NET 10's API), write every
   string of up to 16 chars inline as one path: `fixed` + `MaskLoad` of exactly the chars (mask from
   `Vector256.LessThan(Indices, n)`, one `vpcmpuw` into k1; the load suppresses faults past the string), a `vptest`
@@ -337,6 +312,13 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 
 ## UTF-8 and UTF-16
 
+- Choose the decoder of a UTF-8 string by its two counts in the inlined caller (`Reader.DecodeUtf8`, #587): equal
+  counts can only be ASCII (`NinoStrings.NewAscii`: the Latin-1 widening kernel, the bytes or'ed into one vector that
+  is returned by value and tested once behind the loop, stores aligned after the first group: 1,000 chars 1,702 to
+  1,440 instructions), bytes three times the chars only three-byte chars, and the rest is the mixed kernel's or
+  CoreLib's. Compare in 64 bits: with `uint`, a count of 1,431,655,766 passes for 2 bytes and allocates. Forms that
+  lost: `NewAscii` and the transcoder each behind one more call 0.97 and 0.94; `NewAscii` inlined in the decoder
+  0.91–0.96; the transcoder inline and `NewAscii` a call further 0.98.
 - Read the two one-byte counts directly in the UTF-8 cursor reader. Short non-ASCII strings still use the
   strict runtime transcoder and allocate one string of the declared UTF-16 length after checking the byte count.
   The four-unit shuffle lookup on every eligible short string added about 46% to `Utf8MixedStrings` on local
@@ -349,15 +331,14 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   dispatch hint: validate the input with the pair masks and packed scalar ranges before storing the units.
   The rejected eight-byte gate sent repeated Cyrillic, CJK and emoji text through the lookup loop and took
   3.9 times the runtime transcoder's time on local Arm64.
-- Use the three-byte UTF-8 kernel only when the checked byte count is exactly three times the UTF-16 count.
-  Every valid code unit accounts for at most three bytes, so this case contains only three-byte BMP scalars.
-  Validate lead and continuation bits, the minimum scalar and the surrogate range while decoding. Arm64
-  uses two table lookups over overlapping 16-byte windows to consume exactly 24 bytes. AVX2 processes
-  two shuffle lanes over the same windows, and SSSE3 handles four units while a full load fits.
-  Keep the dispatch outside the shared general transcoder and gate it at 96 bytes. Putting the check in
-  that transcoder raised the mixed 32-character probe to 1.089 times the base. With the guard outside,
-  the Arm64 .NET 10 paired medians against `222cc9ed` were 0.944/0.244/0.371 for 32/1,000/100,000 CJK
-  chars and 0.993/1.000/0.999 for mixed text.
+- Use the three-byte UTF-8 kernel only when the checked byte count is exactly three times the UTF-16 count. Every
+  valid code unit accounts for at most three bytes, so this case contains only three-byte BMP scalars. Validate lead
+  and continuation bits, the minimum scalar and the surrogate range while decoding. Arm64 uses two table lookups over
+  overlapping 16-byte windows to consume exactly 24 bytes. AVX2 processes two shuffle lanes over the same windows, and
+  SSSE3 handles four units while a full load fits. Take it at every length, its last group overlapping, chosen in the
+  caller (#587): CJK strings of 1–4 chars read 1.13 times as fast as behind the former gate of 96 bytes, 9–31 1.64,
+  32–100 1.10, mixed text level. The test inside the shared transcoder raised the mixed 32-character probe to 1.089
+  times the base.
 - On .NET 10+ Arm64, deinterleave sixteen three-byte scalars with `ld3` and join their widened bytes with
   two `sli` per eight units. Validate the lead and continuation prefixes and the E0/A0 and ED/A0 boundaries
   in byte lanes. Keep the exact wire length and the checked scalar tail. Two local M4 pairs for 1,000 CJK
@@ -368,56 +349,32 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   count took 81 ns for 3,000 CJK bytes and 5–13 ns for the short mixed samples. The upper-bound stack buffer
   followed by an exact string copy also lost. A short ASCII-word and two-byte scalar decoder with a strict
   fallback made the mixed collection take about 13.8 µs against 11.6 µs locally.
-- Keep the existing ASCII write dispatch for now. On Haswell, a destination-aligned, 64-character AVX2 loop
-  ranged from 69 to 84 ns at 1,000 chars while the current CoreLib path took 75–76 ns in the paired sweep. A
-  combined check for the two overlapping 16-character blocks improved AsciiWords on Haswell, but did not
-  repeat across MixedStrings and the M4 page workload.
-- For 512–2,047 ASCII characters on AVX-512BW, check 128 characters together and write two packed, reordered
-  64-byte vectors. Use an overlapping first and last block and check for non-ASCII before each batch's stores.
-  Both UTF-8 and Latin-1 writers can continue at the first unchecked character. CoreLib already uses
-  `vpackuswb` plus `vpermq` for 64 characters. The separate `vpmovwb` stores modeled worse on Zen 4, Zen 5,
-  and Granite Rapids. The wider loop is supported by cross-generated listings and llvm-mca. Native AVX-512
-  throughput still needs measurement.
-- Keep the short ASCII SIMD kernels out of the UTF-8 dispatchers when they make the dispatcher too
-  large. The short ASCII path from 8527a5857 and 8a6f4ea5c avoids the transcoder's vector-state transition.
-  In #355 it grew `Reader.Decode` from 248 to 784 bytes, `ReadUtf8At` from 604 to 1,136 and
-  `Writer.EncodeUtf8` from 532 to 868. Outlining decode (validation, Latin-1 allocation and widening)
-  and narrowing behind the existing length gates brought `Decode` to 316 bytes in the x64 follow-up.
-  Verify that a payload reaches the outlined path before attributing a timing change to it.
-  SimpleClass's 360-byte description was on the strict transcoder, and outlining alone did not
-  reliably improve that member, SimpleClass or TolerantClass in alternating Arm64 probes.
-  Keep the one-pass long-string reservation from b30880b57.
-- Use the runtime's strict ASCII widening for UTF-8 payloads of at least 128 bytes when the byte and UTF-16
-  counts are equal. Any non-ASCII byte makes those counts impossible. The 360-byte member became faster in all
-  four local Arm64 rounds. Keep short ASCII dispatch inline and put the long ASCII and general UTF-8 transcoders
-  behind one outlined call. In the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560`, inlined long widening
-  grew `Reader.Decode` from 248 to 636 bytes and `ReadUtf8At` from 604 to 988. Keep the exact-length and
-  strict decoding checks in both paths.
-  Keep the shared status and count check in `DecodeLongOrNonAscii`. In #355, an early return after a successful
-  equal-length ASCII conversion skipped the count comparison, but the Arm64 FullOpts helper grew from 368 to
-  372 bytes. Two alternating local Release probes against `f8d554873` measured 1.005 and 0.960 times the base
-  for `Utf8AsciiString1000`, with the 100,000-byte case at 0.522 and 1.080. The candidate was dropped.
-- Keep the runtime's long ASCII conversion on Arm64. A NEON check of four vectors followed by widening the
-  same vectors gave SimpleClasses 22.75 µs and TolerantClasses 23.28 µs, against 21.21 µs and
-  23.10 µs on the preceding candidate without that conversion. An outlined adjacent-field decoder with
-  shared short-header validation gave MediaContent 109.0 ns (0.649), against `d1e5a66c` at 106.4 ns
-  (0.632). A short-header pair specialization in the existing map cursor raised LogBatch from 89.12 µs
-  (0.612) to 101.92 µs (0.701). Keep both string items' checked decoder in the shared pair.
-  A later #355 variant prechecked positional runs of two to eight short Latin-1 direct fields, then decoded
-  from packed lengths, with the ordinary decoder for other headers and truncations. On Arm64 the FullOpts
-  Image class run grew from 2,196 to 3,492 bytes and LogBatch's body from 2,268 to 3,536. Twelve in-process
-  alternating pairs against `f83f31733` gave MediaContent 0.996 and LogBatch 1.002 times the base, with A/A at
-  1.047 and 0.998. The variant passed 829 intact and truncated run checks and all wire comparisons, but did
-  not improve whole reads enough to justify the larger code.
-- Keep the short ASCII cutoff until the short-string and whole-class controls both improve. Extending the
-  strict ASCII path down to 16 bytes did not reliably improve the short member or the SimpleClass and
-  TolerantClass probes.
+- A combined check for the two overlapping 16-character blocks improved AsciiWords on Haswell, but did not repeat
+  across MixedStrings and the M4 page workload.
+- From 128 ASCII characters on AVX-512BW, check 128 characters together and write two packed, reordered 64-byte
+  vectors. Use an overlapping first and last block and check for non-ASCII before each batch's stores. Both UTF-8 and
+  Latin-1 writers can continue at the first unchecked character. CoreLib already uses `vpackuswb` plus `vpermq` for 64
+  characters. The separate `vpmovwb` stores modeled worse on Zen 4, Zen 5, and Granite Rapids. The wider loop is
+  supported by cross-generated listings and llvm-mca. Native AVX-512 throughput still needs measurement.
+- Keep a UTF-8 dispatcher small and its kernels behind calls: inline (#355) they grew the reader's decode from 248 to
+  784 bytes, `ReadUtf8At` from 604 to 1,136 and `Writer.EncodeUtf8` from 532 to 868. Short ASCII finishes in a path of
+  its own (`EncodeUtf8`, up to 63 chars) and avoids the transcoder's vector-state transition. Verify that a payload
+  reaches a path before attributing a timing change to it: SimpleClass's 360-byte description was on the strict
+  transcoder while its short path was tuned. Keep the one-pass long-string reservation from b30880b57.
+- Two decoders of adjacent short strings that did not pay on Arm64: an outlined adjacent-field decoder with shared
+  short-header validation gave MediaContent 109.0 ns (0.649), against `d1e5a66c` at 106.4 ns (0.632). A short-header
+  pair specialization in the existing map cursor raised LogBatch from 89.12 µs (0.612) to 101.92 µs (0.701). Keep both
+  string items' checked decoder in the shared pair. A later #355 variant prechecked positional runs of two to eight
+  short Latin-1 direct fields, then decoded from packed lengths, with the ordinary decoder for other headers and
+  truncations. On Arm64 the FullOpts Image class run grew from 2,196 to 3,492 bytes and LogBatch's body from 2,268 to
+  3,536. Twelve in-process alternating pairs against `f83f31733` gave MediaContent 0.996 and LogBatch 1.002 times the
+  base, with A/A at 1.047 and 0.998. The variant passed 829 intact and truncated run checks and all wire comparisons,
+  but did not improve whole reads enough to justify the larger code.
 - Compare an AVX2 ASCII reader against the inlined BCL loop on the native CPU. The Haswell .NET 10 Tier1 baseline
   at `f8d554873` already tests and widens each 32-byte vector in one pass, then handles the tail with narrower
   reads and reports the count. The #355 candidate uses bounded overlapping vectors for the tail and loads each
   short vector once for validation and widening. Its Arm64 FullOpts listings for 32 and 1,000 ASCII bytes differ
   only in address relocations. Native x64 timing is pending.
-
 - Use the counted byte length to place long UTF-8 payloads at their final offset. When strict transcoding stops at an
   unpaired surrogate, continue the replacement encoder at the consumed char and written byte offsets, which differ
   after a non-ASCII prefix. Keep the replacement work out of line.
@@ -438,18 +395,16 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   vector dispatch. The `ST3` loop still models at 11.0 cycles per sixteen units.
   On x64 keep the 8-unit entry. The earlier trial that used two shuffles for the one- and two-byte group and
   called CoreLib on surrogate blocks and tails regressed `Utf8MixedStrings` on both local hosts.
-- Keep the shared UTF-8 transcoder for long writes until an ASCII prefix path wins on repeats (#355). LuminPack
-  2.0.0-rc.3 narrows validated blocks in one pass and transcodes only the suffix. Using `Ascii.FromUtf16` starting
-  at 1,024 chars made the 100,000-char write 11–13% faster in the first two local Arm64 rounds and gave no gain in
-  the repeated pair. Outlining the prefix pass gave mixed long-write results and slowed the 1,000-char control
-  in both rounds. The exports matched for both candidates. Check mixed suffixes and byte-count header boundaries
-  when testing another implementation.
-  Check the competitor's actual record before comparing its loop. `Utf8AsciiString100000` calls LuminPack with
-  its default UTF-16-length profile, which chooses a Latin-1 payload. The record is 100,005 bytes, with a presence
-  byte and a four-byte Latin-1 header. `TryNarrowLatin1Long` checks and packs 64 code units on AVX2 and 16 on Arm64.
-  In the separate opt-in UTF-8 profile, LuminPack checks 64 units per AVX2 batch with `Utf8.FromUtf16` for the suffix
-  and uses the transcoder directly on Arm64. A dedicated Nino loop checking 32 UTF-16 units per NEON step made the
-  100,000-character local Arm64 write slower in both rounds, with identical bytes.
+- Write the ASCII start of long UTF-8 text with `NinoSimd.NarrowLong` and go on with the platform's encoder at the
+  first other char (#587): ASCII of 500 to 8,000 chars 1.39–2.03 times as fast on the M4, 100,000 about 0.96 (bound by
+  memory); text of one CJK char in the middle of ASCII pays 0.95, at the end 0.97. A prefix by `Ascii.FromUtf16` from
+  1,024 chars gave no gain that repeated (#355). Check the competitor's actual record before comparing its loop.
+  `Utf8AsciiString100000` calls LuminPack with its default UTF-16-length profile, which chooses a Latin-1 payload. The
+  record is 100,005 bytes, with a presence byte and a four-byte Latin-1 header. `TryNarrowLatin1Long` checks and packs
+  64 code units on AVX2 and 16 on Arm64. In the separate opt-in UTF-8 profile, LuminPack checks 64 units per AVX2
+  batch with `Utf8.FromUtf16` for the suffix and uses the transcoder directly on Arm64. A dedicated Nino loop checking
+  32 UTF-16 units per NEON step made the 100,000-character local Arm64 write slower in both rounds, with identical
+  bytes.
 - For the 100,000-character UTF-8 write, check the buffer and prefix before looking for extra passes. The reused
   benchmark buffer has 1 MiB and the 300,010-byte reservation fits. Both canonical headers are already five bytes,
   so the baseline transcodes once and never moves the payload. Its Arm64 runtime narrows 16 units per iteration.
@@ -471,3 +426,9 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - Compare bytes with chars eight at a time where no vectors are (netstandard `NinoStrings.SameBytes`): widen a ulong
   of bytes to two ulongs of chars (`x = (x | x << 16) & 0x0000FFFF0000FFFF; x = (x | x << 8) & 0x00FF00FF00FF00FF`) on
   little-endian machines, with an overlapping last step, instead of one char a step.
+- A shorter path in front of a shared one must keep the registered kernels' thresholds (#587): a path for 32 ASCII
+  chars and a probe of the first char skipped the Burst kernels, and only the netstandard2.1 and IL2CPP test lines
+  showed it. Measure string changes on that core too (`-p:NinoCoreTfm=netstandard2.1`; at least 21 rounds of 25 ms,
+  else code that has not tiered up is timed: 0.13 became 0.97–1.02). A short ASCII path there gave ASCII up to 31
+  chars 1.45–1.89 but text with one other char 0.77–0.90, and as a prefix step inside the encoder 1.19–1.26 against
+  0.90–0.96: dropped (CoreCLR only, not measured on Mono or IL2CPP).

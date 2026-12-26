@@ -33,12 +33,13 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static ref byte ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int available,
             out int bytesLeft, bool fresh = false)
-            where TItem : struct, INinoItem =>
-            ref (fresh
-                ? ref ReadCore(run, ref item, ref data, available, default(FreshEntries), default(byte), 0, false,
-                    out _, out bytesLeft, Unsafe.SizeOf<T>())
-                : ref ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), 0, false,
-                    out _, out bytesLeft, Unsafe.SizeOf<T>()));
+            where TItem : struct, INinoItem
+        {
+            bytesLeft = fresh
+                ? ReadDenseRemaining<T, TItem, FreshEntries>(run, item, ref data, available)
+                : ReadDenseRemaining<T, TItem, InPlace>(run, item, ref data, available);
+            return ref Unsafe.Add(ref data, (nint)(uint)(available - bytesLeft));
+        }
 
         /// <summary>Writes the run into the current buffer, growing only for the unwritten range.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -266,12 +267,20 @@ namespace Nino.Core.Internal
             return end - bytesLeft;
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadDenseRemaining<T, TItem>(scoped in NinoRun run, ref byte data, int available)
+            where TItem : struct, INinoItem =>
+            ReadDenseRemaining<T, TItem, InPlace>(run, default, ref data, available);
+
+        // The bytes left in a register: the address of an out parameter stayed in one of the five registers x64 keeps
+        // across a string's allocation, so its length went through the stack.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadDenseRemaining<T, TItem, TStore>(scoped in NinoRun run, TItem item, ref byte data,
+            int available)
             where TItem : struct, INinoItem
+            where TStore : struct, INinoRunStore
         {
-            TItem item = default;
-            ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), 0, false,
+            ReadCore(run, ref item, ref data, available, default(TStore), default(byte), 0, false,
                 out _, out int bytesLeft, Unsafe.SizeOf<T>());
             return bytesLeft;
         }

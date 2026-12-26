@@ -1,6 +1,9 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+#endif
 using System.Text;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
@@ -52,7 +55,7 @@ namespace Nino.Core
             int maxBytes = Utf8Capacity(value);
             // Room for the worst case; only the bytes written (counts included) are kept.
             ref byte dst = ref Ensure(Utf8HeaderSlack + maxBytes);
-            Skip(EncodeReservedUtf8(value, ref dst, maxBytes));
+            Skip(EncodeUtf8(value, ref dst, maxBytes));
         }
 
         /// <summary>
@@ -99,17 +102,6 @@ namespace Nino.Core
             if (available < Utf8HeaderSlack || available - Utf8HeaderSlack < value.Length)
                 NinoThrow.ModifiedDuringWrite();
             int capacity = (int)Math.Min((long)value.Length * 3, available - Utf8HeaderSlack);
-            return EncodeReservedUtf8(value, ref destination, capacity);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int EncodeReservedUtf8(string value, ref byte destination, int capacity)
-        {
-#if NET8_0_OR_GREATER
-            // Capacity is at most three bytes per UTF-16 unit, so this also proves the wide char count.
-            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && capacity > 3 * ushort.MaxValue)
-                return EncodeUtf8WithWideHeaders(value, ref destination, capacity);
-#endif
             return EncodeUtf8(value, ref destination, capacity);
         }
 
@@ -128,8 +120,56 @@ namespace Nino.Core
         /// Writes the counts and the UTF-8 bytes of <paramref name="value"/> (at most <paramref name="capacity"/>)
         /// at <paramref name="destination"/> (room for 10 bytes more); returns the bytes written, counts included.
         /// </summary>
+#if NET8_0_OR_GREATER
+        // Short ASCII text finishes here: both counts take one byte, and the registers and tests other text needs stay
+        // behind the calls.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe int EncodeUtf8(string value, ref byte destination, int capacity)
+        private static int EncodeUtf8(string value, ref byte destination, int capacity)
+        {
+            int length = value.Length;
+            if ((uint)(length - 1) >= NinoStrings.ShortUtf8Chars)
+                return EncodeLongUtf8(value, ref destination, capacity);
+            int ascii = NinoStrings.NarrowShortAscii(ref MemoryMarshal.GetReference(value.AsSpan()),
+                ref Unsafe.Add(ref destination, 2), (uint)length);
+            if (ascii != length)
+                return EncodeShortUtf8(value, ref destination, capacity, ascii);
+
+            destination = (byte)(length + 1);
+            Unsafe.Add(ref destination, 1) = (byte)length;
+            return length + 2;
+        }
+
+        /// <summary>
+        /// As <see cref="EncodeUtf8"/>, for 1 to <see cref="NinoStrings.ShortUtf8Chars"/> chars whose first
+        /// <paramref name="ascii"/> are written.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int EncodeShortUtf8(string value, ref byte destination, int capacity, int ascii)
+        {
+            int length = value.Length;
+            destination = (byte)(length + 1);
+            ref byte bytes = ref Unsafe.Add(ref destination, 2);
+            // CoreLib is cheaper for 32 chars and more that start with ASCII.
+            int written = ascii == 0 && (length < 32 ||
+                !NinoSimd.StartsWithUtf16Ascii(ref MemoryMarshal.GetReference(value.AsSpan())))
+                    ? EncodeWideUtf8(value, ref bytes, capacity)
+                    : EncodeUtf8From(value, ref bytes, capacity, ascii);
+            return 1 + WriteUtf8Size(ref Unsafe.Add(ref destination, 1), 1, written);
+        }
+#else
+        // No path of its own for short ASCII text here: four chars at a time it took 0.5 to 0.8 of the time of CoreCLR's
+        // encoder, and text with another char at its end 1.1 to 1.3 of it (not measured on Mono and IL2CPP).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int EncodeUtf8(string value, ref byte destination, int capacity) =>
+            EncodeLongUtf8(value, ref destination, capacity);
+#endif
+
+        /// <summary>
+        /// As <see cref="EncodeUtf8"/>, for no char or more than <c>NinoStrings.ShortUtf8Chars</c> (on netstandard2.1
+        /// for any text).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int EncodeLongUtf8(string value, ref byte destination, int capacity)
         {
             int length = value.Length;
             if (length == 0)
@@ -145,27 +185,45 @@ namespace Nino.Core
             int sizeSize = NinoStrings.HeaderSize((uint)(length <= Utf8WorstCaseMaxChars ? length : capacity));
             ref byte bytes = ref Unsafe.Add(ref sizeAt, sizeSize);
 #if NET8_0_OR_GREATER
-            // Finish short ASCII strings here, before entering the precompiled transcoder (#436).
-            int written;
-            if (length <= NinoStrings.ShortAsciiChars &&
-                NinoStrings.NarrowShortAscii(ref MemoryMarshal.GetReference(value.AsSpan()), ref bytes, (uint)length))
-                written = length;
+            ref char source = ref MemoryMarshal.GetReference(value.AsSpan());
+            int written = 0;
+            if (Vector128.IsHardwareAccelerated && NinoSimd.StartsWithUtf16Ascii(ref source))
+            {
+                // A byte a char up to the group with the first other one, which the platform's encoder goes on from.
+                if (length <= capacity)
+                    written = NinoSimd.NarrowLong(ref Unsafe.As<char, ushort>(ref source), ref bytes, (uint)length,
+                        NinoStrings.NotAscii);
+                if (written != length)
+                    written = EncodeUtf8From(value, ref bytes, capacity, written);
+            }
             else
-                written = EncodeUtf8Payload(value, ref bytes, capacity, 0);
+                written = EncodeWideUtf8(value, ref bytes, capacity);
 #else
             int written = EncodeUtf8Replacing(value, ref bytes, capacity);
 #endif
-            int actual = NinoStrings.HeaderSize((uint)written);
-            if (actual != sizeSize)
-            {
-                Move(ref bytes, ref Unsafe.Add(ref sizeAt, actual), written);
-                sizeSize = actual;
-            }
-
-            NinoStrings.WriteHeader(ref sizeAt, (uint)written);
-            return countSize + sizeSize + written;
+            return countSize + WriteUtf8Size(ref sizeAt, sizeSize, written);
         }
 
+        /// <summary>
+        /// Writes the byte count <paramref name="written"/> at <paramref name="sizeAt"/>, before the bytes that were
+        /// written <paramref name="reserved"/> bytes after it: moves them when it takes more. Returns the bytes both
+        /// take.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteUtf8Size(ref byte sizeAt, int reserved, int written)
+        {
+            if (reserved == 1 && written < 0x80)
+            {
+                sizeAt = (byte)written;
+                return 1 + written;
+            }
+
+            int size = NinoStrings.HeaderSize((uint)written);
+            if (size != reserved)
+                Move(ref Unsafe.Add(ref sizeAt, reserved), ref Unsafe.Add(ref sizeAt, size), written);
+            NinoStrings.WriteHeader(ref sizeAt, (uint)written);
+            return size + written;
+        }
 
         /// <summary>Moves <paramref name="count"/> bytes up to <paramref name="to"/>, overlapping (rare: out of line).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -177,74 +235,33 @@ namespace Nino.Core
         }
 
 #if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe int EncodeUtf8WithWideHeaders(string value, ref byte destination, int capacity)
-        {
-            // A UTF-8 payload is at least as long as its UTF-16 code unit count. Both headers are five bytes.
-            var source = value.AsSpan();
-            ref byte payload = ref Unsafe.Add(ref destination, Utf8HeaderSlack);
-            int written = 0;
-            if (value[0] < 0x80)
-            {
-                int length = Math.Min(source.Length, capacity);
-                // Align the stores of the 64-byte groups. The address only chooses the head length, so a GC
-                // move cannot affect correctness.
-                nuint misalignment = (nuint)Unsafe.AsPointer(ref payload) & 63;
-                int head = Math.Min((int)((64 - misalignment) & 63), length);
-                if (head == 0 || Ascii.FromUtf16(source.Slice(0, head),
-                        MemoryMarshal.CreateSpan(ref payload, head), out written) == System.Buffers.OperationStatus.Done)
-                {
-                    ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
-                    written += NinoSimd.NarrowAscii64Groups(ref Unsafe.Add(ref chars, written),
-                        ref Unsafe.Add(ref payload, written), length - written);
-                }
-            }
-            if (written != source.Length)
-                written = EncodeUtf8Payload(value, ref payload, capacity, written);
-
-            NinoStrings.WriteHeader(ref destination, (uint)source.Length + 1);
-            NinoStrings.WriteHeader(ref Unsafe.Add(ref destination, NinoStrings.MaxHeaderSize), (uint)written);
-            return Utf8HeaderSlack + written;
-        }
-
+        /// <summary>
+        /// The UTF-8 bytes of <paramref name="value"/>, whose first chars are not ASCII, at
+        /// <paramref name="destination"/>; returns how many.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int EncodeUtf8Payload(string value, ref byte destination, int capacity, int ascii)
+        private static int EncodeWideUtf8(string value, ref byte destination, int capacity)
         {
-            int remaining = value.Length - ascii;
+            int length = value.Length;
             // On Arm64, give the encoder room for a full pair of three-byte batches. CoreLib is cheaper
             // for short mixed strings, where extracting a shape and shuffling costs more than the copy saves.
-            int vectorThreshold = System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported ? 32 : 8;
-            if (remaining >= vectorThreshold && NinoSimd.HasThreeByteUtf8 && remaining <= (capacity - ascii) / 3)
-            {
-                // Leave long ASCII prefixes to the wider narrowing in the platform encoder.
-                ref char source = ref Unsafe.Add(ref MemoryMarshal.GetReference(value.AsSpan()), ascii);
-                if (remaining < 32 || !NinoSimd.StartsWithUtf16Ascii(ref source))
-                    return ascii + NinoSimd.EncodeUtf8(ref source, remaining, ref Unsafe.Add(ref destination, ascii));
-
-                if (NinoSimd.HasMediumAsciiKernel(remaining))
-                {
-                    int prefix = NinoSimd.NarrowMediumAscii(ref Unsafe.As<char, ushort>(ref source),
-                        ref Unsafe.Add(ref destination, ascii), remaining);
-                    if (prefix == remaining)
-                        return ascii + prefix;
-                    ascii += prefix;
-                }
-            }
-
-            var status = System.Text.Unicode.Utf8.FromUtf16(value.AsSpan(ascii),
-                MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, ascii), capacity - ascii),
-                out int tailUnits, out int tailBytes, replaceInvalidSequences: false);
-            int written = ascii + tailBytes;
-            return status == System.Buffers.OperationStatus.Done
-                ? written
-                : EncodeUtf8Replacing(value, ref destination, capacity, ascii + tailUnits, written);
+            if (length >= (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported ? 32 : 8) &&
+                NinoSimd.HasThreeByteUtf8 && (uint)length * 3 <= (uint)capacity)
+                return NinoSimd.EncodeUtf8(ref MemoryMarshal.GetReference(value.AsSpan()), length, ref destination);
+            return EncodeUtf8From(value, ref destination, capacity, 0);
         }
 
-        /// <summary>Finishes the UTF-8 suffix after strict encoding stops at an unpaired surrogate.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int EncodeUtf8Replacing(string value, ref byte destination, int capacity, int consumed, int written) =>
-            written + Encoding.UTF8.GetBytes(value.AsSpan(consumed),
-                MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, written), capacity - written));
+        /// <summary>
+        /// The UTF-8 bytes of <paramref name="value"/> at <paramref name="destination"/>, where those of its first
+        /// <paramref name="ascii"/> chars already are; returns the bytes of all of it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int EncodeUtf8From(string value, ref byte destination, int capacity, int ascii) =>
+            // Writes an unpaired surrogate as U+FFFD.
+            ascii + Encoding.UTF8.GetBytes(
+                MemoryMarshal.CreateReadOnlySpan(
+                    ref Unsafe.Add(ref MemoryMarshal.GetReference(value.AsSpan()), ascii), value.Length - ascii),
+                MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, ascii), capacity - ascii));
 #else
         /// <summary>The UTF-8 bytes of <paramref name="value"/>, each unpaired surrogate written as U+FFFD.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]

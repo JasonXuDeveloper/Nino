@@ -66,12 +66,20 @@ FormatterInterfaces.cs       INinoBodyFormatter<T> (+ NinoBodyTraits), INinoRawB
                              values; a class body that uses only the reader's cursor, which a run keeps in a local)
 NinoPrefetched.cs            NinoPrefetched.At: the prefetch generated INinoFormatter.PrefetchMembers calls
 NinoObject.cs                header handling of generated class formatters: presence byte / type id / reference header,
-                             then the body; the ...Raw forms write header and raw body into one reservation
-NinoDispatch.Mapped.cs       exact header lookup, copy plans and staged ordinal writes
-NinoDispatch.Runs.cs         dense, keyed and node traversal with registry fallback
-NinoDispatch.Read.cs         id tables, checked prefixes and existing-slot reads
-NinoDispatch.cs              INinoSubtypeCases<TBase>: a generated base's exact writes and type-id reads for runs;
-                             NinoDispatch: dense or keyed/free-entry loops over those cases
+                             then the body; the ...Raw forms write header and raw body into one reservation;
+                             ReadRunItem: a class body read at a run's cursor
+NinoDispatch.Mapped.cs       a base's write through its exact-type table (WriteMap): the loops of four-byte bodies, of
+                             copies (handing over once other bodies are common), of scattered objects looked up a block
+                             ahead, and of every other run
+NinoDispatch.Runs.cs         a base's writes through its compare chain, a method per kind of loop over the generated
+                             cases: a row (inlined for a small base, WriteRowInline), keyed or free entries, nodes, and
+                             bodies through the writer; the registry's fallback (WriteOther)
+NinoDispatch.Read.cs         the one read loop of a base's runs (ReadItems: a case reads its item and returns the next
+                             one), a refill through the exact-type table (ReadMap), the deep path, the last item, and an
+                             item no case takes (ReadOther)
+NinoDispatch.cs              INinoWriteCases and INinoReadCases: the exact writes and the reads by type id a generated
+                             base gives those loops; NinoDispatch.WriteMap: the exact-type table, and its loops without
+                             a call (WriteWordBlock, WriteCopyBlock)
 NinoItemChain.Groups.cs      balanced groups of two to four items
 NinoItemChain.Blocks.cs      fixed blocks, validation and offset-based access
 NinoItemChain.Properties.cs  property access and references in shared code
@@ -109,7 +117,9 @@ NinoFlat.cs                  the generator seam of #355: INinoFlatLayout (constr
                              NinoFlatValues<TBody>, a generated flat struct's runs, each element in place (Write, Read);
                              the element items of a class (NinoFlat.Sealed: presence byte, NinoFlat.Typed: type id
                              and exact type), which also make a flat body nested in another one item of its chain
-                             (through the generated non-generic Nested struct; NinoFlatValues.Item for a struct)
+                             (through the generated non-generic Nested struct; NinoFlatValues.Item for a struct);
+                             a body a base's dispatch writes into its window or reads at its cursor
+                             (WriteDispatchBody, WriteNestedDispatchBody, ReadDispatchBody)
 NinoDirect.cs                the top-level calls with the formatter the generator resolved (what interceptors call; the
                              sequence and Stream forms, the latter through NinoStreams; ...Prefetched only for older
                              generated interceptors, the ordinary run now picks the prefetch)
@@ -121,7 +131,8 @@ NinoRun.cs                   NinoRun: the run cursor over any contiguous storage
                              what INinoFormatter.WriteRun and ReadRun take
 NinoWriteCursor.cs           NinoWriteCursor: the writer's cursor and free bytes a generated subtype dispatch holds in a
                              local (taken once, given back around any other write), and the pieces NinoDispatch
-                             and the generated cases compose (Null, Raw, Body, Other, Key; #460)
+                             and the generated cases compose (Null, Raw, Body, Other, Key; #460), at the cursor or into
+                             the window a case takes once and steps past once (Peek, Pass)
 NinoBlockMap.cs              NinoBlockMap: where a block's bytes lie in a value's memory, built item by item (Item)
 NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize, WriteItem, ReadItem: raw, or a block through
                              constrained calls), and the offsets NinoBlockMap is built from
@@ -437,7 +448,8 @@ ValueViews.cs                where value types' fields are on this runtime (Date
 
 ```
 NinoSimd.cs                  managed SIMD CPU policy (HasArm64, Prefer512, AVX-512 VBMI) and shared vector helpers
-NinoSimd.Text.cs             managed Latin-1 narrowing, widening, and comparison kernels
+NinoSimd.Text.cs             the managed text kernels: chars narrowed and bytes widened for both encodings (NarrowLong,
+                             WidenText), UTF-8 encoded and decoded (three-byte, mixed), Latin-1 compared
 NinoSimd.Text.Legacy.cs      netstandard2.1 numeric-vector text kernels
 NinoSimd.Pairs.cs            packed pair interleave, deinterleave and ordering checks, including the Burst hook
 NinoVectors.cs               INinoVectors: the byte-vector operations of each width (128, 256, 512; Vector<byte> in the
@@ -509,7 +521,7 @@ NinoFlatRuns.cs              the flat kernels (#355): the runs of flat classes a
                              object and one for empty slots); element by element where the bodies a run opens would
                              pass NinoDepth.Inline (the generator's depth literal)
 NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compared (the scalar and word paths; the
-                             vector kernels are NinoSimd.Text)
+                             vector kernels are NinoSimd.Text), and a string made of ASCII bytes, each checked (NewAscii)
 ```
 
 ## Rules for these files

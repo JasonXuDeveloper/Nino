@@ -27,14 +27,14 @@ and owned by a `NinoArrayBufferWriter`.
   overload's. The array grows by doubling as bytes arrive, and a seekable stream's `Length` sizes the first one only
   up to 1 MiB, so a stream makes Nino hold at most about twice what it delivered. The async forms return `ValueTask`
   in every build. All of this is `NinoStreams`.
-* A UTF-8 string of at most 32 chars (`[NinoUtf8]`, .NET 8+) is narrowed or widened by Nino's own code (overlapping
-  128-bit loads, then the Latin-1 widen) when every char is ASCII, and only otherwise by the runtime's `Utf8`
-  transcoder; the reader checks each byte below 0x80 and rejects the rest as the transcoder does. The bytes are the
-  same. The runtime's ReadyToRun CoreLib transcoder uses SSE encodings, and after Nino's own 256-bit code (an inlined
-  UTF-16 string kernel) each call paid an AVX-SSE transition until the method tiered up: a class of a UTF-16 and a
-  UTF-8 string took 177 ns to write at TC=0 against 25 ns with the members swapped, and a class of seven members with
-  both 179 ns, 26 ns with Nino's own path (a word-at-a-time scalar loop there was slower than the transcoder at
-  Tier1).
+* A UTF-8 string (`[NinoUtf8]`, .NET 8+) of ASCII chars is narrowed or widened by Nino's own code at every length, and
+  so are the ASCII chars a longer text starts with; other text takes a kernel for its script where one fits, else the
+  runtime's `Utf8` transcoder. The reader checks each byte below 0x80 and rejects the rest as the transcoder does. The
+  bytes are the same. The runtime's ReadyToRun CoreLib transcoder uses SSE encodings, and after Nino's own 256-bit code
+  (an inlined UTF-16 string kernel) each call paid an AVX-SSE transition until the method tiered up: a class of a
+  UTF-16 and a UTF-8 string took 177 ns to write at TC=0 against 25 ns with the members swapped, and a class of seven
+  members with both 179 ns, 26 ns with Nino's own path (a word-at-a-time scalar loop there was slower than the
+  transcoder at Tier1).
 
 ## Reader
 
@@ -434,9 +434,10 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
   * A generic base (a generic abstract class or interface, a generic class, or an abstract class nested in a
     generic type) is a root of its own. For each closed instance of it that subtypes in the same assembly derive
     from (`Box<int>` for `IntBox : Box<int>`), a static class `__NinoDispatch{n}` holds the same two methods as a
-    non-generic root; the generic formatter's methods select it with `typeof(Box<T>) == typeof(Box<int>)` and pass
-    the value or slot on as that type (`NinoObject.SameType`, `NinoObject.SameTypeSlot`, which reinterpret without a
-    check). The JIT folds the type compare where the type arguments are value types; where they are reference types
+    non-generic root, and the same loops for its runs; the generic formatter's methods select it with
+    `typeof(Box<T>) == typeof(Box<int>)` and pass the value or slot on as that type (`NinoObject.SameType`,
+    `NinoObject.SameTypeSlot`, which reinterpret without a check). The JIT folds the type compare where the type
+    arguments are value types; where they are reference types
     (shared code) it is one lookup in the generic context. The methods live in a non-generic class so that
     `ReadExactShallow` there is not shared code either. Other closed instances, and generic subtypes, go through the
     registry. Before, a generic base had no generated dispatch and went through the registry, which wrote and read an

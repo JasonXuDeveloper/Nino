@@ -595,6 +595,13 @@ namespace Nino.Core.Internal
             int at = 0;
             for (; at <= length - TDecoder.Required; at += TDecoder.Width)
                 decoder.Decode(ref source, ref destination, at, ref invalid);
+            // A rest behind a whole group is in the last group once more, ending with the text, where a group reads no
+            // byte but its own.
+            if (at != 0 && at != length && TDecoder.Required == TDecoder.Width)
+            {
+                decoder.Decode(ref source, ref destination, length - TDecoder.Width, ref invalid);
+                at = length;
+            }
 
             return TDecoder.IsValid(invalid) &&
                    (at == length || DecodeUtf8TriplesTail(ref source, ref destination, at, length));
@@ -873,15 +880,13 @@ namespace Nino.Core.Internal
         // 8 to 16 chars (most names and ids), inline: the first eight and the last eight. A method of its own, so that
         // no part of Narrow is large for the JIT's inlining budget (see NinoUnsafe.Copy).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Narrow8To16(ref ushort chars, ref byte destination, nuint n)
+        internal static bool Narrow8To16(ref ushort chars, ref byte destination, nuint n, ushort wide)
         {
             var first = Vector128.LoadUnsafe(ref chars);
             var last = Vector128.LoadUnsafe(ref chars, n - 8);
-            if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+            if (((first | last) & Vector128.Create(wide)) != Vector128<ushort>.Zero)
                 return false;
-            var bytes = (Sse2.IsSupported
-                ? Sse2.PackUnsignedSaturate(first.AsInt16(), last.AsInt16())
-                : Vector128.Narrow(first, last)).AsUInt64();
+            var bytes = PackNarrow16(first, last).AsUInt64();
             NinoUnsafe.Write(ref destination, bytes.ToScalar());
             NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 8)), bytes.GetElement(1));
             return true;
@@ -912,123 +917,166 @@ namespace Nino.Core.Internal
             Avx512BW.VL.ConvertToVector128Byte(chars).StoreUnsafe(ref destination);
 #endif
 
-        // n > 16. Narrow the ASCII prefix, then finish with the widest suitable Latin-1 kernel.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NarrowVector(ref ushort source, ref byte destination, nuint n)
-        {
-            // ASCII through the runtime's own narrowing (512-bit and unrolled where it can be): 1,000 chars in 22 ns
-            // against 40 for the loop below. Continue the Latin-1 pass from where the ASCII pass stopped, keeping
-            // at least one vector of input for the overlapping tail.
-            if (n >= 32)
-            {
-                if (System.Text.Ascii.FromUtf16(
-                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<ushort, char>(ref source), (int)n),
-                        MemoryMarshal.CreateSpan(ref destination, (int)n), out int written) ==
-                    System.Buffers.OperationStatus.Done)
-                    return true;
-
-                return NarrowAfterAscii(ref source, ref destination, n, written);
-            }
-            return NarrowRemainder(ref source, ref destination, n);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NarrowAfterAscii(ref ushort source, ref byte destination, nuint n, int written)
-        {
-            if (Unsafe.Add(ref source, written) > 0xFF)
-                return false;
-            nuint start = Math.Min((nuint)written, n - 16);
-            return NarrowRemainder(ref Unsafe.Add(ref source, (nint)start),
-                ref Unsafe.Add(ref destination, (nint)start), n - start);
-        }
-
+        /// <summary>
+        /// Narrows the <paramref name="n"/> chars at <paramref name="source"/> (64 or more) to bytes at
+        /// <paramref name="destination"/>, up to the group with the first char that has one of the bits
+        /// <paramref name="wide"/>: <see cref="NinoStrings.NotLatin1"/> or <see cref="NinoStrings.NotAscii"/>. Returns
+        /// the chars narrowed, all of them before that char; <paramref name="n"/> when there is none.
+        /// </summary>
+        // The one narrowing of long text, for the default encoding and for UTF-8. One test a group, where CoreLib's
+        // Ascii.FromUtf16 takes one for every vector it stores: 1,000 chars on an M4 in 62 cycles and 482 instructions
+        // against 112 and 1,099.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe bool NarrowRemainder(ref ushort source, ref byte destination, nuint n)
+        internal static int NarrowLong(ref ushort source, ref byte destination, nuint n, ushort wide)
         {
-            // Test the exact ISA so Tier 0 can discard the wide dispatch on narrower CPUs.
-            if (Avx512BW.IsSupported && n >= 128)
-            {
-                var result = TryNarrow512(ref source, ref destination, n);
-                if (result != WideNarrowResult.Unsupported)
-                    return result == WideNarrowResult.Written;
-            }
-            if (Vector256.IsHardwareAccelerated && n >= 32)
-            {
-                nuint i = 0;
-                while (true)
-                {
-                    if (!TryNarrow32(ref source, ref destination, i))
-                        return false;
-                    if (i + 32 == n)
-                        return true;
-                    // After the first vector, on to the destination's next 32-byte boundary (overlapping it): the
-                    // bytes follow a 4-byte length, and a store across two cache lines costs two.
-                    nuint next = i == 0 ? 32 - ((nuint)Unsafe.AsPointer(ref destination) & 31) : i + 32;
-                    i = next + 32 <= n ? next : n - 32;
-                }
-            }
-
-            // No 256-bit vectors.
-            if (n >= 128)
-                return NarrowLong16s(ref source, ref destination, n);
-            return Narrow16s(ref source, ref destination, n);
+            // The exact ISA first, so that Tier 0 too discards the wide loop on other CPUs.
+            if (Avx512BW.IsSupported && n >= 128 && Prefer512)
+                return NarrowGroups<NarrowWidth512>(ref source, ref destination, n, wide);
+            return Vector256.IsHardwareAccelerated
+                ? NarrowGroups<NarrowWidth256>(ref source, ref destination, n, wide)
+                : NarrowGroups<NarrowWidth128>(ref source, ref destination, n, wide);
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private static bool NarrowLong16s(ref ushort source, ref byte destination, nuint n)
-        {
-            // Preserve early rejection before looking for a non-Latin-1 suffix.
-            if (!TryNarrow16(ref source, ref destination, 0) ||
-                Unsafe.Add(ref source, (nint)n - 1) > 0xFF)
-                return false;
-            return Narrow16s(ref Unsafe.Add(ref source, 16), ref Unsafe.Add(ref destination, 16), n - 16);
-        }
-
-        private enum WideNarrowResult
-        {
-            Unsupported,
-            Written,
-            OutsideLatin1
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WideNarrowResult TryNarrow512(ref ushort source, ref byte destination, nuint n)
-        {
-            if (!Prefer512)
-                return WideNarrowResult.Unsupported;
-            return Narrow512(ref source, ref destination, n)
-                ? WideNarrowResult.Written
-                : WideNarrowResult.OutsideLatin1;
-        }
-
+        /// <summary>As <see cref="NarrowLong"/>, for 17 to 63 chars: inline.</summary>
+        // Two overlapping groups at most, so the length decides one branch, not how often a loop turns.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe bool Narrow512(ref ushort source, ref byte destination, nuint n)
+        internal static int NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide)
         {
-            nuint i = 0;
-            while (true)
-            {
-                var a = Vector512.LoadUnsafe(ref source, i);
-                var b = Vector512.LoadUnsafe(ref source, i + 32);
-                if (((a | b) & Vector512.Create((ushort)0xFF00)) != Vector512<ushort>.Zero)
-                    return false;
-                Vector512.Narrow(a, b).StoreUnsafe(ref destination, i);
-                if (i + 64 == n)
-                    return true;
-                nuint next = i == 0 ? 64 - ((nuint)Unsafe.AsPointer(ref destination) & 63) : i + 64;
-                i = next + 64 <= n ? next : n - 64;
-            }
+            if (n <= 32)
+                return TryNarrowPairs(ref source, ref destination, 0, n - 16, wide) ? (int)n : 0;
+            if (!TryNarrowPairs(ref source, ref destination, 0, 16, wide))
+                return 0;
+            return TryNarrowPairs(ref source, ref destination, n - 32, n - 16, wide) ? (int)n : 32;
         }
 
+        /// <summary>Narrows the 16 chars at <paramref name="first"/> and the 16 at <paramref name="second"/>, or writes
+        /// nothing and returns false.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool TryNarrow32(ref ushort source, ref byte destination, nuint offset)
+        internal static bool TryNarrowPairs(ref ushort source, ref byte destination, nuint first, nuint second,
+            ushort wide)
         {
-            var a = Vector256.LoadUnsafe(ref source, offset);
-            var b = Vector256.LoadUnsafe(ref source, offset + 16);
-            if (((a | b) & Vector256.Create((ushort)0xFF00)) != Vector256<ushort>.Zero)
+            var a = Vector128.LoadUnsafe(ref source, first);
+            var b = Vector128.LoadUnsafe(ref source, first + 8);
+            var c = Vector128.LoadUnsafe(ref source, second);
+            var d = Vector128.LoadUnsafe(ref source, second + 8);
+            if (((a | b | (c | d)) & Vector128.Create(wide)) != Vector128<ushort>.Zero)
                 return false;
-            // Every lane fits in a byte. Saturating pack avoids masking before the pack.
-            PackNarrow32(a, b).StoreUnsafe(ref destination, offset);
+            PackNarrow16(a, b).StoreUnsafe(ref destination, first);
+            PackNarrow16(c, d).StoreUnsafe(ref destination, second);
             return true;
+        }
+
+        // The first group where the text starts, the next ones from where their stores are aligned (the text follows a
+        // header of 1, 3 or 5 bytes, and a store across two cache lines costs two), and the last one up to the end:
+        // both overlap the group before them, so no shorter vectors are needed. The address only decides how far the
+        // first two overlap: a move by the garbage collector costs the alignment, not a char.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int NarrowGroups<TWidth>(ref ushort source, ref byte destination, nuint n, ushort wide)
+            where TWidth : struct, INarrowWidth
+        {
+            nuint last = n - TWidth.Group;
+            nuint step = TWidth.Group - ((nuint)Unsafe.AsPointer(ref destination) & (TWidth.Alignment - 1));
+            for (nuint at = 0; at < last; at += step, step = TWidth.Group)
+                if (!TWidth.TryStore(ref source, ref destination, at, wide))
+                    return (int)at;
+            return TWidth.TryStore(ref source, ref destination, last, wide) ? (int)n : (int)last;
+        }
+
+        internal interface INarrowWidth
+        {
+            /// <summary>The boundary the second group's stores start at: a store's width.</summary>
+            static abstract nuint Alignment { get; }
+
+            /// <summary>The chars one test covers.</summary>
+            static abstract nuint Group { get; }
+
+            /// <summary>Narrows the group at <paramref name="offset"/>, or writes nothing and returns false.</summary>
+            static abstract bool TryStore(ref ushort source, ref byte destination, nuint offset, ushort wide);
+        }
+
+        internal readonly struct NarrowWidth128 : INarrowWidth
+        {
+            public static nuint Alignment => 16;
+            public static nuint Group => 64;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool TryStore(ref ushort source, ref byte destination, nuint offset, ushort wide)
+            {
+                ref ushort from = ref Unsafe.Add(ref source, offset);
+                var a = Vector128.LoadUnsafe(ref from);
+                var b = Vector128.LoadUnsafe(ref from, 8);
+                var c = Vector128.LoadUnsafe(ref from, 16);
+                var d = Vector128.LoadUnsafe(ref from, 24);
+                var e = Vector128.LoadUnsafe(ref from, 32);
+                var f = Vector128.LoadUnsafe(ref from, 40);
+                var g = Vector128.LoadUnsafe(ref from, 48);
+                var h = Vector128.LoadUnsafe(ref from, 56);
+                var all = (a | b) | (c | d) | ((e | f) | (g | h));
+                if ((all & Vector128.Create(wide)) != Vector128<ushort>.Zero)
+                    return false;
+                ref byte to = ref Unsafe.Add(ref destination, offset);
+                PackNarrow16(a, b).StoreUnsafe(ref to);
+                PackNarrow16(c, d).StoreUnsafe(ref to, 16);
+                PackNarrow16(e, f).StoreUnsafe(ref to, 32);
+                PackNarrow16(g, h).StoreUnsafe(ref to, 48);
+                return true;
+            }
+        }
+
+        internal readonly struct NarrowWidth256 : INarrowWidth
+        {
+            public static nuint Alignment => 32;
+            public static nuint Group => 64;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool TryStore(ref ushort source, ref byte destination, nuint offset, ushort wide)
+            {
+                ref ushort from = ref Unsafe.Add(ref source, offset);
+                var a = Vector256.LoadUnsafe(ref from);
+                var b = Vector256.LoadUnsafe(ref from, 16);
+                var c = Vector256.LoadUnsafe(ref from, 32);
+                var d = Vector256.LoadUnsafe(ref from, 48);
+                if ((((a | b) | (c | d)) & Vector256.Create(wide)) != Vector256<ushort>.Zero)
+                    return false;
+                ref byte to = ref Unsafe.Add(ref destination, offset);
+                PackNarrow32(a, b).StoreUnsafe(ref to);
+                PackNarrow32(c, d).StoreUnsafe(ref to, 32);
+                return true;
+            }
+        }
+
+        internal readonly struct NarrowWidth512 : INarrowWidth
+        {
+            public static nuint Alignment => 64;
+            public static nuint Group => 128;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool TryStore(ref ushort source, ref byte destination, nuint offset, ushort wide)
+            {
+                ref ushort from = ref Unsafe.Add(ref source, offset);
+                var a = Vector512.LoadUnsafe(ref from);
+                var b = Vector512.LoadUnsafe(ref from, 32);
+                var c = Vector512.LoadUnsafe(ref from, 64);
+                var d = Vector512.LoadUnsafe(ref from, 96);
+                if ((((a | b) | (c | d)) & Vector512.Create(wide)) != Vector512<ushort>.Zero)
+                    return false;
+                ref byte to = ref Unsafe.Add(ref destination, offset);
+                PackNarrow64(a, b).StoreUnsafe(ref to);
+                PackNarrow64(c, d).StoreUnsafe(ref to, 64);
+                return true;
+            }
+        }
+
+        // Two vectors of chars that all fit in a byte as one of bytes, in order. A saturating pack needs no mask first,
+        // but packs each 128-bit lane on its own: the wider ones put the lanes in order after it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> PackNarrow16(Vector128<ushort> a, Vector128<ushort> b)
+        {
+            if (Sse2.IsSupported)
+                return Sse2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16());
+            return AdvSimd.Arm64.IsSupported
+                ? AdvSimd.Arm64.UnzipEven(a.AsByte(), b.AsByte())
+                : Vector128.Narrow(a, b);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1036,306 +1084,162 @@ namespace Nino.Core.Internal
             ? Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt64(), 0xD8).AsByte()
             : Vector256.Narrow(a, b);
 
-        // The prefix ends at the first unchecked group. An overlapping tail can move that boundary back,
-        // but never past an unchecked character. The caller supplies n >= 64 and checks the ISA.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int NarrowAsciiAvx2(ref ushort source, ref byte destination, int n) =>
-            NarrowAscii<AsciiNarrow256>(ref source, ref destination, n);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector512<byte> PackNarrow64(Vector512<ushort> a, Vector512<ushort> b) => Avx512BW.IsSupported
+            ? Avx512F.PermuteVar8x64(Avx512BW.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsUInt64(),
+                Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7)).AsByte()
+            : Vector512.Narrow(a, b);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryStoreAscii32(ref ushort source, ref byte destination, nuint i)
+        internal static bool TryNarrow32(ref ushort source, ref byte destination, nuint offset)
         {
-            var a = Vector256.LoadUnsafe(ref source, i);
-            var b = Vector256.LoadUnsafe(ref source, i + 16);
-            if (((a | b) & Vector256.Create((ushort)0xFF80)) != Vector256<ushort>.Zero)
+            var a = Vector256.LoadUnsafe(ref source, offset);
+            var b = Vector256.LoadUnsafe(ref source, offset + 16);
+            if (((a | b) & Vector256.Create(NinoStrings.NotLatin1)) != Vector256<ushort>.Zero)
                 return false;
-            PackNarrow32(a, b).StoreUnsafe(ref destination, i);
+            PackNarrow32(a, b).StoreUnsafe(ref destination, offset);
             return true;
         }
 
+        /// <summary>Widens 8 to 15 chars, the first eight and the last eight: <see cref="WidenGroups"/> for them.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Widen8To15(ref byte source, ref ushort destination, nuint n, bool ascii)
+        {
+            ref byte tail = ref Unsafe.Add(ref source, (nint)(n - 8));
+            WidenEight(ref source).StoreUnsafe(ref destination);
+            WidenEight(ref tail).StoreUnsafe(ref destination, n - 8);
+            return !ascii ||
+                   ((NinoUnsafe.Read<ulong>(ref source) | NinoUnsafe.Read<ulong>(ref tail)) & 0x8080_8080_8080_8080) == 0;
+        }
+
+        /// <summary>
+        /// Widens the <paramref name="n"/> Latin-1 chars at <paramref name="source"/> (16 or more, 16-byte vectors
+        /// accelerated) to UTF-16 at <paramref name="destination"/>.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int NarrowAsciiAvx512(ref ushort source, ref byte destination, int n) =>
-            NarrowAscii<AsciiNarrow512>(ref source, ref destination, n);
+        internal static void WidenVector(ref byte source, ref ushort destination, nuint n) =>
+            WidenText(ref source, ref destination, n, ascii: false);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryStoreAscii64(ref ushort source, ref byte destination, nuint i)
-        {
-            var a = Vector512.LoadUnsafe(ref source, i);
-            var b = Vector512.LoadUnsafe(ref source, i + 32);
-            if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
-                return false;
-            PackAscii64(a, b).StoreUnsafe(ref destination, i);
-            return true;
-        }
-
-        private interface IAsciiNarrowWidth
-        {
-            static abstract int Width { get; }
-            static abstract bool Store(ref ushort source, ref byte destination, nuint offset);
-        }
-
-        private readonly struct AsciiNarrow256 : IAsciiNarrowWidth
-        {
-            public static int Width => 32;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static bool Store(ref ushort source, ref byte destination, nuint offset) =>
-                TryStoreAscii32(ref source, ref destination, offset);
-        }
-
-        private readonly struct AsciiNarrow512 : IAsciiNarrowWidth
-        {
-            public static int Width => 64;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static bool Store(ref ushort source, ref byte destination, nuint offset) =>
-                TryStoreAscii64(ref source, ref destination, offset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int NarrowAscii<TWidth>(ref ushort source, ref byte destination, int n)
-            where TWidth : struct, IAsciiNarrowWidth
-        {
-            int i = 0, last = n - TWidth.Width;
-            for (; i < last; i += TWidth.Width)
-                if (!TWidth.Store(ref source, ref destination, (uint)i))
-                    return i;
-            return TWidth.Store(ref source, ref destination, (uint)last) ? n : last;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector512<byte> PackAscii64(Vector512<ushort> first, Vector512<ushort> second)
-        {
-            var packed = Avx512BW.PackUnsignedSaturate(first.AsInt16(), second.AsInt16());
-            return Avx512F.PermuteVar8x64(packed.AsUInt64(), Vector512.Create(0UL, 2, 4, 6, 1, 3, 5, 7)).AsByte();
-        }
-
-        // Medium ASCII payloads fit enough full batches to amortize the aligned head and overlapping tail.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool HasMediumAsciiKernel(int length) =>
-            Avx512BW.IsSupported && Vector512.IsHardwareAccelerated && (uint)(length - 512) < 1536;
-
-        /// <summary>Narrows an ASCII prefix. The caller checks <see cref="HasMediumAsciiKernel"/>.</summary>
+        /// <summary>
+        /// As <see cref="WidenVector"/> for bytes that must be ASCII (UTF-8 of a byte per char), in the same pass: false,
+        /// the chars then meaningless, where one is not.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int NarrowMediumAscii(ref ushort source, ref byte destination, int length)
-        {
-            if (!TryStoreAscii64(ref source, ref destination, 0))
-                return 0;
-
-            nuint count = (uint)length;
-            nuint offset = NinoUnsafe.BytesToAligned(ref destination, 64);
-            var mask = Vector512.Create((ushort)0xFF80);
-            for (; offset <= count - 128; offset += 128)
-            {
-                var first = Vector512.LoadUnsafe(ref source, offset);
-                var second = Vector512.LoadUnsafe(ref source, offset + 32);
-                var third = Vector512.LoadUnsafe(ref source, offset + 64);
-                var fourth = Vector512.LoadUnsafe(ref source, offset + 96);
-                var combined = Avx512F.TernaryLogic((first | second).AsUInt32(), third.AsUInt32(),
-                    fourth.AsUInt32(), 0xFE).AsUInt16();
-                if ((combined & mask) != Vector512<ushort>.Zero)
-                    return (int)offset;
-
-                PackAscii64(first, second).StoreUnsafe(ref destination, offset);
-                PackAscii64(third, fourth).StoreUnsafe(ref destination, offset + 64);
-            }
-
-            nuint tail = count - 64;
-            if (offset < tail && !TryStoreAscii64(ref source, ref destination, offset))
-                return (int)offset;
-            return TryStoreAscii64(ref source, ref destination, tail) ? length : (int)tail;
-        }
-
-        /// <summary>Writes complete 64-character ASCII groups. The first other group goes through the transcoder.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int NarrowAscii64Groups(ref ushort source, ref byte destination, int length)
-        {
-            if (Avx512BW.IsSupported && Prefer512)
-                return NarrowAscii64Groups<AsciiNarrow512>(ref source, ref destination, length);
-            return Avx2.IsSupported
-                ? NarrowAscii64Groups<AsciiNarrow256>(ref source, ref destination, length)
-                : 0;
-        }
+        internal static bool WidenAsciiVector(ref byte source, ref ushort destination, nuint n) =>
+            WidenText(ref source, ref destination, n, ascii: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int NarrowAscii64Groups<TWidth>(ref ushort source, ref byte destination, int length)
-            where TWidth : struct
-        {
-            int remaining = length;
-            while (remaining >= 64)
-            {
-                if (typeof(TWidth) == typeof(AsciiNarrow512))
-                {
-                    var a = Vector512.LoadUnsafe(ref source);
-                    var b = Vector512.LoadUnsafe(ref source, 32);
-                    if (((a | b) & Vector512.Create((ushort)0xFF80)) != Vector512<ushort>.Zero)
-                        break;
-                    Avx512BW.ConvertToVector256Byte(a).StoreUnsafe(ref destination);
-                    Avx512BW.ConvertToVector256Byte(b).StoreUnsafe(ref destination, 32);
-                }
-                else
-                {
-                    var a = Vector256.LoadUnsafe(ref source);
-                    var b = Vector256.LoadUnsafe(ref source, 16);
-                    var c = Vector256.LoadUnsafe(ref source, 32);
-                    var d = Vector256.LoadUnsafe(ref source, 48);
-                    if ((((a | b) | (c | d)) & Vector256.Create((ushort)0xFF80)) != Vector256<ushort>.Zero)
-                        break;
-                    PackNarrow32(a, b).StoreUnsafe(ref destination);
-                    PackNarrow32(c, d).StoreUnsafe(ref destination, 32);
-                }
-
-                source = ref Unsafe.Add(ref source, 64);
-                destination = ref Unsafe.Add(ref destination, 64);
-                remaining -= 64;
-            }
-            return length - remaining;
-        }
-
-        // n >= 16, sixteen chars at a time, then the last sixteen again overlapping the previous.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Narrow16s(ref ushort source, ref byte destination, nuint n)
-        {
-            nuint last = n - 16;
-            for (nuint i = 0; i < last; i += 16)
-                if (!TryNarrow16(ref source, ref destination, i))
-                    return false;
-            return TryNarrow16(ref source, ref destination, last);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryNarrow16(ref ushort source, ref byte destination, nuint offset)
-        {
-            var a = Vector128.LoadUnsafe(ref source, offset);
-            var b = Vector128.LoadUnsafe(ref source, offset + 8);
-            if (((a | b) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
-                return false;
-            Vector128.Narrow(a, b).StoreUnsafe(ref destination, offset);
-            return true;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void Widen8To15(ref byte source, ref ushort destination, nuint n)
-        {
-            // 8 to 15 bytes: the first eight and the last eight.
-            Vector128.WidenLower(Vector128.CreateScalarUnsafe(NinoUnsafe.Read<ulong>(ref source)).AsByte())
-                .StoreUnsafe(ref destination);
-            Vector128.WidenLower(Vector128.CreateScalarUnsafe(
-                    NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref source, (nint)(n - 8)))).AsByte())
-                .StoreUnsafe(ref destination, n - 8);
-        }
-
-        // n >= 16, 16-byte vectors accelerated. Whole vectors, then the last one again overlapping the previous.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static unsafe void WidenVector(ref byte source, ref ushort destination, nuint n)
+        internal static bool WidenText(ref byte source, ref ushort destination, nuint n, bool ascii)
         {
             // Test the exact ISA here so even Tier 0 can eliminate the wide dispatch on other CPUs.
-            if (Avx512BW.IsSupported && n >= 128 && TryWiden512(ref source, ref destination, n))
-                return;
-
-            if (Vector256.IsHardwareAccelerated && n >= 32)
-                WidenAligned<WidenWidth256>(ref source, ref destination, n, AlignedWidenStart(ref destination, 32));
-            else
-                WidenGroups<WidenWidth128>(ref source, ref destination, n, 0);
+            if (Avx512BW.IsSupported && n >= 128 && Prefer512)
+                return WidenGroups<WidenWidth512, Vector512<byte>>(ref source, ref destination, n, ascii);
+            return Vector256.IsHardwareAccelerated && n >= 32
+                ? WidenGroups<WidenWidth256, Vector256<byte>>(ref source, ref destination, n, ascii)
+                : WidenGroups<WidenWidth128, Vector128<byte>>(ref source, ref destination, n, ascii);
         }
 
+        /// <summary>
+        /// The first group, the others from where the stores are aligned, and the last one ending with the text. With
+        /// <paramref name="ascii"/> (a constant) every byte read is or'ed into one vector, tested once behind the loop:
+        /// any other byte makes the text invalid wherever it is, so nothing is gained by stopping at it.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe bool TryWidenAligned128(ref byte source, ref ushort destination, nuint n)
+        internal static unsafe bool WidenGroups<TWidth, TBytes>(ref byte source, ref ushort destination, nuint n,
+            bool ascii)
+            where TWidth : struct, IWidenWidth<TBytes>
+            where TBytes : struct
         {
-            if (!HasArm64 || n < 512)
-                return false;
-
-            nuint misalignment = (nuint)Unsafe.AsPointer(ref destination) & 31;
-            if ((misalignment & 15) == 0)
-                return false;
-
-            // The head covers the prefix to the next 32-byte boundary, at most sixteen UTF-16 characters.
-            WidenAligned128(ref source, ref destination, n, (32 - misalignment) / 2);
-            return true;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WidenAligned128(ref byte source, ref ushort destination, nuint n, nuint start) =>
-            WidenAligned<WidenWidth128>(ref source, ref destination, n, start);
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryWiden512(ref byte source, ref ushort destination, nuint n)
-        {
-            if (!Prefer512)
-                return false;
-            Widen512(ref source, ref destination, n);
-            return true;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe void Widen512(ref byte source, ref ushort destination, nuint n) =>
-            WidenAligned<WidenWidth512>(ref source, ref destination, n, AlignedWidenStart(ref destination, 64));
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe nuint AlignedWidenStart(ref ushort destination, nuint alignment) =>
-            (alignment - ((nuint)Unsafe.AsPointer(ref destination) & (alignment - 1))) / 2;
-
-        private interface IWidenWidth
-        {
-            static abstract nuint Width { get; }
-            static abstract void Store(ref byte source, ref ushort destination, nuint offset);
-        }
-
-        private readonly struct WidenWidth128 : IWidenWidth
-        {
-            public static nuint Width => 16;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static void Store(ref byte source, ref ushort destination, nuint offset)
+            TBytes seen = default;
+            nuint last = n - TWidth.Group;
+            if (last != 0)
             {
-                var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, offset));
-                ref ushort at = ref Unsafe.Add(ref destination, offset);
-                lower.StoreUnsafe(ref at);
-                upper.StoreUnsafe(ref at, 8);
+                seen = TWidth.Store(ref source, ref destination, 0, seen, ascii);
+                nuint at = n < TWidth.MinAligned
+                    ? TWidth.Group
+                    : (TWidth.Alignment - ((nuint)Unsafe.AsPointer(ref destination) & (TWidth.Alignment - 1))) / sizeof(char);
+                for (; at < last; at += TWidth.Group)
+                    seen = TWidth.Store(ref source, ref destination, at, seen, ascii);
             }
+
+            seen = TWidth.Store(ref source, ref destination, last, seen, ascii);
+            return !ascii || TWidth.IsAscii(seen);
         }
 
-        private readonly struct WidenWidth256 : IWidenWidth
+        internal interface IWidenWidth<TBytes> where TBytes : struct
         {
-            public static nuint Width => 32;
+            /// <summary>The chars of a group.</summary>
+            static abstract nuint Group { get; }
+
+            /// <summary>The boundary the second group's stores start at, for text of <see cref="MinAligned"/> chars.</summary>
+            static abstract nuint Alignment { get; }
+
+            static abstract nuint MinAligned { get; }
+
+            /// <summary>Widens the group at <paramref name="offset"/>; with <paramref name="ascii"/> returns its bytes
+            /// or'ed to <paramref name="seen"/>.</summary>
+            static abstract TBytes Store(ref byte source, ref ushort destination, nuint offset, TBytes seen, bool ascii);
+
+            static abstract bool IsAscii(TBytes seen);
+        }
+
+        internal readonly struct WidenWidth128 : IWidenWidth<Vector128<byte>>
+        {
+            public static nuint Group => 16;
+            public static nuint Alignment => 32;
+            public static nuint MinAligned => 512;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static void Store(ref byte source, ref ushort destination, nuint offset)
+            public static Vector128<byte> Store(ref byte source, ref ushort destination, nuint offset,
+                Vector128<byte> seen, bool ascii)
+            {
+                var bytes = Vector128.LoadUnsafe(ref source, offset);
+                ref ushort at = ref Unsafe.Add(ref destination, offset);
+                Vector128.WidenLower(bytes).StoreUnsafe(ref at);
+                Vector128.WidenUpper(bytes).StoreUnsafe(ref at, 8);
+                return ascii ? seen | bytes : seen;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsAscii(Vector128<byte> seen) => (seen & Vector128.Create((byte)0x80)) == Vector128<byte>.Zero;
+        }
+
+        internal readonly struct WidenWidth256 : IWidenWidth<Vector256<byte>>
+        {
+            public static nuint Group => 32;
+            public static nuint Alignment => 32;
+            public static nuint MinAligned => 0;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static Vector256<byte> Store(ref byte source, ref ushort destination, nuint offset,
+                Vector256<byte> seen, bool ascii)
             {
                 LoadWiden16To256(ref source, offset).StoreUnsafe(ref destination, offset);
                 LoadWiden16To256(ref source, offset + 16).StoreUnsafe(ref destination, offset + 16);
+                return ascii ? seen | Vector256.LoadUnsafe(ref source, offset) : seen;
             }
-        }
-
-        private readonly struct WidenWidth512 : IWidenWidth
-        {
-            public static nuint Width => 64;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static void Store(ref byte source, ref ushort destination, nuint offset)
+            public static bool IsAscii(Vector256<byte> seen) => (seen & Vector256.Create((byte)0x80)) == Vector256<byte>.Zero;
+        }
+
+        internal readonly struct WidenWidth512 : IWidenWidth<Vector512<byte>>
+        {
+            public static nuint Group => 64;
+            public static nuint Alignment => 64;
+            public static nuint MinAligned => 0;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static Vector512<byte> Store(ref byte source, ref ushort destination, nuint offset,
+                Vector512<byte> seen, bool ascii)
             {
                 LoadWiden32To512(ref source, offset).StoreUnsafe(ref destination, offset);
                 LoadWiden32To512(ref source, offset + 32).StoreUnsafe(ref destination, offset + 32);
+                return ascii ? seen | Vector512.LoadUnsafe(ref source, offset) : seen;
             }
-        }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WidenAligned<TWidth>(ref byte source, ref ushort destination, nuint n, nuint start)
-            where TWidth : struct, IWidenWidth
-        {
-            if (n != TWidth.Width)
-                TWidth.Store(ref source, ref destination, 0);
-            WidenGroups<TWidth>(ref source, ref destination, n, start);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WidenGroups<TWidth>(ref byte source, ref ushort destination, nuint n, nuint start)
-            where TWidth : struct, IWidenWidth
-        {
-            nuint last = n - TWidth.Width;
-            for (nuint at = start; at < last; at += TWidth.Width)
-                TWidth.Store(ref source, ref destination, at);
-            TWidth.Store(ref source, ref destination, last);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static bool IsAscii(Vector512<byte> seen) => (seen & Vector512.Create((byte)0x80)) == Vector512<byte>.Zero;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

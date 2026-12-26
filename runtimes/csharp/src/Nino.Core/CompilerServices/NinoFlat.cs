@@ -317,13 +317,25 @@ namespace Nino.Core.CompilerServices
 
                 object value = fresh ? null : Unsafe.As<byte, object>(ref item);
                 if (value == null)
-                    return ReadNew(ref source, available, ref item);
+                {
+                    // A few raw values are fewer instructions than the call that reads them.
+                    int size = default(TBody).MaxCursorSize;
+                    return size > 0 && size <= MaxInlineNew
+                        ? MakeNew(ref source, available, ref item)
+                        : ReadNew(ref source, available, ref item);
+                }
                 return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
                     ref Unsafe.As<object, byte>(ref value), fresh: false);
             }
 
+            private const int MaxInlineNew = 32;
+
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private static int ReadNew(ref byte source, int available, ref byte item)
+            private static int ReadNew(ref byte source, int available, ref byte item) =>
+                MakeNew(ref source, available, ref item);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int MakeNew(ref byte source, int available, ref byte item)
             {
                 object value = default(TLayout).Create();
                 int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
@@ -513,26 +525,113 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Writes a flat subtype's type id and body in the same cursor reservation.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteDispatchBody(object value, int id, ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            ref byte item = ref Unsafe.As<object, byte>(ref value);
-            long max = default(TBody).MaxSize(ref item);
-            if ((ulong)max > int.MaxValue - sizeof(int))
-            {
-                NinoUnsafe.Write(ref cursor.Room(sizeof(int), ref writer), id);
-                cursor.Advance(sizeof(int));
-                cursor.Back(ref writer);
-                WriteBody(value, ref writer);
-                cursor.Take(ref writer);
-                return;
-            }
+        public static void WriteDispatchBody(object value, int id, ref NinoWriteCursor cursor, ref Writer writer) =>
+            cursor.Pass(WriteDispatchBody(value, id, ref cursor.Peek(out int available), available, ref writer),
+                ref writer);
 
-            int available = (int)max;
-            ref byte destination = ref cursor.Room(available + sizeof(int), ref writer);
+        /// <summary>
+        /// Writes a flat subtype's type id and body into the window at a run's cursor and returns the bytes written, or
+        /// negative after writing them through <paramref name="writer"/>, which then has the cursor: a body too long for
+        /// the window (<see cref="NinoWriteCursor.Pass"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteDispatchBody(object value, int id, ref byte destination, int available,
+            ref Writer writer)
+        {
+            long max = default(TBody).MaxSize(ref Unsafe.As<object, byte>(ref value));
+            return Fits(max, available)
+                ? WriteWithId(value, id, ref destination, (int)max)
+                : WritePastWindow(value, id, ref destination, available, ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WritePastWindow(object value, int id, ref byte destination, int available,
+            ref Writer writer)
+        {
+            writer.UnsafeSetCursor(ref destination, available);
+            writer.UnsafeWrite(id);
+            WriteBody(value, ref writer);
+            return -1;
+        }
+
+        /// <summary>
+        /// <see cref="WriteDispatchBody(object, int, ref byte, int, ref Writer)"/> for a body that nests class bodies:
+        /// <paramref name="depth"/> bodies open, its own and those nested in its chain (a generator literal), compared
+        /// with the inline depth once instead of counted per body. A value past it, or one the chain leaves (a nested
+        /// class's subtype), goes through <typeparamref name="TFormatter"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteNestedDispatchBody<T, TFormatter>(object value, int id, int depth,
+            ref byte destination, int available, ref Writer writer)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            long max = writer.Depth + depth > NinoDepth.Inline
+                ? NinoFlatRuns.Leave
+                : default(TBody).MaxSize(ref Unsafe.As<object, byte>(ref value));
+            return Fits(max, available)
+                ? WriteWithId(value, id, ref destination, (int)max)
+                : WritePastWindow<T, TFormatter>(value, ref destination, available, ref writer);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WritePastWindow<T, TFormatter>(object value, ref byte destination, int available,
+            ref Writer writer)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            writer.UnsafeSetCursor(ref destination, available);
+            NinoObject.WriteExactShallow<T, TFormatter>(value, ref writer);
+            return -1;
+        }
+
+        // The type id and a body's size, any negative one (not only NinoFlatRuns.Leave) a body the chain leaves: with the
+        // id added first, one of -1 would fit.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Fits(long max, int available) => max >= 0 && max + sizeof(int) <= (uint)available;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteWithId(object value, int id, ref byte destination, int available)
+        {
             NinoUnsafe.Write(ref destination, id);
-            int written = default(TBody).WriteAt(ref Unsafe.Add(ref destination, sizeof(int)),
-                available, ref item);
-            cursor.Advance(sizeof(int) + written);
+            return sizeof(int) + default(TBody).WriteAt(ref Unsafe.Add(ref destination, sizeof(int)), available,
+                ref Unsafe.As<object, byte>(ref value));
+        }
+
+        /// <summary>
+        /// Reads a flat subtype's body at a run's cursor, behind its type id, into <paramref name="slot"/>, which holds
+        /// null or exactly a <typeparamref name="T"/>, and returns the next item. The run compared the bodies the chain
+        /// opens with the inline depth. A body the chain leaves (a nested class's subtype, null over a nested object) is
+        /// read again by <typeparamref name="TFormatter"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte ReadDispatchBody<T, TFormatter>(ref byte item, int available, ref object slot,
+            ref Reader reader)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            object value = slot;
+            int size;
+            if (value == null)
+            {
+                value = default(TLayout).Create();
+                size = default(TBody).ReadAt(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int),
+                    ref Unsafe.As<object, byte>(ref value), fresh: true);
+                if (default(TBody).Leaves && size < 0)
+                    goto Left;
+                slot = value;   // After the read: a rejected or left item leaves no new object.
+            }
+            else
+            {
+                size = default(TBody).ReadAt(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int),
+                    ref Unsafe.As<object, byte>(ref value), fresh: false);
+                if (default(TBody).Leaves && size < 0)
+                    goto Left;
+            }
+            return ref Unsafe.Add(ref item, size + sizeof(int));
+
+        Left:
+            return ref NinoObject.ReadLeftItem<T, TFormatter>(ref item, available, ref slot, ref reader);
         }
 
         /// <summary>Reads a keyed body through its member items, including former keys and entries in any order.</summary>

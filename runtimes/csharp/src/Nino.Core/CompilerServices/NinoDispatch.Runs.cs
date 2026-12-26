@@ -1,166 +1,151 @@
 using System;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.Internal;
 
 namespace Nino.Core.CompilerServices
 {
     public static partial class NinoDispatch
     {
-        /// <summary>Writes a shallow run, optionally testing entries and outlining the unknown-subtype lookup.</summary>
-        // The generated call supplies constants, keeping the key and in-use test out of the dense loop.
+        /// <summary>
+        /// Writes <paramref name="count"/> values, one every <paramref name="stride"/> bytes from
+        /// <paramref name="first"/>, all in use and without keys, in the base's one method for it. Its caller passes these
+        /// in registers where a <see cref="NinoRun"/> is copied right after its fields were stored, which made a run of
+        /// three values take twice as long.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TBase, TCases>(NinoRun run, ref Writer writer, bool entries, bool outlineUnknown = false)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase> =>
-            WriteRun<TBase, TCases, EncodedKey>(default, run, ref writer, entries, outlineUnknown);
+        public static void WriteRow<TCases>(scoped ref byte first, int count, nint stride, ref Writer writer)
+            where TCases : struct, INinoWriteCases =>
+            WriteEntries<TCases, NoKeys>(ref first, count, stride, NinoRun.NoKey, NinoRun.AllInUse, ref writer);
 
-        private readonly struct EncodedKey { }
-
-        /// <summary>Writes an entry run whose exact subtype bodies each have a fixed wire width.</summary>
+        /// <summary>
+        /// As <see cref="WriteRow{TCases}"/>, inside the collection's write: the loop of a small hierarchy, whose short
+        /// runs would pay for the call.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRawBodyEntries<TBase, TCases>(NinoRun run, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        public static void WriteRowInline<TCases>(scoped ref byte first, int count, nint stride, ref Writer writer)
+            where TCases : struct, INinoWriteCases
         {
-            if (run.InUse == NinoRun.AllInUse)
+            var cursor = new NinoWriteCursor(ref writer);
+            for (; count > 0; count--, first = ref Unsafe.Add(ref first, stride))
             {
-                int keySize = NinoRun.KeySize(run.Key);
-                if (keySize == sizeof(int))
-                {
-                    WriteWordKeys<TBase, TCases, int>(run, ref writer);
-                    return;
-                }
-
-                if (keySize == sizeof(long))
-                {
-                    WriteWordKeys<TBase, TCases, long>(run, ref writer);
-                    return;
-                }
+                object value = NinoRun.Value<object>(ref first);
+                if (value == null || !default(TCases).TryWrite(value, ref cursor, ref writer))
+                    WriteOther<TCases>(value, ref cursor, ref writer);
             }
-
-            WriteRun<TBase, TCases, EncodedKey>(default, run, ref writer, entries: true, outlineUnknown: true);
+            cursor.Back(ref writer);
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteWordKeys<TBase, TCases, TKey>(NinoRun run, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
-            where TKey : struct =>
-            WriteRun<TBase, TCases, TKey>(default, run, ref writer, entries: true, outlineUnknown: true);
-
         /// <summary>Writes a dense run whose cases each write a non-raw body through the writer.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteBodies<TBase, TCases>(scoped ref byte first, int count, nint stride, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void WriteBodies<TCases>(scoped ref byte first, int count, nint stride, ref Writer writer)
+            where TCases : struct, INinoWriteCases
         {
             for (; count > 0; count--, first = ref Unsafe.Add(ref first, stride))
             {
-                var value = NinoRun.Value<TBase>(ref first);
+                object value = NinoRun.Value<object>(ref first);
                 if (value == null)
                     writer.UnsafeWrite(0);
                 else if (!default(TCases).TryWriteBody(value, ref writer))
-                    NinoWriteCursor.Other(value, ref writer);
+                    default(TCases).WriteOther(value, ref writer);
             }
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteRun<TBase, TCases, TKey>(TCases cases, NinoRun run, ref Writer writer, bool entries, bool outlineUnknown)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        private readonly struct EncodedKey { }
+
+        /// <summary>Writes the entries in use of a set's or a dictionary's run, each value after its key.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void WriteEntries<TCases>(NinoRun run, ref Writer writer) where TCases : struct, INinoWriteCases
+        {
+            int keySize = run.InUse == NinoRun.AllInUse ? NinoRun.KeySize(run.Key) : 0;
+            if (keySize == sizeof(int))
+                WriteEntries<TCases, int>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
+            else if (keySize == sizeof(long))
+                WriteEntries<TCases, long>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
+            else
+                WriteEntries<TCases, EncodedKey>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
+        }
+
+        // Each kind of key has a method, and so a profile, of its own: inlined beside the calls for the others, the loop
+        // of a set with free entries was cold code after a dictionary with int keys had made this path hot (850 values
+        // of 8 subtypes: 5,500 to 12,100 cycles, Apple M4).
+        // The loop calls the generated cases itself: over its budget the JIT inlines only what the compiled method
+        // calls, and the budget follows that method's size. Behind a method that only called this loop, a chain of 32
+        // types (16 on .NET 8) stayed a call for each element, with the cursor in memory.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteEntries<TCases, TKey>(scoped ref byte entry, int left, nint stride, int key, int inUse,
+            ref Writer writer)
+            where TCases : struct, INinoWriteCases
             where TKey : struct
         {
-            ref byte entry = ref run.First;
-            nint stride = run.Stride;
-            nint keyOffset = run.Key >> 8;
+            nint keyOffset = key >> 8;
             var cursor = new NinoWriteCursor(ref writer);
-            for (int left = run.Count; left > 0; left--, entry = ref Unsafe.Add(ref entry, stride))
+            for (; left > 0; left--, entry = ref Unsafe.Add(ref entry, stride))
             {
-                TBase value;
                 if (typeof(TKey) == typeof(EncodedKey))
                 {
-                    if (entries)
-                    {
-                        if (NinoRun.Skips(ref entry, run.InUse))
-                            continue;
-                        NinoWriteCursor.Key(ref entry, run.Key, ref cursor, ref writer);
-                    }
-                    value = NinoRun.Value<TBase>(ref entry);
-                }
-                else
-                {
-                    value = NinoRun.Value<TBase>(ref entry);
-                    ref byte key = ref Unsafe.Add(ref entry, keyOffset);
-#if NET8_0_OR_GREATER
-                    if (value != null && cases.TryWriteRawPair<TKey>(value, ref key, ref cursor, ref writer))
+                    if (NinoRun.Skips(ref entry, inUse))
                         continue;
-#endif
-
-                    WriteWord<TKey>(ref key, ref cursor, ref writer);
+                    NinoWriteCursor.Key(ref entry, key, ref cursor, ref writer);
+                }
+                else if (typeof(TKey) != typeof(NoKeys))
+                {
+                    WriteWord<TKey>(ref Unsafe.Add(ref entry, keyOffset), ref cursor, ref writer);
                 }
 
-                WriteCase<TBase, TCases>(value,
-#if NET8_0_OR_GREATER
-                    typeof(TKey) != typeof(EncodedKey) && cases.HasRawPair,
-#else
-                    false,
-#endif
-                    ref cursor, ref writer, outlineUnknown);
+                object value = NinoRun.Value<object>(ref entry);
+                if (value == null || !default(TCases).TryWrite(value, ref cursor, ref writer))
+                    WriteOther<TCases>(value, ref cursor, ref writer);
             }
 
             cursor.Back(ref writer);
         }
 
+        // What the cases leave: null, and a value of a subtype they do not know.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteCase<TBase, TCases>(TBase value, bool registryOnly, ref NinoWriteCursor cursor,
-            ref Writer writer, bool outlineUnknown)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        private static void WriteOther<TCases>(object value, ref NinoWriteCursor cursor, ref Writer writer)
+            where TCases : struct, INinoWriteCases
         {
             if (value == null)
+            {
                 NinoWriteCursor.Null(ref cursor, ref writer);
-            else if (registryOnly || !default(TCases).TryWrite(value, ref cursor, ref writer))
-                NinoWriteCursor.Other(value, ref cursor, ref writer, outlineUnknown);
+                return;
+            }
+
+            cursor.Back(ref writer);
+            default(TCases).WriteOther(value, ref writer);
+            cursor.Take(ref writer);
         }
 
-        private readonly struct NoWalkKey { }
+        /// <summary>Writes a value of a subtype the generated cases do not know, through the registry of
+        /// <typeparamref name="TBase"/>.</summary>
+        public static void WriteOther<TBase>(object value, ref Writer writer) where TBase : class =>
+            NinoSubtypes<TBase>.SerializeDeep(Unsafe.As<TBase>(value), ref writer);
+
         private readonly struct ShallowNodes { }
         private readonly struct DeepNodes { }
 
         /// <summary>Feeds a node's value directly into the generated subtype cases.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int WriteNodes<TBase, TCases, TWalk>(TWalk walk, int count, int key, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        public static int WriteNodes<TCases, TWalk>(TWalk walk, int count, int key, ref Writer writer)
+            where TCases : struct, INinoWriteCases
             where TWalk : struct, INinoNodeWalk
         {
             if (NinoObject.IsDeep(ref writer))
-                return WriteDeepNodes<TBase, TCases, TWalk>(walk, count, key, ref writer);
+                return WriteNodes<TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
 
             return NinoRun.KeySize(key) switch
             {
-                0 => WriteNodes<TBase, TCases, TWalk, NoWalkKey, ShallowNodes>(walk, count, key, ref writer),
-                4 => WriteWordNodes<TBase, TCases, TWalk, int>(walk, count, key, ref writer),
-                8 => WriteWordNodes<TBase, TCases, TWalk, long>(walk, count, key, ref writer),
-                _ => WriteWordNodes<TBase, TCases, TWalk, EncodedKey>(walk, count, key, ref writer)
+                0 => WriteNodes<TCases, TWalk, NoKeys, ShallowNodes>(walk, count, key, ref writer),
+                4 => WriteNodes<TCases, TWalk, int, ShallowNodes>(walk, count, key, ref writer),
+                8 => WriteNodes<TCases, TWalk, long, ShallowNodes>(walk, count, key, ref writer),
+                _ => WriteNodes<TCases, TWalk, EncodedKey, ShallowNodes>(walk, count, key, ref writer)
             };
         }
 
+        // A method for each kind of key, as WriteEntries.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteWordNodes<TBase, TCases, TWalk, TKey>(TWalk walk, int count, int key, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
-            where TWalk : struct, INinoNodeWalk
-            where TKey : struct =>
-            WriteNodes<TBase, TCases, TWalk, TKey, ShallowNodes>(walk, count, key, ref writer);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int WriteNodes<TBase, TCases, TWalk, TKey, TDepth>(TWalk walk, int count, int key,
-            ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
+        private static int WriteNodes<TCases, TWalk, TKey, TDepth>(TWalk walk, int count, int key, ref Writer writer)
+            where TCases : struct, INinoWriteCases
             where TWalk : struct, INinoNodeWalk
             where TKey : struct
             where TDepth : struct
@@ -180,13 +165,15 @@ namespace Nino.Core.CompilerServices
                     if (key != NinoRun.NoKey)
                         NinoWriteCursor.Key(ref walk.Key(ref slot, keyOffset), NinoRun.KeySize(key), ref cursor, ref writer);
                 }
-                else if (typeof(TKey) != typeof(NoWalkKey))
+                else if (typeof(TKey) != typeof(NoKeys))
                 {
                     WriteWord<TKey>(ref walk.Key(ref slot, keyOffset), ref cursor, ref writer);
                 }
 
-                TBase value = NinoRun.Value<TBase>(ref slot);
-                WriteCase<TBase, TCases>(value, typeof(TDepth) == typeof(DeepNodes), ref cursor, ref writer, true);
+                object value = NinoRun.Value<object>(ref slot);
+                if (typeof(TDepth) == typeof(DeepNodes) || value == null ||
+                    !default(TCases).TryWrite(value, ref cursor, ref writer))
+                    WriteOther<TCases>(value, ref cursor, ref writer);
             }
             cursor.Back(ref writer);
             if (count >= 0 ? left != 0 || !Unsafe.IsNullRef(ref walk.TakeValue())
@@ -202,12 +189,5 @@ namespace Nino.Core.CompilerServices
             Unsafe.WriteUnaligned(ref cursor.Room(size, ref writer), Unsafe.ReadUnaligned<TKey>(ref key));
             cursor.Advance(size);
         }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteDeepNodes<TBase, TCases, TWalk>(TWalk walk, int count, int key, ref Writer writer)
-            where TBase : class
-            where TCases : struct, INinoSubtypeCases<TBase>
-            where TWalk : struct, INinoNodeWalk =>
-            WriteNodes<TBase, TCases, TWalk, EncodedKey, DeepNodes>(walk, count, key, ref writer);
     }
 }

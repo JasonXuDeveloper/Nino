@@ -103,7 +103,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>The type id and the raw body of <paramref name="value"/>, in one reservation (no depth check).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
+        private static void WriteRawWithId<T, TFormatter>(T value, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoRawBodyFormatter<T>
         {
@@ -143,7 +143,15 @@ namespace Nino.Core.CompilerServices
 
             // The slot itself, seen as a TSub slot (it holds null or a TSub): a local copy would reach the body by
             // address, an untracked GC slot zeroed in the prolog (and stored back through a second write barrier).
-            ref TSub slot = ref Unsafe.As<TBase, TSub>(ref value);
+            ReadCountedBody<TSub, TFormatter>(ref reader, ref Unsafe.As<TBase, TSub>(ref value));
+        }
+
+        /// <summary>A body whose caller checked the depth: counted where it can open others.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadCountedBody<T, TFormatter>(ref Reader reader, ref T slot)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
             if ((default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0)
             {
                 default(TFormatter).ReadBody(ref reader, ref slot);
@@ -155,6 +163,36 @@ namespace Nino.Core.CompilerServices
             default(TFormatter).ReadBody(ref reader, ref slot);
             reader.ExitBody(depth);
         }
+
+        /// <summary>
+        /// A case of a generated base's run (<see cref="INinoReadCases"/>) whose body takes the reader: moves it behind the
+        /// type id of <paramref name="item"/>, <paramref name="available"/> bytes before the end, reads the body into
+        /// <paramref name="slot"/>, which holds null or exactly a <typeparamref name="T"/>, and returns the next item.
+        /// <paramref name="bounded"/>: the run compared the most bodies this one opens with the inline depth
+        /// (<see cref="NinoDispatch.ReadRun{TBase, TCases}"/>), and <typeparamref name="TFormatter"/> is the twin that
+        /// counts none.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte ReadRunItem<T, TFormatter>(ref byte item, int available, ref object slot,
+            ref Reader reader, bool bounded)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            reader.GiveCursor(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int));
+            if (bounded)
+                default(TFormatter).ReadBody(ref reader, ref Unsafe.As<object, T>(ref slot));
+            else
+                ReadCountedBody<T, TFormatter>(ref reader, ref Unsafe.As<object, T>(ref slot));
+            return ref reader.Peek();
+        }
+
+        /// <summary><see cref="ReadRunItem{T, TFormatter}"/> for an item its flat chain left.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ref byte ReadLeftItem<T, TFormatter>(ref byte item, int available, ref object slot,
+            ref Reader reader)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T> =>
+            ref ReadRunItem<T, TFormatter>(ref item, available, ref slot, ref reader, bounded: false);
 
         /// <summary>Reads a known exact subtype with a generator-proven bound on its nested bodies.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

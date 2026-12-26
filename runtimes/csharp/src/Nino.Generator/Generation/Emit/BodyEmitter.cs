@@ -279,6 +279,13 @@ internal sealed partial class BodyEmitter
             return;
         }
 
+        if (_m.FixedBody && _m.Members.Length != 0 && !_mode.Shallow)
+        {
+            // Keep the body's inlining boundary, but reserve it once (EmitFixed).
+            _w.Line($"{signature} => default({_m.Self}).WriteRawBody(value, ref writer.Reserve(default({_m.Self}).BodySize), 0);");
+            return;
+        }
+
         // A generic struct's size is known only at run time: its Serialize takes WriteFixed when it has one.
         if (_m.Block && !_m.IsGeneric && !_mode.Shallow)
         {
@@ -462,12 +469,11 @@ internal sealed partial class BodyEmitter
     }
 
     /// <summary>
-    /// The size of a fixed-size value and, when requested, its member offsets in serialization order.
-    /// A sealed class's flag comes first. Constant sizes are summed into each expression.
+    /// The size of the members of a fixed-size value and, when requested, their offsets in serialization order, after
+    /// <paramref name="constant"/> bytes. Constant sizes are summed into each expression.
     /// </summary>
-    private (string[] Offsets, string Size) FixedLayout(bool emitOffsets)
+    private (string[] Offsets, string Size) FixedLayout(bool emitOffsets, int constant = 0)
     {
-        int constant = _m.Kind == FormatterKind.SealedClass ? 1 : 0;
         string symbolic = "";
 
         var members = _m.Members;
@@ -498,22 +504,25 @@ internal sealed partial class BodyEmitter
     /// not raw, whose size is known only at run time (<c>TypeFacts.IsComposedItem</c>), and elsewhere a value tuple or
     /// pair of raw values (<c>TypeFacts.IsBlockItem</c>); else, when not raw, it is a generated struct of fixed size.
     /// </summary>
-    private bool IsItem(MemberModel member) =>
-        member.Raw == null && (_m.IsGeneric || (member.Traits & FormatterTraits.Generated) == 0);
+    private bool IsItem(MemberModel member) => IsItem(_m, member);
+
+    private static bool IsItem(TypeModel m, MemberModel member) =>
+        member.Raw == null && (m.IsGeneric || (member.Traits & FormatterTraits.Generated) == 0);
 
     /// <summary>The wire bytes of an item (<see cref="IsItem"/>): a JIT-time constant, -1 when it has no fixed size.</summary>
     private string ItemSize(MemberModel member) =>
         $"{CoreCompilerServices}NinoBlocks.ItemSize<{member.TypeName}, {Formatter(member)}>()";
 
-    /// <summary>The statements writing the members of a value of fixed size at <c>destination</c> (<see cref="FixedLayout"/>).</summary>
-    private void EmitFixedWrites(string[] offsets)
+    /// <summary>
+    /// The statements writing the members of a value of fixed size at <c>destination</c> (<see cref="FixedLayout"/>),
+    /// after <paramref name="start"/> bytes (an expression, or null for none).
+    /// </summary>
+    private void EmitFixedWrites(string[] offsets, string? start = null)
     {
-        if (_m.Kind == FormatterKind.SealedClass)
-            _w.Line($"destination = {NinoWire.NotNull};");
         for (int i = 0; i < offsets.Length; i++)
         {
             var member = _m.Members[i];
-            string offset = offsets[i];
+            string offset = start == null ? offsets[i] : offsets[i] == "0" ? start : $"{start} + {offsets[i]}";
             if (member.Raw != null)
             {
                 _w.Line(RawWrite(_m, member, "destination", offset));
@@ -531,12 +540,27 @@ internal sealed partial class BodyEmitter
     /// <summary>
     /// <c>FixedSize</c> and <c>WriteFixed</c> of a type of fixed size (<see cref="TypeModel.FixedSize"/>): the bytes of
     /// <c>Serialize</c> for a non-null value (a sealed class's flag, then the members at constant offsets) written
-    /// into memory the caller sized, without a writer. A block struct's collections write each value with it too.
+    /// into memory the caller sized, without a writer. A block struct's collections write each value with it too. A
+    /// sealed class's flag stands in front of its body, which is <c>WriteRawBody</c>: that of a body of raw members
+    /// (<see cref="EmitRawBody"/>), or here that of any other (<see cref="TypeModel.FixedBody"/>), which a type id is
+    /// written in front of the same way.
     /// </summary>
     public void EmitFixed()
     {
-        bool rawBody = _m.RawBody;
-        var (offsets, size) = FixedLayout(emitOffsets: !rawBody);
+        bool sealedClass = _m.Kind == FormatterKind.SealedClass;
+        if (_m.FixedBody)
+        {
+            var (bodyOffsets, bodySize) = FixedLayout(emitOffsets: true);
+            _w.Line($"public int BodySize {{ {_names.Inline} get => {bodySize}; }}");
+            _w.Line();
+            _w.Line(_names.Inline);
+            _w.Open($"public void WriteRawBody({T} value, ref byte destination, int offset)");
+            EmitFixedWrites(bodyOffsets, "offset");
+            _w.Close();
+            _w.Line();
+        }
+
+        var (offsets, size) = FixedLayout(emitOffsets: !sealedClass, sealedClass ? 1 : 0);
         if (_m.IsGeneric)
         {
             // Its items' sizes are known at run time: -1 where one has none, and without reading them for a value with
@@ -550,7 +574,7 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.Inline);
         string signature = $"public void WriteFixed(in {T} value, ref byte destination)";
-        if (rawBody)
+        if (sealedClass)
         {
             _w.Open(signature);
             // Storing through the destination must not change which instance the body writes.
@@ -563,10 +587,8 @@ internal sealed partial class BodyEmitter
 
         // A struct with a member generated code reaches through an accessor: those take the struct by `ref`, which an
         // `in` parameter cannot give.
-        if (_m.Kind == FormatterKind.SealedClass || _m.Members.Any(x => x.Access != MemberAccess.Direct))
+        if (_m.Members.Any(x => x.Access != MemberAccess.Direct))
         {
-            // A class's members read through the reference passed by value: through the `in` reference, the JIT
-            // loads the object again for every member, as a store into the destination might change it.
             _w.Line(signature + " => __WriteFixed(value, ref destination);");
             _w.Line();
             _w.Line(_names.Inline);
@@ -609,6 +631,16 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.Inline);
         _w.Open($"void {iface}.ReadBlock(ref {T} value, ref byte source)");
+        EmitFixedReads(offsets, "source");
+        _w.Close();
+    }
+
+    /// <summary>
+    /// The statements reading the members of <c>value</c> from the bytes of <see cref="EmitFixedWrites"/> at
+    /// <paramref name="source"/>, with the checks of <c>ReadBody</c>. No member is a generated struct that is not raw.
+    /// </summary>
+    private void EmitFixedReads(string[] offsets, string source)
+    {
         for (int i = 0; i < offsets.Length; i++)
         {
             var member = _m.Members[i];
@@ -616,12 +648,12 @@ internal sealed partial class BodyEmitter
             // As ReadBody: a bool through its own read, which rejects a byte other than 0 or 1.
             if (member.Raw != null)
             {
-                _w.Line(Set(_m, member, "value", ReadRaw(member, "source", offset)));
+                _w.Line(Set(_m, member, "value", ReadRaw(member, source, offset)));
                 continue;
             }
 
             string read = $"{CoreCompilerServices}NinoBlocks.ReadItem<{member.TypeName}, {Formatter(member)}>(ref ";
-            string at = $", ref {CoreCompilerServices}NinoUnsafe.Add(ref source, {offset}));";
+            string at = $", ref {CoreCompilerServices}NinoUnsafe.Add(ref {source}, {offset}));";
             if (Ref(_m, member, "value") is { } field)
             {
                 _w.Line($"{read}{field}{at}");
@@ -634,6 +666,5 @@ internal sealed partial class BodyEmitter
             _w.Line(Set(_m, member, "value", "__t"));
             _w.Close();
         }
-        _w.Close();
     }
 }

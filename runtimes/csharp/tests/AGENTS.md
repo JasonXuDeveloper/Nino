@@ -108,7 +108,9 @@ Layout/                      raw structs, padding, the portable (canonical) layo
                              composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
                              tuple objects of fixed items), the unmanaged constraint, top-level fast paths, NinoUnsafe's
                              block copies at every 4 KB distance (BlockCopyTests)
-Polymorphism/                inheritance, dispatch, the registry, generic polymorphic bases, cross-assembly subtypes,
+Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
+                             table and bodies a run loop calls, against each value written alone, the buffer growing at
+                             every byte), the registry, generic polymorphic bases, cross-assembly subtypes,
                              C# union cases and their wire type ids (.NET 11),
                              what attributes on interface members do and explicit implementations of them
                              (InterfaceMemberAttributeTests)

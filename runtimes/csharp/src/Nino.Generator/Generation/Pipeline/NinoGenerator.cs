@@ -330,30 +330,47 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         IncrementalValueProvider<bool> enabled,
         IncrementalValueProvider<bool> fileScoped)
     {
-        var dispatch = CollectAll(models, static m =>
+        var local = CollectAll(models, static m =>
             {
                 bool isBase = m.IsDispatchRoot;
                 bool isTarget = m.IsDispatchTarget;
                 bool middle = m.DispatchesSubtypes && !isBase;
-                return isBase || isTarget || middle
+                int locals = BodyEmitter.WindowLocals(m);
+                return (Locals: locals, Entry: isBase || isTarget || middle
                     ? new DispatchEntry(m.TypeName, m.FormatterName, m.TypeParameterList, m.TypeId, isBase, isTarget,
                         m.Inheritance.NinoBaseClasses, m.Inheritance.NinoInterfaces, m.Inheritance.NinoGenericAncestors,
                         m.RawBody, !m.Depth.Nests, middle, FlatRuns: m.Flat is { NestOnly: false },
-                        FlatWrite: !m.Depth.Nests && m.Flat is { NestOnly: false, WriteSingle: true },
+                        WindowWrite: locals > 0,
                         Sealed: m.Kind == FormatterKind.SealedClass,
                         DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m),
-                        RawCursorRead: BodyEmitter.CanReadRawDispatch(m),
+                        CursorRead: BodyEmitter.CursorReadOf(m),
                         BoundedRead: m.BoundedEntry ? m.Depth.Bound : -1,
                         CopyPlanBytes: m.HasDispatchCopyPlan ? m.Members.Sum(static member => member.Raw!.Bytes) : 0,
-                        BoundedWrite: BodyEmitter.HasBoundedDispatch(m),
-                        PrefetchWrite: !m.RawBody && m.PrefetchWrite)
-                    : null;
+                        PrefetchWrite: !m.RawBody && m.PrefetchWrite,
+                        FixedBody: m.FixedBody,
+                        ChainRead: FlatEmitter.ReadsRunItem(m),
+                        RunDepth: FlatEmitter.ReadsRunItem(m) ? m.Flat!.RunDepth : m.BoundedEntry ? m.Depth.Bound + 1 : 1)
+                    : null);
             })
-            .Select(static (x, _) => new EquatableArray<DispatchEntry>(
-                x.OfType<DispatchEntry>().Distinct().OrderBy(e => e.FormatterName, StringComparer.Ordinal)))
+            .Select(static (x, _) => new EquatableArray<(int Locals, DispatchEntry Entry)>(
+                x.Where(static e => e.Entry != null).Distinct()
+                    .OrderBy(static e => e.Entry!.FormatterName, StringComparer.Ordinal)!));
+        // The generic definitions whose formatters write and read a closed type's body in a run (ClosedTargets).
+        var chains = CollectAll(models, static m => m.ClosedDispatchChain
+                ? (Definition: m.TypeName, Locals: BodyEmitter.WindowLocals(m),
+                    RawArguments: m.Flat!.Items.Any(static i => i.Kind == FlatItemKind.GenericRaw))
+                : default)
+            .Select(static (x, _) => new EquatableArray<(string Definition, int Locals, bool RawArguments)>(
+                x.Where(static c => c.Definition != null).Distinct()
+                    .OrderBy(static c => c.Definition, StringComparer.Ordinal)));
+        var called = local.Combine(generics.Combine(chains)
+                .Select(static (x, _) => ClosedTargets(x.Left, x.Right)))
+            .Select(static (x, _) => DispatchEmitter.CallBodies(x.Left.Concat(x.Right).ToArray()));
+        var dispatch = called.Select(static (all, _) =>
+                new EquatableArray<DispatchEntry>(all.Where(static e => !e.ClosedGeneric)))
             .WithTrackingName("Dispatch");
-        var closed = generics.Select(static (all, _) => new EquatableArray<DispatchEntry>(
-                all.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct()))
+        var closed = called.Select(static (all, _) =>
+                new EquatableArray<DispatchEntry>(all.Where(static e => e.ClosedGeneric)))
             .WithTrackingName("ClosedDispatch");
         // A net8.0 project can reference the netstandard2.1 Core. Detect the actual
         // compiler services instead of inferring their API from the consumer's TFM.
@@ -367,6 +384,27 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
             if (on)
                 spc.AddSource("NinoGen.Dispatch.g.cs", DispatchEmitter.Emit(entries, closedTargets, scoped, canPrefetch));
         });
+    }
+
+    /// <summary>
+    /// The closed generic subtypes of <paramref name="generics"/>, each with the weight of the body a run writes in its
+    /// cursor's window (<see cref="BodyEmitter.WindowLocals"/>): one whose definition is among
+    /// <paramref name="chains"/>, with the type arguments its chain takes. Any other goes through the writer and the
+    /// reader.
+    /// </summary>
+    private static EquatableArray<(int Locals, DispatchEntry Entry)> ClosedTargets(
+        EquatableArray<TypeRegistration> generics,
+        EquatableArray<(string Definition, int Locals, bool RawArguments)> chains)
+    {
+        var byDefinition = new Dictionary<string, (string Definition, int Locals, bool RawArguments)>(StringComparer.Ordinal);
+        foreach (var chain in chains)
+            byDefinition[chain.Definition] = chain;
+        return new EquatableArray<(int, DispatchEntry)>(
+            generics.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct().Select(entry =>
+                byDefinition.TryGetValue(entry.ValueDefinition, out var chain) &&
+                (entry.RawArguments || !chain.RawArguments)
+                    ? (chain.Locals, entry with { WindowWrite = true, ChainRead = true })
+                    : (0, entry)));
     }
 
     private static void RegisterUnionWrites(IncrementalGeneratorInitializationContext context,

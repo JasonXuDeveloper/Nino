@@ -141,6 +141,12 @@ where that is so, and its x64 sizes are listings, not throughput.
   allocated before the writer did not move the buffer. Nino cannot choose where a caller's pooled array lands, so this
   gap is not closable in Nino's code. Check the Tier1 listing on x64 and with the Arm64 cross JIT (`runtimes/csharp/benchmarks/asm/cross-jit.sh`): one
   method, a two-instruction prolog.
+- Repeat a difference of 2 to 3 cycles in a call of 25, or of 7 to 20 % at equal instruction counts, with
+  `DOTNET_ReadyToRun=0`, `DOTNET_TieredPGO=0` and `DOTNET_TieredCompilation=0` before believing it: each places the
+  same code elsewhere, and only what holds at all of them is the code's (#587, M4, base and head cycles):
+  `AsciiString32` read 22.7 and 25.4 by default, then 22.5 and 22.0, 26.0 and 24.6, 28.5 and 27.2; `SerializeEvents`
+  (55.2k instructions on both sides) 0.93 of the base in one session and 0.99 in the next, then 1.00–1.02; runs of
+  classes holding a tuple with a class 0.80–0.88, then 0.97 and 1.03.
 - Inlining a small out-of-line method that the JIT left as a call can be a wash: `NinoLookup.Add` inlined into the
   `ILookup` read (one call per grouping instead of two) measured 1.002 and 1.003 times main on EPYC 7763 and
   Neoverse-N2 (run 41455371503); not landed. Forcing `NinoDictionary.Refill` (the merge into an existing dictionary)

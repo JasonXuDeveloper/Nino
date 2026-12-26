@@ -397,12 +397,20 @@ public class PrefetchTests
             .Any(m => m.Name == "TryWriteRow" && m.GetParameters().Length == 4);
         Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
         Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.MixedBase,"));
-        int mixed = dispatch.IndexOf("partial struct Pf_MixedBaseFormatter", StringComparison.Ordinal);
-        int entries = dispatch.IndexOf("private static void __WriteEntries", mixed, StringComparison.Ordinal);
-        string run = dispatch.Substring(mixed, entries - mixed);
-        StringAssert.Contains(run, "[__MI(__IL.Inline)]\n    void __C.INinoFormatter.WriteRun");
+        string mixed = Run("MixedBase");
+        StringAssert.Contains(mixed, "[__MI(__IL.Inline)]\n    void __C.INinoFormatter.WriteRun");
+        Assert.AreEqual(canPrefetch, mixed.Contains("private static void __WriteEntries"));
         Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.RawBase,"));
-        StringAssert.Contains(dispatch, "public bool HasRawPair => true;");
+        string raw = Run("RawBase");
+        StringAssert.Contains(raw, "NinoDispatch.WriteRowInline<__Cases>(");
+        StringAssert.Contains(raw, "NinoDispatch.WriteEntries<__Cases>(run, ref target)");
+
+        // A base's dispatch up to the end of its run loop.
+        string Run(string type)
+        {
+            int start = dispatch.IndexOf($"partial struct Pf_{type}Formatter", StringComparison.Ordinal);
+            return dispatch.Substring(start, dispatch.IndexOf("HasNodeWrite", start, StringComparison.Ordinal) - start);
+        }
 
         // Two reference members at most, fields and auto-properties only, read directly.
         string item = Output("Item");
