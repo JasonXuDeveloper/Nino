@@ -12,6 +12,14 @@ AGENTS.md's principles apply; speed is `optimize`, hostile input `audit-security
 
 ## Look for
 
+- End a loop over elements by a count, or by an address no more than the end of the array's data, never by one that lies
+  further. A `ref` keeps an address inside its object right when the garbage collector moves it; one that points into the
+  next object is moved with that object, and a comparison with it then never holds. The end of an array's data still
+  counts as the array (its object ends 8 bytes later); the end of a run that starts inside an entry (a pair's value, a
+  set's value: `NinoRun.Items`) does not. The string kernels compared with such an end: a collection in the middle of a
+  write of pairs made the loop run on into other objects, an access violation or bytes from there
+  (`CollectionSerializationTests.APairRunEndsAtItsLastEntryWhileTheHeapMoves`; only on feat/storage-layer, never
+  released). It showed as one test that failed once in many runs: treat such a failure as a real one.
 - **Redundancy**: two mechanisms for one job (two registries, two ways to resolve a formatter, two buffer
   abstractions); public overloads that duplicate each other; options nobody needs; two CompilerServices calls that
   generated code always makes together for one type (one entry point does both, as `NinoTypes` does; once per type at
