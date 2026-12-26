@@ -21,7 +21,8 @@ Nino.RuntimeTests/           one program (net10.0; net472, Mono's, with the nets
                              Windows x64 and x86) and Mono:
                              the same bytes everywhere, and every fast path through a runtime's internals taken
                              (FastPaths: a row per startup flag of CollectionViews, HashTables, ConcurrentTables,
-                             SortedSetNodes, ObjectTypes, HashTrees, SortedTrees); BclStructs.cs: every BCL struct
+                             SortedSetNodes, ObjectTypes, HashTrees, SortedTrees and the tuples' field mirrors
+                             (TupleFields1 to 7)); BclStructs.cs: every BCL struct
                              inside a raw struct, and tuples and pairs, against CoreCLR x64's bytes both ways
                              (BclFixtures.cs and BclFixtureTypes.cs, linked from Unity's Assets/Test/Runtime, which
                              shares them; `--write-fixtures` rewrites BclFixtures.cs), structs under every StructLayout

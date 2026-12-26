@@ -126,19 +126,31 @@ ranges](#value-ranges).
     compare), and subtracting the same bias from the 32-bit lanes restores the word and leaves the short
     sign-extended. A `max` per vector on top of the widening is the whole check, where the two range checks and the
     variable shift took nine operations. The loop takes four operations of Haswell's shuffle and vector-integer ports
-    per two values, which bounds it at one cycle a value; a 16-byte memmove takes half of that. The top word turns
+    per two values, which bounds it at one cycle a value; a 16-byte memmove takes half of that. Arm64's 16-byte
+    vectors take the same four a value on four pipes: 1,000 dates read in 1,480 local cycles against 1,059 for a bare
+    copy of their 16 KB, and 1,000 `(int, DateTimeOffset)` in 2,402 against 1,985 for the table lookups alone and
+    1,641 for the copy, each with its allocation. The top word turns
     away the ends of the calendar too (the first 326 days of year 1, the last 51 of 9999), which the exact scalar
     reader then takes, as it takes every rejection. Local Arm64, kernel only, 1,000 values, checked against unchecked:
     `DateTimeOffset` 439 against 195 ns before, 259-284 against 257-285 after; `(int, DateTimeOffset)` 563 against 233
     before, 378 against 289 after. The unchecked copy alone is dearer, since the widening goes through the bias (#587).
   - Give the whole-lane loop its strides as constants, a countdown of pairs, and the second read of an iteration at a
     displacement. The strides fold into the addresses, and the loop needs one compare-and-branch per four values (#587).
+  - Work out once per plan what a group reaches past its first value (`LanePlan.Reach`). Where the strides are no
+    constants to the JIT, `LanePlan.Last` took two divisions a call, a fixed cost that short arrays of dates pay:
+    `DateTimeOffsetArray32` read in 69 ns against LuminPack's 59 on Haswell with them. Local Arm64 cycles are level
+    (75 before and after), so the gain is to be measured on x64 (#587).
   - Fill the entries of a set or a dictionary in one checked pass (`NinoBlockCollections.ReadAll`): their storage is
     unlinked or dropped when the data is rejected, so a separate check pass bought nothing. A run the caller can already see
     (`NinoRuns.Read`, a refilled array or list) is still checked before the first store (`ReadReachable`) (#587).
   - Leave a value that already takes one load and one store alone. The five-field tuple (29 bytes on the wire, 32 in
     memory) is read with a load folded into one `vpand` and a store per value, the store count of the competitors'
-    memmove: one cycle a value on Haswell, which stores once a cycle. The rest of the case is the allocation (#587).
+    memmove: one cycle a value on Haswell, which stores once a cycle. The rest of the case is the allocation and where
+    the stores fall: every value of a multiple of 16 bytes lies as its array starts, so `FirstAligned` finds none on a
+    boundary. Bare loops of 1,000 on local Arm64, cycles with the allocation: the lane loop 2,591, its strides without
+    the masks 2,549, those with the stores on 16-byte boundaries 2,148 and 8 bytes past them 2,579, memmove 2,019. The
+    masks are free; the split stores are 17 %. Not built: lane groups that start inside a value, as the AVX-512 reads
+    do (`GroupReads`' phase) (#587).
   - Keep the proven private read separate from the refill overlap check. On local Arm64, allocating an
     uninitialized 1,000-element array took about 138 ns, versus 349 ns for a zeroed array. The old code already
     used the uninitialized allocation. At 32 elements, both allocation APIs took about 15 ns.
