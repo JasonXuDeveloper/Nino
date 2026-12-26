@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using static Nino.UnitTests.Rt;
@@ -147,9 +150,19 @@ public sealed class DeepTolerantCarrier
     public DeepTolerantCarrier Next;
 }
 
+// Members whose levels take several KB of stack each in unoptimized code: 128 of them do not fit a small one.
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class DeepWide
+{
+    public List<DeepWide> List;
+    public LinkedList<DeepWide> Linked;
+    public SortedDictionary<int, DeepWide> Sorted;
+    public Dictionary<string, List<DeepWide>> Lists;
+}
+
 /// <summary>
 /// Graphs nested deeper than the stack could hold: bodies below NinoDepth.Inline are deferred, so writing and
-/// reading take a bounded stack (checked on threads with a small one).
+/// reading take a bounded stack (checked on threads with a small one), and one that ends before it throws.
 /// </summary>
 [TestClass]
 public class DeepNestingTests
@@ -663,6 +676,171 @@ public class DeepNestingTests
             Assert.AreEqual(NinoDepthInline, Length(NinoDeserializer.Deserialize<DeepLink>(
                 HostileTolerantChain(NinoDepthInline))));
         });
+    }
+
+    /// <summary>
+    /// Bodies ask for the stack long before they are deferred, however they are reached: from their member's type, by a
+    /// dispatch on their own, through the registry, and structs at every level.
+    /// </summary>
+    [TestMethod]
+    public void ShallowBodiesThrowAtTheEndOfTheStack()
+    {
+        AtTheEndOfTheStack<DeepLink>(n => new() { Next = n });
+        AtTheEndOfTheStack<DeepKeyed>(n => new() { Next = n });
+        AtTheEndOfTheStack<DeepTolerant>(n => new() { Next = n });
+        AtTheEndOfTheStack<DeepObject>(n => new() { Next = n });
+        AtTheEndOfTheStack<DeepRecord>(n => new(1, n));
+        AtTheEndOfTheStack<DeepTree>(n => new() { Children = new() { n, new DeepTreeLeaf() } });
+        AtTheEndOfTheStack<PlainLink>(n => new() { Next = n });
+        AtTheEndOfTheStack<PlainTree>(n => new() { Children = new() { n, new PlainTreeLeaf() } });
+        AtTheEndOfTheStack<UntrustedStructNode>(n => new() { Kids = new() { n } }, levels: 12);
+    }
+
+    /// <summary>
+    /// A list whose base has eight or more types that copy as blocks is read into an existing one by a table of them.
+    /// Such a run opens no body, so it asks nothing: an element that nests, which the table does not hold, has to.
+    /// </summary>
+    [TestMethod]
+    public void AnElementThatNestsInARunOfCopiesThrowsAtTheEndOfTheStack()
+    {
+        var copies = string.Join("\n", Enumerable.Range(0, 8).Select(static i =>
+            $"[NinoType] public sealed class RunCopy{i} : RunRoot {{ public int Value; }}"));
+        var compiled = CornerCompiler.Compile("""
+            using System.Collections.Generic;
+            using Nino.Core;
+            [NinoType] public abstract class RunRoot { }
+            [NinoType] public sealed class RunBranch : RunRoot { public List<RunRoot> Items; }
+            public static class RunProbe
+            {
+                public static RunRoot Around(RunRoot inner) =>
+                    new RunBranch { Items = new List<RunRoot> { inner ?? new RunCopy0(), new RunCopy1 { Value = 1 } } };
+            }
+            """ + copies);
+        Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+        StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.TryReadMappedRun");
+        var root = compiled.Assembly.GetType("RunRoot");
+        var around = compiled.Assembly.GetType("RunProbe").GetMethod("Around")
+            .CreateDelegate(typeof(Func<,>).MakeGenericType(root, root));
+        typeof(DeepNestingTests).GetMethod(nameof(AtTheEndOfTheStack), BindingFlags.NonPublic | BindingFlags.Static)
+            .MakeGenericMethod(root)
+            .Invoke(null, BindingFlags.DoNotWrapExceptions, null, new object[] { around, 16 }, null);
+    }
+
+    /// <summary>
+    /// Where no more stack is left than the runtime keeps back, a value <paramref name="levels"/> deep throws, written,
+    /// read and read into an existing one, and a shallow one still passes. <paramref name="around"/> puts a level
+    /// around a value.
+    /// </summary>
+    private static void AtTheEndOfTheStack<T>(Func<T, T> around, int levels = 16)
+    {
+        string name = typeof(T).Name;
+
+        T Nested(int depth)
+        {
+            T value = default;
+            for (int i = 0; i < depth; i++)
+                value = around(value);
+            return value;
+        }
+
+        void Passes(T value, byte[] bytes)
+        {
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(value), name);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T>(bytes)), name);
+            NinoDeserializer.Deserialize(bytes, ref value);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(value), name);
+        }
+
+        T few = Nested(4), more = Nested(levels);
+        byte[] fewBytes = NinoSerializer.Serialize(few), moreBytes = NinoSerializer.Serialize(more);
+        Passes(more, moreBytes);
+        OnSmallStack(() => WithNoStackToSpare(() =>
+        {
+            Passes(few, fewBytes);
+            var write = Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(more), name);
+            var read = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(moreBytes), name);
+            var refill = Assert.ThrowsExactly<NinoDataException>(
+                () => NinoDeserializer.Deserialize(moreBytes, ref more), name);
+            foreach (var error in new[] { write, read, refill })
+                StringAssert.Contains(error.Message, "deep", name);
+        }));
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> as deep on the stack as the runtime calls sufficient, and returns how many calls
+    /// that took (added after each, so that none is a tail call).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int WithNoStackToSpare(Action action)
+    {
+        if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            return 1 + WithNoStackToSpare(action);
+        action();
+        return 0;
+    }
+
+    /// <summary>
+    /// Levels of several KB each on a stack that ends long before <see cref="NinoDepthInline"/> of them: they fit or
+    /// throw, and never use up the stack (which aborts the process).
+    /// </summary>
+    [TestMethod]
+    [DataRow(120, 1)]
+    [DataRow(120, 5)]
+    [DataRow(5000, 1)]
+    [DataRow(5000, 5)]
+    public void WideLevelsCannotExhaustASmallStack(int depth, int count)
+    {
+        FitsOrThrows(n => new() { List = Level(n) }, nameof(DeepWide.List));
+        FitsOrThrows(n => new() { Linked = new(Level(n)) }, nameof(DeepWide.Linked));
+        FitsOrThrows(n => new() { Sorted = new(Level(n).Select((w, i) => (w, i)).ToDictionary(e => e.i, e => e.w)) },
+            nameof(DeepWide.Sorted));
+        FitsOrThrows(n => new() { Lists = new() { ["a"] = Level(n) } }, nameof(DeepWide.Lists));
+
+        List<DeepWide> Level(DeepWide first) =>
+            Enumerable.Range(0, count).Select(i => i == 0 ? first : new DeepWide()).ToList();
+
+        void FitsOrThrows(Func<DeepWide, DeepWide> around, string name)
+        {
+            DeepWide graph = null;
+            for (int i = 0; i < depth; i++)
+                graph = around(graph);
+            byte[] bytes = null;
+            OnSmallStack(() => bytes = NinoSerializer.Serialize(graph), DepthLimitStack);
+
+            var fit = new List<object>();
+            OnSmallStack(() =>
+            {
+                Try<InvalidOperationException>(() => NinoSerializer.Serialize(graph));
+                Try<NinoDataException>(() => NinoDeserializer.Deserialize<DeepWide>(bytes));
+                Try<NinoDataException>(() =>
+                {
+                    NinoDeserializer.Deserialize(bytes, ref graph);
+                    return graph;
+                });
+            }, 256 * 1024);
+            OnSmallStack(() =>
+            {
+                foreach (var result in fit)
+                    CollectionAssert.AreEqual(bytes,
+                        result as byte[] ?? NinoSerializer.Serialize((DeepWide)result), name);
+            }, DepthLimitStack);
+
+            void Try<TError>(Func<object> run) where TError : Exception
+            {
+                try
+                {
+                    fit.Add(run());
+                }
+                catch (Exception error)
+                {
+                    // As a caller that logs it does. The frames that threw are still on the stack here (.NET 9 on), and
+                    // formatting the trace takes tens of KB more.
+                    string logged = error.ToString();
+                    Assert.AreEqual(typeof(TError), error.GetType(), name + ": " + logged);
+                    StringAssert.Contains(error.Message, "deep", name);
+                }
+            }
+        }
     }
 
     [TestMethod]

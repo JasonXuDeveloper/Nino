@@ -55,12 +55,15 @@ public class WriteDepthTests
             TooDeep(Nest(100_000));
         }, SmallStack);
 
-        // Deep, without a cycle, within the limit (on a thread's usual stack): written and read back.
-        var legal = NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(Nest(400)));
-        int levels = 1;
-        for (var node = legal; node.Count != 0; node = node[0])
-            levels++;
-        Assert.AreEqual(400, levels);
+        // Deep, without a cycle, within the limit (on a stack that has room for it unoptimized): written and read back.
+        OnSmallStack(() =>
+        {
+            var legal = NinoDeserializer.Deserialize<SelfTree>(NinoSerializer.Serialize(Nest(400)));
+            int levels = 1;
+            for (var node = legal; node.Count != 0; node = node[0])
+                levels++;
+            Assert.AreEqual(400, levels);
+        }, DepthLimitStack);
     }
 
     [TestMethod]
@@ -111,16 +114,19 @@ public class WriteDepthTests
         // 300 struct levels around 300 records: each under the limit alone, 600 together. The reader counts them
         // together, so the writer does too: what it writes, the reader reads.
         Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(Mixed(300, 300)));
-        var legal = Mixed(200, 200);
-        var back = NinoDeserializer.Deserialize<WriteDepthMixedNode>(NinoSerializer.Serialize(legal));
-        int structs = 1;
-        var node = back;
-        for (; node.Kids.Count != 0; node = node.Kids[0])
-            structs++;
-        int records = 0;
-        for (var record = node.Record; record != null; record = record.Next)
-            records++;
-        Assert.AreEqual((200, 200), (structs, records));
+        OnSmallStack(() =>
+        {
+            var legal = Mixed(200, 200);
+            var back = NinoDeserializer.Deserialize<WriteDepthMixedNode>(NinoSerializer.Serialize(legal));
+            int structs = 1;
+            var node = back;
+            for (; node.Kids.Count != 0; node = node.Kids[0])
+                structs++;
+            int records = 0;
+            for (var record = node.Record; record != null; record = record.Next)
+                records++;
+            Assert.AreEqual((200, 200), (structs, records));
+        }, DepthLimitStack);
     }
 
     private static WriteDepthMixedNode Mixed(int structs, int records)
@@ -161,9 +167,12 @@ public class WriteDepthTests
             TooDeep(Chain(100_000));
         }, SmallStack);
 
-        var chain = Chain(300);
-        var legal = NinoDeserializer.Deserialize<UntrustedStructNode>(NinoSerializer.Serialize(chain));
-        Assert.AreEqual(chain.V, legal.V);
+        OnSmallStack(() =>
+        {
+            var chain = Chain(300);
+            var legal = NinoDeserializer.Deserialize<UntrustedStructNode>(NinoSerializer.Serialize(chain));
+            Assert.AreEqual(chain.V, legal.V);
+        }, DepthLimitStack);
     }
 
     private static UntrustedStructNode Chain(int depth)

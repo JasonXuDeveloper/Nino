@@ -130,6 +130,7 @@ public partial class CoverageMapsTest
 [BenchCase("ObservableStrings1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("IntMatrix1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ReferenceTupleArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ReferenceTupleDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("StringValueTupleArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("IntStringPairArray1000", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 public partial class CoverageCollectionsTest
@@ -152,6 +153,8 @@ public partial class CoverageCollectionsTest
     private static readonly ObservableCollection<string> ObservableStrings1000 = new(ArrayOf(1000, i => "item-" + i));
     private static readonly int[,] IntMatrix1000 = Matrix(1000);
     private static readonly Tuple<int, string, Guid>[] ReferenceTupleArray1000 = ArrayOf(1000, i => Tuple.Create(i, "item-" + i, CoverageData.KeyOf(i)));
+    private static readonly Dictionary<int, Tuple<int, string>> ReferenceTupleDictionary =
+        Enumerable.Range(0, 1000).ToDictionary(i => i, i => Tuple.Create(i, "item-" + i));
     private static readonly (int, string)[] StringValueTupleArray1000 = ArrayOf(1000, i => (i, "item-" + i));
     private static readonly KeyValuePair<int, string>[] IntStringPairArray1000 = ArrayOf(1000, i => new KeyValuePair<int, string>(i, "item-" + i));
 
@@ -172,6 +175,9 @@ public partial class CoverageCollectionsTest
 [BenchCase("ShortString", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ScalarGuid", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ScalarDateTime", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SingleTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SinglePair", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SingleReferenceTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyIntArray", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyIntList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("EmptyStringIntDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
@@ -182,6 +188,9 @@ public partial class CoverageTopLevelTest
     private static readonly string ShortString = "short text";
     private static readonly Guid ScalarGuid = CoverageData.KeyOf(7);
     private static readonly DateTime ScalarDateTime = CoverageData.Date(7);
+    private static readonly (int, string, Guid) SingleTuple = (123456, "short text", CoverageData.KeyOf(7));
+    private static readonly KeyValuePair<int, string> SinglePair = new(123456, "short text");
+    private static readonly Tuple<int, string, Guid> SingleReferenceTuple = Tuple.Create(123456, "short text", CoverageData.KeyOf(7));
     private static readonly int[] EmptyIntArray = Array.Empty<int>();
     private static readonly List<int> EmptyIntList = new();
     private static readonly Dictionary<string, int> EmptyStringIntDictionary = new();

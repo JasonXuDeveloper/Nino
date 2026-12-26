@@ -239,6 +239,10 @@ namespace Nino.Fuzz
         // A slot's value beside a string, and value tuples of more than two items through the chain of items.
         public Dictionary<string, int?> Optional; public List<(string, int, string)> Triples;
         public (int?, string, long, DateTimeOffset)[] Mixed;
+        // Tuple objects: strings and fixed items at one cursor, fixed items as one block, alone and in runs.
+        public Tuple<int, string, bool, string> TupleText; public Tuple<bool, DateTimeOffset> TupleFixed;
+        public List<Tuple<string, int?>> TupleList; public Dictionary<int, Tuple<string, Guid>> TupleMap;
+        public HashSet<Tuple<int, string>> TupleSet; public Tuple<int, long>[] TupleBlocks;
     }
 
     [NinoType]

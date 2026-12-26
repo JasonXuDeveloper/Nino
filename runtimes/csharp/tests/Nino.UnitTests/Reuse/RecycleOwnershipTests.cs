@@ -442,6 +442,36 @@ public class RecycleOwnershipTests
         AssertRecycled(As(old));
     }
 
+    /// <summary>The same for tuples read at one cursor (a string among fixed items) and as one block.</summary>
+    [TestMethod]
+    public void TuplesOfStringsAndFixedItemsReplaced()
+    {
+        Watch<Tuple<int, string>>();
+        Watch<Tuple<int, long>>();
+        Replaced(Tuple.Create(1, "a"), Tuple.Create(2, "b"));
+        Replaced(Tuple.Create(1, 2L), Tuple.Create(3, 4L));
+
+        void Replaced<T>(T first, T second) where T : class
+        {
+            var target = first;
+            Read(ref target, second);
+            Assert.AreNotSame(first, target);
+            Assert.AreEqual(second, target);
+            AssertRecycled(As(first));
+
+            var old = target;
+            Read(ref target, null);
+            Assert.IsNull(target);
+            AssertRecycled(As(old));
+
+            // In an array read over: the tuple of each slot once, nothing for a slot that held none.
+            var array = new[] { first, null, second };
+            Read(ref array, new[] { second, first, null });
+            CollectionAssert.AreEqual(new[] { second, first, null }, array);
+            AssertRecycled(As(first), As(second));
+        }
+    }
+
     [TestMethod]
     public void TupleWithoutAHandlerRecyclesItsItems()
     {

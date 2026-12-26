@@ -1,6 +1,6 @@
 ---
 name: platforms
-description: "Every platform Nino runs on and how to test each locally - x64 with AVX-512/AVX2/SSSE3 only, Arm64 and Arm32 under qemu (with the flags that keep qemu from crashing), 32-bit and big-endian, no SIMD, WebAssembly, Mono and the net472 build, Unity IL2CPP and Burst, the netstandard2.1 build and interceptors off. Use when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path. Triggers: qemu, Arm32, linux-arm, x86, crossgen2, unaligned, SIGBUS, StructLayout, Pack, FieldOffset, LayoutShapes, Vector<T>, s390x, big-endian, Mono, net472, IL2CPP, Unity, Burst, DOTNET_EnableHWIntrinsic, netstandard2.1, netstandard2.0, .NET Framework, MissingMethodException, NinoRegularCalls, 平台, 跨平台, 32位, 大端, 对齐, 布局."
+description: "Every platform Nino runs on and how to test each locally - x64 with AVX-512/AVX2/SSSE3 only, Arm64 and Arm32 under qemu (with the flags that keep qemu from crashing), macOS Arm64, 32-bit and big-endian, no SIMD, WebAssembly, Mono and the net472 build, Unity IL2CPP and Burst, the netstandard2.1 build and interceptors off. Use when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path. Triggers: qemu, Arm32, linux-arm, macOS, osx-arm64, Apple silicon, x86, crossgen2, unaligned, SIGBUS, exit 138, stack size, StructLayout, Pack, FieldOffset, LayoutShapes, Vector<T>, s390x, big-endian, Mono, net472, IL2CPP, Unity, Burst, DOTNET_EnableHWIntrinsic, netstandard2.1, netstandard2.0, .NET Framework, MissingMethodException, NinoRegularCalls, 平台, 跨平台, 32位, 大端, 对齐, 布局."
 metadata:
   internal: true
 ---
@@ -59,9 +59,13 @@ build of Nino.Core, Mono).
 | x64 ISAs | `DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`, `DOTNET_EnableHWIntrinsic=0` on the test run (this last one leaves .NET 10's baseline `X86Base` supported: an unguarded `X86Base.CpuId` ran under it and failed only on Arm64, round 129; an x86-only call is proven guarded only on Arm64) |
 | netstandard2.1 build, interceptors off, Roslyn 4.8 | `-f net8.0 -p:NinoCoreTfm=netstandard2.1`, `-p:NinoRegularCalls=true`, `-p:NinoGeneratorBuild=4.8` (`verify`) |
 | Arm64 | build `-r linux-arm64`, run under `qemu-aarch64-static -cpu neoverse-n1` |
+| macOS Arm64 (no CI job runs there) | as on Linux: the unit suite on net10.0, net8.0 and the netstandard2.1 line, `Nino.RuntimeTests`, `Nino.Conformance`; .NET 8 and .NET 10 give threads different stacks (below, "Stacks on macOS") |
+| x64 code from an Apple silicon Mac, as listings | `runtimes/csharp/benchmarks/asm/cross-jit.sh` (downloads the JIT, copies it into the .NET runtime's folder); where it can do neither, NativeAOT's compiler from the NuGet cache, whose package holds the JITs for every target: `~/.nuget/packages/runtime.osx-arm64.microsoft.dotnet.ilcompiler/<v>/tools/ilc App.dll -r '<app folder>/*.dll'`, `-r` the `native` and `lib` folders of `microsoft.netcore.app.runtime.nativeaot.linux-x64`, `-O --root:<assembly> --targetos:linux --targetarch:x64 --instruction-set:x86-64-v3 --parallelism:1 --codegenopt:JitDisasm=<methods> --codegenopt:JitStdOutFile=<file>`. Compare two builds with it; it is not the JIT's Tier1 code (a `static readonly` field is a load) |
 | Arm32 | build `-r linux-arm`, run under `qemu-arm-static` with `DOTNET_EnableWriteXorExecute=0` and `DOTNET_INTERNAL_ThreadSuspendInjection=0` |
 | Mono | the `net472` build of `runtimes/csharp/tests/Nino.RuntimeTests` under `mono` (also `MONO_GC_DEBUG=verify-before-collections`): compiled against Mono's class libraries (`/usr/lib/mono/4.5/`, `-p:MonoLibraries=` elsewhere) and the netstandard2.1 builds, made only where they are installed (`apt-get install mono-complete`) |
 | Mono 32-bit (x86) | Mono 6.12's i386 debs extracted, run through their own `ld-linux.so.2` with `MONO_PATH` (references/layouts.md, the `delegate*` bullet) |
+| .NET's interpreter, on WebAssembly (no CI job runs one) | needs only Node and the pack `microsoft.netcore.app.runtime.mono.browser-wasm`: put a small net10.0 program's DLLs beside its `lib/net10.0/*.dll`, `native/System.Private.CoreLib.dll`, `native/dotnet*.js` and `native/dotnet.native.wasm`, and run a `main.mjs` that hands them all to `dotnet.js` (`dotnet.withConfig({ mainAssemblyName, globalizationMode: 'invariant', resources: { jsModuleNative, jsModuleRuntime, wasmNative, coreAssembly, assembly } }).create()`, then `runMain`). `cmp` the `Nino.Core.dll` it runs: MSBuild takes one lying in the project's folder before the `HintPath` |
+| NativeAOT | `Nino.AotTests` (ci.yml publishes it, linux-x64). A Mac whose sandbox stops MSBuild's task hosts (`MSB4216`): `dotnet build`, then `ilc` and `clang` by hand, as the ILCompiler package's `build/Microsoft.NETCore.Native{,.Unix}.targets` call them; with `--feature:System.Diagnostics.Tracing.EventSource.IsSupported=false`, or the program died before `Main` without a word (SIGSEGV) |
 | .NET on Windows x64 and x86 | CI's "Runtime internals" job (the net10.0 build, with an x86 .NET runtime beside the SDK) |
 | Go 386, Arm32, s390x (big-endian) | `runtimes.yml`; locally `GOARCH=386`, `GOARCH=arm` / `s390x` under qemu |
 | Rust Arm64 (NEON kernels) | no cross C toolchain needed: `rustup target add aarch64-unknown-linux-musl`, then `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="qemu-aarch64 -cpu neoverse-n1" cargo test --release --target aarch64-unknown-linux-musl --all-features` (debug: the simd tests ran over an hour; release, all tests, ~5 min); `cargo +nightly miri test --lib --target aarch64-unknown-linux-gnu simd` for the unsafe code; asm with `cargo rustc --release --lib --target aarch64-unknown-linux-gnu -- --emit asm`, cycles with `llvm-mca -mcpu=neoverse-n2` over the executed instruction stream (`optimize-runtimes`, references/strings.md, the per-char decoder bullet) |
@@ -99,3 +103,28 @@ about to run or change: most of these cost a session before they were written do
   code on Arm64 compiled `Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue)` to all ones (Release and .NET 10 are
   right), and only CI's "net8.0 on Arm64" job saw the valid `DateTimeOffset`s it rejected (#594). Write such a mask as
   `uint` elements.
+- **Leave stack for the caller's `catch`, not only for the throw**: from .NET 9 on a `catch` block runs on top of the
+  frames that threw, and `Exception.ToString()` in it took about 40 KB on macOS Arm64, 64 to 80 KB on x64 Linux (.NET 10), and on Windows a
+  read that threw with 40 KB left ended the process while a test formatted the exception (#605). So a class body uses
+  at most 32 KB of the runtime's 128 KB margin (`NinoDepth.BelowLine`), and a test of the limit formats what it
+  catches.
+- **Stacks on macOS** (#470): when nesting is refused on a Mac, look at the thread before the check. .NET 8 gives every
+  thread but the main one 512 KB there (.NET 10 1.5 MB; the main thread has 8 MB), and the runtime's own check, which
+  `NinoDepth` asks, refuses in the last 128 KB of any thread: 395 KB are usable. A level of the nesting tests' types
+  takes 70 bytes to 1.2 KB in optimized code and 0.6 to 4.7 KB in Debug or Tier 0 code, where every
+  `AggressiveInlining` helper has a frame of its own. A small stack may refuse legal data (`NinoSettings.MaxDepth`), so
+  run a test of the depth limit itself on `Rt.DepthLimitStack`, never on the test's own thread; neither lower the limit
+  nor weaken the check for it. Evidence: in net8.0 Debug `SelfTree` fits 243 levels written and 190 read, and six tests
+  that nested 300 to 400 levels on MSTest's thread failed on a Mac and passed on CI's Linux until they ran there.
+- Read exit code 138 (SIGBUS) without output on macOS as a stack overflow the runtime could not report (134 with
+  "Stack overflow" is one it could) or as a field read unaligned by reflection (references/layouts.md); no `catch`
+  stops either. Run the cases one at a time in a child process, with a timeout, since .NET 8 can also hang when the
+  stack ends inside exception handling. Evidence: a class holding a `List` of itself, read 120 levels deep in Debug on
+  a 256 KB thread, ended so, and so did `Nino.Conformance --verify` on its 512 MB stack: its JSON read `Packed.B`
+  through `FieldInfo.GetValue` (`Layouts.Get` compiles a getter for each field instead).
+- Tell how deep a level is by its stack address only where a JIT compiles it (`RuntimeFeature.IsDynamicCodeCompiled`);
+  elsewhere ask the runtime at every level (`NinoCallContext.Asks`). Why: .NET's interpreter keeps its frames on a
+  stack of its own that grows up, so once an address was called deep enough every deeper level passed; and under
+  interpreted formatters a compiled Nino.Core (HybridCLR, an iOS interpreter) would see an address that hardly moves
+  (reasoned, not run). Evidence: a draft of #470's check that remembered the address everywhere passed the unit suite
+  on .NET 10, and on browser-wasm it let every deep struct overflow the stack, which the check before it had refused.

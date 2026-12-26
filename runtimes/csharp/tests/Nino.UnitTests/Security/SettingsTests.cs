@@ -37,7 +37,10 @@ public class SettingsTests
         var copy = new Isolated().LoadFromAssemblyPath(typeof(SettingsTests).Assembly.Location);
         Assert.AreNotSame(typeof(NinoSettings).Assembly,
             copy.GetType(typeof(SettingsProbes).FullName)!.GetMethod(nameof(SettingsProbes.CoreAssembly))!.Invoke(null, null));
-        var result = (string)copy.GetType(typeof(SettingsProbes).FullName)!.GetMethod(probe)!.Invoke(null, new object[] { data });
+        // Some probes nest hundreds of levels, more than macOS's 512 KB threads hold in unoptimized code.
+        string result = null;
+        Rt.OnSmallStack(() => result = (string)copy.GetType(typeof(SettingsProbes).FullName)!.GetMethod(probe)!
+            .Invoke(null, new object[] { data }), Rt.DepthLimitStack);
         Assert.AreEqual("ok", result, probe);
     }
 
@@ -69,7 +72,9 @@ public class SettingsTests
     public void DepthLimit()
     {
         // Written here, under the default limit: 300 structs, each holding the next through its list.
-        Run(nameof(SettingsProbes.Depth), NinoSerializer.Serialize(SettingsProbes.Chain(300)));
+        byte[] data = null;
+        Rt.OnSmallStack(() => data = NinoSerializer.Serialize(SettingsProbes.Chain(300)), Rt.DepthLimitStack);
+        Run(nameof(SettingsProbes.Depth), data);
     }
 }
 

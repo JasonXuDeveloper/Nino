@@ -38,6 +38,18 @@ partial class FixedSizeTest
     private static readonly byte[] MessagePackFixedClassesBytes;
     private static readonly byte[] ProtobufFixedClassesBytes;
     private static readonly byte[] LuminPackFixedClassesBytes;
+    private static readonly byte[] NinoFixedTupleBytes;
+    private static readonly byte[] MemoryPackFixedTupleBytes;
+    private static readonly byte[] LuminPackFixedTupleBytes;
+    private static readonly byte[] NinoFixedReferenceTupleBytes;
+    private static readonly byte[] MemoryPackFixedReferenceTupleBytes;
+    private static readonly byte[] LuminPackFixedReferenceTupleBytes;
+    private static readonly byte[] NinoFixedDateTimeOffsetBytes;
+    private static readonly byte[] MemoryPackFixedDateTimeOffsetBytes;
+    private static readonly byte[] LuminPackFixedDateTimeOffsetBytes;
+    private static readonly byte[] NinoFixedGenericBytes;
+    private static readonly byte[] MemoryPackFixedGenericBytes;
+    private static readonly byte[] LuminPackFixedGenericBytes;
 
     static FixedSizeTest()
     {
@@ -60,13 +72,37 @@ partial class FixedSizeTest
         ProtobufFixedClassesBytes = ProtobufModel.Serialize(FixedClasses);
         LuminPackFixedClassesBytes = LuminPackBuffers.Bytes(FixedClasses, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoFixedTupleBytes = NinoSerializer.Serialize(FixedTuple);
+        MemoryPackFixedTupleBytes = MemoryPackSerializer.Serialize(FixedTuple);
+        LuminPackFixedTupleBytes = LuminPackBuffers.Bytes(FixedTuple, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoFixedReferenceTupleBytes = NinoSerializer.Serialize(FixedReferenceTuple);
+        MemoryPackFixedReferenceTupleBytes = MemoryPackSerializer.Serialize(FixedReferenceTuple);
+        LuminPackFixedReferenceTupleBytes = LuminPackBuffers.Bytes(FixedReferenceTuple, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoFixedDateTimeOffsetBytes = NinoSerializer.Serialize(FixedDateTimeOffset);
+        MemoryPackFixedDateTimeOffsetBytes = MemoryPackSerializer.Serialize(FixedDateTimeOffset);
+        LuminPackFixedDateTimeOffsetBytes = LuminPackBuffers.Bytes(FixedDateTimeOffset, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoFixedGenericBytes = NinoSerializer.Serialize(FixedGeneric);
+        MemoryPackFixedGenericBytes = MemoryPackSerializer.Serialize(FixedGeneric);
+        LuminPackFixedGenericBytes = LuminPackBuffers.Bytes(FixedGeneric, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedStruct), NinoFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedClass), NinoFixedClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedClasses), NinoFixedClassesBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedTuple), NinoFixedTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedReferenceTuple), NinoFixedReferenceTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedDateTimeOffset), NinoFixedDateTimeOffsetBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeFixedGeneric), NinoFixedGenericBytes.Length);
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedStruct), MemoryPackFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedClass), MemoryPackFixedClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedClasses), MemoryPackFixedClassesBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedTuple), MemoryPackFixedTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedReferenceTuple), MemoryPackFixedReferenceTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedDateTimeOffset), MemoryPackFixedDateTimeOffsetBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeFixedGeneric), MemoryPackFixedGenericBytes.Length);
 
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeFixedStruct), MessagePackFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(MessagePackSerializeFixedClass), MessagePackFixedClassBytes);
@@ -79,6 +115,10 @@ partial class FixedSizeTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedStruct), LuminPackFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedClass), LuminPackFixedClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedClasses), LuminPackFixedClassesBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedTuple), LuminPackFixedTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedReferenceTuple), LuminPackFixedReferenceTupleBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedDateTimeOffset), LuminPackFixedDateTimeOffsetBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedGeneric), LuminPackFixedGenericBytes.Length);
     }
 
     [GlobalSetup]
@@ -190,6 +230,78 @@ partial class FixedSizeTest
         return LuminPackSerializer.Serialize(FixedClasses);
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedTupleSerialize")]
+    public byte[] NinoSerializeFixedTuple()
+    {
+        return NinoSerializer.Serialize(FixedTuple);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedTupleSerialize")]
+    public byte[] MemoryPackSerializeFixedTuple()
+    {
+        return MemoryPackSerializer.Serialize(FixedTuple);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedTupleSerialize")]
+    public byte[] LuminPackSerializeFixedTuple()
+    {
+        return LuminPackSerializer.Serialize(FixedTuple);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedReferenceTupleSerialize")]
+    public byte[] NinoSerializeFixedReferenceTuple()
+    {
+        return NinoSerializer.Serialize(FixedReferenceTuple);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedReferenceTupleSerialize")]
+    public byte[] MemoryPackSerializeFixedReferenceTuple()
+    {
+        return MemoryPackSerializer.Serialize(FixedReferenceTuple);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedReferenceTupleSerialize")]
+    public byte[] LuminPackSerializeFixedReferenceTuple()
+    {
+        return LuminPackSerializer.Serialize(FixedReferenceTuple);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedDateTimeOffsetSerialize")]
+    public byte[] NinoSerializeFixedDateTimeOffset()
+    {
+        return NinoSerializer.Serialize(FixedDateTimeOffset);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedDateTimeOffsetSerialize")]
+    public byte[] MemoryPackSerializeFixedDateTimeOffset()
+    {
+        return MemoryPackSerializer.Serialize(FixedDateTimeOffset);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedDateTimeOffsetSerialize")]
+    public byte[] LuminPackSerializeFixedDateTimeOffset()
+    {
+        return LuminPackSerializer.Serialize(FixedDateTimeOffset);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedGenericSerialize")]
+    public byte[] NinoSerializeFixedGeneric()
+    {
+        return NinoSerializer.Serialize(FixedGeneric);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedGenericSerialize")]
+    public byte[] MemoryPackSerializeFixedGeneric()
+    {
+        return MemoryPackSerializer.Serialize(FixedGeneric);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedGenericSerialize")]
+    public byte[] LuminPackSerializeFixedGeneric()
+    {
+        return LuminPackSerializer.Serialize(FixedGeneric);
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("FixedStructDeserialize")]
     public FixedStruct NinoDeserializeFixedStruct()
     {
@@ -283,6 +395,86 @@ partial class FixedSizeTest
     {
         FixedClass[] result = default;
         LuminPackSerializer.Deserialize(LuminPackFixedClassesBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedTupleDeserialize")]
+    public (int, long) NinoDeserializeFixedTuple()
+    {
+        return NinoDeserializer.Deserialize<(int, long)>(NinoFixedTupleBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedTupleDeserialize")]
+    public (int, long) MemoryPackDeserializeFixedTuple()
+    {
+        return MemoryPackSerializer.Deserialize<(int, long)>(MemoryPackFixedTupleBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedTupleDeserialize")]
+    public (int, long) LuminPackDeserializeFixedTuple()
+    {
+        (int, long) result = default;
+        LuminPackSerializer.Deserialize(LuminPackFixedTupleBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedReferenceTupleDeserialize")]
+    public Tuple<int, long> NinoDeserializeFixedReferenceTuple()
+    {
+        return NinoDeserializer.Deserialize<Tuple<int, long>>(NinoFixedReferenceTupleBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedReferenceTupleDeserialize")]
+    public Tuple<int, long> MemoryPackDeserializeFixedReferenceTuple()
+    {
+        return MemoryPackSerializer.Deserialize<Tuple<int, long>>(MemoryPackFixedReferenceTupleBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedReferenceTupleDeserialize")]
+    public Tuple<int, long> LuminPackDeserializeFixedReferenceTuple()
+    {
+        Tuple<int, long> result = default;
+        LuminPackSerializer.Deserialize(LuminPackFixedReferenceTupleBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedDateTimeOffsetDeserialize")]
+    public DateTimeOffset NinoDeserializeFixedDateTimeOffset()
+    {
+        return NinoDeserializer.Deserialize<DateTimeOffset>(NinoFixedDateTimeOffsetBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedDateTimeOffsetDeserialize")]
+    public DateTimeOffset MemoryPackDeserializeFixedDateTimeOffset()
+    {
+        return MemoryPackSerializer.Deserialize<DateTimeOffset>(MemoryPackFixedDateTimeOffsetBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedDateTimeOffsetDeserialize")]
+    public DateTimeOffset LuminPackDeserializeFixedDateTimeOffset()
+    {
+        DateTimeOffset result = default;
+        LuminPackSerializer.Deserialize(LuminPackFixedDateTimeOffsetBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("FixedGenericDeserialize")]
+    public CoverageStamped<long> NinoDeserializeFixedGeneric()
+    {
+        return NinoDeserializer.Deserialize<CoverageStamped<long>>(NinoFixedGenericBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedGenericDeserialize")]
+    public CoverageStamped<long> MemoryPackDeserializeFixedGeneric()
+    {
+        return MemoryPackSerializer.Deserialize<CoverageStamped<long>>(MemoryPackFixedGenericBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("FixedGenericDeserialize")]
+    public CoverageStamped<long> LuminPackDeserializeFixedGeneric()
+    {
+        CoverageStamped<long> result = default;
+        LuminPackSerializer.Deserialize(LuminPackFixedGenericBytes, ref result);
         return result;
     }
 }

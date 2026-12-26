@@ -31,6 +31,9 @@ partial class CoverageTopLevelTest
     private static readonly byte[][] SerializedShortString;
     private static readonly byte[][] SerializedScalarGuid;
     private static readonly byte[][] SerializedScalarDateTime;
+    private static readonly byte[][] SerializedSingleTuple;
+    private static readonly byte[][] SerializedSinglePair;
+    private static readonly byte[][] SerializedSingleReferenceTuple;
     private static readonly byte[][] SerializedEmptyIntArray;
     private static readonly byte[][] SerializedEmptyIntList;
     private static readonly byte[][] SerializedEmptyStringIntDictionary;
@@ -58,6 +61,21 @@ partial class CoverageTopLevelTest
         SerializedScalarDateTime[2] = NinoSerializer.Serialize(ScalarDateTime);
         SerializedScalarDateTime[9] = LuminPackBuffers.Bytes(ScalarDateTime, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SerializedSingleTuple = new byte[10][];
+        SerializedSingleTuple[1] = MemoryPackSerializer.Serialize(SingleTuple);
+        SerializedSingleTuple[2] = NinoSerializer.Serialize(SingleTuple);
+        SerializedSingleTuple[9] = LuminPackBuffers.Bytes(SingleTuple, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedSinglePair = new byte[10][];
+        SerializedSinglePair[1] = MemoryPackSerializer.Serialize(SinglePair);
+        SerializedSinglePair[2] = NinoSerializer.Serialize(SinglePair);
+        SerializedSinglePair[9] = LuminPackBuffers.Bytes(SinglePair, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        SerializedSingleReferenceTuple = new byte[10][];
+        SerializedSingleReferenceTuple[1] = MemoryPackSerializer.Serialize(SingleReferenceTuple);
+        SerializedSingleReferenceTuple[2] = NinoSerializer.Serialize(SingleReferenceTuple);
+        SerializedSingleReferenceTuple[9] = LuminPackBuffers.Bytes(SingleReferenceTuple, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         SerializedEmptyIntArray = new byte[10][];
         SerializedEmptyIntArray[1] = MemoryPackSerializer.Serialize(EmptyIntArray);
         SerializedEmptyIntArray[2] = NinoSerializer.Serialize(EmptyIntArray);
@@ -82,6 +100,9 @@ partial class CoverageTopLevelTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeShortString), SerializedShortString[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeScalarGuid), SerializedScalarGuid[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeScalarDateTime), SerializedScalarDateTime[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSingleTuple), SerializedSingleTuple[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSinglePair), SerializedSinglePair[2].Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeSingleReferenceTuple), SerializedSingleReferenceTuple[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeEmptyIntArray), SerializedEmptyIntArray[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeEmptyIntList), SerializedEmptyIntList[2].Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeEmptyStringIntDictionary), SerializedEmptyStringIntDictionary[2].Length);
@@ -91,6 +112,9 @@ partial class CoverageTopLevelTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeShortString), SerializedShortString[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScalarGuid), SerializedScalarGuid[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScalarDateTime), SerializedScalarDateTime[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSingleTuple), SerializedSingleTuple[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSinglePair), SerializedSinglePair[1].Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeSingleReferenceTuple), SerializedSingleReferenceTuple[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeEmptyIntArray), SerializedEmptyIntArray[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeEmptyIntList), SerializedEmptyIntList[1].Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeEmptyStringIntDictionary), SerializedEmptyStringIntDictionary[1].Length);
@@ -100,6 +124,9 @@ partial class CoverageTopLevelTest
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeShortString), SerializedShortString[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScalarGuid), SerializedScalarGuid[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScalarDateTime), SerializedScalarDateTime[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeSingleTuple), SerializedSingleTuple[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeSinglePair), SerializedSinglePair[9].Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeSingleReferenceTuple), SerializedSingleReferenceTuple[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeEmptyIntArray), SerializedEmptyIntArray[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeEmptyIntList), SerializedEmptyIntList[9].Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeEmptyStringIntDictionary), SerializedEmptyStringIntDictionary[9].Length);
@@ -291,6 +318,138 @@ partial class CoverageTopLevelTest
     {
         DateTime result = default;
         LuminPackSerializer.Deserialize(SerializedScalarDateTime[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SingleTupleSerialize")]
+    public int NinoSerializeSingleTuple()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SingleTuple, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SingleTupleSerialize")]
+    public int MemoryPackSerializeSingleTuple()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SingleTuple);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SingleTupleSerialize")]
+    public int LuminPackSerializeSingleTuple()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(SingleTuple, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SingleTupleDeserialize")]
+    public (int, string, Guid) NinoDeserializeSingleTuple()
+    {
+        return NinoDeserializer.Deserialize<(int, string, Guid)>(SerializedSingleTuple[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("SingleTupleDeserialize")]
+    public (int, string, Guid) MemoryPackDeserializeSingleTuple()
+    {
+        return MemoryPackSerializer.Deserialize<(int, string, Guid)>(SerializedSingleTuple[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("SingleTupleDeserialize")]
+    public (int, string, Guid) LuminPackDeserializeSingleTuple()
+    {
+        (int, string, Guid) result = default;
+        LuminPackSerializer.Deserialize(SerializedSingleTuple[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SinglePairSerialize")]
+    public int NinoSerializeSinglePair()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SinglePair, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SinglePairSerialize")]
+    public int MemoryPackSerializeSinglePair()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SinglePair);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SinglePairSerialize")]
+    public int LuminPackSerializeSinglePair()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(SinglePair, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SinglePairDeserialize")]
+    public KeyValuePair<int, string> NinoDeserializeSinglePair()
+    {
+        return NinoDeserializer.Deserialize<KeyValuePair<int, string>>(SerializedSinglePair[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("SinglePairDeserialize")]
+    public KeyValuePair<int, string> MemoryPackDeserializeSinglePair()
+    {
+        return MemoryPackSerializer.Deserialize<KeyValuePair<int, string>>(SerializedSinglePair[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("SinglePairDeserialize")]
+    public KeyValuePair<int, string> LuminPackDeserializeSinglePair()
+    {
+        KeyValuePair<int, string> result = default;
+        LuminPackSerializer.Deserialize(SerializedSinglePair[9], ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SingleReferenceTupleSerialize")]
+    public int NinoSerializeSingleReferenceTuple()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SingleReferenceTuple, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SingleReferenceTupleSerialize")]
+    public int MemoryPackSerializeSingleReferenceTuple()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SingleReferenceTuple);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SingleReferenceTupleSerialize")]
+    public int LuminPackSerializeSingleReferenceTuple()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(SingleReferenceTuple, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("SingleReferenceTupleDeserialize")]
+    public Tuple<int, string, Guid> NinoDeserializeSingleReferenceTuple()
+    {
+        return NinoDeserializer.Deserialize<Tuple<int, string, Guid>>(SerializedSingleReferenceTuple[2]);
+    }
+
+    [Benchmark, BenchmarkCategory("SingleReferenceTupleDeserialize")]
+    public Tuple<int, string, Guid> MemoryPackDeserializeSingleReferenceTuple()
+    {
+        return MemoryPackSerializer.Deserialize<Tuple<int, string, Guid>>(SerializedSingleReferenceTuple[1]);
+    }
+
+    [Benchmark, BenchmarkCategory("SingleReferenceTupleDeserialize")]
+    public Tuple<int, string, Guid> LuminPackDeserializeSingleReferenceTuple()
+    {
+        Tuple<int, string, Guid> result = default;
+        LuminPackSerializer.Deserialize(SerializedSingleReferenceTuple[9], ref result);
         return result;
     }
 

@@ -11,7 +11,8 @@ split by the code they touch; read the one for the code you change:
   `ReadOnlySequence` input and output (the multi-segment copy, `WriteSegments`, split headers).
 - [jit-arrays.md](jit-arrays.md): raw arrays, `ArraySegment<T>`, `Memory<T>`, multidimensional arrays, and writing
   them straight into a caller's `IBufferWriter<byte>`.
-- [jit-formatters.md](jit-formatters.md): `BitArray`, `BigInteger`, `StringBuilder`, the seeded string hash, caches.
+- [jit-formatters.md](jit-formatters.md): `BitArray`, `BigInteger`, `StringBuilder`, the seeded string hash, single
+  tuples and pairs and runs of `Tuple` objects, caches.
 - [jit-collections.md](jit-collections.md): dictionaries, hash sets, queues, stacks, `SortedList`, `PriorityQueue`,
   lookups, sorted sets, linked lists, the shared enumerable loop and the dictionary refill.
 
@@ -343,14 +344,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   listing was identical to main. A `|` of a constant and a field does not fold either: R2R x86 kept the field load
   and its class-init helper call.
   In an argument of an inlined method, join two constants with `|`, never `&&` or `||`: those compile to branches,
-  so the argument is a temporary and the callee's test folds only after loop inversion. `HashTables.LinkRawSet`
+  so the argument is a temporary and the callee's test folds only after loop inversion. `HashTables.TryLinkRawSet`
   passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined `NinoNullable<T>.Equals` its
   Windows x64 loop went from 33-36 instructions and 9-10 stores a value to 28 and 5 (Linux 29 and 5; #587). A literal
   is better still: ask once around the loop and pass `true` or `false` in each.
 - Ask `typeof(T).IsPrimitive` in a `static readonly` field read before the loop (`HashTables.Plan<T>.Pairs`), never in
   the loop or once per collection, and list a loop that gains a question about its type on .NET 8 as well as on
   .NET 11. .NET 11's JIT folds `IsPrimitive` and `IsEnum`; .NET 8's folds `IsEnum` only and calls
-  `RuntimeTypeHandle.GetCorElementType` for the other. Evidence (#587, Arm64): `LinkRawSet` asked per value had the
+  `RuntimeTypeHandle.GetCorElementType` for the other. Evidence (#587, Arm64): `TryLinkRawSet` asked per value had the
   right .NET 11 listing and passed every test, and on .NET 8 raw sets of 32 to 1,000 values read at 0.25 to 0.58 of
   main's speed (local). Asked once per set they were back at 1.00 to 1.34, but `int` sets of up to 16 values still
   lost 2 to 8 ns; read from the field they lose nothing (`TryLinkRawSet<int>` 283 -> 260 instructions, one call
@@ -396,7 +397,21 @@ where that is so, and its x64 sizes are listings, not throughput.
   built. The cost was the out-of-line body, which took the reader's address: look there first when a `T?` of a
   managed struct is slow.
 - A JIT-time check made of several helper calls is one `static readonly` field instead (`NinoElements.Traits`,
-  `NinoBlockPlan<T, TFormatter>.Size`): one load, nothing to inline.
+  `NinoBlockPlan<T, TFormatter>.Size`): one load, nothing to inline. So is what a virtual property of
+  `StructFormatter<T, TFormatter>` answers from a generic method (`IsSized`): in code shared over a class .NET 8 does
+  not inline a property that calls one, so each value pays the call and the branch it should have removed is compiled.
+  Evidence (#348, local Arm64 cycles over main 94bbf9f15, .NET 8): `NinoSerializer.Serialize` of an
+  `(int, string, Guid)` 1.25 with the call in `Sized`, 1.00 with the field.
+- Put the test that removes a branch in the `if` itself and make it ask about a type: `typeof(TFormatter) ==
+  typeof(X)`, `typeof(T).IsValueType`, `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()`, in front of any test that
+  is a property, a `static readonly` field or a local. Why: only these fold while the branch is imported, in shared
+  code too. Behind the others the dead branch's calls are inlined first and take the budget, the locals and the depth
+  (20 levels: the write of a tuple in a list held by a class starts at 15) of the path that runs. Evidence (#348, local
+  Arm64 cycles over main 94bbf9f15): with only `FixedSize<T, TFormatter>() >= 0` in front of `NinoSized.Serialize`'s
+  block branch, `NinoScratch.ToArray` became a call in the regular write of an `(int, string)`, 1.08 on .NET 10 and
+  1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof` instead of
+  `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par, and an array
+  of 32 of them on .NET 8 from 403 to 265 cycles.
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program
@@ -413,7 +428,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   inlined `NinoItems.TryWriteInline` took `KeyValuePairs` and `FiveTuples` from 9 to 35-39 stack accesses. Out of
   line with `ref value`, still 9 to 39. By value with a cached flag, still 9 to 39 (19 more inlinees). With the folded
   reference gate, no method worse. A `(T, int)` over a class item called `CORINFO_HELP_GET_NONGCSTATIC_BASE` per
-  value until the flag moved into the out-of-line method.
+  value until the flag moved into the out-of-line method. Where such a path stays inline, copy the parameter into a
+  local inside the branch and pass that by `in`: the value tuples' block branch, `WriteItems(in value, ...)` behind
+  `Fixed`, kept every tuple with a string in memory too. With the local (#348, local Arm64 cycles over main 94bbf9f15,
+  .NET 10): `(int, string)` 0.82, `(int?, string)` 0.86, five items 0.87, with a `Guid` 0.93; the x64 listing of the
+  first went from 11 to 7 stack accesses.
 
 ## Locals, listing size and arithmetic
 

@@ -609,10 +609,12 @@ says which CPUs and cases moved.
   constant once the class is initialized (a static found on first use instead kept a load, a call and the recycling
   of a value known to be default in every top-level read of a `ManagedStruct?`, 657 -> 932 bytes, and
   `Nullable<T>.Equals(object)` boxed nothing but stayed a call, `HashTables.Hash<int?>` 1 -> 6 stack accesses); where the
-  class is not yet initialized when the caller compiles, a class-init helper remains, so a null test on a branch that
-  may not run at Tier0 gets a read of `NinoPresence<T>.Offset` on one that does (`HashTables.Hash`: without it
-  `Link<int?>` went 24 -> 59 stack accesses). In a Debug build, which CI's tests run, `default(T) != null` is a real box
-  (24 B per `int` key of a `Dictionary<int, int?>` read), so Debug asks the offset (-1 for any other type) instead.
+  class is not yet initialized when the caller compiles, a class-init helper remains, so leave out a test the callee
+  makes anyway (`EqualityComparer<T>.Default` hashes null as 0, so `HashTables.Hash` tests only beside another comparer:
+  `Link<int?, int?>` 1,176 -> 1,036 bytes on Arm64), and give one on a branch that may not run at Tier0 a read of
+  `NinoPresence<T>.Offset` on a branch that does (without it `Link<int?>` went 24 -> 59 stack accesses). In a Debug
+  build, which CI's tests run, `default(T) != null` is a real box (24 B per `int` key of a `Dictionary<int, int?>`
+  read), so Debug asks the offset (-1 for any other type) instead.
   `== null`: on a `T?` the JIT
   removes that box only where the boxed value has no side effects, and .NET 11's JIT kept it in an inlined call (#449: `HashTables.Hash` boxed every non-null `int?` of a
   `HashSet<int?>` read, 46,152 B against 22,176 per 1,000 and 2.2x main, cc8f4132; the dictionary path of the same

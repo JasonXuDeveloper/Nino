@@ -16,7 +16,7 @@ namespace Nino.Core.Internal
     /// The collection's thin layer; its key is the one thing it reads out of an entry. The cursor kernels
     /// for entries holding strings use their own stores to avoid indirect calls per element in shared generic code.
     /// </summary>
-    internal interface INinoHashTable<TEntry>
+    internal interface INinoHashTable<TEntry> : INinoHashTable
     {
         /// <summary>Whether it can fill and link <paramref name="count"/> entries directly.</summary>
         bool CanInsert(int count);
@@ -41,11 +41,48 @@ namespace Nino.Core.Internal
         void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
             where TFormatter : struct, INinoFormatter<TEntry>;
 
-        /// <summary>Empties it after a fill the data rejected part way.</summary>
-        void Unlink();
-
         /// <summary>Adds one entry through the collection and walks its bucket where required.</summary>
         void Add(ref TEntry entry, bool walk);
+    }
+
+    internal interface INinoHashTable
+    {
+        /// <summary>Empties it after a fill the data rejected part way.</summary>
+        void Unlink();
+    }
+
+    /// <summary>
+    /// The one lifecycle of a fill of a collection the caller can reach: <c>using</c> it, fill and link the entries, then
+    /// <see cref="Keep"/> them. Data rejected before that leaves the collection empty (a new one, unreachable until its
+    /// read succeeds, needs none of this, nor the stack accesses a protected region costs a small read). It empties the
+    /// collection in a finally, not in a catch that rethrows: levels of tables inside tables would each start a new
+    /// dispatch on top of the last one, and 512 of them ended the process on a 512 KB stack
+    /// (HashedLevelsOfSeveralEntriesThrowPastTheLimit).
+    /// </summary>
+    internal ref struct NinoFill<TTable> where TTable : struct, INinoHashTable
+    {
+        private TTable _table;
+        private bool _kept;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal NinoFill(TTable table)
+        {
+            _table = table;
+            _kept = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Keep() => _kept = true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Dispose()
+        {
+            if (_kept)
+                return;
+            // A copy: with the address of this one taken, code shared over a class looked its type up on every read.
+            var table = _table;
+            table.Unlink();
+        }
     }
 
     internal static class NinoEntries
@@ -66,6 +103,20 @@ namespace Nino.Core.Internal
             }
         }
 
+        /// <summary>
+        /// Adds the entries a fill left unlinked, because too many strings share a bucket, through the collection and in
+        /// their order: the runtime randomizes their hashing then.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Replay<TEntry, TTable>(TTable table, TEntry[] entries, int count)
+            where TTable : struct, INinoHashTable<TEntry>
+        {
+            entries = entries.AsSpan(0, count).ToArray();
+            table.Unlink();
+            foreach (ref var entry in entries.AsSpan())
+                table.Add(ref entry, walk: false);
+        }
+
         /// <summary>Fills one column of validated fixed-width entries.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadRawColumn<T>(ref byte source, int sourceStride, ref byte destination,
@@ -75,7 +126,6 @@ namespace Nino.Core.Internal
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, i * destinationStride),
                     Unsafe.ReadUnaligned<T>(ref Unsafe.Add(ref source, i * sourceStride)));
         }
-
     }
 
     /// <summary>
@@ -163,21 +213,13 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>
-        /// <see cref="AddBlock"/>'s fill. The collection is left empty when the data is rejected.
-        /// </summary>
+        /// <summary><see cref="AddBlock"/>'s fill.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void FillBlock(TTable table, ref byte source, int length)
         {
-            try
-            {
-                FillAndLinkBlock(table, ref source, length);
-            }
-            catch
-            {
-                table.Unlink();
-                throw;
-            }
+            using var fill = new NinoFill<TTable>(table);
+            FillAndLinkBlock(table, ref source, length);
+            fill.Keep();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -231,9 +273,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads <paramref name="length"/> entries (not 0) value by value: each into its slot, then linked, where the
         /// table takes them (<paramref name="canFill"/>: the caller checked), else each read into one entry and added.
-        /// The reader moves only if the read succeeds. A rejected fill empties the table in a finally, not a catch
-        /// that rethrows: levels of tables inside tables would each start a new dispatch on top of the last one, and
-        /// 512 of them ended the process on a 512 KB stack (HashedLevelsOfSeveralEntriesThrowPastTheLimit).
+        /// The reader moves only if the read succeeds.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadEach(TTable table, int length, ref Reader reader, bool canFill = false)
@@ -245,30 +285,21 @@ namespace Nino.Core.Internal
             }
 
             Reader local = reader;
-            bool linked = false;
-            try
+            using var fill = new NinoFill<TTable>(table);
+            var run = table.Run(length);
+            if (typeof(TEntry).IsValueType || NinoKind<TFormatter>.ReadRuns || NinoKind<TFormatter>.StridedFlat)
+                ReadRun(in run, ref local);
+            else
             {
-                if (typeof(TEntry).IsValueType || NinoKind<TFormatter>.ReadRuns || NinoKind<TFormatter>.StridedFlat)
-                    ReadRun(table, length, ref local);
-                else
-                {
-                    // Keep recursive reference reads in this frame. A small stack must reach
-                    // the depth check even if every level descends into another set.
-                    var run = table.Run(length);
-                    ref byte next = ref run.First;
-                    for (int i = 0; i < length; i++, next = ref Unsafe.Add(ref next, run.Stride))
-                        default(TFormatter).Deserialize(ref local, ref Unsafe.As<byte, TEntry>(ref next));
-                }
-
-                table.LinkEach(length);
-                linked = true;
-            }
-            finally
-            {
-                if (!linked)
-                    table.Unlink();
+                // Keep recursive reference reads in this frame. A small stack must reach
+                // the depth check even if every level descends into another set.
+                ref byte next = ref run.First;
+                for (int i = 0; i < length; i++, next = ref Unsafe.Add(ref next, run.Stride))
+                    default(TFormatter).Deserialize(ref local, ref Unsafe.As<byte, TEntry>(ref next));
             }
 
+            table.LinkEach(length);
+            fill.Keep();
             reader = local;
         }
 
@@ -288,9 +319,8 @@ namespace Nino.Core.Internal
 
         // A guarded string map uses the same run, but must be able to replay it through Add on a flood.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadRun(TTable table, int length, ref Reader reader)
+        internal static void ReadRun(scoped in NinoRun run, ref Reader reader)
         {
-            var run = table.Run(length);
             if (NinoKind<TFormatter>.ReadRuns)
                 NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
             else if (NinoKind<TFormatter>.StridedFlat)
@@ -313,12 +343,6 @@ namespace Nino.Core.Internal
         private readonly HashSet<T> _set;
 
         public SetTable(HashSet<T> set) => _set = set;
-
-        internal HashSet<T> Set
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _set;
-        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool CanInsert(int count) => HashTables.CanInsert(_set, count);
@@ -353,7 +377,7 @@ namespace Nino.Core.Internal
             HashTables.LinkBlock<T, T, TFormatter>(_set, count, ref source, size, CollectionFields.SetEntry<T>.ValueOffset);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Unlink() => HashTables.Unlink(_set);
+        public void Unlink() => HashTables.Unlink(_set, in HashTables.SetFields);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(ref CollectionFields.SetEntry<T> entry, bool walk) =>
@@ -382,12 +406,6 @@ namespace Nino.Core.Internal
 
         public MapTable(Dictionary<TKey, TValue> dictionary) => _dictionary = dictionary;
 
-        internal Dictionary<TKey, TValue> Dictionary
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _dictionary;
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool CanInsert(int count) => HashTables.CanInsert(_dictionary, count);
 
@@ -412,7 +430,7 @@ namespace Nino.Core.Internal
             HashTables.LinkBlock<TKey, TValue, TFormatter>(_dictionary, count, ref source, size);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Unlink() => HashTables.Unlink(_dictionary);
+        public void Unlink() => HashTables.Unlink(_dictionary, in HashTables.MapFields);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(ref CollectionFields.MapEntry<TKey, TValue> entry, bool walk) =>

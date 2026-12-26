@@ -270,7 +270,7 @@ bodies open (`Depth`). A struct cannot contain itself, but it can hold itself th
 `Lazy` or an interface, and a collection type can hold itself (`class Tree : List<Tree>`): no class body counts
 those, so their bodies call `EnterStruct`/`ExitStruct` on the reader and on the writer (generated for such structs,
 `NestingFormatter` for such collections), which count them with the class bodies against `NinoSettings.MaxDepth`
-and check the stack every 16 levels. Reading too deep is a `NinoDataException`; writing too deep (or a collection
+and check the stack at every level from the eighth on. Reading too deep is a `NinoDataException`; writing too deep (or a collection
 that contains itself) an `InvalidOperationException`, before the stack runs out. A body that would open
 below 128 open bodies is **deferred**: the writer queues the object and writes nothing for its body yet; the
 reader, which counts the same way, creates the instance (or reuses the one in the slot), puts it in the slot and

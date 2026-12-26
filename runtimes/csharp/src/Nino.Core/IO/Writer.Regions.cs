@@ -205,6 +205,30 @@ namespace Nino.Core
         }
 
         /// <summary>
+        /// Whether a class body that can hold others is too deep to write in place below <paramref name="depth"/>
+        /// open ones (this writer's <see cref="Depth"/>): they are <see cref="NinoDepth.Inline"/> or more, or the stack
+        /// has no room for it (<see cref="NinoWriteContext.InPlace"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool IsDeep(int depth)
+        {
+            if (depth < NinoDepth.Checked)
+                return false;
+            var context = NinoWriteContext.InPlace(_context, depth);
+            if (context == null)
+                return true;
+            _context = context;
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="IsDeep(int)"/> out of line, for a dispatch: it asks once for all its cases, and the writer's
+        /// address reaches calls there anyway.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal bool IsDeep() => IsDeep(Depth);
+
+        /// <summary>
         /// Defers the body of <paramref name="value"/>, nested too deep to write now. Fails on a cycle: the
         /// deferred objects form chains (each deferred while writing the previous one), and an object that comes
         /// back in its own chain would be written forever. The check compares it with the chain's object at the
@@ -215,16 +239,19 @@ namespace Nino.Core
         internal void DeferBody<T, TFormatter>(T value)
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T> =>
-            _context = DeferBody<T, TFormatter>(value, _context, Pos, _regions);
+            _context = DeferBody<T, TFormatter>(value, _context, Pos, _regions, Depth);
 
         // The fields by value, as in Reader.DeferBody: the writer's address reaches no call, and no copy of it is
         // made (it would be zeroed in the prolog of every caller: generated dispatch inlines one per type).
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static NinoWriteContext DeferBody<T, TFormatter>(T value, NinoWriteContext context, int pos,
-            int regions)
+            int regions, int depth)
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T>
         {
+            // The stack ran out first: a reader expects no body deferred at this depth.
+            if (depth < NinoDepth.Inline)
+                NinoThrow.WriteTooDeep(value.GetType());
             context ??= NinoWriteContext.Rent();
             context.Deferrals = Defer(context.Deferrals, pos, regions, value, NinoDeferredBody<T, TFormatter>.Instance);
             return context;

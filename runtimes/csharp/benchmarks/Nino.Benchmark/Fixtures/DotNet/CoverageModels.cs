@@ -119,6 +119,15 @@ namespace Nino.Benchmark
         public int Z;
     }
 
+    /// <summary>A generic struct: closed over a fixed type it is of fixed size, though GetFixedSize does not say so.</summary>
+    [NinoType, MemoryPackable, LuminPackable]
+    public partial struct CoverageStamped<T>
+    {
+        public int Version;
+        public T Item;
+        public bool Final;
+    }
+
     internal static class CoverageData
     {
         internal static DateTime Date(int i) => new DateTime(638400000000000000L + i * 1234567L, DateTimeKind.Utc);

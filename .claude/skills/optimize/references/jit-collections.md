@@ -485,6 +485,11 @@ Rules in short:
 - Read and write an `OrderedDictionary` through its entries, as a `Dictionary` (`OrderedStorage`). Evidence (head/base,
   32 and 1,000 entries): reads 0.39 and 0.19 for int pairs, 0.67 and 0.61 for string keys and values; writes 0.48 and 0.22, 0.39
   and 0.22 (#355). Local Arm64 only; x64 unmeasured.
+- Check the order of sorted keys and of sorted pairs with one loop over a byte stride, in a class that is not generic,
+  typed by the key and by a marker of the comparer that no generic type nests (`SortedSetTrees.InOrder`). In
+  `BclDictionaries<...>`, shared over a class value, the loop took a handle lookup per check. Evidence, before and
+  after: 12 and 7 instructions per pair of an `int` key on .NET 8, 11 and 10 per string key, `InOrder` over
+  `<int, class>` 508 and 340 bytes on .NET 10. Arm64 only; x64 unmeasured.
 - Read an immutable builder as its collection and take `ToBuilder()`, and write it from the root or the array it holds
   (`BuilderFields`), changed or not. Evidence (head/base over the five tree builders, 32 and 1,000 elements): reads
   0.12 to 0.56; writes 0.07 to 0.15 for ints, 0.14 to 0.59 for strings, except the sorted dictionary's string writes,
@@ -557,7 +562,8 @@ Rules in short:
 - When outlining a collection read loop, check whether Tier 1 inlines the BCL insertion into its new frame.
   `NoInlining` on the loop controls its callers. The JIT can still inline `Dictionary.TryInsert`, including
   resize, array allocation and write barriers, and spill the decoder's locals. After #537, the native Haswell
-  listing of `NinoItems.ReadGuardedStrings` grew from 85 to 3,687 bytes and from 8 to 138 stack accesses.
+  listing of `NinoItems.ReadGuardedStrings` (`ReadGuardedPairs` now) grew from 85 to 3,687 bytes and from 8 to 138
+  stack accesses.
   Restore the typed scratch pair and the shared run for CoreCLR's default-encoded string dictionary read.
   In AVX2 x64 cross-JIT Tier 1, both 8422ee43d and the restored method are 155 bytes with 18 stack accesses.
   Keeping the standalone loop and outlining `AddUnique` cut that loop to 225 bytes with 36 stack accesses,
@@ -613,7 +619,7 @@ Rules in short:
   Keep the high half of the FastMod products in the native-width bucket calculation. The shifts already
   zero-extend them. Reuse the original bucket head for the dictionary entry's next link so validation and linking
   share the load. The x64 cross-JIT empty-bucket paths dropped from 44 to 40 instructions per pair for
-  `LinkRawSet<int>` and from 39 to 38 per entry for `Link<int, int>`, including loop control.
+  `LinkRawSet<int>` (`TryLinkRawSet` now) and from 39 to 38 per entry for `Link<int, int>`, including loop control.
   The LuminPack benchmark paths also build the tables directly. Their bucket calculation returns
   the hash immediately when it fits the bucket array. Their collision walks have no configured limit, and the
   raw set retains the first duplicate.
@@ -656,10 +662,32 @@ Rules in short:
 - Fill every eligible nonempty map or set from its first entry (#587). Check layout, capacity,
   comparer and emptiness once, then decode into the entries and link the buckets. Keep the null-key,
   duplicate and collision checks. Publish a fresh dictionary only on success. On a reachable table,
-  clear both entries and buckets on failure. Use the collection's own add when direct fill is unavailable.
+  clear the entries, the buckets and the count on failure, through the one guard (`NinoFill`). Use the
+  collection's own add when direct fill is unavailable.
   A short block decodes while linking. The per-value run and link share the same caller, without a
   separate insert loop for short counts. The old #320 split cost two calls at one pair (run 44243147222,
-  0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill.
+  0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill, and each
+  guarded fill in an outlined method without the eligibility check or the add fallback.
+- Link the entries of every table with the one step (`HashTables.LinkEntry`, five copies before #587), in its order: the
+  hash code and the link stored, the chain walked, the bucket written. Stored after the walk, both values lived on the
+  stack across the comparer's calls. Reading the key again from its entry in the walk grew `LinkStringMap<class>` from
+  790 to 799 bytes on x64 and the `HashSet<Guid>` read from 2,304 to 2,336 on Arm64. Hand a null test the reference
+  into the entry, never the loop's own local: `NinoUnsafe.IsNull` takes an `in`, so the local went through the stack
+  per entry. Pick string keys by their exact type before the loop: `typeof(T) == typeof(string)`, handed to an inlined
+  loop as an argument, ran per entry in code shared over a class. Give a table with its fields the other way round (an
+  `OrderedDictionary`: `linkFirst`) a constant, not a loop of its own: its reads took 3 to 32 % fewer instructions
+  through the shared step on .NET 10 and 11. Let each caller say which entry the walk counts from (`origin`): the raw
+  set's loop has a register for the first entry, and counting from the entry being linked took a subtraction more per
+  link walked (`HashSet<Guid>` refill of 10: 805 instructions before the merge, 814 with it, 802 now), while `Link`
+  counts from its own entry, since x64 kept the first one's address on the stack. Where two entries are linked per pass
+  (`LinkSetValues`), walk both from the first of the two, so that one address lives across the comparer's calls: a
+  class's loop has 81 stack accesses instead of 102, and `HashSet<class>` took 2 to 4 % fewer cycles than before the
+  merge instead of 2 to 4 % more. Local Arm64 counts and cross-JIT sizes; x64 timings unmeasured.
+- Keep the dictionary's loop of guarded adds (`NinoDictionary.ReadPairs`) apart from the set's (`NinoEntries.AddEach`).
+  It binds the key's and the value's formatter, where the entry's formatter took a generic lookup and a call per pair in
+  code shared over a class: merged, untrusted reads of maps holding references took 3 to 10 % more instructions on
+  .NET 8 and 8 to 16 % on .NET 10 (`Dictionary<int, string>` of 100: 52,150 to 60,574). Trusted reads and refills never
+  reach the loop and did not move, so count such a merge with the untrusted settings on. Local Arm64 instruction counts.
 
 - Fill a new default string map from one entry on when the startup probe verifies its internal comparer,
   the public comparer and the layout, and the allocation reserved the full count. Pass that comparer into

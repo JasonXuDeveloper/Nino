@@ -200,7 +200,7 @@ namespace Nino.Core
                 builder.Capacity = length;
 
             var items = ObjectFields.At<T[]>(builder, CollectionViews.BuilderItems);
-            // A finally, not a catch that rethrows: see NinoEntries.ReadEach.
+            // A finally, not a catch that rethrows: see NinoFill.
             bool read = false;
             try
             {

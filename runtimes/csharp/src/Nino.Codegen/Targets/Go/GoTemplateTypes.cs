@@ -444,9 +444,6 @@ namespace Nino.Codegen.Targets
         /// <summary>The id it is written behind (its name's hash for a closed generic type).</summary>
         public int Id => GoTarget.IdOf(Model);
 
-        /// <summary>Whether the type's id is published (a closed generic type's is 0).</summary>
-        public bool PublishedId => Model.TypeId != 0;
-
         public string Format => Model.Format switch
         {
             BodyFormat.Keyed => "keyed",

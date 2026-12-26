@@ -22,7 +22,11 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
 - Keep `typeof(TFormatter) == typeof(X)` tests in shared generic code instead of `static readonly` capability
   flags of a generic class: in `__Canon` instantiations the flag became a runtime lookup
   (`CORINFO_HELP_RUNTIMEHANDLE_METHOD`), and `asm.py compare --filter Polymorphic` found 15 of 647 methods worse
-  (`BclDictionaries.TryRead` 2112 to 3220 bytes) until the compares came back (#346).
+  (`BclDictionaries.TryRead` 2112 to 3220 bytes) until the compares came back (#346). Ask `NinoKind<TFormatter>` for
+  them, except in the methods every collection's write inlines (`NinoRuns.Write`, `NinoCollections.WriteSpan`), which
+  write them out: the JIT folds a written-out test while it imports the method, a property's only once it has inlined
+  it, and the run then stays on the stack (`NinoKind<TFormatter>.Strings` there, Arm64 stack accesses: an array of
+  classes 6 to 13, `JaggedInts` 64 to 145, `NestedStringLists` 145 to 288).
 - Keep the existing exact-test order and cursor reservations until a different dispatch wins on Nino's own
   timings. In two local Arm64 Quick runs against 03384a01, testing a sole sealed subtype before null moved
   PolymorphicClassArray from 16.08 µs to 16.11–16.19 µs. Its normalized ratio improved because MemoryPack moved
@@ -215,15 +219,18 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   in its own process and verify Tier 1 in the listing before comparing: the first run warmed the old interface
   loop but was still timing instrumented Tier 0 in the new helper. The all-collection constrained-adapter
   prototype grew the code and did not consistently improve the mixed cases.
-- Do not inline a generic method that needs a runtime lookup into shared code on a hot path. On .NET 8
-  `AggressiveInlining` does not help there: a generic helper that calls other generic helpers stays a method of its own
-  when a type argument is a class, with a dictionary lookup, a full call and none of the caller's constants folded,
-  where .NET 11 inlines it. So keep the test for the common case in the caller, and list such a helper on .NET 8 too.
-  Evidence (#587, Arm64, local): `HashTables.Link<int, class>` called `NewKey` for every entry on .NET 8, empty bucket
-  or not; with `other >= 0 &&` before the call a `Dictionary<int, class>` of 32 to 1,000 pairs takes 11 to 17 % fewer
-  cycles there, and the .NET 11 loop did not grow (Arm64 42 -> 40 instructions an entry, Windows x64 51 -> 48). It
-  reads at 0.84 to 1.00 of main's speed (0.70 to 0.87 before), whose `Link` is one method: the three generic levels of
-  ours stay apart.
+- Do not inline a generic method that needs a runtime lookup into shared code on a hot path. .NET 8's JIT does not
+  inline one there at all, whatever its attribute says, so a helper of a loop is a call per element. Where a class type
+  argument only decides a layout, pass `object` for it: every type is then exact and the loop inlines. Pick it in the
+  shared method that makes the call, since a helper one level down gained nothing (`HashTables.Link(Dictionary)`,
+  `LinkStringMap`: a class lies in an entry as `object` does, and the link never touches the value). Evidence: reads of
+  maps holding classes took 18 to 27 % fewer instructions on .NET 8 (`Dictionary<int, class>` of 100: 39,697 to
+  31,076), the same on .NET 10 and 11, whose JITs inlined it before. A key cannot be erased this way (its comparer is
+  its type's). Give a helper that stays such a call few arguments: `Hash(table, key, mask, set, comparer)` against
+  `Hash(key, comparer)` took a `HashSet<class>` of 100 from 46,916 to 47,823. Local Arm64 instruction counts; x64
+  unmeasured. Where the helper must stay, its lookup runs before its first statement, so test the common case in front
+  of the call: a `Tuple`'s read stores into an empty slot itself and calls `NinoRecycler.Replace` for a value it
+  replaces (#348).
 - Leave the one indirect call a top-level call makes in shared generic code (T a class, the caller not inlined with T
   exact: `NinoDeserializer.Deserialize<__Canon>`'s `INinoRawArrayFormatter.Read`, `NinoTopFormatter<T>.Formatter`'s
   virtual members): which formatter runs is known only from the generic dictionary there, so every form (an interface,
@@ -418,6 +425,14 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   search of compares (no indirect jump in any read loop's Tier1 listing). Random order costs that search little:
   FooArray read 18.8 us in a fixed cycle, 19.2 random, 17.3 grouped (Tier1), so no dispatch shape can win more than
   a few percent there.
+- Read a run of a generic struct formatter over a class in that formatter's own `ReadRun` (a `Tuple`'s, #348), as #441
+  reads a polymorphic base's. Why: in code shared over a class `NinoRuns.ReadLoop<T, TFormatter>` finds the formatter's
+  `Deserialize` by a runtime lookup and calls it indirectly for each value; from the formatter's own method the call is
+  direct and inlined. Step by `run.Stride`, never by `Unsafe.SizeOf<T>()`: a set's run is its entries. Evidence (local
+  Arm64 cycles over main 94bbf9f15, .NET 10 / 11 / 8, 32 `Tuple<int, string>`): an array 0.89 / 0.85 / 0.75, a
+  `LinkedList` 0.81 / 0.83 / 0.73, the values of a `ConcurrentDictionary` 0.78 / 0.80 / 0.66. The values of a
+  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94: `NinoDictionary.ReadEntries` takes its inlined `ReadMixedItems` only
+  where the value's formatter has no `ReadRun`.
 - Write the deep path of a generated write dispatch through the registry (`NinoSubtypes<T>.SerializeDeep`, the
   writer by reference with a local copy, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
   chain was a copy of every subtype per base. Evidence (#355 switch step): same Tier1 code for every hot method

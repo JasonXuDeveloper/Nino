@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -24,6 +25,8 @@ namespace Conformance
 
         /// <summary>Every <c>[NinoType]</c> by <see cref="Name"/>.</summary>
         public static readonly Dictionary<string, Type> ByName = ByType.Keys.ToDictionary(Name, t => t);
+
+        private static readonly Dictionary<FieldInfo, Func<object, object>> FieldReads = new();
 
         public static NinoTypeLayoutAttribute Of(Type type)
         {
@@ -121,8 +124,26 @@ namespace Conformance
         public static Type MemberType(MemberInfo member) =>
             member is FieldInfo f ? f.FieldType : ((PropertyInfo)member).PropertyType;
 
-        public static object Get(MemberInfo member, object target) =>
-            member is FieldInfo f ? f.GetValue(target) : ((PropertyInfo)member).GetValue(target);
+        /// <summary>
+        /// The value of a member, a field's through compiled code: <c>FieldInfo.GetValue</c> loads a field that
+        /// <c>Pack</c> left unaligned (<see cref="Packed"/>) with an instruction that needs alignment on Arm64, where
+        /// the process then ends with SIGBUS, which no <c>catch</c> stops.
+        /// </summary>
+        public static object Get(MemberInfo member, object target)
+        {
+            if (member is not FieldInfo field)
+                return ((PropertyInfo)member).GetValue(target);
+            if (!FieldReads.TryGetValue(field, out var read))
+            {
+                var instance = Expression.Parameter(typeof(object));
+                var value = Expression.Field(Expression.Convert(instance, field.DeclaringType!), field);
+                read = Expression.Lambda<Func<object, object>>(Expression.Convert(value, typeof(object)), instance)
+                    .Compile();
+                FieldReads.Add(field, read);
+            }
+
+            return read(target);
+        }
 
         /// <summary>
         /// The <c>[NinoType]</c>s a value of <paramref name="type"/> may hold: the type, the types of its members and
@@ -341,7 +362,7 @@ namespace Conformance
                 foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
                 {
                     w.WritePropertyName(field.Name);
-                    Write(w, field.GetValue(value));
+                    Write(w, Layouts.Get(field, value));
                 }
 
                 w.WriteEndObject();
