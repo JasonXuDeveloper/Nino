@@ -44,10 +44,25 @@ namespace Nino.Core.Internal
     {
         /// <summary>The fields of a set's table where <see cref="CollectionViews"/> found them (0, and no multiplier or
         /// comparer, where it did not).</summary>
-        internal static readonly HashOffsets SetFields = CollectionViews.HashSetOffsets ?? new(0, 0, 0, 0, -1, 0);
+        internal static readonly HashOffsets SetFields = WithMultiplier(CollectionViews.HashSetOffsets, new HashSet<int>(3));
 
         /// <summary>As <see cref="SetFields"/>, for a dictionary.</summary>
-        internal static readonly HashOffsets MapFields = CollectionViews.DictionaryOffsets ?? new(0, 0, 0, 0, -1, 0);
+        internal static readonly HashOffsets MapFields =
+            WithMultiplier(CollectionViews.DictionaryOffsets, new Dictionary<int, int>(3));
+
+        /// <summary>
+        /// The layout <paramref name="found"/>, with <see cref="HashOffsets.FastMod"/> only where the runtime uses it: 0
+        /// in <paramref name="table"/>, which has buckets, means that it takes the remainder. Mono's dictionary has
+        /// another field there, and an ordered dictionary on 32 bits leaves its own 0.
+        /// </summary>
+        internal static HashOffsets WithMultiplier(HashOffsets? found, object table)
+        {
+            if (found is not { } at)
+                return new HashOffsets(0, 0, 0, 0, -1, 0);
+            return at.FastMod < 0 || ObjectFields.At<ulong>(table, at.FastMod) != 0
+                ? at
+                : new HashOffsets(at.Entries, at.Bound, at.Version, at.Buckets, -1, at.Count, at.Comparer);
+        }
 
         // The hashing (mask and bias) each passed its check with, -1 for none.
         private static readonly int SetHashing = CollectionViews.HashSet ? FindHashing(CheckSet) : -1;
@@ -688,12 +703,11 @@ namespace Nino.Core.Internal
         internal static uint Bucket(uint hash, uint length, ulong multiplier) =>
             multiplier != 0 ? (uint)FastBucket(hash, length, multiplier) : hash % length;
 
-        // For a loop: a table with the field has its multiplier once it has buckets, and where the field lies is a
-        // JIT-time constant, while the multiplier itself was tested for every entry. Not on 32 bits, where an ordered
-        // dictionary has the field too and leaves it 0.
+        // For a loop: a table with the field has its multiplier once it has buckets (WithMultiplier), and where the field
+        // lies is a JIT-time constant, while the multiplier itself was tested for every entry.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref int BucketAt(ref int first, int hash, nuint length, ulong multiplier, in HashOffsets at) =>
-            ref Unsafe.Add(ref first, IntPtr.Size == 8 && at.FastMod >= 0
+            ref Unsafe.Add(ref first, at.FastMod >= 0
                 ? (nint)FastBucket((uint)hash, length, multiplier)
                 : (nint)((uint)hash % (uint)length));
 
