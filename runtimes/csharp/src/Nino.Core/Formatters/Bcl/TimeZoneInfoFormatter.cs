@@ -119,15 +119,18 @@ namespace Nino.Core
                 return TimeZoneInfo.FindSystemTimeZoneById(id);
 #endif
             }
-            catch (Exception e) when (e is TimeZoneNotFoundException || e is InvalidTimeZoneException ||
-                                      e is System.Runtime.Serialization.SerializationException ||
-                                      e is ArgumentException || e is System.IO.IOException ||
-                                      e is UnauthorizedAccessException || e is System.Security.SecurityException)
+            catch (Exception e) when (NamesNoZone(e) || e is System.Runtime.Serialization.SerializationException)
             {
                 NinoThrow.InvalidValue(typeof(TimeZoneInfo), e);
                 return null;
             }
         }
+
+        // What the runtime throws for an id that is none of the machine's zones. On Unix an id is a path below the zone
+        // files: "Europe", a folder there, is a SecurityException on .NET 8.
+        private static bool NamesNoZone(Exception e) =>
+            e is TimeZoneNotFoundException || e is InvalidTimeZoneException || e is ArgumentException ||
+            e is System.IO.IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException;
 
         private static bool IsSystemZone(TimeZoneInfo zone)
         {
@@ -140,11 +143,7 @@ namespace Nino.Core
                 return ReferenceEquals(system, zone) ||
                        (system.BaseUtcOffset == zone.BaseUtcOffset && system.HasSameRules(zone));
             }
-            catch (TimeZoneNotFoundException)
-            {
-                return false;
-            }
-            catch (InvalidTimeZoneException)
+            catch (Exception e) when (NamesNoZone(e))
             {
                 return false;
             }

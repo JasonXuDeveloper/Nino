@@ -175,11 +175,16 @@ namespace Nino.Core.Internal
             NinoRuns.WriteLoop<T, TFormatter>(ref first, count, stride, NinoRun.NoKey, inUse, ref writer);
         }
 
-        /// <summary>As <see cref="WriteRun{T,TFormatter,TItem}"/>, the read in place (values in a row).</summary>
+        /// <summary>
+        /// As <see cref="WriteRun{T,TFormatter,TItem}"/>, the read in place (values in a row). A run of objects may name
+        /// a second item, <typeparamref name="TEmpty"/>, for its empty slots: each of the two reads as far as its kind
+        /// of slot goes, so a list that is new, or whose elements are all kept, stays in one loop.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<T, TFormatter, TItem>(in NinoRun run, ref Reader reader, int depth)
+        public static void ReadRun<T, TFormatter, TItem, TEmpty>(in NinoRun run, ref Reader reader, int depth)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoItem
+            where TEmpty : struct, INinoItem
         {
             int count = run.Count, stride = run.Stride;
             if (reader.Depth + depth > NinoDepth.Inline)
@@ -189,17 +194,30 @@ namespace Nino.Core.Internal
             }
 
             int next = 0;
+            // The class test first: in code shared over a class, a struct's one item would be looked up twice.
+            bool twoItems = !typeof(T).IsValueType && typeof(TEmpty) != typeof(TItem);
+            bool empty = twoItems && Unsafe.As<byte, object>(ref run.First) == null;
             while (true)
             {
-                var (elementsLeft, bytesLeft) = NinoStringRuns.ReadUntilLeave<TItem>(run, next, ref reader.Peek(),
-                    reader.Remaining);
+                var (elementsLeft, bytesLeft) = empty
+                    ? NinoStringRuns.ReadUntilLeave<TEmpty>(run, next, ref reader.Peek(), reader.Remaining)
+                    : NinoStringRuns.ReadUntilLeave<TItem>(run, next, ref reader.Peek(), reader.Remaining);
                 reader.UnsafeAdvance(reader.Remaining - bytesLeft);
                 next = count - elementsLeft;
                 if (next >= count)
                     return;
-                ReadOne<T, TFormatter>(ref Unsafe.Add(ref run.First, (nint)next * stride), ref reader);
+                ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
+                if (twoItems && Unsafe.As<byte, object>(ref element) == null != empty)
+                {
+                    // The other loop's kind of slot.
+                    empty = !empty;
+                    continue;
+                }
+
+                ReadOne<T, TFormatter>(ref element, ref reader);
                 if (++next == count)
                     return;
+                empty = twoItems && Unsafe.As<byte, object>(ref Unsafe.Add(ref element, stride)) == null;
             }
         }
 

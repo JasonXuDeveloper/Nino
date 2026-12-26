@@ -93,6 +93,7 @@ namespace Nino.Core
         /// <summary>The value; throws <see cref="InvalidOperationException"/> when there is none.</summary>
         public static explicit operator T(NinoNullable<T> value) => value.Value;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Equals(NinoNullable<T> other) => HasValue
             ? other.HasValue && EqualityComparer<T>.Default.Equals(_value, other._value)
             : !other.HasValue;

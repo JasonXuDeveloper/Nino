@@ -191,6 +191,28 @@ namespace Nino.Fuzz
         public FlatNest[] Nests; public List<FlatBlockFuzz> Blocks; public List<FlatUserFuzz> Users;
     }
 
+    // #587: sealed classes whose body reads only the data and the position (INinoCursorBody), in runs on a local reader
+    // that gives back its position; a body with such a reader of its own around maps with raw keys, and a member after
+    // them that a wrong position shows in; maps and sets that are read other ways (string keys, int?, structs).
+    [NinoType] public sealed class CursorRaw { public long W; public Guid G; public int X { get; set; } public byte B; }
+    [NinoType] public sealed class CursorItems { public int A; public float B; public List<int> Items; }
+    [NinoType] public sealed class CursorNullables { public NinoNullable<int> N; public NinoNullable<long> L { get; set; } public int[] Items; }
+    public sealed class CursorNames : Dictionary<int, string> { }
+    [NinoType]
+    public sealed class CursorMaps
+    {
+        public int Id; public Dictionary<int, int> Raw; public Dictionary<int, string> Names;
+        public Dictionary<long, DateTime> Dates; public CursorNames Own; public short After;
+    }
+
+    [NinoType]
+    public sealed class CursorRoot
+    {
+        public CursorRaw[] Raws; public List<CursorItems> Items; public CursorNullables[] Nullables; public List<CursorMaps> Maps;
+        public Dictionary<int, int?> Optional; public Dictionary<string, int> Counts; public Dictionary<string, string> Texts;
+        public HashSet<NinoNullable<int>> Optionals; public HashSet<int?> Nulls; public HashSet<Guid> Guids;
+    }
+
     [NinoType]
     public sealed class Prims
     {

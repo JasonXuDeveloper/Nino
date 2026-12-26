@@ -311,6 +311,12 @@ public class NullableSlotTests
             Rt.FromHex("02000000 01000000 01 07000000 02000000 00"));
         Assert.AreEqual(7, read[1]);
         Assert.IsNull(read[2]);
+        Assert.AreEqual("Nino: invalid presence byte 2 (only 0, null, and 1, a value).",
+            Rejected("02000000 01000000 02 07000000 02000000 00"));
+        Assert.AreEqual("Nino: unexpected end of data.", Rejected("02000000 01000000 01 07000000 02000000 01"));
+        Assert.AreEqual("Nino: unexpected end of data.", Rejected("02000000 01000000 01 07000000 02000000"));
+        static string Rejected(string hex) => Assert.ThrowsExactly<NinoDataException>(() =>
+            NinoDeserializer.Deserialize<Dictionary<int, int?>>(Rt.FromHex(hex))).Message;
         // The fewest bytes a pair takes is its key and a presence byte: 300 pairs of absent values are 1,500 bytes.
         var absent = Enumerable.Range(0, 300).ToDictionary(i => i, _ => (long?)null);
         byte[] bytes = NinoSerializer.Serialize(absent);

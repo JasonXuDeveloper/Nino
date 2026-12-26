@@ -64,6 +64,8 @@ namespace Nino.Fuzz
             Make("Keyed", "NinoFormat.Keyed classes and structs", Samples.Keyed),
             Make("Flat", "classes and structs whose body is flat (raw members, bools, raw T?s, strings; fields or properties; a generic one; keyed and version-tolerant bodies; flat bodies nested in one) in runs through the flat kernels: blocks (bools, raw structs and NinoNullable members in them), subtypes and nulls in runs, sets", Samples.Flat),
             Untrusted(Make("FlatUntrusted", "Untrusted mode's checks of a flat class's DateTime, decimal, NinoNullable and bool members, in runs and alone", Samples.Flat)),
+            Make("Cursor", "classes read through a local reader: runs of them (raw members, a list, NinoNullable members), bodies around maps; other maps, sets of structs", Samples.Cursor),
+            Untrusted(Make("CursorUntrusted", "Untrusted mode's checks of values read through a local reader: a map's DateTimes one by one, NinoNullable and int? members", Samples.Cursor)),
             Make("Node", "deep nesting: a positional chain 300 deep", () => Samples.Chain(300)),
             Make("VNode", "deep nesting: a version-tolerant chain", () => Samples.VChain(300)),
             Make("KNode", "deep nesting: a keyed chain", () => Samples.KChain(300)),

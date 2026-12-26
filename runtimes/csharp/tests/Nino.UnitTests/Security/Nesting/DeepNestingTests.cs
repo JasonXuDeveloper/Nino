@@ -238,6 +238,62 @@ public class DeepNestingTests
         CollectionAssert.AreEqual(new List<int> { i, i + 1 }, p.Items);
     }
 
+    /// <summary>
+    /// A run of a positional class that nests nothing reads on a copy of the reader's position (#587), except past the
+    /// inline depth, where its bodies are deferred. The members after the run, references among them, still read.
+    /// </summary>
+    [TestMethod]
+    public void RunsOfPositionalBodiesAroundTheLimit()
+    {
+        foreach (int length in new[] { 1, 2, 126, 127, 128, 129, 130, 300 })
+        {
+            PlainRows head = null;
+            for (int i = length - 1; i >= 0; i--)
+            {
+                head = new PlainRows { Value = i, Rows = new List<PlainRow> { Row(i), null, Row(-i) }, Tag = "t" + i, Next = head };
+                if (head.Next != null)
+                    head.Next.Prev = head;
+            }
+
+            var bytes = NinoSerializer.Serialize(head);
+            // Read new, then into what the first read left.
+            PlainRows read = null;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                NinoDeserializer.Deserialize(bytes, ref read);
+                int i = 0;
+                PlainRows previous = null;
+                for (var node = read; node != null; previous = node, node = node.Next, i++)
+                {
+                    Assert.AreEqual(i, node.Value);
+                    Assert.AreEqual(3, node.Rows.Count);
+                    AssertRow(node.Rows[0], i);
+                    Assert.IsNull(node.Rows[1]);
+                    AssertRow(node.Rows[2], -i);
+                    Assert.AreEqual("t" + i, node.Tag);
+                    Assert.AreSame(previous, node.Prev);
+                }
+
+                Assert.AreEqual(length, i);
+            }
+
+            for (int cut = 0; cut < bytes.Length; cut += 1 + length / 3)
+            {
+                var prefix = bytes.AsSpan(0, cut).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<PlainRows>(prefix),
+                    $"{length} nodes cut at {cut}");
+            }
+        }
+
+        static PlainRow Row(int i) => new() { Id = i, Items = new List<int> { i, i + 1 } };
+
+        static void AssertRow(PlainRow row, int i)
+        {
+            Assert.AreEqual(i, row.Id);
+            CollectionAssert.AreEqual(new List<int> { i, i + 1 }, row.Items);
+        }
+    }
+
     [TestMethod]
     public void BodiesThatNestNothingAroundTheLimit()
     {
