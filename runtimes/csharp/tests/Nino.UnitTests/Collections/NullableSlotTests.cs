@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -20,6 +21,19 @@ public struct SlotPoint : IEquatable<SlotPoint>
 
     public bool Equals(SlotPoint other) => X == other.X && Y == other.Y;
     public override bool Equals(object obj) => obj is SlotPoint other && Equals(other);
+    public override int GetHashCode() => X * 31 + Y;
+}
+
+/// <summary>
+/// A size that is no multiple of the alignment: <c>T?</c> is rounded up behind the value; its nullable slot is 13 bytes.
+/// </summary>
+[StructLayout(LayoutKind.Sequential, Size = 9)]
+public struct SlotOddSize : IEquatable<SlotOddSize>
+{
+    public int X, Y;
+
+    public bool Equals(SlotOddSize other) => X == other.X && Y == other.Y;
+    public override bool Equals(object obj) => obj is SlotOddSize other && Equals(other);
     public override int GetHashCode() => X * 31 + Y;
 }
 
@@ -47,6 +61,7 @@ public class NullableSlotTests
     private static readonly Func<int, long> Long = i => i * 0x0101010101L;
     private static readonly Func<int, decimal> Decimal = i => i * 1.25m;
     private static readonly Func<int, SlotPoint> Point = i => new SlotPoint { X = i * 7, Y = (byte)i };
+    private static readonly Func<int, SlotOddSize> OddSize = i => new SlotOddSize { X = i * 7, Y = ~i };
     private static readonly Func<int, byte> Byte = i => (byte)i;
     private static readonly Func<int, bool> Bool = i => i % 2 == 0;
     private static readonly Func<int, DateTime> Date = i => new DateTime(2020, 1, 1).AddHours(i);
@@ -62,6 +77,9 @@ public class NullableSlotTests
 
     [TestMethod]
     public void StructSequences() => Each(Point, 12, comparable: false);
+
+    [TestMethod]
+    public void OddSizedStructSequences() => Each(OddSize, 13, comparable: false);
 
     [TestMethod]
     public void ByteSequences() => Each(Byte, 2, comparable: true);

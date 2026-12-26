@@ -72,6 +72,47 @@ namespace Nino.UnitTests.Subset.Blocks
         public (short, bool) Flags;
     }
 
+    // Values far larger than their blocks, an explicit size around a tuple: 4 bytes of 8, the smallest block two
+    // registers hold the values of a 16-byte lookup of, and 3 bytes of 8, one too small for it.
+    [NinoType]
+    [StructLayout(LayoutKind.Explicit, Size = 8)]
+    public struct BlockFourOfEight
+    {
+        [FieldOffset(0)] public (byte, byte, short) T;
+    }
+
+    [NinoType]
+    [StructLayout(LayoutKind.Explicit, Size = 8)]
+    public struct BlockThreeOfEight
+    {
+        [FieldOffset(0)] public (byte, short) T;
+    }
+
+    // 5 bytes of 6: a 64-byte round ends three values, 18 bytes, before the last run that has room for one.
+    [NinoType]
+    [StructLayout(LayoutKind.Explicit, Size = 6)]
+    public struct BlockFiveOfSix
+    {
+        [FieldOffset(0)] public (byte, short) T;
+        [FieldOffset(4)] public short S;
+    }
+
+    // The first 17 and 24 bytes of 32, shorter than any tuple of that size has: with one byte of a value in its second
+    // vector, and with every other vector of the packed blocks the end of a value and the start of the next.
+    [NinoType]
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    public struct BlockSeventeenOf32
+    {
+        [FieldOffset(0)] public (long, long, byte) T;
+    }
+
+    [NinoType]
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    public struct BlockTwentyFourOf32
+    {
+        [FieldOffset(0)] public (long, long, long) T;
+    }
+
     // A sealed class with a tuple member: of fixed size, 1 + 4 + 12 = 17 bytes.
     [NinoType]
     public sealed class FixedTupleSealed

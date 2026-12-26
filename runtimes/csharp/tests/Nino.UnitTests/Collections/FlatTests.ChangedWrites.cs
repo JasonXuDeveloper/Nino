@@ -26,6 +26,33 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        [DataRow(null)]
+        [DataRow("longer than the bytes a null slot reserves")]
+        public void NullSlotThatGainsAValueAfterItsSizingIsRejectedBeforeWriting(string name)
+        {
+            Type body = Formatter<FlatPoint>();
+            var item = (INinoItem)Activator.CreateInstance(
+                typeof(NullableFormatter<,>).MakeGenericType(typeof(FlatPoint), body));
+            FlatPoint? slot = null;
+            int reserved = (int)item.MaxSize(ref Unsafe.As<FlatPoint?, byte>(ref slot));
+            slot = new FlatPoint { Id = 37, Name = name };
+
+            // What the null reserved, then every reservation without room for the value's fixed bytes after its flag.
+            byte[] buffer = new byte[256];
+            int required = ((INinoItem)Activator.CreateInstance(body)).RequiredWriteSpace;
+            Assert.IsTrue(reserved <= required);
+            for (int available = reserved; available <= required; available++)
+            {
+                Array.Fill(buffer, (byte)0xA5);
+                int room = available;
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                    item.WriteAt(ref buffer[0], room, ref Unsafe.As<FlatPoint?, byte>(ref slot)));
+                foreach (byte untouched in buffer)
+                    Assert.AreEqual((byte)0xA5, untouched);
+            }
+        }
+
+        [TestMethod]
         public void ShortRecordRunPreservesBytesAcrossGrowthAndLongStrings()
         {
             string wide = new string('界', 1024);

@@ -21,13 +21,10 @@ namespace Nino.Core.Internal
     {
         private readonly byte[] _mask;
         private readonly ulong[] _words; // the mask repeated over lcm(length, 8) bytes
-        // The mask repeated over the widest selected period plus one vector, so every width shares one table.
+        // The bytes of a round at the widest vectors (Round), and the mask repeated over one and a vector more, which
+        // the narrower vectors of a shorter run read too.
+        private readonly int _round;
         private readonly byte[] _vectorMask;
-        private readonly int _vectorPeriod;
-#if NET8_0_OR_GREATER
-        private readonly int _period256;
-        private readonly int _period512;
-#endif
         private readonly int[] _gaps; // (offset, length) of each run of cleared bytes in one element
         private readonly int[] _absent; // NinoLayout.Info.Absent: values cleared when their flag is 0
 #if NET8_0_OR_GREATER
@@ -159,15 +156,26 @@ namespace Nino.Core.Internal
             if (Vector128.IsHardwareAccelerated)
             {
                 int width = NinoSimd.Prefer512 ? 64 : Vector256.IsHardwareAccelerated ? 32 : 16;
-                _vectorMask = Repeat(mask, width, width, out int period);
-                _vectorPeriod = width == 16 ? period : Period(mask.Length, 16);
-                _period256 = width == 32 ? period : width == 64 ? Period(mask.Length, 32) : 0;
-                _period512 = width == 64 ? period : 0;
-            }
 #else
             if (NinoUnsafe.VectorMasks)
-                _vectorMask = Repeat(mask, Vector<byte>.Count, Vector<byte>.Count, out _vectorPeriod);
+            {
+                int width = Vector<byte>.Count;
 #endif
+                _round = Round(mask.Length, width);
+                _vectorMask = Repeat(mask, _round, width, out _);
+            }
+        }
+
+        /// <summary>
+        /// The bytes of a round of <see cref="CopyRounds{TVector, TOps, TRound}"/>: whole elements in whole vectors,
+        /// four of these at least.
+        /// </summary>
+        private static int Round(int length, int width)
+        {
+            int period = Period(length, width), round = period;
+            while (round < 4 * width)
+                round += period;
+            return round;
         }
 
         /// <summary>
@@ -204,6 +212,16 @@ namespace Nino.Core.Internal
         // helpers such as Writer.SetBuffer as calls.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void Copy(ref byte destination, ref byte source, int count)
+        {
+            if (_absent == null)
+                CopyMasked(ref destination, ref source, count);
+            else
+                CopyCleaned(ref destination, ref source, count);
+        }
+
+        /// <summary><see cref="Copy"/> for elements with values cleared where their flag is 0.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void CopyCleaned(ref byte destination, ref byte source, int count)
         {
 #if NET8_0_OR_GREATER
             if (_clears && count * _mask.Length >= 64)
@@ -242,8 +260,7 @@ namespace Nino.Core.Internal
             }
 #endif
             CopyMasked(ref destination, ref source, count);
-            if (_absent != null)
-                ClearAbsent(ref destination, count);
+            ClearAbsent(ref destination, count);
         }
 
         /// <summary>

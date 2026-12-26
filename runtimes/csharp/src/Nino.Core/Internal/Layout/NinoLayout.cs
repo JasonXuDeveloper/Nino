@@ -820,8 +820,9 @@ namespace Nino.Core.Internal
             : typeof(T) == typeof(bool) ? ReadBool(ref source)
             : ReadConverted(ref source);
 
-        // Out of line: a bool's byte is checked (0 or 1), which the other types never pay for.
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        // A bool's byte is checked (0 or 1), which the other types never pay for. Inlined, only the throw is a call: a
+        // call per value kept registers, and the vectors of the run around it, across it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T ReadBool(ref byte source)
         {
             if (source > 1)

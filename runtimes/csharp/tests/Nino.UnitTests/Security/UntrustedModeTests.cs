@@ -44,6 +44,13 @@ public struct UntrustedDense
     public DateOnly Day;
 }
 
+/// <summary>A checked field in 20 bytes aligned to 4: without the check its nullable would be read as one block.</summary>
+public struct UntrustedKeyed
+{
+    public Guid Id;
+    public DateOnly Day;
+}
+
 /// <summary>
 /// Bools inside 8-byte lanes next to unchecked fields (Valid joins the DateTime's pass) and on a lane's top byte (Last
 /// keeps a pass of bytes): 24 bytes, as the Untrusted benchmark's struct.
@@ -365,6 +372,8 @@ public static partial class SettingsProbes
                Fails<DateOnly>(dateOnly, "DateOnly") ??
                Fails<TimeOnly>(timeOnly, "TimeOnly") ??
                Fails<DateTime?>(With(Bytes((DateTime?)when), 1, badTicks), "DateTime?") ??
+               Fails<UntrustedKeyed?>(With(Bytes((UntrustedKeyed?)new UntrustedKeyed { Day = DateOnly.MaxValue }), 1 + 16, dateOnly),
+                   "UntrustedKeyed?") ??
                Fails<UntrustedRaw>(BoolAfterA(Bytes(holder.Raw)), "raw struct") ??
                Fails<DateTime[]>(With(Bytes(new[] { when, when }), 12, badTicks), "DateTime[]") ??
                Fails<List<DateTime>>(With(Bytes(new List<DateTime> { when }), 4, badTicks), "List<DateTime>") ??
