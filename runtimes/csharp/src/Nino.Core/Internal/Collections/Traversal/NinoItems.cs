@@ -439,8 +439,7 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStorage : struct
         {
-            ref byte limit = ref Unsafe.Add(ref key, stride * count);
-            for (; !Unsafe.AreSame(ref key, ref limit); key = ref Unsafe.Add(ref key, stride))
+            for (; count != 0; count--, key = ref Unsafe.Add(ref key, stride))
             {
                 if (typeof(TStorage) == typeof(Sparse) && NinoRun.Skips(ref key, inUse))
                     continue;
