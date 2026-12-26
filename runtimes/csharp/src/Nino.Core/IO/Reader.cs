@@ -119,10 +119,10 @@ namespace Nino.Core
 
         /// <summary>
         /// Copies only the data and the position into <paramref name="target"/>, for a positional body that opens no
-        /// class body and tracks no reference (generated code's local copy of a flat body, and back): its reads touch
-        /// nothing else (no region, so no deferred section either). The three other fields were loaded, held (spilled
-        /// where registers ran out) and stored back per body, every element of a collection of such classes. For
-        /// generated code.
+        /// class body and tracks no reference (a local reader; <see cref="CopyPositionTo"/> is the way back): its reads
+        /// touch nothing else (no region, so no deferred section either). The three other fields were loaded, held
+        /// (spilled where registers ran out) and stored back per body, every element of a collection of such classes.
+        /// For generated code.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
@@ -134,6 +134,23 @@ namespace Nino.Core
             target._origin = ref _origin;
 #else
             target._data = _data;
+            target._pos = _pos;
+#endif
+        }
+
+        /// <summary>
+        /// Copies only the position into <paramref name="target"/>, the reader this local copy was taken from
+        /// (<see cref="CopyCursorTo"/>). Nothing then uses the local's start of the data, which a body or a loop would
+        /// otherwise hold until its end, in a register or on the stack. For generated code.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly void CopyPositionTo(ref Reader target)
+        {
+#if NET8_0_OR_GREATER
+            target._cur = ref _cur;
+            target._avail = _avail;
+#else
             target._pos = _pos;
 #endif
         }

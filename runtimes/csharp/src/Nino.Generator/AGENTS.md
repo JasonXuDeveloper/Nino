@@ -155,6 +155,7 @@ BodyEmitter.cs               WriteBody / ReadBody and WriteMembers / ReadMembers
                              keyed layouts, __Shallow and fresh bodies; raw structs, fixed-size and block bodies
 BodyEmitter.Writes.cs        the member writes: positional, raw blocks, a region opened with its first raw members
 BodyEmitter.Reads.cs         the member reads: in place, recreating (constructor arguments), split fresh bodies,
+                             through a local reader where every member allows it (TypeModel.LocalReadBody),
                              and forwarding eligible framed single reads to the flat chain
 BodyEmitter.Keyed.cs         keyed bodies: (key, length, value) writes and the in-order reads with their fallback
 FlatEmitter.cs               a flat type's formatter members (#355): an accessor struct per item (a field's, or a

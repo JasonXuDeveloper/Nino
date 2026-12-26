@@ -81,6 +81,63 @@ public class HashTableFillTests
             NinoDeserializer.Deserialize<Dictionary<TKey, TValue>>(NinoSerializer.Serialize(repeated)));
     }
 
+    /// <summary>
+    /// Integers are linked two at a time, floats and struct values one at a time: odd and even counts, values of one
+    /// bucket and of one hash, and a value repeated right after its first copy and at the end.
+    /// </summary>
+    [TestMethod]
+    public void RawSetsOfEveryCountLinkEveryValue()
+    {
+        for (int n = 1; n <= 9; n++)
+            CheckKinds(n, new HashSet<int>().EnsureCapacity(n)); // multiples of the table's size: one bucket
+        CheckKinds(256, 3);
+        CheckKinds(257, 3);
+
+        static void CheckKinds(int n, int step)
+        {
+            var values = Enumerable.Range(0, n).Select(i => i * step).ToArray();
+            Check(values, -1);
+            Check(values.Select(v => (DayOfWeek)v).ToArray(), (DayOfWeek)(-1));
+            Check(values.Select(v => v * 0.5).ToArray(), -1d);
+            // Null and 0 have one hash.
+            Check(values.Select((v, i) => i == n / 2 ? null : (int?)v).ToArray(), -1);
+            Check(values.Select((v, i) => i == n / 2 ? default : (NinoNullable<int>)v).ToArray(), -1);
+            Check(values.Select(v => new Guid(v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)).ToArray(), Guid.Empty);
+            Check(values.Select((v, i) => new PaddedItem { Id = v / 2, Count = (short)i, Bound = i % 2 == 0 }).ToArray(),
+                new PaddedItem { Id = -1 });
+        }
+
+        static void Check<T>(T[] items, T missing)
+        {
+            CheckSet(items, missing);
+            foreach (int from in new[] { 0, items.Length / 2, items.Length - 1 })
+            foreach (int to in new[] { from + 1, items.Length })
+            {
+                byte[] repeated = NinoSerializer.Serialize(
+                    items.Take(to).Append(items[from]).Concat(items.Skip(to)).ToArray());
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<T>>(repeated),
+                    $"{typeof(T)}: value {from} of {items.Length} again at {to}");
+            }
+        }
+    }
+
+    /// <summary>What a set holds twice is told by equality, not by the bytes: the two zeros, and every NaN.</summary>
+    [TestMethod]
+    public void RawSetsRejectEqualFloatsOfOtherBits()
+    {
+        double otherNaN = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(double.NaN) ^ long.MinValue);
+        CheckSet(new[] { double.NaN, 1.5, -0.0 }, 2.5);
+        CheckSet(new[] { float.NaN, 1.5f, -0f }, 2.5f);
+        foreach (double[] equal in new[] { new[] { 0.0, 1.5, -0.0 }, new[] { double.NaN, 1.5, otherNaN } })
+        {
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<HashSet<double>>(NinoSerializer.Serialize(equal)));
+            float[] floats = equal.Select(value => (float)value).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize<HashSet<float>>(NinoSerializer.Serialize(floats)));
+        }
+    }
+
     [TestMethod]
     public void RawSetsRoundTrip()
     {

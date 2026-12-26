@@ -33,6 +33,24 @@ namespace Nino.UnitTests.Subset.Deep
         public PlainTracked Prev;
     }
 
+    // A node holding a run of a class that nests nothing, and references after the run.
+    [NinoType(trackReferences: true)]
+    public sealed class PlainRows
+    {
+        public int Value;
+        public List<PlainRow> Rows;
+        public string Tag;
+        public PlainRows Next;
+        public PlainRows Prev;
+    }
+
+    [NinoType]
+    public sealed class PlainRow
+    {
+        public int Id;
+        public List<int> Items;
+    }
+
     [NinoType]
     public sealed class PlainRecordLike
     {

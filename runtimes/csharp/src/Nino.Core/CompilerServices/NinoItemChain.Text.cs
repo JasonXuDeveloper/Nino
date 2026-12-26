@@ -149,15 +149,26 @@ namespace Nino.Core.CompilerServices
             ReadAt(ref source, available, ref item, fresh, inlineReuse: false);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
+        internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse) =>
+            ReadMember(ref source, available, default(NinoOffset), ref item, fresh, inlineReuse);
+
+        /// <summary>
+        /// Reads the string at <paramref name="member"/> of <paramref name="owner"/>. The member's address is taken
+        /// again after the decoder: taken once before it, it is a value live across the string's allocation, which a
+        /// run of a class with two strings kept on the stack (x64: a store and a load per string).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadMember<TMember>(ref byte source, int available, TMember member, ref byte owner,
+            bool fresh, bool inlineReuse)
+            where TMember : struct, INinoMember
         {
             // An empty slot (every one of a new array or list) decodes here too: through ReadStringOver each string of
             // a new collection took a call more, and string reads took 1.1 to 1.2 times main's time (run 50966972337).
-            string current = fresh ? null : At(ref item);
+            string current = fresh ? null : At(ref member.Ref(ref owner));
             if (current == null)
             {
                 SizedString freshRead = NinoStrings.Read(ref source, available, null);
-                At(ref item) = freshRead.Value;
+                At(ref member.Ref(ref owner)) = freshRead.Value;
                 return freshRead.Size;
             }
 
@@ -169,8 +180,8 @@ namespace Nino.Core.CompilerServices
                 ? NinoStrings.Read(ref source, available, current)
                 : Reader.ReadStringOver(ref source, available, current);
             // Read the slot on the reuse arm so its old value is not live across the decoder.
-            if (!ReferenceEquals(read.Value, At(ref item)))
-                At(ref item) = read.Value;
+            if (!ReferenceEquals(read.Value, At(ref member.Ref(ref owner))))
+                At(ref member.Ref(ref owner)) = read.Value;
             return read.Size;
         }
     }
@@ -210,13 +221,19 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            ReadMember(ref source, available, default(NinoOffset), ref item, fresh);
+
+        /// <summary>As <see cref="NinoUtf16Item.ReadMember{TMember}"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int ReadMember<TMember>(ref byte source, int available, TMember member, ref byte owner,
+            bool fresh)
+            where TMember : struct, INinoMember
         {
-            ref string slot = ref At(ref item);
-            string current = fresh ? null : slot;
+            string current = fresh ? null : At(ref member.Ref(ref owner));
             SizedString read = Reader.ReadUtf8At(ref source, available, current);
             if (fresh || !ReferenceEquals(read.Value, current))
-                slot = read.Value;
+                At(ref member.Ref(ref owner)) = read.Value;
             return read.Size;
         }
     }

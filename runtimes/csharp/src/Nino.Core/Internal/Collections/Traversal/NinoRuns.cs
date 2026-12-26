@@ -875,15 +875,30 @@ namespace Nino.Core.Internal
             if (count > NinoKind<TFormatter>.PrefetchThreshold &&
                 NinoPrefetch.TryReadRow<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader))
                 return;
+            ref byte first = ref Unsafe.As<T, byte>(ref item);
             bool flat = UseFlatClassRead<TFormatter>(count);
             if (flat || NinoKind<TFormatter>.ReadRuns)
             {
-                var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
-                    NinoRun.NoKey, NinoRun.AllInUse));
+                var run = NinoRun.Unscoped(new NinoRun(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey,
+                    NinoRun.AllInUse));
                 ReadFormattedRun<TFormatter>(in run, ref reader, flat);
+                return;
             }
-            else
-                ReadLoop<T, TFormatter>(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(), ref reader);
+
+#if NET8_0_OR_GREATER
+            // Bodies that read only the data and the position share a local reader of those two: through the caller's,
+            // every member loads and stores both. The rest of the reader stays behind, as x64 has no registers for it.
+            // Written out here: AOT compiles a helper generic over the class once more for each type.
+            if (typeof(INinoCursorBody).IsAssignableFrom(typeof(TFormatter)) && reader.Depth < NinoDepth.Inline)
+            {
+                Reader local = default;
+                reader.CopyCursorTo(ref local);
+                ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref local);
+                local.CopyPositionTo(ref reader);
+                return;
+            }
+#endif
+            ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref reader);
         }
 
         /// <summary>

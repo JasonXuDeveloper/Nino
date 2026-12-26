@@ -49,6 +49,7 @@ internal static class FormatterEmitter
             iface += $", {CoreCompilerServices}INinoRawFormatter";
         if (m.RawBody)
             iface += $", {CoreCompilerServices}INinoRawBodyFormatter<{t}>";
+        iface += CursorBodyMarker(m);
 
         // Partial where NinoGen.Dispatch.g.cs adds its dispatch: every class that dispatches its subtypes.
         w.Open($"internal {(m.DispatchesSubtypes ? "partial " : "")}struct {self} : {iface}{m.FormatterConstraints}");
@@ -370,10 +371,13 @@ internal static class FormatterEmitter
     /// </summary>
     private static void OpenTwin(CodeWriter w, TypeModel m, FormatterNames names, string name, string interfaces)
     {
-        w.Open($"internal struct {name} : {interfaces}");
+        w.Open($"internal struct {name} : {interfaces}{CursorBodyMarker(m)}");
         EmitTypeId(w, m);
         EmitDeferral(w, m, names, forwardCreate: true, cursorRow: name == TopTwinName && IsCursorRow(m));
     }
+
+    private static string CursorBodyMarker(TypeModel m) =>
+        m.CursorBody ? $", {CoreCompilerServices}INinoCursorBody" : "";
 
     private static bool IsCursorRow(TypeModel m) =>
         !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&

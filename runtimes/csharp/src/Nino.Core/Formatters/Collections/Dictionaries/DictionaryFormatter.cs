@@ -71,7 +71,13 @@ namespace Nino.Core
                 return;
 
             if (!plain && value == null)
-                ReadNewUnknown(ref value, length, ref reader);
+            {
+                // The caller's reader keeps its address: it can be a body's local one (FormatterTraits.Flat).
+                Reader copy = default;
+                reader.CopyTo(ref copy);
+                ReadNewUnknown(ref value, length, ref copy);
+                copy.CopyTo(ref reader);
+            }
             else
                 ReadPairs(ref value, length, ref reader, plain);
         }
@@ -83,7 +89,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadPairs(ref TDictionary value, int length, ref Reader reader, bool plain)
         {
-            // The cursor kernel needs only the data and its remaining length when it fills a new dictionary.
+            // Pairs holding strings need only the data and its remaining length.
             if (NinoDictionary<TKey, TValue, TKeyFormatter, TValueFormatter>.CursorPairs)
             {
                 if (value == null && plain)
@@ -91,7 +97,7 @@ namespace Nino.Core
                         ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
                         reader.Remaining));
                 else
-                    ReadCursor(ref value, length, ref reader, plain);
+                    reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
                 return;
             }
 
@@ -99,11 +105,12 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadCursor(scoped ref TDictionary value, int length, ref Reader reader, bool plain)
+        private static int ReadCursor(scoped ref TDictionary value, int length, ref byte data, int available,
+            bool plain)
         {
-            Reader copy = reader;
-            Fill(ref value, length, ref copy, plain);
-            reader = copy;
+            var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
+            Fill(ref value, length, ref reader, plain);
+            return available - reader.Remaining;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

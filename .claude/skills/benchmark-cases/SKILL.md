@@ -45,8 +45,8 @@ each harness                          -->  reads cases.json, looks the codec up 
 ## Adding a case on .NET
 
 - In a class that declares its cases (`[BenchCase]`: `SimpleTest`, `PolymorphicTest`, `WorkloadTest`,
-  `GenericPolymorphicTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-  `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
+  `GenericPolymorphicTest`, `CollectionsTest`, `NonGenericCollectionsTest`, `CommonTypesTest`, `FixedSizeTest`,
+  `BclTypesTest`, `NullableTest`, `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
   Untrusted, ExternalBuffer and Scattered, keep their hand-written methods and conditional v3 call sites): add the attribute and
   the value's field, run `dotnet run --project runtimes/csharp/tools/BenchGen`, never edit a `.Cases.g.cs` by hand;
   the methods of every library and the v3 part follow from the adapters (`Nino.Benchmark/Adapters/`), and a new
