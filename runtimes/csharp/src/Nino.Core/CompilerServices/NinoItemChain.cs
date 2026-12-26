@@ -224,8 +224,15 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        {
+            // A string allocates while it is read: its item takes the member, not an address to keep meanwhile.
+            if (typeof(TItem) == typeof(NinoUtf16Item) || typeof(TItem) == typeof(NinoUtf16Item.Bounded))
+                return NinoUtf16Item.ReadMember(ref source, available, _member, ref item, fresh, inlineReuse: false);
+            if (typeof(TItem) == typeof(NinoUtf8Item))
+                return NinoUtf8Item.ReadMember(ref source, available, _member, ref item, fresh);
+            return default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
+        }
     }
 
     /// <summary>

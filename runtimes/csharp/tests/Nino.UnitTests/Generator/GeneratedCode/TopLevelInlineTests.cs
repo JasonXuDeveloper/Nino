@@ -300,7 +300,17 @@ namespace Top
         string managedHolder = sources["NinoGen.Top_ManagedHolderFormatter.g.cs"];
         StringAssert.Contains(managedHolder, "struct __Top");
         StringAssert.Contains(managedHolder, "writer.CopyCursorTo(ref __w);");
-        Assert.IsFalse(managedHolder.Contains("reader.CopyCursorTo(ref __r)"), managedHolder);
+        // The reads take a local reader too: on the caller's, every member loads the cursor from memory and stores it
+        // back, and x64 reads it slower than main did (#587).
+        StringAssert.Contains(managedHolder, "reader.CopyCursorTo(ref __r);");
+        StringAssert.Contains(managedHolder, "__r.CopyPositionTo(ref reader);");
+        // A run keeps its reader's position in registers over the bodies that use nothing else of the reader, which
+        // the formatter and its twin say with INinoCursorBody: not one with kernels of its own (Text), one that hands
+        // the reader on (ManagedHolder, Nested) or one of a region (Tolerant).
+        foreach (var type in new[] { "Ints", "Dates", "Map" })
+            Assert.AreEqual(2, sources[$"NinoGen.Top_{type}Formatter.g.cs"].Split("INinoCursorBody").Length - 1, type);
+        foreach (var type in new[] { "Text", "Big", "Nullables", "ManagedHolder", "Nested", "Tolerant", "Keyed", "Pair" })
+            Assert.IsFalse(sources[$"NinoGen.Top_{type}Formatter.g.cs"].Contains("INinoCursorBody"), type);
         string wideHolder = sources["NinoGen.Top_WideHolderFormatter.g.cs"];
         StringAssert.Contains(wideHolder, "struct __Top");
         Assert.IsFalse(wideHolder.Contains("CopyCursorTo") || wideHolder.Contains("BodyInline"), wideHolder);

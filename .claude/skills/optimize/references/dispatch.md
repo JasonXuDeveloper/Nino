@@ -215,7 +215,15 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   in its own process and verify Tier 1 in the listing before comparing: the first run warmed the old interface
   loop but was still timing instrumented Tier 0 in the new helper. The all-collection constrained-adapter
   prototype grew the code and did not consistently improve the mixed cases.
-- Do not inline a generic method that needs a runtime lookup into shared code on a hot path.
+- Do not inline a generic method that needs a runtime lookup into shared code on a hot path. On .NET 8
+  `AggressiveInlining` does not help there: a generic helper that calls other generic helpers stays a method of its own
+  when a type argument is a class, with a dictionary lookup, a full call and none of the caller's constants folded,
+  where .NET 11 inlines it. So keep the test for the common case in the caller, and list such a helper on .NET 8 too.
+  Evidence (#587, Arm64, local): `HashTables.Link<int, class>` called `NewKey` for every entry on .NET 8, empty bucket
+  or not; with `other >= 0 &&` before the call a `Dictionary<int, class>` of 32 to 1,000 pairs takes 11 to 17 % fewer
+  cycles there, and the .NET 11 loop did not grow (Arm64 42 -> 40 instructions an entry, Windows x64 51 -> 48). It
+  reads at 0.84 to 1.00 of main's speed (0.70 to 0.87 before), whose `Link` is one method: the three generic levels of
+  ours stay apart.
 - Leave the one indirect call a top-level call makes in shared generic code (T a class, the caller not inlined with T
   exact: `NinoDeserializer.Deserialize<__Canon>`'s `INinoRawArrayFormatter.Read`, `NinoTopFormatter<T>.Formatter`'s
   virtual members): which formatter runs is known only from the generic dictionary there, so every form (an interface,

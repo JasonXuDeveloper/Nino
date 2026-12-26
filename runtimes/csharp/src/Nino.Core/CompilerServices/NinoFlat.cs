@@ -155,14 +155,15 @@ namespace Nino.Core.CompilerServices
             NinoFlatRuns.WriteRun<T, TFormatter, Typed>(in run, ref writer, depth);
 
         /// <summary>
-        /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: an
-        /// element that holds an object (a read into existing elements) goes through <typeparamref name="TFormatter"/>.
+        /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: empty
+        /// slots get their objects in <see cref="Made"/>'s loop, held objects are read into in <see cref="Held"/>'s. Null
+        /// data over a held object goes through <typeparamref name="TFormatter"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ReadSealed<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, Sealed>(in run, ref reader, depth);
+            NinoFlatRuns.ReadRun<T, TFormatter, Held, Made>(in run, ref reader, depth);
 
         /// <summary>Reads a run of sealed values through their formatter's generated body.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -177,7 +178,7 @@ namespace Nino.Core.CompilerServices
         public static void ReadTyped<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, Typed>(in run, ref reader, depth);
+            NinoFlatRuns.ReadRun<T, TFormatter, Typed, Typed>(in run, ref reader, depth);
 
         /// <summary>
         /// Writes the body of <paramref name="value"/> (not null), out of line on a local copy of the writer's cursor
@@ -327,6 +328,90 @@ namespace Nino.Core.CompilerServices
                 object value = default(TLayout).Create();
                 int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
                     ref Unsafe.As<object, byte>(ref value), fresh: true);
+                if (size >= 0 || !default(TBody).Leaves)
+                    Unsafe.As<byte, object>(ref item) = value;
+                return size + 1;
+            }
+        }
+
+        /// <summary>
+        /// An element of <see cref="ReadSealed{T,TFormatter}"/> that holds an object, read into it as
+        /// <see cref="Sealed"/> does. An empty slot leaves the loop for <see cref="Made"/>'s.
+        /// </summary>
+        private readonly struct Held : INinoItem
+        {
+            public bool Leaves
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => true;
+            }
+
+            public int RequiredWriteSpace => default(Sealed).RequiredWriteSpace;
+            public long MaxSize(ref byte item) => default(Sealed).MaxSize(ref item);
+
+            public int WriteAt(ref byte destination, int available, ref byte item) =>
+                default(Sealed).WriteAt(ref destination, available, ref item);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                if (available < 1)
+                    NinoThrow.EndOfData();
+                object value = Unsafe.As<byte, object>(ref item);
+                byte flag = source;
+                if (flag != NinoWire.NotNull)
+                {
+                    if (flag != NinoWire.Null)
+                        NinoThrow.InvalidPresence(flag);
+                    return value == null ? 1 : NinoFlatRuns.Left;
+                }
+
+                if (value == null)
+                    return NinoFlatRuns.Left;
+                return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                    ref Unsafe.As<object, byte>(ref value), fresh: false);
+            }
+        }
+
+        /// <summary>
+        /// An element of <see cref="ReadSealed{T,TFormatter}"/> whose slot is empty: its object is made in the loop. With
+        /// a call per element (<see cref="Sealed"/>) the call's frame took a new list of orders some 35 instructions and
+        /// 20 stack accesses an order on x64. A slot that holds an object leaves the loop for <see cref="Held"/>'s: one
+        /// loop with both bodies kept its state on the stack.
+        /// </summary>
+        private readonly struct Made : INinoItem
+        {
+            public bool Leaves
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => true;
+            }
+
+            public int RequiredWriteSpace => default(Sealed).RequiredWriteSpace;
+            public long MaxSize(ref byte item) => default(Sealed).MaxSize(ref item);
+
+            public int WriteAt(ref byte destination, int available, ref byte item) =>
+                default(Sealed).WriteAt(ref destination, available, ref item);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            {
+                if (available < 1)
+                    NinoThrow.EndOfData();
+                if (Unsafe.As<byte, object>(ref item) != null)
+                    return NinoFlatRuns.Left;
+                byte flag = source;
+                if (flag != NinoWire.NotNull)
+                {
+                    if (flag != NinoWire.Null)
+                        NinoThrow.InvalidPresence(flag);
+                    return 1;
+                }
+
+                object value = default(TLayout).Create();
+                int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                    ref Unsafe.As<object, byte>(ref value), fresh: true);
+                // After the read: a rejected or left one leaves no new object.
                 if (size >= 0 || !default(TBody).Leaves)
                     Unsafe.As<byte, object>(ref item) = value;
                 return size + 1;
@@ -611,6 +696,6 @@ namespace Nino.Core.CompilerServices
         private static void ReadLeaving<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : struct
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, TBody>(in run, ref reader, depth);
+            NinoFlatRuns.ReadRun<T, TFormatter, TBody, TBody>(in run, ref reader, depth);
     }
 }

@@ -102,7 +102,6 @@ namespace Nino.Benchmark;
 [BenchCase("DirectSequenceQueueSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("DirectSequenceStackSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("DirectSequenceBagSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
-[BenchCase("DirectSequenceArrayList", Builds = "v4", Libraries = "Nino", Export = false, Returns = "object")]
 [BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
 [BenchCase("JaggedInts", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
@@ -188,7 +187,6 @@ public partial class CollectionsTest
     private static readonly ConcurrentQueue<int> DirectSequenceQueueSmall = new(Enumerable.Range(0, 24));
     private static readonly ConcurrentStack<int> DirectSequenceStackSmall = new(Enumerable.Range(0, 24));
     private static readonly ConcurrentBag<int> DirectSequenceBagSmall = new(Enumerable.Range(0, 24));
-    private static readonly System.Collections.ArrayList DirectSequenceArrayList = new(ImmutableArrayPolymorphic.ToArray());
 
     private static ManagedStruct CreateManagedEntry(int i) => new() { Id = i, Name = ImmutableArrayStrings[i] };
 

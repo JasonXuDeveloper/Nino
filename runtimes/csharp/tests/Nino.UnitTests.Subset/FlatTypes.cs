@@ -240,6 +240,29 @@ namespace Nino.UnitTests.Subset.Flat
     }
 
     /// <summary>
+    /// A class whose body reads its members on a local reader (#587): dictionaries of one block, of padded pairs and
+    /// with strings, one of a derived type, and members after them.
+    /// </summary>
+    [NinoType]
+    public sealed class FlatMaps
+    {
+        public string Name;
+        public Dictionary<int, string> Names;
+        public Dictionary<int, int> Counts;
+        public Dictionary<int, long> Stamps;
+        public FlatNames Own;
+        public List<int> Items;
+        public string Last;
+    }
+
+    /// <summary>A dictionary type of the user's: a new one is made and filled out of line.</summary>
+    public sealed class FlatNames : Dictionary<int, string>
+    {
+        public FlatNames() { }
+        public FlatNames(IDictionary<int, string> pairs) : base(pairs) { }
+    }
+
+    /// <summary>
     /// A chain of nodes each holding a run of flat classes: past NinoDepth.Inline the runs go element by element, as
     /// deferred bodies (#355).
     /// </summary>

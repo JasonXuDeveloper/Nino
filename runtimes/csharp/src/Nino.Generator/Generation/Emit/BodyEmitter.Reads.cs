@@ -138,19 +138,30 @@ internal sealed partial class BodyEmitter
             return;
         }
 
-        bool localStruct = _m.Kind == FormatterKind.Struct && _m.LocalReader && !_m.InlineBody && !_mode.Shallow;
-        if (localStruct)
-        {
-            string copy = Tolerant ? "CopyTo" : "CopyCursorTo";
-            _w.Line(Core + "Reader __r = default;");
-            _w.Line($"reader.{copy}(ref __r);");
-            EmitReadBodyContents(fresh: false, reader: "__r");
-            _w.Line($"__r.{copy}(ref reader);");
-        }
-        else
-            EmitReadBodyContents(fresh: false);
+        EmitLocalReadBodyContents(fresh: false);
         _w.Close();
     }
+
+    /// <summary>
+    /// The out-of-line body on a local copy of the reader where it can use one (<see cref="TypeModel.LocalReadBody"/>),
+    /// else on the caller's.
+    /// </summary>
+    private void EmitLocalReadBodyContents(bool fresh, bool present = false)
+    {
+        if (_mode.Shallow || _m.InlineBody || !_m.LocalReadBody)
+        {
+            EmitReadBodyContents(fresh, present);
+            return;
+        }
+
+        _w.Line($"{Core}Reader {LocalReaderName} = default;");
+        _w.Line($"reader.{(Tolerant ? "CopyTo" : "CopyCursorTo")}(ref {LocalReaderName});");
+        EmitReadBodyContents(fresh, present, LocalReaderName);
+        _w.Line($"{LocalReaderName}.{(Tolerant ? "CopyTo" : "CopyPositionTo")}(ref reader);");
+    }
+
+    /// <summary>The local reader of a body that has one (<see cref="EmitLocalReadBodyContents"/>).</summary>
+    private const string LocalReaderName = "__r";
 
     // The reuse body of a split type receives a non-null instance from its forwarder.
     private void EmitReadBodyContents(bool fresh, bool present = false, string reader = "reader")
@@ -239,12 +250,12 @@ internal sealed partial class BodyEmitter
         // sends a null slot to {body}Fresh, so value is never null here.
         _w.Line(_names.NoInline);
         _w.Open($"private static void {body}({parameters})");
-        EmitReadBodyContents(fresh: false, present: true);
+        EmitLocalReadBodyContents(fresh: false, present: true);
         _w.Close();
         _w.Line();
         _w.Line(_names.NoInline);
         _w.Open($"private static void {body}Fresh({parameters})");
-        EmitReadBodyContents(fresh: true);
+        EmitLocalReadBodyContents(fresh: true);
         _w.Close();
     }
 
@@ -473,7 +484,9 @@ internal sealed partial class BodyEmitter
             return;
         }
 
-        bool cursor = UsesReadCursor && members.Count != 0 && (Tolerant || HasCursorBatch(members));
+        // A local reader already is a cursor in registers.
+        bool cursor = UsesReadCursor && r != LocalReaderName && members.Count != 0 &&
+                      (Tolerant || HasCursorBatch(members));
         if (cursor)
             TakeReadCursor(r, declare: true);
         bool dispatchPrefix = _readDispatchPrefix && !delegates;
@@ -722,6 +735,10 @@ internal sealed partial class BodyEmitter
             : -1;
     }
 
+    /// <summary>Whether a member's read passes the reader's address to no call that is not inlined.</summary>
+    private static bool KeepsReaderLocal(MemberModel member) =>
+        member.StructBody == StructBodyKind.Inline || (member.Traits & FormatterTraits.Flat) != 0;
+
     private void EmitFormatterRead(MemberModel member, string reader, string value, bool cursor)
     {
         int fixedSize = cursor ? CursorNullable(member) : -1;
@@ -746,12 +763,14 @@ internal sealed partial class BodyEmitter
         if (cursor)
             GiveReadCursor(reader);
         string formatter = Formatter(member);
-        if (reader == "__r")
+        if (reader == LocalReaderName && !KeepsReaderLocal(member))
         {
-            // An outlined member must take the caller's ref, not the hot struct body's local reader.
-            _w.Line("__r.CopyCursorTo(ref reader);");
+            // An outlined member must take the caller's ref, not the hot body's local reader. A tolerant struct's
+            // frame also bounds the data (netstandard keeps a span and a position).
+            string copy = Tolerant ? "CopyCursorTo" : "CopyPositionTo";
+            _w.Line($"{LocalReaderName}.{copy}(ref reader);");
             _w.Line($"default({formatter}).Deserialize(ref reader, ref {value});");
-            _w.Line("reader.CopyCursorTo(ref __r);");
+            _w.Line($"reader.{copy}(ref {LocalReaderName});");
         }
         else
             _w.Line($"default({formatter}).Deserialize(ref {reader}, ref {value});");

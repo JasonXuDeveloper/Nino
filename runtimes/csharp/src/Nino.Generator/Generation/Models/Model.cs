@@ -421,8 +421,8 @@ internal sealed record TypeModel(
 
     /// <summary>
     /// Whether the body can run with a local reader: it opens no class body, has no keyed or reference
-    /// tracking state, and has no out-of-line struct member. Struct bodies use this test for their local copy.
-    /// Class bodies keep a separate cursor, and use this test when selecting top-level and writer fast paths.
+    /// tracking state, and has no out-of-line struct member. Struct bodies use this test for their local copy,
+    /// classes when selecting top-level, reader (<see cref="LocalReadBody"/>) and writer fast paths.
     /// </summary>
     public bool LocalReader => OutOfLineBody && !Depth.Nests && !Keyed && !TrackReferences && !HasOutOfLineStructMember;
 
@@ -437,6 +437,23 @@ internal sealed record TypeModel(
     public bool LocalWriter => LocalReader && !IsCollection &&
                                Members.All(static x => x.Raw != null || x.StructBody == StructBodyKind.Inline ||
                                                        (x.Traits & FormatterTraits.Flat) != 0);
+
+    /// <summary>
+    /// Whether the out-of-line read body works on a local copy of the reader's data and position, its position written
+    /// back at its end, for the reasons of <see cref="LocalWriter"/>. A class's body only where nearly every member
+    /// can use the copy; a tolerant one starts and ends each member at a frame the reader keeps.
+    /// </summary>
+    public bool LocalReadBody => Kind == FormatterKind.Struct ? LocalReader : LocalWriter && !Tolerant;
+
+    /// <summary>
+    /// Whether a sealed class's body, inlined into the loop over a collection of it, reads only the reader's data and
+    /// position (<c>INinoCursorBody</c>): the loop then keeps them in registers. Not a type whose runs always take the
+    /// flat kernels, which never reach that loop.
+    /// </summary>
+    public bool CursorBody => Kind == FormatterKind.SealedClass && Format == NinoFormat.Positional && !Depth.Nests &&
+                              !TrackReferences && !RawStruct && !IsCollection && (InlineBody || !OutOfLineBody) &&
+                              Flat is null or { NestOnly: true } or { Generic: true } &&
+                              Members.All(static x => x.Raw != null || (x.Traits & FormatterTraits.Flat) != 0);
 
     /// <summary>
     /// Whether the <c>__Top</c> twin reads a new value with a reader of its own (see

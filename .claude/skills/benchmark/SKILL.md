@@ -61,6 +61,20 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   against LuminPack's 475 in three such probes, and 475 to 481 against 505 once the probe first wrote other arrays;
   a reflection sweep of every pair with `DOTNET_TC_CallCountingDelayMs=0` showed `Scalars` at 9.5x and
   `SkillLevels` reads at 4.8x, each within 10 % when timed alone (#305).
+- Move a hand-timed loop's inputs out of generation 0 before the first sample: `GC.Collect();
+  GC.WaitForPendingFinalizers();` three times after the warmup. Where little survives, the collector promotes nothing,
+  so inputs allocated just before stay in generation 0 and every collection of the loop marks them again, more or
+  fewer from build to build. 1,000 orders read new marked 177, 427 and 226 KB a collection in three builds, a false gap
+  of up to 6 % in cycles; once collected, 119, 119 and 125 KB (#587). BenchmarkDotNet collects between its iterations;
+  `asm/loop/Program.cs` does not yet.
+- Time a loop whose round count comes from the data in two processes: one that reads only that size, and one that
+  reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
+  a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
+  `HashSet<double>` of 1,000 at 1.14 and at 0.80 of main's speed, and 32 events in place at 1.16 and at 0.81 (#587).
+- On a Mac that other work shares, count instead of timing: `proc_pid_rusage(getpid(), 4, buffer)` from
+  `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
+  Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
+  repeated within 1 % at a load average of 10, where `asm/loop.sh` had main's own rounds up to 2.2 times apart (#587).
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

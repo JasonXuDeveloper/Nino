@@ -62,7 +62,8 @@ NinoLayoutsAttribute.cs      [assembly: NinoLayouts(@"...")]: an assembly's layo
 
 ```
 FormatterInterfaces.cs       INinoBodyFormatter<T> (+ NinoBodyTraits), INinoRawBodyFormatter<T>, INinoTopFormatter<T>
-                             (__Top twins), INinoRawFormatter (a marker, tested as a type)
+                             (__Top twins), INinoRawFormatter and INinoCursorBody (markers, tested as a type: raw
+                             values; a class body that uses only the reader's cursor, which a run keeps in a local)
 NinoPrefetched.cs            NinoPrefetched.At: the prefetch generated INinoFormatter.PrefetchMembers calls
 NinoObject.cs                header handling of generated class formatters: presence byte / type id / reference header,
                              then the body; the ...Raw forms write header and raw body into one reservation
@@ -494,9 +495,10 @@ NinoStringRuns.cs            the string run kernels (#355): a run of strings, or
                              stores (InPlace, a set's and a dictionary's adds) and a set's read (ReadSet, with an add loop
                              of its own where the set guards its buckets)
 NinoFlatRuns.cs              the flat kernels (#355): the runs of flat classes and structs, the write loop (NinoStringRuns'
-                             WriteFitting, or WriteSkipping over free entries) and a read loop that stop at an element
+                             WriteFitting, or WriteSkipping over free entries) and the read loops that stop at an element
                              the items leave (Leave, Left: a subtype, another id or key, an existing object), which goes
-                             through the formatter out of line; element by element where the bodies a run opens would
+                             through the formatter out of line (a sealed class's run has one for slots that hold an
+                             object and one for empty slots); element by element where the bodies a run opens would
                              pass NinoDepth.Inline (the generator's depth literal)
 NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compared (the scalar and word paths; the
                              vector kernels are NinoSimd.Text)

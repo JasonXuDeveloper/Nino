@@ -37,7 +37,25 @@ namespace Nino.Core
                 NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
                     .ReadBlock(new MapTable<TKey, TValue>(dictionary), length, ref reader, unpublished);
             else if (length != 0)
+            {
+#if NET8_0_OR_GREATER
+                // Flat pairs (FormatterTraits.Flat) hand on a copy: a body reads them through a local reader, which any
+                // call that takes its address keeps on the stack, even one that never runs. Written out, as the JIT
+                // folds a property's test only after it has looked for such calls.
+                if (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)) &&
+                    (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TValueFormatter)) ||
+                     typeof(TValueFormatter) == typeof(StringFormatter) ||
+                     typeof(TValueFormatter) == typeof(Utf8StringFormatter)))
+                {
+                    Reader copy = default;
+                    reader.CopyTo(ref copy);
+                    ReadFormattedEntries(dictionary, length, ref copy, unpublished);
+                    copy.CopyTo(ref reader);
+                    return;
+                }
+#endif
                 ReadFormattedEntries(dictionary, length, ref reader, unpublished);
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -128,7 +146,9 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public TDictionary Create(int length, ref Reader reader, out bool filled)
             {
-                if (_plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
+                // The key's kind first: other maps drop the call before it can keep a local reader on the stack (Read).
+                if (!typeof(TKey).IsValueType && _plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings &&
+                    HashTables.GuardsStringMaps)
                 {
                     filled = true;
                     return Unsafe.As<TDictionary>(ReadNewStringValues(length, ref reader));
@@ -150,17 +170,16 @@ namespace Nino.Core
                     return;
                 }
 
-                ReadRefill(map, length, ref reader);
+                // A failed refill does not commit its cursor, and the caller's reader keeps its address (Read).
+                Reader copy = default;
+                reader.CopyTo(ref copy);
+                ReadRefill(map, length, ref copy);
+                copy.CopyTo(ref reader);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private static void ReadRefill(TDictionary map, int length, ref Reader reader)
-            {
-                // A failed refill does not commit this cursor.
-                Reader copy = reader;
-                Refill(map, length, ref copy);
-                reader = copy;
-            }
+            private static void ReadRefill(TDictionary map, int length, ref Reader reader) =>
+                Refill(map, length, ref reader);
         }
 
         // A value that needs the reader (including nested objects) must retain the caller's context.

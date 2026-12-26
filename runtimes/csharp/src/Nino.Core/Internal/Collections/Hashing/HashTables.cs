@@ -196,6 +196,13 @@ namespace Nino.Core.Internal
             /// <summary>Whether an element the set added has its bucket walked (<see cref="Walk{T}"/>).</summary>
             public static readonly bool Walks = Decides(true, typeof(T) == typeof(string),
                 RuntimeHelpers.IsReferenceOrContainsReferences<T>(), walks: true);
+
+            /// <summary>Whether <see cref="TryLinkRawSet{T}"/> links two values at a time: only integers. Two structs
+            /// leave no register for the table's state, and the hash and Equals of a float stay calls in a loop the
+            /// JIT compiled while it had only seen sets of one value. A field, as .NET 8's JIT calls for IsPrimitive.
+            /// </summary>
+            public static readonly bool Pairs = (typeof(T).IsPrimitive || typeof(T).IsEnum) &&
+                typeof(T) != typeof(float) && typeof(T) != typeof(double);
         }
 
         // The plan of a set's or a dictionary's entries: string keys of a table that protects itself (GuardsString*) are
@@ -370,41 +377,52 @@ namespace Nino.Core.Internal
             ref var entry = ref first;
             int size = Unsafe.SizeOf<T>();
             int i = 0;
-            for (; i + 1 < count; i += 2)
+            if (Plan<T>.Pairs)
             {
-                T firstKey = NinoUnsafe.Read<T>(ref source);
-                T secondKey = NinoUnsafe.Read<T>(ref source, size);
-                source = ref Unsafe.Add(ref source, 2 * size);
-                int firstHash = EqualityComparer<T>.Default.GetHashCode(firstKey!) & mask;
-                int secondHash = EqualityComparer<T>.Default.GetHashCode(secondKey!) & mask;
-                // Compute both addresses before linking. The second add reads its head after the first add.
-                ref int firstHead = ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)firstHash, length, multiplier));
-                ref int secondHead = ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)secondHash, length, multiplier));
-                AddRawSetEntry(set, ref first, ref entry, ref firstHead, i, firstKey, firstHash, bias);
-                AddRawSetEntry(set, ref first, ref Unsafe.Add(ref entry, 1), ref secondHead,
-                    i + 1, secondKey, secondHash, bias);
-                entry = ref Unsafe.Add(ref entry, 2);
+                for (; i + 1 < count; i += 2)
+                {
+                    T firstKey = NinoUnsafe.Read<T>(ref source);
+                    T secondKey = NinoUnsafe.Read<T>(ref source, size);
+                    source = ref Unsafe.Add(ref source, 2 * size);
+                    int firstHash = EqualityComparer<T>.Default.GetHashCode(firstKey!) & mask;
+                    int secondHash = EqualityComparer<T>.Default.GetHashCode(secondKey!) & mask;
+                    // Compute both addresses before linking. The second add reads its head after the first add.
+                    ref int firstHead = ref Unsafe.Add(ref firstBucket,
+                        (nint)FastBucket((uint)firstHash, length, multiplier));
+                    ref int secondHead = ref Unsafe.Add(ref firstBucket,
+                        (nint)FastBucket((uint)secondHash, length, multiplier));
+                    AddRawSetEntry(ref first, 0, ref entry, ref firstHead, i, firstKey, firstHash, bias,
+                        matchHash: false);
+                    AddRawSetEntry(ref first, 0, ref Unsafe.Add(ref entry, 1), ref secondHead,
+                        i + 1, secondKey, secondHash, bias, matchHash: false);
+                    entry = ref Unsafe.Add(ref entry, 2);
+                }
             }
 
-            if (i < count)
+            // The hash is compared first: a struct's Equals may be a call.
+            for (; i < count; i++)
             {
                 T key = NinoUnsafe.Read<T>(ref source);
+                source = ref Unsafe.Add(ref source, size);
                 int hash = EqualityComparer<T>.Default.GetHashCode(key!) & mask;
                 ref int head = ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)hash, length, multiplier));
-                AddRawSetEntry(set, ref first, ref entry, ref head, i, key, hash, bias);
+                AddRawSetEntry(ref entry, i, ref entry, ref head, i, key, hash, bias, matchHash: true);
+                entry = ref Unsafe.Add(ref entry, 1);
             }
 
             PublishCount(set, count, in SetFields);
         }
 
+        // known is an entry whose index the loop has at hand: the values already linked are found from it.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void AddRawSetEntry<T>(HashSet<T> set, ref CollectionFields.SetEntry<T> first,
-            ref CollectionFields.SetEntry<T> entry, ref int bucket, int index, T key, int hash, int bias)
+        private static void AddRawSetEntry<T>(ref CollectionFields.SetEntry<T> known, int knownIndex,
+            ref CollectionFields.SetEntry<T> entry, ref int bucket, int index, T key, int hash, int bias,
+            bool matchHash)
         {
             int head = bucket - bias;
-            NewKey<T, T>(set, null, ref Unsafe.As<CollectionFields.SetEntry<T>, byte>(ref first), 0,
-                Unsafe.SizeOf<CollectionFields.SetEntry<T>>(), head, key, hash, set: true, comparer: null,
-                matchHash: false, failOnDuplicate: true);
+            NewKey<T, T>(null, typeof(HashSet<T>), ref Unsafe.As<CollectionFields.SetEntry<T>, byte>(ref known),
+                knownIndex, Unsafe.SizeOf<CollectionFields.SetEntry<T>>(), head, key, hash, set: true, comparer: null,
+                matchHash: matchHash, failOnDuplicate: true);
 
             entry.Value = key;
             entry.HashCode = hash;
@@ -461,10 +479,11 @@ namespace Nino.Core.Internal
                 int hash = comparer == null ? Hash(table, key, mask, set) : comparer.GetHashCode(key) & mask;
                 ref int bucket = ref Unsafe.Add(ref firstBucket, (IntPtr)Bucket((uint)hash, length, multiplier));
                 // Only a key whose bucket is not empty counts (the common case, an empty bucket, does nothing more).
+                // Tested here too: .NET 8 does not inline NewKey where TValue is a class, and called it per entry.
                 int head = bucket - bias;
                 int other = head;
-                if (!NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set, comparer,
-                        failOnDuplicate: true, retryOnFlood: retryOnFlood))
+                if (other >= 0 && !NewKey<TKey, TValue>(table, null, ref entry, i, stride, other, key, hash, set,
+                        comparer, failOnDuplicate: true, retryOnFlood: retryOnFlood))
                     return false;
 
                 HashCode<TKey, TValue>(ref entry, set) = hash;

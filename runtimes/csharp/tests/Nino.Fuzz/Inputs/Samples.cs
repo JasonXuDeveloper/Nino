@@ -234,6 +234,32 @@ namespace Nino.Fuzz
             }).ToList(),
         };
 
+        public static CursorRoot Cursor() => new()
+        {
+            Raws = Enumerable.Range(0, 20).Select(i => i % 6 == 4 ? null
+                : new CursorRaw { W = i * 99L, G = new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), X = -i, B = (byte)i }).ToArray(),
+            Items = Enumerable.Range(0, 18).Select(i => i == 7 ? null
+                : new CursorItems { A = i, B = i * 0.5f, Items = i % 5 == 3 ? null : Enumerable.Range(i, i % 4).ToList() }).ToList(),
+            Nullables = Enumerable.Range(0, 17).Select(i => i == 2 ? null : new CursorNullables
+            {
+                N = i % 3 == 0 ? default : new NinoNullable<int>(i), L = i % 4 == 1 ? default : new NinoNullable<long>(-i),
+                Items = i % 5 == 0 ? null : Enumerable.Range(0, i % 3).ToArray(),
+            }).ToArray(),
+            Maps = Enumerable.Range(0, 6).Select(i => i == 3 ? null : new CursorMaps
+            {
+                Id = i, Raw = Enumerable.Range(0, i * 3).ToDictionary(k => k * 7, k => -k),
+                Names = i == 1 ? null : Enumerable.Range(0, i + 1).ToDictionary(k => k, k => k % 4 == 1 ? null : "n" + k),
+                Dates = Enumerable.Range(0, i * 2).ToDictionary(k => k * 9L, k => new DateTime(2024, 1, 1 + k, 0, 0, 0, DateTimeKind.Utc)),
+                Own = i == 2 ? null : new CursorNames { { i, "日本" }, { i + 1, "o" + i } }, After = (short)(i + 100),
+            }).ToList(),
+            Optional = Enumerable.Range(0, 12).ToDictionary(k => k * 5, k => k % 3 == 0 ? (int?)null : k),
+            Counts = Enumerable.Range(0, 11).ToDictionary(k => "c" + k, k => k),
+            Texts = Enumerable.Range(0, 10).ToDictionary(k => "k" + k, k => k % 2 == 0 ? "日本" : "t" + k),
+            Optionals = Enumerable.Range(0, 40).Select(i => i == 9 ? default : new NinoNullable<int>(i * 31)).ToHashSet(),
+            Nulls = Enumerable.Range(0, 33).Select(i => i == 5 ? (int?)null : i * 17).ToHashSet(),
+            Guids = Enumerable.Range(0, 21).Select(i => new Guid(i * 257, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)).ToHashSet(),
+        };
+
         public static Holder Holder()
         {
             var t = new TNode { V = 1 };

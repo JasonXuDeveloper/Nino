@@ -37,7 +37,7 @@ public class ArrayFastPathTests
     [TestMethod]
     public void ShortRawArrayReuseKeepsTheFollowingValue()
     {
-        foreach (int length in new[] { 32, 64, 65, 80, 81, 127, 128, 129 })
+        for (int length = 0; length <= 129; length++)
         {
             var items = Enumerable.Range(0, length).Select(i => (byte)(i * 7)).ToArray();
             using var buffer = OffsetWriter();
@@ -68,7 +68,7 @@ public class ArrayFastPathTests
             Assert.AreEqual(123456, reader.Read<int>());
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
-            if (length is 32 or 64 ||
+            if (length <= 64 ||
                 length is >= 81 and <= 128 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
             {
                 list = buffer.WrittenSpan.ToArray().ToList();
@@ -138,8 +138,8 @@ public class ArrayFastPathTests
     [TestMethod]
     public void SmallBlocksOfEverySizeRoundTrip()
     {
-        // Raw element blocks of 0 to 40 bytes (copied inline up to 32), and strings.
-        for (int n = 0; n <= 40; n++)
+        // Raw element blocks of 0 to 130 bytes (lists copy up to 64 inline), and strings.
+        for (int n = 0; n <= 130; n++)
         {
             var block = Enumerable.Range(0, n).Select(i => (byte)(i * 7 + n)).ToArray();
             CollectionAssert.AreEqual(block, NinoDeserializer.Deserialize<byte[]>(NinoSerializer.Serialize(block)));

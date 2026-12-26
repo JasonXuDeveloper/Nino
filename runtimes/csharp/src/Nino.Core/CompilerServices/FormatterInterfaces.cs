@@ -55,6 +55,18 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
+    /// Marker for generated formatters of sealed classes whose body is inlined and reads only the reader's data and
+    /// position: nothing nests in it, tracks a reference or takes the reader's address. A loop over such values keeps
+    /// both in registers, in a local reader (<see cref="Reader.CopyCursorTo"/>). A type and not one of
+    /// <see cref="NinoBodyTraits"/>: the test chooses between two copies of the loop, and it is a constant for
+    /// NativeAOT too, where a trait read from a field would leave both in every collection of classes.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoCursorBody
+    {
+    }
+
+    /// <summary>
     /// Generated formatters of classes whose body is one block of raw members (<see cref="BodySize"/> bytes, a
     /// JIT-time constant). The type id or presence byte in front of it is written into the same reservation (one
     /// capacity check rather than two: see <see cref="NinoObject"/>'s <c>...Raw</c> methods).

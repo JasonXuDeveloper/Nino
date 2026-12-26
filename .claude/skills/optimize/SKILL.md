@@ -665,6 +665,12 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   Use the listing to check instructions and code size. Use an actual x64 runner for throughput claims.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.
+  Look for `; compiling with minopt` in it first. The Linux x64 JIT hosted on macOS asks the runtime how SysV passes a
+  struct and gets no answer, so it compiles every method that passes or returns a struct by value without optimization,
+  and small ones stay calls in their callers. A wrapper library that answers from the struct's field layout gives the
+  Linux listings (#587: none of eleven cases' Tier1 methods fell back). The Windows x64 JIT has no such gap, but eight
+  callee-saved registers to Linux's five, so its stack accesses read too low for a runner. Compare two dumps only when
+  both hold all their Tier1 methods.
 
 
 - x64: `--asm` of `runtimes/csharp/benchmarks/asm/asm.py`, once per ISA (`DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`).
