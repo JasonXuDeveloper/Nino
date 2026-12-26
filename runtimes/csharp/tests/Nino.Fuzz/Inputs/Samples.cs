@@ -65,6 +65,11 @@ namespace Nino.Fuzz
             TupleMap = new() { [1] = Tuple.Create("ü", new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")), [2] = null },
             TupleSet = new() { Tuple.Create(1, "x"), Tuple.Create(2, "ÿĀ"), Tuple.Create(3, (string)null) },
             TupleBlocks = new[] { Tuple.Create(1, 2L), null, Tuple.Create(-3, -4L) },
+            // Nine pairs: keys that are tuples are read as a run from four pairs and written as one from eight.
+            TripleMap = Enumerable.Range(0, 9).ToDictionary(i => i * 7, i => (i % 3 == 0 ? null : "t" + i, -i, i % 4 == 0 ? "日本" : "ÿ")),
+            PairMap = Enumerable.Range(0, 9).ToDictionary(i => "k" + i, i => (i * 10L, i % 2 == 0 ? "v" : null)),
+            ByPair = Enumerable.Range(0, 9).ToDictionary(i => (i, i % 3 == 0 ? "日" : "p" + i), i => -(long)i),
+            OptionalById = Enumerable.Range(0, 9).ToDictionary(i => i, i => i % 3 == 0 ? (int?)null : i),
         };
 
         public static RawRoot RawRoot() => new()

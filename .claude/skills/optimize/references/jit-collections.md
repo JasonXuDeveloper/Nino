@@ -36,14 +36,16 @@ Rules in short:
   samples of each process had medians of 11.05–12.35 µs for the base, 14.84–15.54 µs for the fill and
   8.83–8.90 µs for LuminPack 2.0.0-rc.3. Disabling tiering reversed the base/fill result. The candidate was dropped.
 - Publish a newly allocated dictionary only after the fill succeeds. Fill and link it without an exception
-  region. Keep the unlink on failure for reachable tables, and let a short wire block call `LinkBlock` directly.
+  region. Keep the unlink on failure for reachable tables, and decode a plain wire block while it is linked
+  (`LinkBlock`), whatever its length ("New dictionaries of objects" below).
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
   already has one.
 - Write fixed-stride runs (queue runs, heap nodes, sorted-set nodes, linked-list rings, lookup groups) with a reference
   and a count into one reservation, gated by a measured size threshold, with the small path kept as it was.
 - Keep a single loop rather than a separate single-item arm that duplicates the inlined formatter.
-- In a dictionary refill, skip the seen-key set only for small, bounded cases. Keep ordered-key probing and
-  ordinal-only loops out until they win at both tiers.
+- In a dictionary refill, skip the seen-key set only for small, bounded cases, and where the incoming keys are the
+  map's own in order: the one ordered loop reads their values into the entries ("Dictionary refill" below). Keep
+  ordinal-only loops for other keys out until they win at both tiers.
 
 ## Unified run kernels
 
@@ -555,26 +557,45 @@ Rules in short:
   against 52–53 µs in three alternating Arm64 probes. The standalone scratch-slot change was much smaller.
 - Take the block of a set's or dictionary's fixed values (raw, blocks, memory slots) in the inlined read
   (`NinoEntries.Read`: `reader.ReadElements`) and pass only the source to the out-of-line fill or add
-  (`NinoEntries.AddBlock`), never the reader. For an eligible block up to 128 wire bytes, decode and link in the same
-  `HashTables.Link` pass. Main fused these operations, while the separate scatter and link walked the entries twice.
-  Larger blocks keep the vector scatter and the shared link. Why: with the fill behind a reader
-  copied into an out-of-line call, every read of a type holding a `Dictionary<int, int>` kept its reader in memory.
-  Evidence: #355 step 4's first shape, `asm.py compare` against feat/storage-layer: `NinoDeserializeIntDictionary`
-  260 -> 332 bytes and 3 -> 17 stack accesses, `SimpleClass.__ReadTop` 13 -> 69, `TolerantClass.__ReadBodyFreshInline`
-  13 -> 101; with the block taken inline none of them is listed.
-  Extending fused decode and link to every Arm64 block regressed the scalar set probes. Minimum times in two
-  alternated local runs were 2.60 and 2.72 µs against 1.81 and 2.11 for HashSet, and 2.67 and 2.61 µs against
-  2.13 and 2.30 for RandomIntSet. PolymorphicClassArray also slowed from 77.8 and 79.6 µs to 84.9 and 89.3. The
-  local sample had identified the set read as a larger share of the Nino case than of the LuminPack case (#355).
+  (`NinoEntries.AddBlock`), never the reader. Why: with the fill behind a reader copied into an out-of-line call,
+  every read of a type holding a `Dictionary<int, int>` kept its reader in memory. Evidence: #355 step 4's first
+  shape, `asm.py compare` against feat/storage-layer: `NinoDeserializeIntDictionary` 260 -> 332 bytes and 3 -> 17
+  stack accesses, `SimpleClass.__ReadTop` 13 -> 69, `TolerantClass.__ReadBodyFreshInline` 13 -> 101; with the block
+  taken inline none of them is listed.
+- Decode a plain entry (no `bool`, no `DateTimeOffset` in it) in the `HashTables.Link` pass that links it, whatever the
+  length of the block. Fill the entries with the block kernels first only where bytes are checked, which a vector does
+  for several at once, and a vector stores over half an entry (`NinoEntries.Scatters`), in blocks over 128 bytes.
+  Why: the link loads every entry again after a scatter, which costs more than moving a plain entry one at a time.
+  The old rule, two passes for every block over 128 bytes, had `Dictionary<int, int>` read 32 to 300 new pairs at 0.91
+  to 0.98 of main's speed. Evidence (#587, whole reads of new maps in local Arm64 cycles; before, after, LuminPack):
+  `<int, int>` of 32 pairs 255, 208, 276; of 100 672, 529, 704; of 1,000 6,194, 5,089, 6,731; of 10,000 82,311,
+  48,199, 102,720. 1,000 pairs of `<int, (int, long)>` 7,682, 6,396; of `<int, five-tuple>` 9,630, 8,088. By
+  llvm-mca's Haswell model a fused `<int, int>` entry takes 5.8 cycles against 5.1 for the link alone plus 2 to 5 for
+  the scatter, and a fused `<int, (int, DateTimeOffset)>` 13.3 against 8.3 for the two passes. Native x64 timings are
+  owed.
+  Integer sets keep their own pass, two values at a time (`TryLinkRawSet`, below): #355's trial of one value at a time
+  there slowed them on Arm64, with minimum times of 2.60 and 2.72 µs against 1.81 and 2.11 for HashSet and 2.67 and
+  2.61 µs against 2.13 and 2.30 for RandomIntSet, and PolymorphicClassArray from 77.8 and 79.6 µs to 84.9 and 89.3.
   Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
   PolymorphicClassArray took 87.6 and 84.4 µs against 80.1 and 86.2, while RandomIntSet remained within 3%.
-- Scatter only the mapped value words when the next pass initializes the hash and link fields. On Arm64, a
-  four-word scalar batch for single-word maps of 12-byte entries raised local LuminPack/Nino from 0.84–0.85 to
-  0.88–0.89 for HashSet and from about 0.84 to 0.86–0.88 for RandomIntSet in two alternating pairs (#355). The
-  `st3` trial, which also wrote both zero words, slowed the sequential set. Keep the ordinary block scatter
-  for layouts requiring validation and keep the shared link so duplicate rejection and collision limits apply.
-  LuminPack's generated integer-set reader fuses decode and linking. It uses the 64-bit fast modulo and rejects
-  neither duplicate values nor long collision chains in that loop. It retains the first equal value.
+- Move an entry whose key and value lie together as on the wire with one `Unsafe.CopyBlockUnaligned` of
+  `Unsafe.SizeOf` bytes (`NinoMapEntryFormatter.Joined`), never as a value of the pair's struct, and never with a size
+  kept in a `static readonly`. Why: the JIT splits a small struct into its fields, a load and a store each, and a
+  `static readonly` is a constant only where its class was initialized before the loop compiled. Leave out pairs whose
+  copy takes two overlapping moves with the second over the end of the key: the link loads the key next, and that load
+  waits for both stores. Evidence (#587, x64 listings, instructions per entry of the fused loop as a struct value and
+  as bytes): `<int, int>` 26 and 23, `<Guid, int>` 34 and 29. Against two typed reads, Haswell model cycles per entry
+  went from 7.06 to 5.81 for `<int, int>` and from 12.06 to 8.06 for `<int, five-tuple>`. The fused pass above paid
+  for `<int, int>` only with this move: 1,000 new pairs took 5,738 local Arm64 cycles in two passes, 5,723 fused with
+  two typed reads and 5,089 fused with the one move.
+- Do not bring back a scalar scatter of the mapped value words in front of the link. #355's loop of four words a round
+  for 12-byte entries (`ScatterWords`) had raised local LuminPack/Nino from 0.84–0.85 to 0.88–0.89 for HashSet and
+  from about 0.84 to 0.86–0.88 for RandomIntSet against the general scatter, and its `st3` trial, which also wrote
+  both zero words, slowed the sequential set. The paired set link and the fused map entry both beat it, so it had no
+  caller left and is gone (#587). Keep the ordinary block scatter for layouts requiring validation and keep the shared
+  link so duplicate rejection and collision limits apply. LuminPack's generated integer-set reader fuses decode and
+  linking. It uses the 64-bit fast modulo and rejects neither duplicate values nor long collision chains in that loop.
+  It retains the first equal value.
 - For raw sets whose elements are read as-is, that pass `CanInsert`, and that have a FastMod multiplier, calculate two bucket
   addresses at a time and link the values in input order. Read the second head only after linking the first
   value, since both may share a bucket. Count collisions in the same walk as the value comparisons and skip
@@ -611,7 +632,8 @@ Rules in short:
   (400 wire bytes), so it reaches the scatter and does not use the paired hashes of the per-value path.
   Local Arm64 at 4687643a, with only these sets and the fixed outer fields, moved from about 22.0 to 21.4 µs,
   with LuminPack 2.0.0-rc.3 at roughly 18.2 µs. Allocations matched. Moving the scattered blocks to the paired
-  hash loop took 24.44–24.63 µs; fusing decode and link up to 512 bytes for integer sets took 30.50–31.69 µs.
+  hash loop took 24.44–24.63 µs; fusing decode and link up to 512 bytes for integer sets took 30.50–31.69 µs
+  (one value at a time, which loses to the paired pass there; map entries are fused, see "Decode a plain entry").
   The straight value-only scatter also lost, at 22.89–22.98 µs. These timings use the same generated graph reads
   with other members set to null. The complete graph remained on par with its base within local variance.
 
@@ -622,7 +644,13 @@ Rules in short:
   The scatter already wrote the key and value, so the link writes hash and next before publishing the bucket
   head. The normal LuminPack reader also scatters and links a presized table. It can use an in-range hash
   directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
-  on fallback. Keep the checked link until a native result distinguishes a candidate.
+  on fallback. What paid with every check kept (#587, `<int, int>` of 1,000 pairs, local Arm64 cycles, x64 listings):
+  the pair decoded in the same pass as one move ("Decode a plain entry" above, 5,738 to 5,089); no test of the FastMod
+  multiplier per entry (`BucketAt` asks `at.FastMod >= 0`, a JIT-time constant, where the loop had tested the loaded
+  multiplier); the bucket count as a `nuint`, so nothing is extended per entry; and the modulo's high half by one
+  `MultiplyHigh` on Arm64 but by .NET's shifts and addition on x64, where `mulx` reads `rdx` and the loop kept a hash on
+  the stack for it. Those three alone took 6,187 to 5,863 cycles and `ScatterAndLink<int, int>` from 98 to 89 x64
+  instructions, with no stack access per entry.
 
 - Compile the decode loop of a map's fill as a method of its own that builds its run (`NinoDictionary.ReadCursorEntries`),
   apart from the allocation and the link. Inlined next to them it lost the constant stride and shared their registers:
@@ -634,7 +662,7 @@ Rules in short:
   duplicate and collision checks. Publish a fresh dictionary only on success. On a reachable table,
   clear the entries, the buckets and the count on failure, through the one guard (`NinoFill`). Use the
   collection's own add when direct fill is unavailable.
-  A short block decodes while linking. The per-value run and link share the same caller, without a
+  A plain block decodes while linking. The per-value run and link share the same caller, without a
   separate insert loop for short counts. The old #320 split cost two calls at one pair (run 44243147222,
   0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill, and each
   guarded fill in an outlined method without the eligibility check or the add fallback.
@@ -679,16 +707,44 @@ Rules in short:
 
 ## Dictionary refill (reading into an existing dictionary)
 
-- For a short raw dictionary with the default scalar-key comparer, verify that the incoming key bytes already
-  match the dense entries in order. Then overwrite only the values. The shared reset-and-link path takes any
-  different key, free entry, recycler, checked layout or count that could exceed the configured collision limit.
-  Bound the attempt by payload bytes. The 1 KiB bound lets the 100-pair CharacterSaveData SkillLevels preserve
-  its keys and buckets. The local 10- and 16-pair probes had also favored the ordered path over reset and link.
-- For dense dictionaries of short Latin-1 keys and raw values, compare each incoming key to the string already
-  at that position. The comparison can reject an order mismatch without allocating a key. The normal merge can
-  replay any raw values the ordered attempt already updated. Keep the comparer, recycler and collision guards.
-  In the CharacterSaveData fixture, Records stopped allocating 100 keys per reuse. On Canada, warmed whole
-  reuse fell from 13.2 µs and 4,800 B to 6.7 µs and 0 B, with fresh reads within the repeat spread.
+- Read a refill whose keys are the map's own, in order, through one loop for every built-in number or short Latin-1 key
+  and every value of a fixed size (`TryRefillOrdered`: `NinoStringRuns.TryReadInPlace` over `OrderedMergeCursor`), at
+  any length. Compare the key's bits with the entry's (a string without allocating one), read the value into its entry,
+  and leave the map to the ordinary path at the first difference: it reads every pair again, so what the attempt wrote
+  is overwritten. Refuse a map with a recycler, a comparer of its own or a freed entry first. Why: neither the hashes
+  nor the buckets change, so reset and link, or a lookup per pair, is work without a result. Three loops did this
+  before, for raw values up to 1 KiB of payload and for short Latin-1 keys with raw values; every other fixed-size value
+  (a tuple with a `bool` or a date, a `T?`) took the merge or the full link. Evidence (#587, 1,000 pairs, local Arm64
+  cycles; before, after, LuminPack): `<int, (int, DateTimeOffset)>` 13,803, 3,356, 22,983; four `long`s as the value
+  14,015, 1,559, 27,077; `<int, int?>` 5,907, 3,202, 24,494; `<string, (int, DateTimeOffset)>` 86,548, 16,023, 66,064;
+  `<int, int>` of 100 pairs 337, 146, 144. On x64 the loop for `<int, int>` is 11 instructions a pair without a stack
+  access: hand the key's compare the entry by `ref`, since a 4-byte key passed by value went through the stack.
+  From the first form of the string loop: CharacterSaveData's Records stopped allocating 100 keys per reuse, and on
+  Canada warmed whole reuse fell from 13.2 µs and 4,800 B to 6.7 µs and 0 B.
+- Keep `NinoSettings.MaxHashCollisions` where a refill skips the link. Where the ordinary path links every pair anew and
+  so counts each bucket (raw and nullable values under raw keys), read in order only a map proven to keep the limit
+  (`HashTables.FewCollisions`: all buckets together hold as many keys beyond their first as there are more pairs than
+  buckets in use, one vectorized `Count` of the empty ones); without the proof relink and count. A merge counts only the
+  keys it adds, so it needs none. The first form of the ordered refill left this out and
+  `SettingsTests.HashCollisionLimit` caught it. Cost (local Arm64 cycles): 0.31 a bucket, so 1,000 keys in sequence take
+  1,529 instead of 1,191 (3,768 before the ordered refill). Keys that count up are proven at any size; random keys only
+  up to some 270 to 300 pairs, above that they relink (1,000 pairs 4,789 before, 4,310 now, LuminPack, which keeps no
+  such limit, 1,257). Not tried, as each is one more loop over the table: a depth per entry through `next`, summing
+  `next >= 0`, the scan in blocks.
+- Test the bytes left before every key of a run whose pairs have more than one size. `NinoStringRuns.ReadCore` hands an
+  item `available` and tests nothing itself, and `count * MinPairSize <= remaining` proves only pairs of one size to lie
+  in the data: a raw `T?` takes one byte or one plus its size, so a later key may start with fewer bytes left than it
+  has. The first form of the ordered refill read up to 8 bytes past data cut inside a key (`Dictionary<int, int?>` into
+  an equal map, #587). The suite, whose guard-page test cut a single byte, and 120 s of every fuzz target had passed; a
+  fuzz member of that very shape crashed after 5.7 million inputs. Cut guard-page tests at every byte and read each cut
+  as new and into an equal value (`EntryBlockTests.EntryBlocksAreReadWithinTheData`), and give a new read shape its
+  member in `tests/Nino.Fuzz/Inputs` in the same change.
+- Compare the first and the last key before a refill in order does anything else (`OrderedMergeCursor.EndsMatch`), where
+  their places are known without reading the pairs. Data with other keys mostly differs at an end, and an attempt that
+  fails late is paid for twice. Evidence (#587, `<int, int>`, local Arm64, share of the cycles before the ordered
+  refill, without and with the test): only the last of 1,000 keys in sequence changed 1.18, 0.86; of 32 and 100 random
+  keys 0.78 and 0.79, 0.71 and 0.64. What is left: a key replaced in the middle of a long map costs 8 to 10 % (300 and
+  1,000 in sequence).
 - Keep the short raw-link eligibility and the version-tolerant wrapper boundaries until a whole-object case
   wins. Inlining the block fill into the guarded add, inlining a flat region read, and omitting the flat
   subreader's final cursor update each failed to improve both SimpleClass and TolerantClass consistently.

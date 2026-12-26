@@ -85,13 +85,23 @@ public class EntryBlockTests
             Pairs(n, i => i, i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
             Pairs(n, i => i, i => (i, (long)-i));
             Pairs(n, i => (long)i, i => i % 3 == 0);
+            Pairs(n, i => i, i => (byte)i);
+            Pairs(n, i => i, i => ((byte)i, (byte)(i + 1), (byte)(i + 2)));
+            Pairs(n, i => i, i => (i * 0.5, (long)-i, i * 0.25, (float)i, (byte)i));
+            Pairs(n, i => (i, (byte)i), i => (long)i);
+            Pairs(n, i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), i => Dates.AddHours(i));
+            Pairs(n, i => i, i => (i, Dates.AddHours(-i)));
             Values(n, i => i * 13);
+            Values(n, i => Dates.AddMinutes(i));
+            Values(n, i => (i, (long)-i));
             Values(n, i => 0x8000_0000u + (uint)i * 13);
             Values(n, i => (long)i << 20);
             Values(n, i => new Guid(i, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
             Values(n, i => (i, (short)-i));
         }
     }
+
+    private static readonly DateTimeOffset Dates = new(2024, 5, 6, 7, 8, 9, TimeSpan.FromMinutes(-210));
 
     [TestMethod]
     public void TripletWordPackingKeepsEveryLaneInOrder()
@@ -239,9 +249,10 @@ public class EntryBlockTests
 #if NET8_0_OR_GREATER
     /// <summary>
     /// Entry blocks that end the data right before an inaccessible page: the kernels' vectors stay inside the data for
-    /// every count, and an entry cut short is invalid data.
+    /// every count, and data cut short anywhere (in a key, a flag or a value) is invalid, read as a new collection and
+    /// over one with the same keys.
     /// </summary>
-    [TestMethod]
+    [TestMethod, DoNotParallelize]
     public void EntryBlocksAreReadWithinTheData()
     {
         foreach (int n in Counts)
@@ -251,27 +262,43 @@ public class EntryBlockTests
             if (n <= 256)
                 AtEnd(Enumerable.Range(0, n).ToDictionary(i => (byte)i, i => (long)i));
             AtEnd(Enumerable.Range(0, n).ToDictionary(i => i, i => (i, (long)i)));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => i, i => ((byte)i, (byte)i, (byte)i)));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => i, i => (i * 0.5, (long)i, i * 0.5, (float)i, (byte)i)));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => i, i => (i, Dates.AddDays(i))));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => i, i => i % 3 == 0 ? (int?)null : i));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => (long)i, i => i % 3 == 0 ? (byte?)null : (byte)i));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => "key" + i, i => i % 3 == 0 ? (int?)null : i));
+            AtEnd(Enumerable.Range(0, n).ToDictionary(i => "key" + i, i => (i, Dates.AddDays(i))));
             AtEnd(new HashSet<int>(Enumerable.Range(0, n)));
             AtEnd(new HashSet<long>(Enumerable.Range(0, n).Select(i => (long)i)));
         }
 
-        static void AtEnd<TCollection>(TCollection value) where TCollection : System.Collections.IEnumerable
+        static void AtEnd<TCollection>(TCollection value) where TCollection : class, System.Collections.IEnumerable
         {
             var data = NinoSerializer.Serialize(value);
-            var at = GuardedMemory.AtEnd(data);
-            if (at.IsEmpty)
-                return;
-            Assert.AreEqual(Count(value), Count(NinoDeserializer.Deserialize<TCollection>(at)));
-            if (Count(value) == 0)
-                return;
-            var cut = GuardedMemory.AtEnd(data.AsSpan(0, data.Length - 1));
-            try
+            int count = Count(value);
+            foreach (var target in new[] { null, value })
             {
-                NinoDeserializer.Deserialize<TCollection>(cut);
-                Assert.Fail("read past the data");
-            }
-            catch (NinoDataException)
-            {
+                var at = GuardedMemory.AtEnd(data);
+                if (at.IsEmpty)
+                    return;
+                var read = target;
+                NinoDeserializer.Deserialize(at, ref read);
+                Assert.AreEqual(count, Count(read));
+                // Every cut of a small collection; of a larger one those within its last pair.
+                for (int length = data.Length - 1; length >= 0 && (count < 10 || length > data.Length - 40); length--)
+                {
+                    var cut = GuardedMemory.AtEnd(data.AsSpan(0, length));
+                    read = target == null ? null : NinoDeserializer.Deserialize<TCollection>(data);
+                    try
+                    {
+                        NinoDeserializer.Deserialize(cut, ref read);
+                        Assert.Fail($"{typeof(TCollection)} of {count}, {length} of {data.Length} bytes");
+                    }
+                    catch (NinoDataException)
+                    {
+                    }
+                }
             }
         }
     }

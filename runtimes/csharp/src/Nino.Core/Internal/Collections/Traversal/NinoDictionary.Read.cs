@@ -31,7 +31,34 @@ namespace Nino.Core
                 NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
                     .ReadBlock(new MapTable<TKey, TValue>(dictionary), length, ref reader, unpublished);
             else if (length != 0)
-                ReadFormattedEntries(dictionary, length, ref reader, unpublished);
+            {
+                if (unpublished && (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() &&
+                    NinoItems.ReadLoop<TKey, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset) ||
+                    RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() && length >= NinoItems.MinShiftedRead &&
+                    NinoItems.ReadLoop<TValue, TValueFormatter, TKeyFormatter>(ValueOffset, KeyOffset)))
+                    ReadKeyedEntries(dictionary, length, ref reader);
+                else
+                    ReadFormattedEntries(dictionary, length, ref reader, unpublished);
+            }
+        }
+
+        // A new map's entries by the values' own loop, called from here: the entry formatter and the runs between look
+        // that loop up again in code shared over a class, four calls in front of a map of one pair.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadKeyedEntries(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+        {
+            if (!CanFill(dictionary, length, Capacity(length, reader.Remaining) == length))
+            {
+                ReadPairs(dictionary, length, ref reader);
+                return;
+            }
+
+            var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
+            if (NinoItems.ReadLoop<TKey, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
+                NinoItems.ReadRunLoop<TKey, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref reader);
+            else
+                NinoItems.ReadShifted<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref reader);
+            HashTables.Link(dictionary, length);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -64,17 +91,24 @@ namespace Nino.Core
                 return;
             }
 
-            Reader local = reader;
-            // Plain pairs can bind both formatters here. Going through the shared entry formatter
-            // costs a generic method lookup and indirect call for every pair holding a class.
+            // Pairs whose entry formatter has no loop of its own can bind both formatters here. Going through that
+            // formatter costs a generic method lookup and indirect call for every pair holding a class.
             if (typeof(TKey).IsValueType && !typeof(TValue).IsValueType &&
-                !NinoKind<TKeyFormatter>.Flat && !NinoKind<TValueFormatter>.Flat &&
-                !NinoKind<TValueFormatter>.ReadRuns && default(TKey) is not null)
+                !NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.KeyedRead &&
+                !NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
+            {
+                // Its own local, whose position stays in registers: the other branch passes its reader's address.
+                Reader items = reader;
                 NinoItems.ReadMixedItems<TKey, TValue, TKeyFormatter, TValueFormatter>(
-                    in run, KeyOffset, ValueOffset, ref local);
-            else
-                NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
-                    .ReadRun(in run, ref local);
+                    in run, KeyOffset, ValueOffset, ref items);
+                table.Link(length);
+                reader = items;
+                return;
+            }
+
+            Reader local = reader;
+            NinoEntries<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, MapTable<TKey, TValue>>
+                .ReadRun(in run, ref local);
             table.Link(length);
             reader = local;
         }

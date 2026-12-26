@@ -221,6 +221,10 @@ namespace Nino.Fuzz
         public Tuple<int, string, bool, string> TupleText; public Tuple<bool, DateTimeOffset> TupleFixed;
         public List<Tuple<string, int?>> TupleList; public Dictionary<int, Tuple<string, Guid>> TupleMap;
         public HashSet<Tuple<int, string>> TupleSet; public Tuple<int, long>[] TupleBlocks;
+        // Maps of value tuples with a string, as values (after a raw key and after a string) and as keys, and a slot's
+        // value after a raw key: read as one run, and into an existing map in the order of its entries.
+        public Dictionary<int, (string, int, string)> TripleMap; public Dictionary<string, (long, string)> PairMap;
+        public Dictionary<(int, string), long> ByPair; public Dictionary<int, int?> OptionalById;
     }
 
     [NinoType]

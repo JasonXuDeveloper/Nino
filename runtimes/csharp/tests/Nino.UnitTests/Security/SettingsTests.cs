@@ -174,7 +174,8 @@ public static partial class SettingsProbes
     {
         NinoSettings.MaxHashCollisions = 3;
         // Longs whose halves cancel out: all hash to 0. Four in one bucket (the last finds 3) are read, five are not.
-        long[] Keys(int count) => Enumerable.Range(1, count).Select(i => (long)i << 32 | (uint)i).ToArray();
+        long Key(int i, int hash) => (long)i << 32 | (uint)(i ^ hash);
+        long[] Keys(int count) => Enumerable.Range(1, count).Select(i => Key(i, 0)).ToArray();
         byte[] Bytes<T>(T value) => NinoSerializer.Serialize(value);
         var map4 = Bytes(Keys(4).ToDictionary(k => k, k => 1));
         var set4 = Bytes(Keys(4).ToHashSet());
@@ -190,9 +191,25 @@ public static partial class SettingsProbes
             NinoDeserializer.Deserialize<HashSet<int>>(ints4).Count != 4 ||
             NinoDeserializer.Deserialize<HashSet<int>>(spread).Count != 1000)
             return "keys within the limit were not read";
+        // Four keys in one bucket and two in each of ten: more collisions than the limit, but not in one bucket.
+        var within = Keys(4).Concat(Enumerable.Range(2, 20).Select(i => Key(i % 2 + 1, i / 2))).ToArray();
+        var refilled = within.ToDictionary(k => k, k => -1);
+        NinoDeserializer.Deserialize(Bytes(within.ToDictionary(k => k, k => 1)), ref refilled);
+        if (refilled.Count != within.Length || within.Any(k => refilled[k] != 1))
+            return "a refill within the limit was not read";
+        // The map's own keys in order: its values are read in place, and the limit is the one of a new map.
+        string Refill<TValue>(TValue value)
+        {
+            var data = Bytes(Keys(5).ToDictionary(k => k, k => value));
+            var map = Keys(5).ToDictionary(k => k, k => default(TValue));
+            return Throws<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref map),
+                $"refill with {typeof(TValue)}");
+        }
+
         var existing = Keys(5).ToDictionary(k => k, k => -1);
         return Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, int>>(map5), "raw pairs") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize(map5, ref existing), "raw refill") ??
+               Refill(true) ?? Refill(1.5m) ?? Refill((int?)7) ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<long>>(set5), "raw set") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<HashSet<int>>(ints5), "raw int set") ??
                Throws<NinoDataException>(() => NinoDeserializer.Deserialize<Dictionary<long, string>>(names5),

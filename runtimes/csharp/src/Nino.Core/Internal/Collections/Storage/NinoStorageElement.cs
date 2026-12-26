@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -51,7 +52,7 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<CollectionFields.SetEntry<T>>.ReadBlock(ref CollectionFields.SetEntry<T> value,
-            ref byte source) => NinoBlocks.ReadItem<T, TFormatter>(ref value.Value, ref source);
+            ref byte source) => NinoEntryItem<T, TFormatter>.Read(ref value.Value, ref source);
 
         // A polymorphic value: its generated loop over the run of the values.
         bool INinoFormatter.HasRunLoop => !typeof(T).IsValueType && NinoKind<TFormatter>.Runs;
@@ -77,6 +78,40 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref CollectionFields.SetEntry<T> value) =>
             NinoElements.ReadOne<T, TFormatter>(ref reader, ref value.Value);
+    }
+
+    /// <summary>
+    /// Reads one item of an entry from its block (entries are decoded one at a time as they are linked,
+    /// <see cref="NinoEntries{TEntry,TFormatter,TTable}"/>): one copy where the block is the item's memory, or all of it
+    /// but the padding at its end, with nothing in it to check, else as an item of any composite.
+    /// </summary>
+    internal static class NinoEntryItem<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
+    {
+        /// <summary>Whether the item's memory is its block, with nothing to check.</summary>
+        public static readonly bool Copied = RawFormatter.Is<T, TFormatter>()
+            ? NinoLayout<T>.CopiesAsIs
+            : NinoBlockPlan<T, TFormatter>.IsMemory && !NinoBlockPlan<T, TFormatter>.Rejects &&
+              NinoBlockPlan<T, TFormatter>.ReadSize > 0;
+
+#if NET8_0_OR_GREATER
+        private static readonly bool Prefix = !RawFormatter.Is<T, TFormatter>() &&
+            NinoBlockPlan<T, TFormatter>.IsPrefix && NinoBlockPlan<T, TFormatter>.ReadSize > 0;
+#endif
+
+        // Bytes, not a value of T: the JIT copies a small struct field by field. A size from SizeOf is a constant
+        // wherever the code was compiled.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Read(ref T value, ref byte source)
+        {
+            if (Copied)
+                Unsafe.CopyBlockUnaligned(ref Unsafe.As<T, byte>(ref value), ref source, (uint)Unsafe.SizeOf<T>());
+#if NET8_0_OR_GREATER
+            else if (Prefix)
+                NinoUnsafe.Copy(ref Unsafe.As<T, byte>(ref value), ref source, (uint)NinoBlockPlan<T, TFormatter>.ReadSize);
+#endif
+            else
+                NinoBlocks.ReadItem<T, TFormatter>(ref value, ref source);
+        }
     }
 
     /// <summary>
@@ -111,6 +146,14 @@ namespace Nino.Core.Internal
                    Size > 0;
         }
 
+        // Whether a block is one copy of a pair: the key and the value lie together in the entry as on the wire. Not
+        // where the copy takes two moves the second of which may cover the end of the key: the link loads the key next,
+        // and a load of bytes from two stores waits for both.
+        private static readonly bool Joined = Size > 0 && KeyAt + KeySize == ValueAt &&
+            Unsafe.SizeOf<KeyValuePair<TKey, TValue>>() == Size &&
+            ((Size & (Size - 1)) == 0 || (ValueSize & (ValueSize - 1)) == 0) &&
+            NinoEntryItem<TKey, TKeyFormatter>.Copied && NinoEntryItem<TValue, TValueFormatter>.Copied;
+
         int INinoFormatter.BodyTraits =>
             NinoBodyTraits.Nests | NinoBlocks.Dispatches<TKeyFormatter>() | NinoBlocks.Dispatches<TValueFormatter>();
 
@@ -138,22 +181,46 @@ namespace Nino.Core.Internal
         void INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>.ReadBlock(
             ref CollectionFields.MapEntry<TKey, TValue> value, ref byte source)
         {
-            NinoBlocks.ReadItem<TKey, TKeyFormatter>(ref value.Key, ref source);
-            NinoBlocks.ReadItem<TValue, TValueFormatter>(ref value.Value, ref Unsafe.Add(ref source, KeySize));
+            if (Joined)
+            {
+                Unsafe.CopyBlockUnaligned(ref Unsafe.As<TKey, byte>(ref value.Key), ref source,
+                    (uint)Unsafe.SizeOf<KeyValuePair<TKey, TValue>>());
+                return;
+            }
+            NinoEntryItem<TKey, TKeyFormatter>.Read(ref value.Key, ref source);
+            NinoEntryItem<TValue, TValueFormatter>.Read(ref value.Value, ref Unsafe.Add(ref source, KeySize));
         }
 
         private static int KeyAt => CollectionFields.MapEntry<TKey, TValue>.KeyOffset;
         private static int ValueAt => CollectionFields.MapEntry<TKey, TValue>.ValueOffset;
-        private static bool KeyedWrite => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
-        private static bool KeyedRead => NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported;
-        internal static bool Mixed => NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported;
+
+        // How entries holding references are written, asked of the formatters alone (NinoKind<TFormatter>): constants
+        // where they are exact types, though the entry is shared over a class, and else one lookup for all.
+        /// <summary>The values' loop writes the entries, each value after its key.</summary>
+        internal static bool KeyedWrite
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        }
+
+        internal static bool Mixed
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported;
+        }
+
+        /// <summary>The values' loop reads the entries, each value after its key.</summary>
+        internal static bool KeyedRead
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoItems.ReadLoop<TKey, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        }
 
         private readonly struct Offsets : INinoPairOffsets
         {
             public int First => KeyAt;
             public int Second => ValueAt;
         }
-
 
         bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
         bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
@@ -162,7 +229,7 @@ namespace Nino.Core.Internal
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
             if (KeyedRead)
-                NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+                NinoItems.ReadRunLoop<TKey, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
             else
                 NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItems.OwnedReader>(
                     in run, KeyAt, ValueAt, ref reader);
@@ -181,9 +248,13 @@ namespace Nino.Core.Internal
         public static void WriteRun(NinoRun run, ref Writer writer)
         {
             if (KeyedWrite)
-                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+                NinoItems.WriteRunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
             else
-                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in run, ref writer);
+            {
+                // A copy: by its own address the run would stay in memory for the other branch too.
+                var pairs = run;
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in pairs, ref writer);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

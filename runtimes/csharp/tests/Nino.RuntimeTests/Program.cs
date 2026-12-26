@@ -268,6 +268,13 @@ public static class Program
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "ReferenceChains"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables", "Builds"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.ConcurrentTables+Plan`2", "Builds"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields1", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields2", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields3", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields4", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields5", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields6", "Mirror"),
+        (typeof(NinoSerializer).Assembly, "Nino.Core.TupleFields7", "Mirror"),
 #if NET10_0_OR_GREATER
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedSetComparer"),
         (typeof(NinoSerializer).Assembly, "Nino.Core.Internal.HashTables", "GuardedMapComparer"),
@@ -484,6 +491,24 @@ public static class Program
             Last = new StampedEvent { Id = -1, At = DateTime.MaxValue },
         });
         Case("KVP<int,string>", ints.Take(30).Select(i => new KeyValuePair<int, string>(i, "v" + i)).ToList());
+        // Runs of pairs whose value or key is a tuple: one loop over the items, a tuple object's through its fields.
+        string Text(int i) => i % 9 == 4 ? null : "t" + i + (i % 5 == 0 ? "\u4e2d" : "") + new string('x', i % 20);
+        foreach (int n in new[] { 1, 3, 4, 8, 60 })
+        {
+            Dictionary<TKey, TValue> Map<TKey, TValue>(Func<int, TKey> key, Func<int, TValue> value) =>
+                Enumerable.Range(0, n).ToDictionary(key, value);
+            Tuple<int, string> Object(int i) => i % 7 == 6 ? null : Tuple.Create(-i, Text(i));
+            Case("Dictionary<int,Tuple2>[" + n + "]", Map(i => i, Object));
+            Case("Dictionary<Guid,Tuple2>[" + n + "]", Map(i => new Guid(i, 1, 2, new byte[8]), Object));
+            Case("Dictionary<str,Tuple2>[" + n + "]", Map(i => "k" + i, Object));
+            Case("Dictionary<Tuple2,int>[" + n + "]", Map(i => Tuple.Create(i, Text(i)), i => -i));
+            Case("Dictionary<int,Tuple7>[" + n + "]", Map(i => i,
+                i => Tuple.Create((byte)i, Text(i), (long)i << 33, i * 0.5, Text(i + 1), (short)i, i % 2 == 0)));
+            Case("Dictionary<int,(int,str)>[" + n + "]", Map(i => i, i => (-i, Text(i))));
+            Case("Dictionary<str,(int,str)>[" + n + "]", Map(i => "k" + i, i => (-i, Text(i))));
+            Case("Dictionary<(int,str),long>[" + n + "]", Map(i => (i, Text(i)), i => (long)i << 40));
+            Case("KVP<Tuple2,int>[" + n + "]", Map(i => Tuple.Create(i, Text(i)), i => -i).ToArray());
+        }
         Case("Stack<int>", new Stack<int>(ints));
         Case("Stack<string>", new Stack<string>(strs));
         var q = new Queue<int>(ints); for (int i = 0; i < 100; i++) { q.Dequeue(); q.Enqueue(i); }

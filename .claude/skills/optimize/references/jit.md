@@ -174,6 +174,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
+  Give each branch of a reading method its own local `Reader`: the position and the bytes left stay in registers only
+  while no call in any branch takes that local's address. `NinoDictionary.ReadFormattedEntries` hands its reader to
+  `NinoEntries.ReadRun` in one branch and walks the pairs itself in the other: a `Dictionary<int, int[]>` of 1,000
+  read in 28,954 local Arm64 cycles with one local for both and in 26,473 with one per branch (LuminPack 31,374). A
+  second local inside the loop's own method read as fast (26,791) but took maps of one pair from 85 to 93 (#587).
   Give the shared cursor kernels a concrete item selected before the loop (#347). A string formatter supplies the
   item through non-generic constrained members, and a raw value, block or nullable slot uses the checked scalar
   item. A pair composes those same items at their offsets. Keep the formatter's value type out of the kernel's

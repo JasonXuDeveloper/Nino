@@ -1,4 +1,6 @@
 using System;
+using System.CodeDom.Compiler;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 
@@ -122,6 +124,11 @@ namespace Nino.Core.Internal
         public static readonly bool Runs = default(TFormatter).HasRunLoop;
 
         public static readonly bool KeyedRuns = Runs || default(TFormatter).HasKeyedRunLoop;
+
+        /// <summary><see cref="INinoKeyedRuns"/>, where it has such a loop: a key costs its run one more item, not a
+        /// write of its own.</summary>
+        public static readonly bool KeyItemRuns =
+            KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
 #if NET8_0_OR_GREATER
         public static readonly bool DenseWriteRuns = default(TFormatter).HasDenseWriteRun;
 #endif
@@ -130,6 +137,17 @@ namespace Nino.Core.Internal
         /// <summary><see cref="INinoFormatter.HasReadRun"/>: the values of a run in a row read in one generated
         /// loop.</summary>
         public static readonly bool ReadRuns = default(TFormatter).HasReadRun;
+
+        /// <summary><see cref="INinoKeyedRuns"/>: that loop takes in front of each value any key its write loop writes
+        /// there.</summary>
+        public static readonly bool KeyedReadRuns =
+            ReadRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+
+        /// <summary>Whether that loop is a generated polymorphic formatter's, which takes keys of one <c>int</c>,
+        /// decoded together with the type id.</summary>
+        public static readonly bool IntKeyedReadRuns = ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
+            typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
+                { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
 
         /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the flat kernels move.</summary>
         public static readonly bool Flat = default(TFormatter).HasFlat;
