@@ -1,7 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
@@ -55,97 +54,164 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>Short Arm64 runs use the existing table lookups from the start of the run, without aligning
-        /// the destination or selecting a second vector kernel for the tail.</summary>
+        /// <summary>A short run on Arm64: 64-byte rounds of table lookups from its first value on, without aligning the
+        /// destination or a second vector kernel for the tail; too short for one, 16-byte lookups
+        /// (<see cref="NinoBlockPlan{T, TFormatter}.ShortPlan{TDirection}"/>); only the few values that do not fill 16
+        /// bytes are moved alone.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void PermuteShort<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count)
             where TFormatter : struct, INinoFormatter<T>
             where TDirection : struct, INinoDirection
         {
-            bool write = typeof(TDirection) == typeof(NinoWrites);
             int size = NinoBlockPlan<T, TFormatter>.Size;
-            int from = write ? Unsafe.SizeOf<T>() : size;
-            int to = write ? size : Unsafe.SizeOf<T>();
-            int tables = write ? NinoBlockPlan<T, TFormatter>.WireTables64 : NinoBlockPlan<T, TFormatter>.MemoryTables64;
-            var indices = write ? NinoBlockPlan<T, TFormatter>.ToWire64 : NinoBlockPlan<T, TFormatter>.ToMemory64;
-            int step = NinoBlockPlan<T, TFormatter>.PerVector;
-
-            // Only the marked quarters are loaded or stored. Bound both ranges before the first permute.
-            int loaded = 16 * (1 + BitOperations.Log2((uint)tables >> Loaded));
-            int stored = 16 * (1 + BitOperations.Log2((uint)tables >> Written & 15));
-            int last = count - Math.Max(step, Math.Max((loaded + from - 1) / from, (stored + to - 1) / to));
-            int i = Permute64(ref source, from, ref destination, to, 0, last, step, indices, tables, default, false);
-            if (last >= 0 && i < last + step)
+            int from = typeof(TDirection) == typeof(NinoWrites) ? Unsafe.SizeOf<T>() : size;
+            int to = typeof(TDirection) == typeof(NinoWrites) ? size : Unsafe.SizeOf<T>();
+            int last = count - NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Reach;
+            if (last >= 0)
             {
-                Permute64(ref source, (nint)last * from, ref destination, (nint)last * to, indices, tables,
-                    default, false);
-                i = last + step;
+                int moved = PermuteRun<T, TFormatter, TDirection>(ref source, ref destination, last);
+                // The values the last round's loads or stores only reach over.
+                int rest = count - moved;
+                if (rest == 0)
+                    return;
+                if (rest * to <= 16 && NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Fits)
+                {
+                    LookupLast<T, TFormatter, TDirection>(ref source, ref destination, count, from, to);
+                    return;
+                }
+
+                source = ref Unsafe.Add(ref source, (nint)moved * from);
+                destination = ref Unsafe.Add(ref destination, (nint)moved * to);
+                count = rest;
+            }
+            else if (count >= NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Least)
+            {
+                int values = NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Step;
+                ref byte at = ref source;
+                ref byte into = ref destination;
+                ref byte end = ref Unsafe.Add(ref destination, (nint)count * to - 16);
+                Lookup(ref at, values * from, NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.First, first: true)
+                    .StoreUnsafe(ref into);
+                while (true)
+                {
+                    into = ref Unsafe.Add(ref into, values * to);
+                    if (!Unsafe.IsAddressLessThan(ref into, ref end))
+                        break;
+                    at = ref Unsafe.Add(ref at, values * from);
+                    Lookup(ref at, values * from, NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Next)
+                        .StoreUnsafe(ref into);
+                }
+
+                LookupLast<T, TFormatter, TDirection>(ref source, ref destination, count, from, to);
+                return;
             }
 
-            for (; i < count; i++)
-                Move<T, TFormatter, TDirection>(ref source, ref destination, i, size);
-        }
-
-        /// <summary>
-        /// <see cref="Permute64(ref byte, nint, ref byte, nint, Vector512{byte}, int, Vector512{byte}, bool)"/> of the
-        /// values from value <paramref name="i"/> to value <paramref name="last"/>, <paramref name="step"/> at a time
-        /// (none when <paramref name="i"/> is past <paramref name="last"/>), each <paramref name="from"/> bytes apart
-        /// in <paramref name="source"/> and <paramref name="to"/> in <paramref name="destination"/>; returns the value
-        /// after them. Cursors bumped a vector at a time and a count down, and on Arm64 the quarters of the indices
-        /// taken out once: there a 64-byte vector is a struct of four, and a group at a time it was copied through the
-        /// stack and its quarters loaded from it again.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int Permute64(ref byte source, nint from, ref byte destination, nint to, int i, int last,
-            int step, Vector512<byte> indices, int tables, Vector512<byte> keep, bool pads)
-        {
-            if (i > last)
-                return i;
-            var (q0, q1, q2, q3) = Quarters(indices);
-            int n = (last - i) / step + 1;
-            ref byte at = ref Unsafe.Add(ref source, i * from);
-            ref byte into = ref Unsafe.Add(ref destination, i * to);
-            i += n * step;
             do
             {
-                Permute64(ref at, ref into, indices, tables, q0, q1, q2, q3, keep, pads);
-                at = ref Unsafe.Add(ref at, step * from);
-                into = ref Unsafe.Add(ref into, step * to);
-            } while (--n != 0);
+                Move<T, TFormatter, TDirection>(ref source, ref destination);
+                source = ref Unsafe.Add(ref source, from);
+                destination = ref Unsafe.Add(ref destination, to);
+            } while (--count != 0);
+        }
 
-            return i;
+        /// <summary>The last 16 bytes that <paramref name="count"/> values write, by one lookup.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void LookupLast<T, TFormatter, TDirection>(ref byte source, ref byte destination, int count,
+            int from, int to)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+        {
+            int values = NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Ends;
+            Lookup(ref Unsafe.Add(ref source, (nint)(count - values) * from), values * from,
+                    NinoBlockPlan<T, TFormatter>.ShortPlan<TDirection>.Last)
+                .StoreUnsafe(ref destination, (nuint)(count * to - 16));
         }
 
         /// <summary>
-        /// One 64-byte byte permute from <paramref name="source"/> + <paramref name="from"/> to
-        /// <paramref name="destination"/> + <paramref name="to"/>: each byte written is the source byte its index
-        /// names. AVX-512 VBMI's permute, which reads only an index's low six bits (so a padding byte, index 0x80,
-        /// takes some byte, cleared by <paramref name="keep"/> where <paramref name="pads"/>), or on Arm64 four
-        /// 4-register table lookups, one per 16 bytes written (0 at index 0x80).
+        /// One 16-byte lookup in <paramref name="bytes"/> bytes (at most 32) from <paramref name="source"/> on: up to 16
+        /// by one load that ends with them (that starts with them for the <paramref name="first"/> of a run), more by
+        /// two.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Permute64(ref byte source, nint from, ref byte destination, nint to,
-            Vector512<byte> indices, int tables, Vector512<byte> keep, bool pads)
+        private static Vector128<byte> Lookup(ref byte source, int bytes, Vector128<byte> indices, bool first = false)
         {
-            var (q0, q1, q2, q3) = Quarters(indices);
-            Permute64(ref Unsafe.Add(ref source, from), ref Unsafe.Add(ref destination, to), indices, tables, q0, q1,
-                q2, q3, keep, pads);
+            ref byte end = ref Unsafe.Add(ref source, bytes - 16);
+            return bytes <= 16
+                ? AdvSimd.Arm64.VectorTableLookup(Vector128.LoadUnsafe(ref first ? ref source : ref end), indices)
+                : AdvSimd.Arm64.VectorTableLookup((Vector128.LoadUnsafe(ref source), Vector128.LoadUnsafe(ref end)),
+                    indices);
         }
 
-        /// <summary>The 16-byte quarters of <paramref name="indices"/> for the Arm64 table lookups (none with AVX-512
-        /// VBMI).</summary>
+        /// <summary>
+        /// A run moved <see cref="NinoBlockPlan{T, TFormatter}.PerVector"/> values at a time by 64-byte permutes, the
+        /// last of which may start at value <paramref name="last"/>: one from there moves the values left (over values
+        /// already moved, the same bytes). Returns the number of values moved, 0 with a negative
+        /// <paramref name="last"/>. With <paramref name="align"/>, the first permute of a long run is followed by those
+        /// whose stores start on a boundary (64 bytes with AVX-512, 16 for the four Arm64 stores), as in
+        /// <see cref="Lanes{T, TFormatter, TDirection, TMask}"/>. On Arm64 the quarters of the indices are taken out
+        /// once: a 64-byte vector is a struct of four there, and a round at a time it was copied through the stack and
+        /// its quarters loaded from it again.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static (Vector128<byte>, Vector128<byte>, Vector128<byte>, Vector128<byte>) Quarters(
-            Vector512<byte> indices) =>
-            Avx512Vbmi.IsSupported
-                ? default
-                : (indices.GetLower().GetLower(), indices.GetLower().GetUpper(), indices.GetUpper().GetLower(),
-                    indices.GetUpper().GetUpper());
+        private static int PermuteRun<T, TFormatter, TDirection>(ref byte source, ref byte destination, int last,
+            bool align = false)
+            where TFormatter : struct, INinoFormatter<T>
+            where TDirection : struct, INinoDirection
+        {
+            if (last < 0)
+                return 0;
+            int from = typeof(TDirection) == typeof(NinoWrites) ? Unsafe.SizeOf<T>() : NinoBlockPlan<T, TFormatter>.Size;
+            int to = typeof(TDirection) == typeof(NinoWrites) ? NinoBlockPlan<T, TFormatter>.Size : Unsafe.SizeOf<T>();
+            int tables = typeof(TDirection) == typeof(NinoWrites)
+                ? NinoBlockPlan<T, TFormatter>.WireTables64
+                : NinoBlockPlan<T, TFormatter>.MemoryTables64;
+            var indices = typeof(TDirection) == typeof(NinoWrites)
+                ? NinoBlockPlan<T, TFormatter>.ToWire64
+                : NinoBlockPlan<T, TFormatter>.ToMemory64;
+            bool pads = typeof(TDirection) != typeof(NinoWrites) && NinoBlockPlan<T, TFormatter>.PermutePads;
+            var keep = pads ? NinoBlockPlan<T, TFormatter>.KeepMemory64 : default;
+            int step = NinoBlockPlan<T, TFormatter>.PerVector;
+            Vector128<byte> q0 = default, q1 = default, q2 = default, q3 = default;
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                q0 = indices.GetLower().GetLower();
+                q1 = indices.GetLower().GetUpper();
+                q2 = indices.GetUpper().GetLower();
+                q3 = indices.GetUpper().GetUpper();
+            }
+
+            ref byte lastSource = ref Unsafe.Add(ref source, (nint)last * from);
+            ref byte end = ref Unsafe.Add(ref destination, (nint)last * to);
+            int width = Avx512Vbmi.IsSupported ? 64 : 16;
+            bool aligns = align && Aligns(step, to, width);
+            ref byte stop = ref aligns && last >= AlignedRun / to ? ref destination : ref end;
+            while (true)
+            {
+                do
+                {
+                    Permute64(ref source, ref destination, indices, tables, q0, q1, q2, q3, keep, pads);
+                    source = ref Unsafe.Add(ref source, step * from);
+                    destination = ref Unsafe.Add(ref destination, step * to);
+                } while (!Unsafe.IsAddressGreaterThan(ref destination, ref stop));
+
+                if (!aligns || Unsafe.AreSame(ref stop, ref end))
+                    break;
+                stop = ref end;
+                nint back = PastBoundary(ref destination, to, width);
+                source = ref Unsafe.Subtract(ref source, back * from);
+                destination = ref Unsafe.Subtract(ref destination, back * to);
+            }
+
+            if (Unsafe.IsAddressLessThan(ref destination, ref Unsafe.Add(ref end, step * to)))
+                Permute64(ref lastSource, ref end, indices, tables, q0, q1, q2, q3, keep, pads);
+            return last + step;
+        }
 
         /// <summary>
-        /// One permute of
-        /// <see cref="Permute64(ref byte, nint, ref byte, nint, Vector512{byte}, int, Vector512{byte}, bool)"/>; on
-        /// Arm64 each 16 bytes written by one lookup in the quarters <paramref name="tables"/> names
+        /// One 64-byte byte permute: each byte written is the source byte its index names. AVX-512 VBMI's permute,
+        /// which reads only an index's low six bits (so a padding byte, index 0x80, takes some byte, cleared by
+        /// <paramref name="keep"/> where <paramref name="pads"/>), or on Arm64 table lookups, 0 at index 0x80: each 16
+        /// bytes written by one in the quarters <paramref name="tables"/> names
         /// (<see cref="NinoBlockPlan{T, TFormatter}.WireTables64"/>), each quarter loaded once.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -186,7 +252,10 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// A lookup of <paramref name="index"/> in the consecutive quarters <paramref name="table"/> names (its low two
-        /// bits the first, the next two their count less one), whose indices count from the first.
+        /// bits the first, the next two their count less one), whose indices count from the first. Three and four are put
+        /// into their tuple by field, once all are chosen: its constructor is too large for the JIT to inline at every
+        /// call site, and a call there moved the registers around it to the stack, in whichever type's loop was compiled
+        /// first; with a choice between two of the fields' stores .NET 10 wrote the tuple to the stack each round.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Table64(Vector128<byte> t0, Vector128<byte> t1, Vector128<byte> t2,
@@ -203,10 +272,21 @@ namespace Nino.Core.Internal
                         : first == 1 ? AdvSimd.Arm64.VectorTableLookup((t1, t2), index)
                         : AdvSimd.Arm64.VectorTableLookup((t2, t3), index);
                 case 2:
-                    return first == 0 ? AdvSimd.Arm64.VectorTableLookup((t0, t1, t2), index)
-                        : AdvSimd.Arm64.VectorTableLookup((t1, t2, t3), index);
+                    var a = first == 0 ? t0 : t1;
+                    var b = first == 0 ? t1 : t2;
+                    var c = first == 0 ? t2 : t3;
+                    (Vector128<byte>, Vector128<byte>, Vector128<byte>) three;
+                    three.Item1 = a;
+                    three.Item2 = b;
+                    three.Item3 = c;
+                    return AdvSimd.Arm64.VectorTableLookup(three, index);
                 default:
-                    return AdvSimd.Arm64.VectorTableLookup((t0, t1, t2, t3), index);
+                    (Vector128<byte>, Vector128<byte>, Vector128<byte>, Vector128<byte>) four;
+                    four.Item1 = t0;
+                    four.Item2 = t1;
+                    four.Item3 = t2;
+                    four.Item4 = t3;
+                    return AdvSimd.Arm64.VectorTableLookup(four, index);
             }
         }
     }

@@ -245,3 +245,12 @@ queues](#priority-queues).
   Use the same snapshot for x86 value types with references. The prior cursor-item gate missed `(string, int)`,
   so #531 sent it through `TryWrite` and `NinoGather.WriteReversed`; A/B 48924007546 showed a loss on EPYC 9V45.
   Compare those listings to `ProducerConsumerFormatter.WriteOtherSnapshot` and its span writer.
+- Count a `ConcurrentStack<T>` of wire-layout values and fill the reservation backwards in a second walk
+  (`ConcurrentStackNodes.TryWrite`) until a form with one walk has no losers. Up to about 64 nodes the two walks run
+  beside each other; above that each takes 3 cycles a node, so 1,000 `int` took about 6,000 local Arm64 cycles and
+  LuminPack's one walk 5,500. 22 builds were timed, each lost somewhere: appending and `Span.Reverse()` nearly halves
+  large stacks of small values, but a 40-byte struct takes 1.5 times as long and 1 to 10 `int` 3 to 6 cycles more; a
+  limit on the count puts a second compare into its loop, which pushes the walks apart (24 to 100 `int`: 4 to 19 %
+  slower). The best one, values up to 8 bytes filling a 512-byte window on the stack from its end, took 0.80 at 32
+  `int`, 0.45 at 200 and 0.55 at 1,000, but 1.05 to 1.10 at 1 to 4 values (1 to 2 cycles), and its wide loads of values
+  just stored narrow may not forward on x64. Measure that one on native x64 before trying another.

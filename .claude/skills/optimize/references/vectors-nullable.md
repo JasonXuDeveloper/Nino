@@ -11,7 +11,7 @@ carrying such a threshold or verdict there (`benchmark`).
 
 Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flags), [Fresh reads](#fresh-reads),
 [Writes](#writes), [Nullable bool reads](#nullable-bool-reads),
-[Four-slot writes and short reads](#four-slot-writes-and-short-reads).
+[Four-slot writes and short reads](#four-slot-writes-and-short-reads), [Single values](#single-values).
 
 ## Rules
 
@@ -46,6 +46,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   Xeon 6975P wrote `long?[]` 1.47x, `Vec3?[]` 1.38x and `int?` collections 1.16-1.24x slower, while Zen 4/5 were on
   par but `Vec3?[]`, 0.84 (9V45) and 0.91 (9V74) of the `vpsubb` + `vpandq` form; reads and raw structs unchanged
   (run 47243747397, net10.0 build; the old "GFNI moved no T? case", run 43600970932, timed the net8.0 build, #301).
+- Read a single present `T?` over 16 bytes as its flag and one copy of T's bytes where T starts below offset 8, take
+  T's offset from its address, and keep no value alive across the cold recycle call (M4, .NET 8, 10 and 11; x64
+  listings only; Single values).
 
 ## Layout and presence flags
 
@@ -724,3 +727,32 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   took 11.6 → 9.5 ns before the ownership check was tightened for generic span callers.
   The per-slot fused copy lost at 1,000, and a four-slot fused flag copy also failed to improve 1,000 reliably.
   Keep the existing large-run validators and bulk copies.
+
+## Single values
+
+The top-level `T?`, a nullable member and a nullable element of a formatted collection all end in
+`Reader.ReadNullableRaw` / `ReadCursorNullableRaw` and `NullableWords<T>`. Numbers are cycles on an M4.
+
+- Read a present `T?` of more than 16 bytes as a flag store and one unaligned block copy of T's bytes where T starts
+  below offset 8, and leave one at offset 8 to the JIT. Why: the JIT read T into a local and copied that; the block goes
+  straight to the slot, but a T at offset 8 already had one aligned copy. Evidence (before → after): `Guid?` new
+  9.7 → 7.3 and into a slot 5.3 → 4.1 on .NET 11, new 14.7 → 11.0 on .NET 8 and 13.8 → 10.3 on .NET 10; a packed struct
+  of 17 bytes 15.4 → 11.5 and 15.4 → 13.5; `decimal?` with the block 6.6 → 7.3, so it keeps its copy.
+- Take T's offset in `T?` from the value's address, never from `SizeOf<T?>() - SizeOf<T>()`. Why: a T whose explicit
+  size is no multiple of its alignment has the bytes that round `T?` up behind it. Two ints with
+  `StructLayout(Size = 9)` lie at offset 4 where the sizes say 7, and single reads and members of such a `T?` came back
+  shifted, without an exception (`TopLevelFastPathTests.NullablesRoundTripAsPresenceAndRawBytes`, sizes 9 to 11).
+- Keep nothing a single read needs across the cold recycle call: a value or an address needed after a call takes a
+  callee-saved register, which every read then saves and loads, also those that never call. Evidence: with the slot
+  cleared before the call (#608) a single present `SimpleStruct?` took 6.5 instead of 5.0; a helper that returns the
+  null (`value = Recycle(value)`) took 5.0 again. A loop wants the opposite: over a `Dictionary<int, int?>` the slot's
+  address must not live past the call ([jit.md](jit.md#registers)). List both when this helper changes.
+- Do not read `HasValue` of the caller's local on a read path: it splits the local into its fields, which then join
+  through the stack to be returned (30 → 39 to 46 instructions, 5.0 → 8.3). Test the presence byte of the data. Merging
+  that test with the recycler's flag behind the size check sent every null at the end of the data to the cold call.
+- Time a single value new and into a slot, present, null, random, and null until Tier1 and present after
+  ([jit.md](jit.md#tests-that-must-fold)), over six to eight processes, with a type the change does not touch as the
+  control: identical code moved by whole cycles between processes, so read the instruction count first.
+- Raw `T?` arrays written from about 800 bytes on take the time of a bare copy of the same bytes (800 bytes 41.6
+  against 41.7, 1,600 bytes 81.3 against 81.0), with 22 % fewer instructions than main's loop at the same cycles: the
+  only thing left to win there is runs of a few slots (256 bytes 14.8 against main's 17.2 and a copy's 14.5).

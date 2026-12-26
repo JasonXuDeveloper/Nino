@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -49,6 +51,174 @@ public class TupleAndKeyValuePairTests
             NinoDeserializer.Deserialize(bytes, ref read);
         }
     }
+
+    /// <summary>
+    /// Pairs with a tuple, a value tuple or a pair as the value, the key or both, in a map, a map with freed entries, an
+    /// array and the collections that keep them elsewhere: a run of them is one loop over all their items, and writes
+    /// what the items write one by one, null tuples among them.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    [DataRow(4)]
+    [DataRow(7)]
+    [DataRow(8)]
+    [DataRow(300)]
+    public void PairsOfTuplesWriteTheBytesOfTheirItems(int count) => PairsOfTuples(count, cut: false);
+
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// The same pairs cut after every byte, against an inaccessible page: rejected, and nothing past the cut is read.
+    /// </summary>
+    [TestMethod, DoNotParallelize]
+    [DataRow(1)]
+    [DataRow(4)]
+    [DataRow(8)]
+    public void PairsOfTuplesReadNothingPastTheirData(int count) => PairsOfTuples(count, cut: true);
+#endif
+
+    private static void PairsOfTuples(int count, bool cut)
+    {
+        void PairsOf<TKey, TValue>(Func<int, TKey> key, Func<int, TValue> value, bool linked = false)
+        {
+            string shape = $"{typeof(TKey)}, {typeof(TValue)}";
+            var pairs = Enumerable.Range(0, count).Select(i => new KeyValuePair<TKey, TValue>(key(i), value(i))).ToArray();
+#if NET8_0_OR_GREATER
+            if (cut)
+            {
+                RejectsCuts(pairs, shape);
+                return;
+            }
+#endif
+            RoundTripsInCollections(pairs, linked, shape);
+        }
+
+        Guid Id(int i) => new(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        string Text(int i) => i % 7 == 3 ? null : new string((char)('a' + i % 26), i % 40) + (i % 5 == 0 ? "\u4e2d" : "");
+
+        Tuple<int, string> Mixed(int i) => i % 5 == 4 ? null : Tuple.Create(-i, Text(i));
+        PairsOf(i => i, Mixed, linked: true);
+        PairsOf(i => (long)i << 33, Mixed);
+        PairsOf(i => "key " + i, Mixed);
+        PairsOf(Id, Mixed);
+        PairsOf(i => (i, (byte)i), Mixed);
+        PairsOf(i => (i, i % 2 == 0), Mixed);
+        PairsOf(i => i, i => i % 5 == 4 ? null : Tuple.Create(i, (long)-i));
+        PairsOf(i => i, i => i % 5 == 4 ? null : Tuple.Create(Text(i)));
+        PairsOf(i => i, i => Tuple.Create(Text(i), i % 2 == 0, Id(i)));
+        PairsOf(i => i, i => Tuple.Create((byte)i, Text(i), (int?)i, i * 0.5));
+        PairsOf(i => i, i => Tuple.Create((short)i, Text(i), Id(i), Text(i + 1), (long)i, (byte)i, Text(i + 2)));
+        PairsOf(i => i, i => Tuple.Create(i, Text(i), i, i, Text(i + 1), i, i, Text(i + 2)));
+
+        (int, string) Exact(int i) => (-i, Text(i));
+        PairsOf(i => i, Exact, linked: true);
+        PairsOf(i => (long)i << 33, Exact);
+        PairsOf(i => "key " + i, Exact, linked: true);
+        PairsOf(Id, Exact);
+        PairsOf(i => (i, (byte)i), Exact);
+        PairsOf(i => (i, i % 2 == 0), Exact);
+        PairsOf(i => i, i => ValueTuple.Create(Text(i)));
+        PairsOf(i => i, i => (Text(i), Text(i + 1)));
+        PairsOf(i => i, i => (Text(i), i % 2 == 0));
+        PairsOf(i => i, i => (Text(i), Id(i), Text(i + 1)));
+        PairsOf(i => i, i => (i, Exact(i)));
+        PairsOf(i => i, i => (i, Text(i), i, i, Text(i + 1), i, i, Text(i + 2)));
+        PairsOf(i => i, i => new KeyValuePair<int, string>(-i, Text(i)));
+        PairsOf(i => "key " + i, i => new KeyValuePair<string, Guid>(Text(i), Id(i)));
+
+        Tuple<int, string> Key(int i) => Tuple.Create(i, Text(i));
+        PairsOf(Key, i => -i);
+        PairsOf(Key, i => (long)i << 33);
+        PairsOf(Key, Id);
+        PairsOf(Key, Text);
+        PairsOf(Key, i => i % 2 == 0);
+        PairsOf(Key, i => i % 3 == 0 ? (int?)null : i);
+        PairsOf(Key, Mixed);
+        PairsOf(i => Tuple.Create(i, (long)-i), i => -i);
+        PairsOf(i => Tuple.Create(Text(i), i, Text(i + 1)), Text);
+
+        (int, string) ExactKey(int i) => (i, Text(i));
+        PairsOf(ExactKey, i => -i);
+        PairsOf(ExactKey, i => (long)i << 33);
+        PairsOf(ExactKey, Id);
+        PairsOf(ExactKey, Text);
+        PairsOf(ExactKey, i => i % 2 == 0);
+        PairsOf(ExactKey, i => i % 3 == 0 ? (int?)null : i);
+        PairsOf(ExactKey, Exact);
+        PairsOf(i => (Text(i), i, Text(i + 1)), Text);
+        PairsOf(i => (i, Text(i), i, i, Text(i + 1), i, i, Text(i + 2)), i => -i);
+        PairsOf(i => new KeyValuePair<int, string>(i, Text(i)), i => -i);
+    }
+
+    private static void RoundTripsInCollections<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, bool linked,
+        string shape)
+    {
+        byte[] bytes = OneByOne(pairs);
+        RoundTrips(pairs, bytes, shape);
+        if (linked)
+        {
+            RoundTrips(new Queue<KeyValuePair<TKey, TValue>>(pairs), bytes, shape);
+            RoundTrips(new LinkedList<KeyValuePair<TKey, TValue>>(pairs), bytes, shape);
+        }
+
+        var map = new Dictionary<TKey, TValue>(pairs);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(map), shape);
+        var read = NinoDeserializer.Deserialize<Dictionary<TKey, TValue>>(bytes);
+        CollectionAssert.AreEqual(pairs, read.ToArray(), shape);
+        for (int i = 1; i < pairs.Length; i += 3)
+            map.Remove(pairs[i].Key);
+        bytes = OneByOne(map.ToArray());
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(map), shape);
+        NinoDeserializer.Deserialize(bytes, ref read);
+        CollectionAssert.AreEquivalent(map.ToArray(), read.ToArray(), shape);
+
+        if (typeof(TKey).IsValueType)
+            return;
+        for (int i = 0; i < pairs.Length; i += 4) // null keys, which no map has
+            pairs[i] = new KeyValuePair<TKey, TValue>(default, pairs[i].Value);
+        RoundTrips(pairs, OneByOne(pairs), shape);
+    }
+
+    private static void RoundTrips<T>(T value, byte[] bytes, string shape) where T : IEnumerable
+    {
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(value), shape);
+        CollectionAssert.AreEqual(value.Cast<object>().ToArray(),
+            NinoDeserializer.Deserialize<T>(bytes).Cast<object>().ToArray(), shape);
+    }
+
+#if NET8_0_OR_GREATER
+    private static void RejectsCuts<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, string shape)
+    {
+        byte[] bytes = OneByOne(pairs);
+        for (int length = 0; length < bytes.Length; length++)
+        {
+            var cut = GuardedMemory.AtEnd(bytes.AsSpan(0, length));
+            if (cut.Length != length)
+                Assert.Inconclusive("Guard pages are unavailable.");
+            Rejects(cut, (KeyValuePair<TKey, TValue>[])null, shape);
+            Rejects(cut, (Dictionary<TKey, TValue>)null, shape);
+            Rejects(cut, new Dictionary<TKey, TValue>(pairs), shape);
+        }
+    }
+
+    private static void Rejects<T>(ReadOnlySpan<byte> data, T into, string shape)
+    {
+        try
+        {
+            NinoDeserializer.Deserialize(data, ref into);
+        }
+        catch (NinoDataException)
+        {
+            return;
+        }
+
+        Assert.Fail($"{shape}, {typeof(T)}, {data.Length} bytes");
+    }
+#endif
+
+    private static byte[] OneByOne<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs) =>
+        BitConverter.GetBytes(pairs.Length).Concat(pairs.SelectMany(pair =>
+            NinoSerializer.Serialize(pair.Key).Concat(NinoSerializer.Serialize(pair.Value)))).ToArray();
 
     [TestMethod]
     public void TestTuple()

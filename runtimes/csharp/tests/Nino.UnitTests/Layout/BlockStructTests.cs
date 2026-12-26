@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.UnitTests.Subset.Blocks;
 
 #nullable disable
@@ -213,6 +217,208 @@ public class BlockStructTests
         RejectsBools(Waypoint, 15, 14);
         RejectsBools(Dated, 15, 14);
     }
+
+#if NET8_0_OR_GREATER
+    private static int Int(int i) => i * 0x12345677;
+
+    private static long Long(int i) => i * 0x123456789ABCDEF1;
+
+    private static DateTimeOffset Date(int i) =>
+        new(637_000_000_000_000_000 + i * 1_000_003L, TimeSpan.FromMinutes((i % 29 - 14) * 30));
+
+    /// <summary>
+    /// The static generic method <paramref name="test"/> of this class for blocks of every kind the kernels tell apart:
+    /// their size and that of their values, where their padding lies, the bools and dates they check.
+    /// </summary>
+    private static void EveryBlock(string test)
+    {
+        Resolved(test, i => (Int(i), Long(i)));
+        Resolved(test, i => (Long(i), Int(i)));
+        Resolved(test, i => ((byte)Int(i), Int(-i)));
+        Resolved(test, i => ((short)Int(i), Int(-i)));
+        Resolved(test, i => ((byte)Int(i), (short)Int(-i)));
+        Resolved(test, i => ((short)Int(i), (byte)Int(-i), (short)i));
+        Resolved(test, i => ((byte)Int(i), Long(i)));
+        Resolved(test, i => ((short)Int(i), Long(i)));
+        Resolved(test, i => ((byte)Int(i), Long(i), (short)Int(-i)));
+        Resolved(test, i => (Long(i), Int(i), Long(-i)));
+        Resolved(test, i => (Long(i), (short)Int(i), Long(-i), i + 0.1));
+        Resolved(test, i => (BitConverter.Int64BitsToDouble(Long(i)), Long(-i), i + 0.1, i / 3f, (byte)Int(i)));
+        Resolved(test, i => (Long(i), Long(-i), i + 0.1, (byte)Int(i)));
+        Resolved(test, i => (Long(i), Long(-i), i + 0.1, Int(i)));
+        Resolved(test, i => (Long(i), Long(-i), i + 0.1, Int(i), (short)Int(-i), (byte)i));
+        Resolved(test, i => new BlockSeventeenOf32 { T = (Long(i), Long(-i), (byte)Int(i)) });
+        Resolved(test, i => new BlockTwentyFourOf32 { T = (Long(i), Long(-i), Long(i + 1)) });
+        Resolved(test, i => (Int(i), i % 3 == 0));
+        Resolved(test, i => (Long(i), i % 3 == 0));
+        Resolved(test, i => (Long(i), i % 3 == 0, Long(-i)));
+        Resolved(test, Date);
+        Resolved(test, i => (Int(i), Date(i)));
+        Resolved(test, i => new BlockFourOfEight { T = ((byte)i, (byte)Int(i), (short)Int(-i)) });
+        Resolved(test, i => new BlockThreeOfEight { T = ((byte)Int(i), (short)Int(-i)) });
+        Resolved(test, i => new BlockFiveOfSix { T = ((byte)Int(i), (short)Int(-i)), S = (short)(i * 0x1357) });
+        Resolved(test, Tuple);
+        Resolved(test, Auto);
+        Resolved(test, Pair);
+        Resolved(test, Props);
+        Resolved(test, Waypoint);
+        Resolved(test, Nested);
+        Resolved(test, Dated);
+    }
+
+    // With the formatter the resolver binds to the type: a generated one is internal to the Subset assembly.
+    private static void Resolved<T>(string test, Func<int, T> create) =>
+        typeof(BlockStructTests).GetMethod(test, BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(typeof(T), ((NinoFormatterBase)NinoFormatterCache<T>.Instance).StructType)
+            .Invoke(null, BindingFlags.DoNotWrapExceptions, null, new object[] { create }, null);
+
+    /// <summary>
+    /// The kernels themselves on runs of every length up to several vectors, around those from which their stores start
+    /// on a boundary or sixteen prefixes are written at a time, and long ones, the bytes they write at every place in a
+    /// cache line: the blocks are those of the values one at a time (a mapped write never asks the formatter for one),
+    /// the values those the formatter reads one at a time into cleared memory. The bytes they read lie right after an
+    /// inaccessible page, then right before one, and those around the bytes they write stay as they were.
+    /// </summary>
+    [TestMethod, DoNotParallelize]
+    public void RunsOfEveryLengthMoveTheirBytesOnly() => EveryBlock(nameof(MovesRuns));
+
+    private static unsafe void MovesRuns<T, TFormatter>(Func<int, T> create)
+        where T : unmanaged where TFormatter : struct, INinoFormatter<T>
+    {
+        int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>();
+        bool mapped = Core.Internal.NinoBlockPlan<T, TFormatter>.Mapped, dates = HoldsDate(typeof(T));
+        // NinoBlocks.Find finds an auto-property by the bytes of a marked value, and optimized code
+        // (DOTNET_TieredCompilation=0) leaves out the padding of a tuple: BlockProps then moves a value at a time.
+        if (typeof(T) != typeof(BlockProps))
+#if NINO_CORE_NETSTANDARD
+            Assert.AreEqual(!dates, mapped, typeof(T).ToString()); // That build has no map of a date.
+#else
+            Assert.IsTrue(mapped, typeof(T).ToString());
+#endif
+        var all = Padding.Zeroed(Enumerable.Range(0, 1000).Select(create).ToArray());
+        var allBlocks = new byte[all.Length * size];
+        for (int i = 0; i < all.Length; i++)
+            default(TFormatter).WriteFixed(in all[i], ref allBlocks[i * size]);
+        // Padding is read as zero, but for the two bytes after a date's minutes where they are a short (.NET 8): the
+        // formatter writes an int.
+        var read = new T[all.Length];
+        for (int i = 0; i < all.Length; i++)
+            default(TFormatter).ReadBlock(ref read[i], ref allBlocks[i * size]);
+        if (dates && Core.Internal.ValueViews.DateTimeOffsetMinutesSize == sizeof(short))
+            CollectionAssert.AreEqual(all, read);
+        else
+            SameBytes(all, read, typeof(T).ToString());
+        // The bytes of a value no field covers: 0xAB in the values written, none of which may reach a block.
+        var ones = new T[1];
+        MemoryMarshal.AsBytes(ones.AsSpan()).Fill(0xFF);
+        var fields = MemoryMarshal.AsBytes(Padding.Zeroed(ones).AsSpan()).ToArray();
+
+        foreach (int length in Enumerable.Range(1, 70).Concat(Enumerable.Range(1024 / size - 1, 4))
+                     .Concat(Enumerable.Range(1024 / sizeof(T) - 1, 4)).Concat(Enumerable.Range(127, 17))
+                     .Concat(new[] { 300, all.Length }).Distinct())
+        {
+            var values = MemoryMarshal.AsBytes(read.AsSpan(0, length)).ToArray();
+            var padded = MemoryMarshal.AsBytes(all.AsSpan(0, length)).ToArray();
+            for (int i = 0; i < padded.Length; i++)
+                if (fields[i % sizeof(T)] == 0)
+                    padded[i] = 0xAB;
+            var blocks = allBlocks.AsSpan(0, length * size).ToArray();
+            foreach (bool start in new[] { true, false })
+            {
+                string what = $"{typeof(T)}[{length}] {(start ? "after" : "before")} the page";
+                fixed (byte* at = Guarded(padded, start))
+                {
+                    byte* from = at;
+                    WritesOnly(blocks, 1, to => Core.Internal.NinoBlockCollections.WriteAll<T, TFormatter>(
+                        ref *(byte*)to, ref *(T*)from, length, size), "write " + what);
+                    if (mapped)
+                        WritesOnly(blocks, 16, to =>
+                            Core.Internal.NinoBlockCollections.WriteMapped<T, MapOnly<T, TFormatter>>(
+                                ref *(byte*)to, ref *(T*)from, length), "mapped write " + what);
+                }
+
+                fixed (byte* at = Guarded(blocks, start))
+                {
+                    byte* from = at;
+                    WritesOnly(values, 4, to => Core.Internal.NinoBlockCollections.ReadAll<T, TFormatter>(
+                        ref *from, ref *(T*)to, length, size), "read " + what);
+                }
+            }
+        }
+    }
+
+    private static bool HoldsDate(Type type) => type == typeof(DateTimeOffset) || !type.IsPrimitive &&
+        type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Any(field => HoldsDate(field.FieldType));
+
+    /// <summary>The blocks of a formatter without its way to write one: a run of them that asks for it fails.</summary>
+    private struct MapOnly<T, TFormatter> : INinoFormatter<T> where TFormatter : struct, INinoFormatter<T>
+    {
+        public int FixedSize => default(TFormatter).FixedSize;
+
+        public NinoBlockMap BlockMap() => default(TFormatter).BlockMap();
+
+        public void Serialize(T value, ref Writer writer) => throw new NotSupportedException();
+
+        public void Deserialize(ref Reader reader, ref T value) => throw new NotSupportedException();
+    }
+
+    private static Span<byte> Guarded(byte[] data, bool start)
+    {
+        var guarded = start ? GuardedMemory.AtStart(data) : GuardedMemory.AtEnd(data);
+        return guarded.IsEmpty ? data : guarded;
+    }
+
+    /// <summary>
+    /// <paramref name="write"/> writes <paramref name="expected"/> where it is told to, every <paramref name="step"/>
+    /// bytes of a cache line, over other bytes, and nothing in the 64 bytes before and after.
+    /// </summary>
+    private static unsafe void WritesOnly(byte[] expected, int step, Action<IntPtr> write, string what)
+    {
+        var room = GC.AllocateUninitializedArray<byte>(expected.Length + 256, pinned: true);
+        byte* line = (byte*)(((nuint)Unsafe.AsPointer(ref room[0]) + 127) / 64 * 64);
+        for (int place = 0; place < 64; place += step)
+        {
+            var around = new Span<byte>(line + place - 64, expected.Length + 128);
+            around.Fill(0xCC);
+            write((IntPtr)(line + place));
+            int at = around.Slice(64, expected.Length).CommonPrefixLength(expected);
+            Assert.AreEqual(expected.Length, at, $"{what} at {place}: byte {at} is wrong");
+            Assert.IsTrue(around[..64].IndexOfAnyExcept((byte)0xCC) < 0 && around[^64..].IndexOfAnyExcept((byte)0xCC) < 0,
+                $"{what} at {place}: bytes around it written");
+        }
+    }
+
+    /// <summary>
+    /// A bool other than 0 or 1 in each value of a run of each length, wherever the kernels' groups, the ones that reach
+    /// back over them and the values after them start: rejected, and no value is left behind.
+    /// </summary>
+    [TestMethod]
+    public void RunsWithAnInvalidBoolAreCleared() => EveryBlock(nameof(RejectsRuns));
+
+    private static unsafe void RejectsRuns<T, TFormatter>(Func<int, T> create)
+        where T : unmanaged where TFormatter : struct, INinoFormatter<T>
+    {
+        if (Core.Internal.NinoBlockPlan<T, TFormatter>.Description.Bools is not { } bools)
+            return;
+        int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>();
+        for (int length = 1; length <= 40; length++)
+        {
+            var blocks = new byte[length * size];
+            for (int i = 0; i < length; i++)
+                default(TFormatter).WriteFixed(create(i), ref blocks[i * size]);
+            foreach (int at in bools.SelectMany(offset => Enumerable.Range(0, length).Select(i => i * size + offset)))
+            {
+                byte valid = blocks[at];
+                blocks[at] = 2;
+                WritesOnly(new byte[length * sizeof(T)], 64, to => Assert.ThrowsExactly<NinoDataException>(() =>
+                    Core.Internal.NinoBlockCollections.ReadAll<T, TFormatter>(ref blocks[0], ref *(T*)to, length, size)),
+                    $"{typeof(T)}[{length}], byte {at}");
+                blocks[at] = valid;
+            }
+        }
+    }
+#endif
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     /// <summary>

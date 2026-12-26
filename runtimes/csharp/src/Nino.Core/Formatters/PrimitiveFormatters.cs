@@ -267,7 +267,7 @@ namespace Nino.Core
             }
 
             T body = slot.GetValueOrDefault();
-            if (available - 1 < default(TFormatter).RequiredWriteSpace)
+            if (available <= default(TFormatter).RequiredWriteSpace)
                 NinoThrow.ModifiedDuringWrite();
             destination = NinoWire.NotNull;
             return 1 + default(TFormatter).WriteAt(ref Unsafe.Add(ref destination, 1), available - 1,
@@ -411,21 +411,8 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        int INinoFormatter<T?>.ReadAt(ref byte source, int available, ref T? value)
-        {
-            int size = NinoLayout<T>.Size;
-            if ((uint)size < (uint)available && source == NinoWire.NotNull)
-            {
-                value = NinoLayout<T>.Read(ref Unsafe.Add(ref source, 1));
-                return 1 + size;
-            }
-
-            // Only null is left: no byte, a value without its bytes and a byte other than 0 or 1 throw.
-            if (available <= 0 || source != NinoWire.Null)
-                NinoThrow.NotNull(available <= 0 ? -1 : source);
-            NinoRecycler.DiscardNullable(ref value);
-            return 1;
-        }
+        int INinoFormatter<T?>.ReadAt(ref byte source, int available, ref T? value) =>
+            Reader.ReadCursorNullableRaw(ref source, available, ref value);
     }
 
     /// <summary>

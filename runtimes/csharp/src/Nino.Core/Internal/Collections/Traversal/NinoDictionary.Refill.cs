@@ -22,22 +22,22 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Refills an existing dictionary with <paramref name="length"/> pairs. When the incoming keys match the
-        /// existing slots in order, eligible raw values can be updated in place. Other raw pairs are cleared and
+        /// Refills an existing dictionary with <paramref name="length"/> pairs. When the incoming keys are the
+        /// existing ones in order, fixed-size values are read into their entries. Other raw pairs are cleared and
         /// rewritten. The general path merges by key and removes missing keys, recycling their values.
         /// </summary>
         public static void Refill(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader)
         {
             int before = dictionary.Count;
             // Exclude impossible shapes before reading the generic statics in reference-type shared code.
-            bool rawValue = !RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() && ValueKind == NinoElementKind.Raw;
-            bool rawPair = rawValue && !RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() && KeyKind == NinoElementKind.Raw;
-            if (rawPair && length == before &&
-                length > 0 && length <= RawOverwriteBytes / RawPairSize && TryOverwriteRawValues(dictionary, length, ref reader))
-                return;
-
-            if (rawValue && NinoKind<TKeyFormatter>.IsString &&
-                length == before && length > 0 && TryRefillOrderedStringKeys(dictionary, length, ref reader))
+            bool fixedValue = !RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() &&
+                              ValueKind != NinoElementKind.PerValue;
+            bool rawKey = !RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() && KeyKind == NinoElementKind.Raw;
+            bool rawPair = fixedValue && rawKey && ValueKind == NinoElementKind.Raw;
+            // Only built-in keys: a user-defined key may compute its hash from mutable state.
+            if (fixedValue && length == before && length > 0 &&
+                (NinoKind<TKeyFormatter>.IsString || rawKey && (typeof(TKey).IsPrimitive || typeof(TKey).IsEnum)) &&
+                TryRefillOrdered(dictionary, length, rawPair || rawKey && NullableValueRun, ref reader))
                 return;
 
             // The capacity check keeps a heavy key run from renting too much memory.
@@ -86,16 +86,23 @@ namespace Nino.Core
             return true;
         }
 
-        // Fixed-size raw values can be replayed by the normal merge if a later key does not match.
+        // Fixed-size values can be replayed by the ordinary path if a later key does not match.
         // A matching key comes from the existing table, so this path does not insert duplicates or change buckets.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryRefillOrderedStringKeys(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
+        private static bool TryRefillOrdered(Dictionary<TKey, TValue> dictionary, int count, bool relinked,
+            ref Reader reader)
         {
-            // Matching keys never visit or extend a bucket. A mismatch goes through the ordinary
-            // merge, which checks the bucket when it inserts a key.
-            if (PairsMayRecycle ||
+            // The count is tested against the data here too, though the header's read rejects it first:
+            // OrderedMergeCursor reads pairs of one size without a test of its own.
+            if ((long)count * MinPairSize > reader.Remaining || PairsMayRecycle ||
                 !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
-                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
+                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse ||
+                !OrderedMergeCursor.EndsMatch(run, ref reader.Peek()))
+                return false;
+
+            // Keys in order never visit a bucket. Where the ordinary path links every pair anew, and so counts the keys
+            // of each bucket, what it would reject must not be read here; a merge counts only the keys it adds.
+            if (relinked && !HashTables.FewCollisions(dictionary, count))
                 return false;
 
             if (!NinoStringRuns.TryReadInPlace(run, default(OrderedMergeCursor), ref reader.Peek(),
@@ -117,49 +124,58 @@ namespace Nino.Core
             public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
             {
                 ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref item);
-                // The formatter gate proves this is a string. Compare without allocating a new key.
-                string key = Unsafe.As<TKey, string>(ref entry.Key);
-                if (!NinoStrings.TryReuseShortLatin1(ref source, available, ref key, out int keySize))
+                int keySize = Unsafe.SizeOf<TKey>();
+                if (NinoKind<TKeyFormatter>.IsString)
+                {
+                    // Compare without allocating a new key.
+                    string key = Unsafe.As<TKey, string>(ref entry.Key);
+                    if (!NinoStrings.TryReuseShortLatin1(ref source, available, ref key, out keySize))
+                        return NinoFlatRuns.Left;
+                }
+                // The count proves only pairs of one size to lie in the data (TryRefillOrdered).
+                else if (ValueKind == NinoElementKind.Slot && available < MinPairSize ||
+                         !IsNumber(ref entry.Key, ref source))
                     return NinoFlatRuns.Left;
+                else if (ValueKind != NinoElementKind.Slot)
+                {
+                    NinoEntryItem<TValue, TValueFormatter>.Read(ref entry.Value, ref Unsafe.Add(ref source, keySize));
+                    return MinPairSize;
+                }
                 return keySize + NinoCursor.ReadAt<TValue, TValueFormatter>(
                     ref Unsafe.Add(ref source, keySize), available - keySize, ref entry.Value);
             }
-        }
 
-        private const int RawOverwriteBytes = 1024;
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryOverwriteRawValues(Dictionary<TKey, TValue> dictionary, int count, ref Reader reader)
-        {
-            // Only built-in scalar equality: a user-defined key may compute its hash from mutable state.
-            if ((!typeof(TKey).IsPrimitive && !typeof(TKey).IsEnum) || count - 1 > NinoLimits.MaxHashCollisions)
-                return false;
-            int keySize = Unsafe.SizeOf<TKey>();
-            long bytes = (long)count * ((long)keySize + Unsafe.SizeOf<TValue>());
-            if (!NinoLayout<TKey>.CopiesAsIs || !NinoLayout<TValue>.CopiesAsIs ||
-                bytes > reader.Remaining || PairsMayRecycle ||
-                !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
-                !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse)
-                return false;
-
-            int size = keySize + Unsafe.SizeOf<TValue>();
-            ref byte source = ref reader.Peek();
-            ref var entries = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First);
-            ref byte cursor = ref source;
-            // Prove that every incoming key is already in its final slot before changing any value.
-            for (int i = 0; i < count; i++, cursor = ref Unsafe.Add(ref cursor, size))
+            /// <summary>Whether the first and the last key of <paramref name="run"/> are the data's, where their
+            /// places are known without reading the pairs: other data mostly differs there, seen before any work.
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool EndsMatch(scoped in NinoRun run, ref byte source)
             {
-                ref TKey key = ref Unsafe.Add(ref entries, i).Key;
-                if (!MemoryMarshal.CreateReadOnlySpan(ref cursor, keySize).SequenceEqual(
-                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), keySize)))
-                    return false;
+                if (NinoKind<TKeyFormatter>.IsString)
+                    return true;
+                nint last = ValueKind == NinoElementKind.Slot ? 0 : run.Count - 1;
+                return IsNumber(ref KeyOf(ref run.First), ref source) &&
+                       IsNumber(ref KeyOf(ref Unsafe.Add(ref run.First, last * run.Stride)),
+                           ref Unsafe.Add(ref source, last * MinPairSize));
             }
 
-            NinoEntries.ReadRawColumn<TValue>(ref Unsafe.Add(ref source, keySize), size,
-                ref Unsafe.As<TValue, byte>(ref entries.Value), Unsafe.SizeOf<CollectionFields.MapEntry<TKey, TValue>>(),
-                count);
-            reader.UnsafeAdvance((int)bytes);
-            return true;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static ref TKey KeyOf(ref byte entry) =>
+                ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).Key;
+
+            /// <summary>Whether <paramref name="key"/>, a built-in number, has the bits at <paramref name="source"/>:
+            /// -0.0 is another key than 0.0 here, and a NaN the same.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool IsNumber(ref TKey key, ref byte source)
+            {
+                if (Unsafe.SizeOf<TKey>() == 1)
+                    return Unsafe.As<TKey, byte>(ref key) == source;
+                if (Unsafe.SizeOf<TKey>() == 2)
+                    return Unsafe.As<TKey, ushort>(ref key) == NinoUnsafe.Read<ushort>(ref source);
+                if (Unsafe.SizeOf<TKey>() == 4)
+                    return Unsafe.As<TKey, uint>(ref key) == NinoUnsafe.Read<uint>(ref source);
+                return Unsafe.As<TKey, ulong>(ref key) == NinoUnsafe.Read<ulong>(ref source);
+            }
         }
 
 #if NET8_0_OR_GREATER

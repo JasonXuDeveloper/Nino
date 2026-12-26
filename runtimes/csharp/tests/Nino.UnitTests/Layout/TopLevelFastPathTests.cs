@@ -58,32 +58,63 @@ public class TopLevelFastPathTests
         CollectionAssert.AreEqual(dates, NinoDeserializer.Deserialize<System.DateTime?[]>(NinoSerializer.Serialize(dates)));
     }
 
-    // 16-byte T? read and written as two words (NullableWords): T at offsets 4, 2, 1 and 8 of the nullable.
+    // T? read as words or as its flag and one block (NullableWords): the bytes, new and into, and what is rejected.
     [TestMethod]
-    public void SixteenByteNullablesRoundTripAsPresenceAndRawBytes()
+    public void NullablesRoundTripAsPresenceAndRawBytes()
     {
+        // 16 bytes, two words: T at offsets 4, 2, 1 and 8 of the nullable.
         CheckNullable(new Packed4 { A = -7, B = 0x0102030405060708 });
         CheckNullable(new Packed2 { A = 0x1234, B = -5, C = long.MinValue + 3 });
         CheckNullable(new Packed1 { A = 0xAB, B = -2, C = 0x0A0B0C0D, D = -0x1122334455667788 });
         CheckNullable(0x7F6E5D4C3B2A1908L);
         CheckNullable(new System.DateTime(2024, 2, 29, 23, 59, 58, System.DateTimeKind.Utc));
+        // Larger, one block: T at offsets 4, 1, 2 and 4; at 8 (decimal) through the JIT's own copy.
+        CheckNullable(new System.Guid("00112233-4455-6677-8899-aabbccddeeff"));
+        CheckNullable(new Packed1Block { A = 0xAB, B = long.MinValue + 5, C = 0x0102030405060708 });
+        CheckNullable(new Packed2Block { A = -2, B = 0x1112131415161718, C = -3 });
+        CheckNullable(new FiveInts { A = 1, B = -2, C = 3, D = -4, E = 0x7A6B5C4D });
+        // A size that is no multiple of the alignment: T? is rounded up behind the value, which still starts at 4.
+        CheckNullable(new OddSizedWords { A = 1, B = -2 });
+        CheckNullable(new OddSizedBlock { A = 1, B = -2, C = 3, D = 0x7A6B5C4D });
+        CheckNullable(-79228162514264.337593543950335m);
+
+        // T's padding is written as zero, whatever memory holds there.
+        var padded = new PaddedWords { A = 1, B = 2, C = 3 };
+        Unsafe.InitBlockUnaligned(ref Unsafe.Add(ref Unsafe.As<PaddedWords, byte>(ref padded), 5), 0xAB, 3);
+        CollectionAssert.AreEqual(new byte[] { 1, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0 },
+            NinoSerializer.Serialize((PaddedWords?)padded));
 
         var holder = new NullableWordsHolder
         {
             Four = new Packed4 { A = 1, B = 2 }, Two = null, One = new Packed1 { A = 3, B = 4, C = 5, D = 6 }, Long = 7,
+            Id = System.Guid.NewGuid(), Block = new Packed1Block { A = 8, B = 9, C = 10 }, Price = 11.5m,
+            Odd = new OddSizedWords { A = 12, B = 13 },
         };
         var read = NinoDeserializer.Deserialize<NullableWordsHolder>(NinoSerializer.Serialize(holder));
         Assert.AreEqual(holder.Four, read.Four);
         Assert.IsNull(read.Two);
         Assert.AreEqual(holder.One, read.One);
         Assert.AreEqual(holder.Long, read.Long);
+        Assert.AreEqual(holder.Id, read.Id);
+        Assert.AreEqual(holder.Block, read.Block);
+        Assert.AreEqual(holder.Price, read.Price);
+        Assert.AreEqual(holder.Odd, read.Odd);
         // Read over present values: the nulls in the data replace them.
-        var over = new NullableWordsHolder { Four = new Packed4 { A = 9 }, Two = new Packed2 { A = 9 }, Long = 9 };
+        var over = new NullableWordsHolder
+        {
+            Four = new Packed4 { A = 9 }, Two = new Packed2 { A = 9 }, Long = 9,
+            Id = System.Guid.NewGuid(), Block = new Packed1Block { A = 9 }, Price = 9,
+            Odd = new OddSizedWords { A = 9 },
+        };
         NinoDeserializer.Deserialize(NinoSerializer.Serialize(new NullableWordsHolder()), ref over);
         Assert.IsNull(over.Four);
         Assert.IsNull(over.Two);
         Assert.IsNull(over.One);
         Assert.IsNull(over.Long);
+        Assert.IsNull(over.Id);
+        Assert.IsNull(over.Block);
+        Assert.IsNull(over.Price);
+        Assert.IsNull(over.Odd);
     }
 
     private static void CheckNullable<T>(T value) where T : unmanaged
@@ -164,6 +195,44 @@ public struct Packed1
     public long D;
 }
 
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
+public struct Packed1Block
+{
+    public byte A;
+    public long B, C;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 2)]
+public struct Packed2Block
+{
+    public short A;
+    public long B, C;
+}
+
+public struct FiveInts
+{
+    public int A, B, C, D, E;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 9)]
+public struct OddSizedWords
+{
+    public int A, B;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 17)]
+public struct OddSizedBlock
+{
+    public int A, B, C, D;
+}
+
+public struct PaddedWords
+{
+    public int A;
+    public byte B;
+    public int C;
+}
+
 [NinoType(format: NinoFormat.VersionTolerant)]
 public class NullableWordsHolder
 {
@@ -171,6 +240,10 @@ public class NullableWordsHolder
     public Packed2? Two;
     public Packed1? One;
     public long? Long;
+    public System.Guid? Id;
+    public Packed1Block? Block;
+    public decimal? Price;
+    public OddSizedWords? Odd;
 }
 
 [NinoType(format: NinoFormat.VersionTolerant)]

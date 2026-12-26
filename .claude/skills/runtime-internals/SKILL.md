@@ -26,6 +26,11 @@ A path through a runtime's internals (`CollectionViews`: the fields of `List<T>`
 Unity; some mirrors also match .NET Framework's class library, which Nino no longer runs on), checks it against an instance with known contents at startup and uses the public API when none matches. Keep
 the fallback (the enumerator) out of line.
 
+- A field found by a layout may be another field, or one the runtime leaves unset: read its value from an instance with
+  known contents before a constant is made of "the field exists". Mono's `Dictionary` matches .NET's 64-bit layout, but
+  where .NET keeps the fast-modulo multiplier it has something that is 0, and an `OrderedDictionary` has the field on
+  32 bits too. While each bucket tested the multiplier for 0 this did not matter; once the loops trusted the offset,
+  every key went to bucket 0, the startup check failed and Mono lost its map paths (#609, `HashTables.WithMultiplier`).
 - Capture the published head of an exact CoreCLR `ConcurrentStack<T>` once when writing raw elements. On the
   checked .NET 8 and 10 layouts, popping and clearing replace the head and keep the published chain intact. Count
   that chain, reserve once and walk it again to write bottom to top. Check field shape and offsets before using

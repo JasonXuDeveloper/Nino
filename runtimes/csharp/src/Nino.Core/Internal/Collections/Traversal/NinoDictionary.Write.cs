@@ -127,33 +127,45 @@ namespace Nino.Core
             {
                 writer.WriteLength(count);
                 // Keyed dispatch decides at its generated entry, including whether any case can benefit.
-                if (!typeof(TValue).IsValueType && !NinoKind<TValueFormatter>.KeyedRuns &&
-                    ValueOffset >= 0 && count > NinoKind<TValueFormatter>.PrefetchThreshold &&
-                    NinoPrefetch.Start<TValueFormatter>(run.Items(ValueOffset), read: false))
-                {
-                    // Prefetch the values, but pass complete entries to the existing key and value writers.
-                    var chunks = new NinoPrefetch.Chunks<TValueFormatter>(in run, ValueOffset);
-                    while (chunks.Next(out var chunk))
-                        WritePairs(NinoRun.Unscoped(chunk), ref writer);
-                    return;
-                }
-
-                WritePairs(run, ref writer);
+                if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.KeyedWrite ||
+                    typeof(TValue).IsValueType || count <= NinoKind<TValueFormatter>.PrefetchThreshold ||
+                    ValueOffset < 0 || !WritePrefetched(run, ref writer))
+                    WritePairs(run, ref writer);
             }
+        }
+
+        /// <summary>
+        /// Prefetches the values of many entries, by chunks, but passes complete entries to the existing key and value
+        /// writers. Nothing is written when the values are not worth it. Out of line: its chunks' frame was cleared for
+        /// every dictionary of class values, however small. The run by value: its address would keep the caller's in
+        /// memory.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool WritePrefetched(NinoRun run, ref Writer writer)
+        {
+            if (!NinoPrefetch.Start<TValueFormatter>(run.Items(ValueOffset), read: false))
+                return false;
+            var chunks = new NinoPrefetch.Chunks<TValueFormatter>(in run, ValueOffset);
+            while (chunks.Next(out var chunk))
+                WritePairs(NinoRun.Unscoped(chunk), ref writer);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WritePairs(NinoRun run, ref Writer writer)
         {
-            if (NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyOffset, ValueOffset))
-                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
-            else if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
+            // A call that takes the run by reference gets a copy made for it: given the run's own address, one of them
+            // kept it in memory for all.
+            if (NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.KeyedWrite ||
+                NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Mixed)
                 NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.WriteRun(run, ref writer);
             else if (!CursorPairs)
-                NinoRuns.WriteEach<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
-                    run, NinoRuns.NoLength, ref writer);
+                NinoItems.WriteEach<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
             else
-                NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
+            {
+                var pairs = run;
+                NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(in pairs, KeyOffset, ValueOffset, ref writer);
+            }
         }
 
         /// <summary>

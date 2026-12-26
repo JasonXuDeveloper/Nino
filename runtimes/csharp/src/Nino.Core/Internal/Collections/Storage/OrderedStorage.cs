@@ -99,11 +99,12 @@ namespace Nino.Core.Internal
 
             internal static HashOffsets Find()
             {
-                var map = new OrderedDictionary<TKey, TValue>();
+                var map = new OrderedDictionary<TKey, TValue>(3);
                 int count = ObjectFields.OffsetOf(map, ref Count(map));
-                return new HashOffsets(ObjectFields.OffsetOfField<object>(map, EntriesField), count,
+                return HashTables.WithMultiplier(new HashOffsets(
+                    ObjectFields.OffsetOfField<object>(map, EntriesField), count,
                     ObjectFields.OffsetOf(map, ref Version(map)), ObjectFields.OffsetOf(map, ref Buckets(map)),
-                    ObjectFields.OffsetOf(map, ref Multiplier(map)), count);
+                    ObjectFields.OffsetOf(map, ref Multiplier(map)), count), map);
             }
 
             [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Missing metadata declines the probe.")]

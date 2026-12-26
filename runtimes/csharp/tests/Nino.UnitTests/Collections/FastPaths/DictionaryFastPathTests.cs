@@ -157,6 +157,135 @@ public class DictionaryFastPathTests
         CollectionAssert.AreEqual(source.ToArray(), target.ToArray());
     }
 
+    /// <summary>
+    /// A map refilled with its own keys in order has its fixed-size values read into their entries. A key that
+    /// differs, wherever it is, sends the read through the ordinary path from the first pair: the pairs are the
+    /// data's either way.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(17)]
+    [DataRow(300)]
+    [DataRow(1000)]
+    public void RefillInOrderReadsTheDataWhereverAKeyDiffers(int count)
+    {
+        var date = new DateTimeOffset(2024, 5, 6, 7, 8, 9, TimeSpan.FromMinutes(-210));
+        Refills(count, i => i, (i, turn) => i * 31 + turn);
+        // Scattered keys: a thousand share buckets too often for a map known to keep to the collision limit.
+        Refills(count, i => unchecked(i * 1540483477), (i, turn) => i * 31 + turn);
+        Refills(count, i => (long)i << 33, (i, turn) => (i + turn) % 3 == 0);
+        Refills(count, i => (short)(i * 3), (i, turn) => (i, (i + turn) % 2 == 0));
+        Refills(count, i => (DayOfWeek)i, (i, turn) => (i, date.AddDays(i * 7 + turn)));
+        Refills(count, i => i / 4.0, (i, turn) => (i + turn) % 3 == 0 ? (int?)null : i);
+        Refills(count, i => i, (i, turn) => (1.5 * i, (long)turn, -2.5 * i, (float)i, (byte)turn));
+        Refills(count, i => "key" + i, (i, turn) => (i, date.AddHours(i + turn)));
+    }
+
+    private static void Refills<TKey, TValue>(int count, Func<int, TKey> key, Func<int, int, TValue> value)
+    {
+        string what = $"{typeof(TKey).Name}, {typeof(TValue)} x{count}";
+        // -1: the same keys. The keys of odd turns come back in the next one, through the same instance.
+        var target = Enumerable.Range(0, count).ToDictionary(key, i => value(i, 0));
+        var original = target;
+        int turn = 0;
+        foreach (int other in new[] { -1, 0, -1, count / 2, -1, count - 1, -1 })
+        {
+            turn++;
+            var input = Enumerable.Range(0, count)
+                .ToDictionary(i => key(i == other ? count + i : i), i => value(i, turn));
+            byte[] data = NinoSerializer.Serialize(input);
+            NinoDeserializer.Deserialize(data, ref target);
+            Same(input, $"{what}, key {other}");
+
+            // Data cut short is rejected, and the map is refilled by the next read.
+            Assert.ThrowsExactly<NinoDataException>(
+                () => NinoDeserializer.Deserialize(data.AsSpan(0, data.Length - 1), ref target), what);
+            NinoDeserializer.Deserialize(data, ref target);
+            Same(input, $"{what}, key {other} after a cut");
+        }
+
+        // An entry freed and taken again: the enumeration order is no longer the order of the keys.
+        target.Remove(key(0));
+        target.Add(key(2 * count), value(0, 0));
+        var reused = target.ToDictionary(p => p.Key, p => value(7, 8));
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(reused), ref target);
+        Same(reused, what + ", an entry reused");
+        target.Remove(key(2 * count));
+        var fewer = target.ToDictionary(p => p.Key, p => value(9, 10));
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(fewer), ref target);
+        Same(fewer, what + ", an entry free");
+
+        void Same(Dictionary<TKey, TValue> input, string message)
+        {
+            Assert.AreSame(original, target, message);
+            CollectionAssert.AreEquivalent(input.ToArray(), target.ToArray(), message);
+            foreach (var pair in input)
+                Assert.IsTrue(target.TryGetValue(pair.Key, out var read) && pair.Value.Equals(read), message);
+        }
+    }
+
+    [TestMethod]
+    public void RefillInOrderComparesTheBitsOfFloatingPointKeys()
+    {
+        double otherNaN = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(double.NaN) ^ 1);
+        foreach (double key in new[] { 0.0, -0.0, double.NaN, otherNaN, 1.0 })
+        {
+            var target = new Dictionary<double, int> { [-0.0] = 1, [double.NaN] = 2 };
+            var input = new Dictionary<double, int> { [0.0] = 3, [key] = 4 };
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(input), ref target);
+            CollectionAssert.AreEqual(input.Select(Bits).ToArray(), target.Select(Bits).ToArray(), $"{key}");
+        }
+
+        static (long, int) Bits(KeyValuePair<double, int> pair) =>
+            (BitConverter.DoubleToInt64Bits(pair.Key), pair.Value);
+    }
+
+    /// <summary>What the data does not hold stays in a value its key keeps, whichever path reads it.</summary>
+    [TestMethod]
+    public void RefillKeepsTheIgnoredMembersOfItsValues()
+    {
+        foreach (bool reordered in new[] { false, true })
+        {
+            var keys = Enumerable.Range(0, 40);
+            var target = keys.ToDictionary(i => i, i => new NotedValue { Value = i, Flag = 1, Note = 100 + i });
+            var input = (reordered ? keys.Reverse() : keys)
+                .ToDictionary(i => i, i => new NotedValue { Value = -i, Flag = 2 });
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(input), ref target);
+            foreach (var (key, value) in target)
+                Assert.AreEqual((-key, (byte)2, 100 + key), (value.Value, value.Flag, value.Note));
+        }
+    }
+
+    /// <summary>A value rejected in the middle of a refill leaves a map that reads and looks up as before.</summary>
+    [TestMethod]
+    public void RejectedRefillInOrderLeavesTheMapUsable()
+    {
+        const int count = 200;
+        var date = new DateTimeOffset(2024, 5, 6, 7, 8, 9, TimeSpan.FromMinutes(90));
+        // The bool after a key of 4 bytes, and the offset's minutes after a key, an int and the ticks.
+        Rejected(i => i % 2 == 0, 5, 4, 2);
+        Rejected(i => (i, i % 2 == 0), 9, 8, 2);
+        Rejected(i => (i, date.AddDays(i)), 18, 17, 0x7F);
+
+        static void Rejected<TValue>(Func<int, TValue> value, int stride, int at, byte bad)
+        {
+            var input = Enumerable.Range(0, count).ToDictionary(i => i, value);
+            var target = new Dictionary<int, TValue>(input);
+            byte[] data = NinoSerializer.Serialize(input);
+            foreach (int item in new[] { 0, count / 2, count - 1 })
+            {
+                byte[] broken = (byte[])data.Clone();
+                broken[4 + item * stride + at] = bad;
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(broken, ref target), $"{item}");
+                foreach (int key in target.Keys)
+                    Assert.IsTrue(target.ContainsKey(key));
+                NinoDeserializer.Deserialize(data, ref target);
+                CollectionAssert.AreEquivalent(input.ToArray(), target.ToArray());
+            }
+        }
+    }
+
     [TestMethod]
     public void StringDictionaryRefillKeepsTheSingleKeyUsingItsComparer()
     {

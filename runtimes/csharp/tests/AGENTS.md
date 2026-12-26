@@ -21,7 +21,8 @@ Nino.RuntimeTests/           one program (net10.0; net472, Mono's, with the nets
                              Windows x64 and x86) and Mono:
                              the same bytes everywhere, and every fast path through a runtime's internals taken
                              (FastPaths: a row per startup flag of CollectionViews, HashTables, ConcurrentTables,
-                             SortedSetNodes, ObjectTypes, HashTrees, SortedTrees); BclStructs.cs: every BCL struct
+                             SortedSetNodes, ObjectTypes, HashTrees, SortedTrees and the tuples' field mirrors
+                             (TupleFields1 to 7)); BclStructs.cs: every BCL struct
                              inside a raw struct, and tuples and pairs, against CoreCLR x64's bytes both ways
                              (BclFixtures.cs and BclFixtureTypes.cs, linked from Unity's Assets/Test/Runtime, which
                              shares them; `--write-fixtures` rewrites BclFixtures.cs), structs under every StructLayout
@@ -102,7 +103,8 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
 Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
-                             (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs,
+                             (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs
+                             (BlockStructTests: their kernels too, runs of every length between inaccessible pages),
                              composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
                              pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
                              composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
@@ -143,7 +145,7 @@ Platforms/                   Unity (UnityTypesTests against the UnityEngine stub
                              assemblies, IL2CPP's split generic struct layouts (Il2CppSplitLayoutTests: the refusal
                              rule, the generator's SplitLayouts, NinoLayoutOffsets against reflection), the NinoKernels hook, ET framework collection shapes
 Infrastructure/              shared helpers: Rt (round trips, FromHex/ToHex, OnSmallStack), GuardedMemory (bytes placed
-                             against an inaccessible page, so a read past them crashes), SharedTypes,
+                             right before or after an inaccessible page, so a read past them crashes), SharedTypes,
                              TestCompilation, TestReferences (the analyzer tests' references, created once),
                              MSTestSettings (classes run in parallel)
 Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTypes, the
