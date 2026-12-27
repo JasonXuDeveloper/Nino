@@ -25,12 +25,18 @@ namespace Nino.Core
         bool INinoFormatter.HasSizedWrite => true;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        int INinoFormatter<T[]>.Size(T[] value) =>
-            NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Length);
+        int INinoFormatter<T[]>.Size(T[] value) => typeof(T).IsValueType
+            ? NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Length)
+            : NinoFlatRuns.SizedBytes<T, TFormatter>(value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter<T[]>.WriteSized(T[] value, ref byte destination) =>
-            NinoElements.WriteSized<T, TFormatter>(ref destination, value, value == null);
+        void INinoFormatter<T[]>.WriteSized(T[] value, ref byte destination)
+        {
+            if (typeof(T).IsValueType)
+                NinoElements.WriteSized<T, TFormatter>(ref destination, value, value == null);
+            else
+                NinoFlatRuns.WriteSized<T, TFormatter>(value, ref destination);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(T[] value, ref Writer writer)
@@ -62,11 +68,12 @@ namespace Nino.Core
 
             if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
-                // As ListFormatter.Fill: a new array is made here, where the JIT knows T, and only the run is a call.
-                T[] array;
-                if (value == null)
+                // As ListFormatter.Fill: a new array is made here, where the JIT knows T, one of the right length is
+                // kept here, and only the run is a call.
+                T[] array = value;
+                if (array == null)
                     value = array = new T[length];
-                else
+                else if (array.Length != length)
                     array = NinoElements.Reopen<T, TFormatter>(ref value, length);
                 if (length != 0)
                     NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length, ref reader);

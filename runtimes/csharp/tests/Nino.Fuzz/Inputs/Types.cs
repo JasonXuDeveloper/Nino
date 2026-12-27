@@ -181,6 +181,10 @@ namespace Nino.Fuzz
     [NinoType]
     public sealed class FlatUserFuzz { public int? Id; public FlatRawFuzz R; public string S; public int W; public FlatRawFuzz Q; }
 
+    // A struct with a class between its raw fields: a run sets the fields' bytes aside before it reads the class, which
+    // leaves the element for null data over a held object.
+    [NinoType] public struct FlatWrapFuzz { public short N; public FlatRawFuzz R; public int X; }
+
     [NinoType]
     public sealed class FlatRoot
     {
@@ -188,7 +192,7 @@ namespace Nino.Fuzz
         public FlatProps[] Props; public List<FlatBareFuzz> Bares; public FlatStructFuzz[] Structs;
         public List<FlatGeneric<int>> Generics;
         public List<FlatKeyedFuzz> Keyeds; public FlatTolerantFuzz[] Tolerants; public FlatTolerantStruct[] TolerantStructs;
-        public FlatNest[] Nests; public List<FlatBlockFuzz> Blocks; public List<FlatUserFuzz> Users;
+        public FlatNest[] Nests; public List<FlatBlockFuzz> Blocks; public List<FlatUserFuzz> Users; public FlatWrapFuzz[] Wraps;
     }
 
     // #587: sealed classes whose body reads only the data and the position (INinoCursorBody), in runs on a local reader

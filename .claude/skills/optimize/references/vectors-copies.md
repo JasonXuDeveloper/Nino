@@ -184,6 +184,12 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 
 ## Long copies and writers
 
+- Time a bare copy of the same bytes into the same buffer before working on a case that is one block, and stop where
+  the case is within a few percent of it: only the copy itself is left. Evidence (local M4, cycles, Tier1): `Meshes`
+  writes in 36,520, 36,156 of them the bare copy (99 %), `SampleSets` 97 %, `SimpleStructs` 93 %. The AVX2 loop has
+  nothing to lose either: with 12 instructions as with 15 its store port is full at 4.0 cycles per 128 bytes (OSACA,
+  Haswell). What allocating and zeroing the destination costs is no part of the loop: 50-75 % of most reads of classes
+  and strings, the same for every library.
 - Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from
   512 bytes to 64 KiB (first vector as it lies, then both cursors moved to the next 16-byte destination
   boundary) won on Apple M4 at payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98,

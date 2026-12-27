@@ -78,6 +78,7 @@ internal sealed class TypeFacts
         _symbols = SymbolsOf(options).ToArray();
         Net8 = _symbols.Contains("NET8_0_OR_GREATER");
         Net9 = Net8 && _symbols.Contains("NET9_0_OR_GREATER");
+        Net10 = Net9 && _symbols.Contains("NET10_0_OR_GREATER");
         Symbols = new NinoSymbols(compilation);
         Visibility = new Visibility(compilation.Assembly);
         Members = new MemberCache(Symbols);
@@ -250,6 +251,9 @@ internal sealed class TypeFacts
 
     /// <summary><c>[UnsafeAccessor]</c> reaches members of generic types (declared in a generic type).</summary>
     public bool Net9 { get; }
+
+    /// <summary>The JIT takes more of a chain into one method (<see cref="FlatRules.Calls"/>).</summary>
+    public bool Net10 { get; }
 
     /// <summary>Runtime type id (hash of the runtime name): many members share a type such as <c>List&lt;int&gt;</c>.</summary>
     public int TypeId(ITypeSymbol type) =>

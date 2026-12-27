@@ -37,16 +37,17 @@ namespace Nino.Core.CompilerServices
                 _count = value == null ? NinoWire.NullLength : _values.Length;
             }
 
+            /// <summary>The bytes <see cref="WriteAt"/> writes: more than any buffer has where the values must be
+            /// converted, which their formatter does.</summary>
             public long MaxSize
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 get
                 {
-                    if (_values.IsEmpty)
-                        return NinoWire.LengthSize;
-                    if (!NinoLayout<T>.IsCanonical)
-                        return (long)int.MaxValue + 1;
-                    return NinoWire.LengthSize + (long)_values.Length * Unsafe.SizeOf<T>();
+                    // The sum is also that of an empty sequence: no test for one.
+                    if (NinoLayout<T>.IsCanonical || _values.IsEmpty)
+                        return NinoWire.LengthSize + (long)_values.Length * Unsafe.SizeOf<T>();
+                    return (long)int.MaxValue + 1;
                 }
             }
 
@@ -54,15 +55,11 @@ namespace Nino.Core.CompilerServices
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int WriteAt(scoped ref byte destination)
             {
-                if (_count <= 0)
-                {
-                    NinoUnsafe.Write(ref destination, _count);
-                    return NinoWire.LengthSize;
-                }
-
-                NinoLayout<T>.WriteLengthPrefixed(ref destination,
-                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(_values)), _count);
-                return NinoWire.LengthSize + _count * Unsafe.SizeOf<T>();
+                NinoUnsafe.Write(ref destination, _count);
+                if (_count > 0)
+                    NinoLayout<T>.CopyToWire(ref Unsafe.Add(ref destination, NinoWire.LengthSize),
+                        ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(_values)), _count);
+                return NinoWire.LengthSize + _values.Length * Unsafe.SizeOf<T>();
             }
         }
 
@@ -108,7 +105,7 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item)
         {
-            NinoUnsafe.Write(ref destination, Unsafe.As<byte, T>(ref item));
+            Unsafe.CopyBlockUnaligned(ref destination, ref item, (uint)Unsafe.SizeOf<T>());
             return Unsafe.SizeOf<T>();
         }
 
@@ -118,7 +115,7 @@ namespace Nino.Core.CompilerServices
         {
             if ((uint)available < (uint)Unsafe.SizeOf<T>())
                 NinoThrow.EndOfData();
-            Unsafe.As<byte, T>(ref item) = NinoUnsafe.Read<T>(ref source);
+            Unsafe.CopyBlockUnaligned(ref item, ref source, (uint)Unsafe.SizeOf<T>());
             return Unsafe.SizeOf<T>();
         }
     }
@@ -130,6 +127,13 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoStructItem<T> : INinoItem
     {
+        /// <inheritdoc/>
+        public int MaxCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>();
+        }
+
         /// <inheritdoc/>
         public bool Leaves
         {
@@ -178,6 +182,13 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool CanUse<TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             RawFormatter.Is<T, TFormatter>();
+
+        /// <inheritdoc/>
+        public int MaxCursorSize
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>();
+        }
 
         /// <inheritdoc/>
         public bool Leaves

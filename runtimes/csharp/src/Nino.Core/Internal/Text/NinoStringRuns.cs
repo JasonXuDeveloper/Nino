@@ -236,7 +236,7 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, available, store, slot, 0, false, out _, out int bytesLeft);
+            ReadCore(run, ref item, ref data, available, store, slot, false, out _, out int bytesLeft);
             return bytesLeft;
         }
 
@@ -251,7 +251,7 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, end, store, default(byte), 0, false, out _, out int bytesLeft);
+            ReadCore(run, ref item, ref data, end, store, default(byte), false, out _, out int bytesLeft);
             return end - bytesLeft;
         }
 
@@ -268,7 +268,7 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, available, default(TStore), default(byte), 0, false,
+            ReadCore(run, ref item, ref data, available, default(TStore), default(byte), false,
                 out _, out int bytesLeft, Unsafe.SizeOf<T>());
             return bytesLeft;
         }
@@ -277,28 +277,15 @@ namespace Nino.Core.Internal
         internal static bool TryReadInPlace<TItem>(scoped in NinoRun run, TItem item, ref byte data, int end, out int read)
             where TItem : struct, INinoItem
         {
-            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, true,
+            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), true,
                 out int left, out int bytesLeft);
             read = end - bytesLeft;
             return left == 0;
         }
 
-        /// <summary>Reads a cursor run in place, returning the elements and bytes left at the first element
-        /// that needs the full reader.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static (int ElementsLeft, int BytesLeft) ReadUntilLeave<TItem>(scoped in NinoRun run, int next,
-            ref byte data, int available)
-            where TItem : struct, INinoItem
-        {
-            TItem item = default;
-            ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), next, true,
-                out int left, out int bytesLeft);
-            return (left, bytesLeft);
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data,
-            int available, TStore store, TSlot slot, int next, bool allowLeave, out int left, out int bytesLeft,
+            int available, TStore store, TSlot slot, bool allowLeave, out int left, out int bytesLeft,
             int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
@@ -308,9 +295,9 @@ namespace Nino.Core.Internal
             // JIT can promote its fields and knows their assignments do not need heap write barriers.
             bool oneSlot = store.OneSlot;
             nint stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
-            ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
+            ref byte element = ref run.First;
             bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
-            int remaining = run.Count - next;
+            int remaining = run.Count;
             for (; remaining > 0; remaining--)
             {
                 ref byte target = ref (typeof(TSlot) == typeof(byte)

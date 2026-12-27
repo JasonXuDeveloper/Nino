@@ -77,8 +77,7 @@ internal sealed partial class BodyEmitter
         if (read.Block)
         {
             _w.Open("if (contiguous)");
-            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {CoreCompilerServices}NinoUnsafe.Add(ref item, {typeId}), " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));");
+            EmitRawParts(offsets, "item", "value");
             _w.Line("return;");
             _w.Close();
             _w.Line();
@@ -141,14 +140,6 @@ internal sealed partial class BodyEmitter
 
             _w.Line(_names.Inline);
             _w.Line($"internal static void __ReadDispatchBody({Signature.ReadParameters(T)}, bool prefixChecked) => default({_m.Self}).ReadBody(ref reader, ref value);");
-        }
-
-        if (!_mode.Shallow && _m.Flat is { ReadSingle: true })
-        {
-            string read = _m.Keyed ? $"ReadKeyedInline<{T}, __ReadKeys>" : "ReadInline";
-            _w.Line(_names.Inline);
-            _w.Line($"{Signature.ReadBody(T)} => {FlatEmitter.Body(_m)}.{read}(ref reader, ref value);");
-            return;
         }
 
         if (SplitFresh)
@@ -491,9 +482,15 @@ internal sealed partial class BodyEmitter
         if (inPlace && _m.RawBodyFields)
         {
             var block = new RawBlock(AllMembers);
+            string source = ReadRawBlock(r, block, _readDispatchPrefix);
             _w.Open($"if ({_m.Self}.__Check.Read)");
-            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {ReadRawBlock(r, block, _readDispatchPrefix)}, " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {_mode.Target}));");
+            if (FlatEmitter.RawParts(_m).Length > 1)
+            {
+                _w.Line($"ref byte __raw = ref {source};");
+                source = "__raw";
+            }
+
+            EmitRawParts(block.Offsets, source, _mode.Target);
             _w.Close();
             _w.Open("else");
             EmitMemberReadsCore(r, inPlace, eof);
@@ -502,6 +499,23 @@ internal sealed partial class BodyEmitter
         }
 
         EmitMemberReadsCore(r, inPlace, eof);
+    }
+
+    /// <summary>
+    /// A body of raw fields read from <paramref name="p"/> (each member at its offset) where the startup check holds: each
+    /// block by one copy, the fields beside the blocks one by one.
+    /// </summary>
+    private void EmitRawParts(string[] offsets, string p, string target)
+    {
+        foreach (var part in FlatEmitter.RawParts(_m))
+        {
+            string offset = offsets[part.Member];
+            string source = offset == "0" ? p : $"{CoreCompilerServices}NinoUnsafe.Add(ref {p}, {offset})";
+            _w.Line(part.Kind == FlatItemKind.Block
+                ? $"{FlatEmitter.BlockType(_m, part, _m.Self + ".")}.Read(ref {source}, " +
+                  $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {target}));"
+                : Set(_m, _m.Members[part.Member], target, ReadRaw(_m.Members[part.Member], p, offset)));
+        }
     }
 
     private void EmitMemberReadsCore(string r, bool inPlace, string eof)

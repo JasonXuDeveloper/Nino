@@ -29,6 +29,246 @@ namespace Nino.UnitTests.Subset.Flat
         public string Second;
     }
 
+    /// <summary><see cref="FlatShortTexts"/> as properties, with a member after the last string.</summary>
+    [NinoType]
+    public sealed class FlatShortProps
+    {
+        public int Id { get; set; }
+        public string First { get; set; }
+        public string Second { get; set; }
+        public long At { get; set; }
+    }
+
+    /// <summary><see cref="FlatShortProps"/>'s members as a struct's fields: an element in place in its run.</summary>
+    [NinoType]
+    public struct FlatShortPoint
+    {
+        public int Id;
+        public string First;
+        public string Second;
+        public long At;
+    }
+
+    /// <summary>
+    /// A flat class with more strings than one run loop has locals for (<c>FlatRules.MaxLocals</c>): parts of its chain
+    /// are calls (<c>NinoPartCall</c>), with fields, properties and raw members in and beside them.
+    /// </summary>
+    [NinoType]
+    public sealed class FlatWide
+    {
+        public int Id;
+        public string A, B;
+        public string C { get; set; }
+        public long? D;
+        public string E;
+        public string F { get; set; }
+        public bool G;
+        public string H, I;
+        public DateTime J;
+        public string K { get; set; }
+        public string L;
+        public long M;
+    }
+
+    /// <summary><see cref="FlatWide"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType]
+    public sealed class FlatWideTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public int Id;
+        public string A, B;
+        public string C { get; set; }
+        public long? D;
+        public string E;
+        public string F { get; set; }
+        public bool G;
+        public string H, I;
+        public DateTime J;
+        public string K { get; set; }
+        public string L;
+        public long M;
+    }
+
+    /// <summary>
+    /// As <see cref="FlatWide"/>, with UTF-8 text, which the parts' one position does not write, and classes a subtype
+    /// may stand in for: an element leaves its run from inside a call.
+    /// </summary>
+    [NinoType]
+    public sealed class FlatWideMixed
+    {
+        public int Id;
+        public string A, B, C;
+        public FlatOne D;
+        public string E, F;
+        [NinoUtf8] public string G;
+        public string H, I;
+        public FlatOne J;
+        public string K;
+    }
+
+    /// <summary><see cref="FlatWideMixed"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType]
+    public sealed class FlatWideMixedTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public int Id;
+        public string A, B, C;
+        public FlatOne D;
+        public string E, F;
+        [NinoUtf8] public string G;
+        public string H, I;
+        public FlatOne J;
+        public string K;
+    }
+
+    /// <summary>
+    /// A class in a class in a class, with text in each and a slot a subtype may take (<see cref="FlatWideMedals"/>): too
+    /// much for one loop (<c>FlatRules.MaxNestedLocals</c>), so the nested body is in a call, and has one of its own.
+    /// </summary>
+    [NinoType]
+    public sealed class FlatWideNested
+    {
+        public int Id;
+        public FlatWideUser User;
+        public string Text, Note, Tag;
+    }
+
+    /// <summary><see cref="FlatWideNested"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType]
+    public sealed class FlatWideNestedTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public int Id;
+        public FlatWideUser User;
+        public string Text, Note, Tag;
+    }
+
+    [NinoType]
+    public class FlatWideUser
+    {
+        public int? Id;
+        public string Name;
+        public int? Score;
+        public string Image;
+        public FlatWideBadges Badges;
+    }
+
+    [NinoType]
+    public class FlatWideBadges
+    {
+        public int Gold;
+        public string Title;
+        public int Silver;
+    }
+
+    [NinoType]
+    public sealed class FlatWideMedals : FlatWideBadges
+    {
+        public long Bronze;
+    }
+
+    /// <summary>As <see cref="FlatWide"/>, a struct: each element in place.</summary>
+    [NinoType]
+    public struct FlatWidePoint
+    {
+        public int Id;
+        public string A, B, C, D, E;
+        public int? F;
+        public string G, H, I;
+        public long J;
+    }
+
+    /// <summary><see cref="FlatWidePoint"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType]
+    public struct FlatWidePointTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public int Id;
+        public string A, B, C, D, E;
+        public int? F;
+        public string G, H, I;
+        public long J;
+    }
+
+    /// <summary>As <see cref="FlatWide"/>, keyed.</summary>
+    [NinoType(format: NinoFormat.Keyed)]
+    public sealed class FlatWideKeyed
+    {
+        public string A, B, C;
+        public int D;
+        public string E, F, G;
+        public long? H;
+        public string I;
+    }
+
+    /// <summary><see cref="FlatWideKeyed"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType(format: NinoFormat.Keyed)]
+    public sealed class FlatWideKeyedTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public string A, B, C;
+        public int D;
+        public string E, F, G;
+        public long? H;
+        public string I;
+    }
+
+    /// <summary>As <see cref="FlatWide"/>, version-tolerant: older data ends inside a call too.</summary>
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class FlatWideTolerant
+    {
+        public string A, B, C;
+        public int D;
+        public string E, F, G;
+        public long? H;
+        public string I;
+    }
+
+    /// <summary><see cref="FlatWideTolerant"/> with a callback: not flat, the same bytes.</summary>
+    [NinoType(format: NinoFormat.VersionTolerant)]
+    public sealed class FlatWideTolerantTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public string A, B, C;
+        public int D;
+        public string E, F, G;
+        public long? H;
+        public string I;
+    }
+
+    /// <summary>A property whose setter has a body, which a read runs for every value, beside an automatic one.</summary>
+    [NinoType]
+    public sealed class FlatCountedSets
+    {
+        private string _name;
+
+        [NinoIgnore] public int Sets;
+
+        public string Name
+        {
+            get => _name;
+            set
+            {
+                _name = value;
+                Sets++;
+            }
+        }
+
+        public string Text { get; set; }
+    }
+
     public enum FlatKind : byte { None, Small, Large }
 
     [NinoType]
@@ -659,7 +899,7 @@ namespace Nino.UnitTests.Subset.Flat
         public string Name;
     }
 
-    /// <summary>A sealed class whose body is one raw block (#452): flat only nested in another flat body.</summary>
+    /// <summary>A sealed class whose body is one raw block (#452), nested in another flat body or in a run.</summary>
     [NinoType]
     public sealed class FlatBadge
     {
@@ -668,7 +908,9 @@ namespace Nino.UnitTests.Subset.Flat
         public int Bronze;
     }
 
-    /// <summary>A raw-only class that is not sealed (#452): nested with its type id, a subtype leaving the element.</summary>
+    /// <summary>
+    /// A raw-only class that is not sealed (#452): flat only nested, with its type id, a subtype leaving the element.
+    /// </summary>
     [NinoType]
     public class FlatRawOpen
     {
@@ -747,7 +989,7 @@ namespace Nino.UnitTests.Subset.Flat
         public string Link;
     }
 
-    // A member that grows on each load: the chain sizes and writes it with two loads (#481).
+    // A member that grows on each load: one value is sized and written with two loads (#481), a run's elements with one.
     [NinoType(false, format: NinoFormat.Positional)]
     public sealed class GrowingFlatClass
     {
@@ -777,5 +1019,26 @@ namespace Nino.UnitTests.Subset.Flat
             get => _calls++ == 0 ? null : new string('Ā', _calls * 64);
             set => _calls = value == null ? 0 : value.Length;
         }
+    }
+
+    // A member whose load runs the test's code, in the middle of a run.
+    [NinoType(false, format: NinoFormat.Positional)]
+    public struct WatchedFlatStruct
+    {
+        public static Action Loading;
+        private string _name;
+
+        [NinoMember(0)]
+        public string Name
+        {
+            get
+            {
+                Loading?.Invoke();
+                return _name;
+            }
+            set => _name = value;
+        }
+
+        [NinoMember(1)] public int Id;
     }
 }

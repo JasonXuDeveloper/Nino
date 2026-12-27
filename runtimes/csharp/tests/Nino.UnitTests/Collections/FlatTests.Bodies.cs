@@ -5,12 +5,13 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
+using Nino.UnitTests.Subset.FieldBlocks;
 using Nino.UnitTests.Subset.Flat;
 
 namespace Nino.UnitTests
 {
     /// <summary>
-    /// Step C of #355: keyed, version-tolerant and nested bodies on the one item chain, as leaves (NinoKeyItem,
+    /// Step C of #355: keyed, version-tolerant and nested bodies on the one item chain, as parts (NinoKeyItem,
     /// NinoEntriesItem, NinoTolerantItem, NinoRegionItem, a nested type's chain as one item). The bytes against twins
     /// written by generated bodies, reads across versions, reads into existing elements, the runs through the kernels
     /// (their drivers on the stack), runs past the inline depth, and hostile data read the same way both ways.
@@ -330,13 +331,35 @@ namespace Nino.UnitTests
                 "invalid UTF-8 Tag");
         }
 
-        private static byte[] SingleKeyedRegion(string member, params byte[] payload)
+        /// <summary>A key the data has twice: the value behind it wins, for one body and in a run.</summary>
+        [TestMethod]
+        public void RepeatedKeysTakeTheirLastValue()
+        {
+            byte[] name = KeyedEntry(nameof(FlatKeyed.Name), 3, (byte)'a'); // Latin-1, one char
+            byte[] repeated = SingleRegion(KeyedEntry(nameof(FlatKeyed.Id), 1, 0, 0, 0)
+                .Concat(name).Concat(KeyedEntry(nameof(FlatKeyed.Id), 2, 0, 0, 0)).ToArray());
+            var one = NinoDeserializer.Deserialize<FlatKeyed>(repeated);
+            Assert.AreEqual((2, "a"), (one.Id, one.Name));
+
+            byte[] ordered = NinoSerializer.Serialize(new FlatKeyed { Id = 7, Name = "b" });
+            byte[] run = BitConverter.GetBytes(18)
+                .Concat(Enumerable.Range(0, 18).SelectMany(i => i % 5 == 3 ? repeated : ordered)).ToArray();
+            var read = NinoDeserializer.Deserialize<FlatKeyed[]>(run);
+            for (int i = 0; i < read.Length; i++)
+                Assert.AreEqual(i % 5 == 3 ? (2, "a") : (7, "b"), (read[i].Id, read[i].Name), $"element {i}");
+            ReadsAlike<FlatKeyed, FlatKeyedTwin>(run, "a run");
+        }
+
+        private static byte[] SingleKeyedRegion(string member, params byte[] payload) =>
+            SingleRegion(KeyedEntry(member, payload));
+
+        private static byte[] KeyedEntry(string member, params byte[] payload)
         {
             var entry = new byte[NinoWire.KeySize + NinoWire.LengthSize + payload.Length];
             BinaryPrimitives.WriteInt32LittleEndian(entry, NinoHash.Compute(member));
             BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(NinoWire.KeySize), payload.Length);
             payload.CopyTo(entry, NinoWire.KeySize + NinoWire.LengthSize);
-            return SingleRegion(entry);
+            return entry;
         }
 
         private static byte[] SingleRegion(params byte[] members)
@@ -352,6 +375,79 @@ namespace Nino.UnitTests
         {
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(bytes), what);
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TTwin>(bytes), what);
+        }
+
+        /// <summary>Structs with a nested class and a raw field after it, the element at <paramref name="hole"/> with
+        /// null for the class.</summary>
+        private static FlatWrap[] Wraps(int count, int seed, int hole = -1) =>
+            Enumerable.Range(0, count).Select(i => new FlatWrap
+            {
+                Many = i == hole ? null : Manys(1, false, i + seed)[0], X = i * seed,
+            }).ToArray();
+
+        /// <summary>
+        /// Null data over a held object leaves a struct element once the run has set its raw field aside: the formatter
+        /// reads it from where it began, and the run goes on behind it.
+        /// </summary>
+        [TestMethod]
+        public void StructElementsThatLeaveAreReadFromTheirStart()
+        {
+            foreach (int count in new[] { 1, 16, 40 })
+            foreach (int hole in new[] { 0, count / 2, count - 1 })
+            {
+                string what = $"{hole} of {count}";
+                byte[] bytes = NinoSerializer.Serialize(Wraps(count, 3, hole));
+                var array = Wraps(count, 5);
+                var held = array.Select(static w => w.Many).ToArray();
+                var list = Wraps(count, 7).ToList();
+                NinoDeserializer.Deserialize(bytes, ref array);
+                NinoDeserializer.Deserialize(bytes, ref list);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(array), what);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list), $"{what}, list");
+                for (int i = 0; i < count; i++)
+                    Assert.AreSame(i == hole ? null : held[i], array[i].Many, $"{what}: element {i}");
+            }
+        }
+
+        /// <summary>
+        /// A run checks the bytes of an element's raw fields before it reads the class beside them: no cut is read past,
+        /// also where that class holds raw fields only and nothing in it checks its bytes again. The rest of the data is
+        /// behind each cut, so a read past it would find values there.
+        /// </summary>
+        [TestMethod]
+        public void EveryCutOfARunIsRejected()
+        {
+            // A raw field before the strings, then behind a nested object.
+            EveryCutIsRejected(static seed => Manys(17, false, seed));
+            EveryCutIsRejected(static seed => Wraps(17, seed, hole: 4));
+            EveryCutIsRejected(static seed => Enumerable.Range(0, 17).Select(i => i == 4 ? null : new FieldBlockOuter
+            {
+                Value = i == 7 ? null : new FieldBlockInOrder { A = i * seed, B = i, C = -i }, Tail = seed - i,
+            }).ToArray());
+        }
+
+        private static void EveryCutIsRejected<T>(Func<int, T[]> values)
+        {
+            byte[] whole = NinoSerializer.Serialize(values(3));
+            for (int cut = 0; cut < whole.Length; cut++)
+            {
+                string what = $"{typeof(T).Name}, cut {cut}";
+                Assert.ThrowsExactly<NinoDataException>(
+                    () => NinoDeserializer.Deserialize<T[]>(whole.AsSpan(0, cut)), what);
+                // Nothing of what lies behind the data reaches an object that is there.
+                CollectionAssert.AreEqual(Into(0), Into(0xFF), what);
+
+                byte[] Into(byte behind)
+                {
+                    var bytes = new byte[whole.Length + 64];
+                    bytes.AsSpan().Fill(behind);
+                    whole.AsSpan(0, cut).CopyTo(bytes);
+                    var existing = values(5);
+                    Assert.ThrowsExactly<NinoDataException>(
+                        () => NinoDeserializer.Deserialize(bytes.AsSpan(0, cut), ref existing), what);
+                    return NinoSerializer.Serialize(existing);
+                }
+            }
         }
 
         [TestMethod]
