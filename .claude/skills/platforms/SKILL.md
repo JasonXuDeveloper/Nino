@@ -57,7 +57,7 @@ build of Nino.Core, Mono).
 | Platform | How |
 |---|---|
 | x64 ISAs | `DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`, `DOTNET_EnableHWIntrinsic=0` on the test run (this last one leaves .NET 10's baseline `X86Base` supported: an unguarded `X86Base.CpuId` ran under it and failed only on Arm64, round 129; an x86-only call is proven guarded only on Arm64) |
-| x64 AVX-512 on a CPU without it | nothing yet: Intel SDE starts .NET but a hello world did not finish (references/emulation.md, "AVX-512 without an AVX-512 CPU"); grep for the paths that ask for it and let CI's runners prove them (`audit-ci`: a job shows which CPU it drew) |
+| x64 AVX-512 on a CPU without it | CI's runners: ci.yml's "Test the AVX-512 paths" runs the suite without the Roslyn tests on each of its three jobs that draws such a CPU (`audit-ci`). Intel SDE runs a hello world, no test suite yet (references/emulation.md, "AVX-512 without an AVX-512 CPU") |
 | netstandard2.1 build, interceptors off, Roslyn 4.8 | `-f net8.0 -p:NinoCoreTfm=netstandard2.1`, `-p:NinoRegularCalls=true`, `-p:NinoGeneratorBuild=4.8` (`verify`) |
 | Arm64 | build `-r linux-arm64`, run under `qemu-aarch64-static -cpu neoverse-n1` |
 | macOS Arm64 (no CI job runs there) | as on Linux: the unit suite on net10.0, net8.0 and the netstandard2.1 line, `Nino.RuntimeTests`, `Nino.Conformance`; .NET 8 and .NET 10 give threads different stacks (below, "Stacks on macOS") |

@@ -76,15 +76,20 @@ crashing. Read it before running anything under qemu or taking a listing for Arm
 
 - **After changing a loop every platform shares, look for a path beside it that asks for AVX-512**:
   `grep -rnE "Avx512[A-Z]*(\.VL)?\.IsSupported|Vector512\.IsHardwareAccelerated" src/Nino.Core`. Only some of CI's
-  x64 runners have it, and the jobs that repeat the AVX-512 tests run a filter of block, string and layout classes, not
-  the whole suite. Why: `NinoCollections.WriteSpan` wrote one or two classes by a path of its own under
-  `Avx512BW.VL.IsSupported`, which read a getter twice where the shared loop reads it once;
+  x64 runners have it, so read in the job logs that one ran the tests before trusting a green run: the step "Test the
+  AVX-512 paths" passed about 1,500 tests, not a notice. Why: `NinoCollections.WriteSpan` wrote one or two classes by
+  a path of its own under `Avx512BW.VL.IsSupported`, which read a getter twice where the shared loop reads it once;
   `FlatTests.GrowingStringPropertyThrowsForSingleValueAndIsLoadedOnceInRuns` failed on the two jobs that ran the whole
-  suite with AVX-512, and on no machine without it (#613; the path is gone).
-- Intel's Software Development Emulator (10.17.0, Pin 4) does not run .NET 10 yet. It aborts on the address hint
-  CoreCLR reserves its code heap with ("Non-fixed application mmap request overlapping"; keeping Pin out of the range
-  with `-p -restrict_memory` only moves the conflict); with `-p -assert_on_memory_conflict -p FIXED_ONLY` it starts, and
-  a hello world printed nothing in 400 s. Try a newer one before giving up on it.
+  suite with AVX-512, and on no machine without it (#613; the path is gone, and the step names what it leaves out).
+- Intel's Software Development Emulator (10.17.0, Pin 4) starts .NET 10 only with
+  `-p -assert_on_memory_conflict -p FIXED_ONLY` (it aborts on the address hint CoreCLR reserves its code heap with
+  otherwise; `-restrict_memory` only moves the conflict) and `DOTNET_EnableWriteXorExecute=0`. A hello world hung
+  for 400 s with the runtime's defaults and took 10 s, `Avx512BW.VL.IsSupported` true, with
+  `DOTNET_EnableDiagnostics=0 DOTNET_gcConcurrent=0 DOTNET_TieredCompilation=0` as well (which of the three it needs
+  was not found).
+- **Never run a test suite under it without a memory limit, and never on a machine that serves anything**: a server
+  with 7 GB stopped answering minutes after `dotnet vstest` was started under SDE there, and had to be rebooted (the
+  likely cause; its log showed none). No suite has finished under it yet.
 - To get it: Intel's download page 684897 (Linux x64, about 41 MB; the owner accepted its license on 2026-12-27), into
   a directory of its own. Check the detached signature (`.sig`, PKCS#7), not the checksum alone: the SHA-512 the page
   showed for 10.17.0's `.tar.xz` was not that file's.
