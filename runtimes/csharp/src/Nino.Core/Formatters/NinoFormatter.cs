@@ -840,7 +840,7 @@ namespace Nino.Core
 
         // A single value as one: the kernels' entry on top of the forward wrote one flat class in up to 1.19 times the
         // time of its virtual call (local, alternated). A read of one is told apart before the run is built
-        // (NinoRuns.ReadClasses, NinoKind.Forwards).
+        // (NinoRuns.UseFlatClassRead).
         void INinoFormatter.WriteFlat(in NinoRun run, ref Writer writer)
         {
             if (run.Count == 1)

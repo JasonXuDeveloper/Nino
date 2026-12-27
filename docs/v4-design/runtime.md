@@ -27,14 +27,14 @@ and owned by a `NinoArrayBufferWriter`.
   overload's. The array grows by doubling as bytes arrive, and a seekable stream's `Length` sizes the first one only
   up to 1 MiB, so a stream makes Nino hold at most about twice what it delivered. The async forms return `ValueTask`
   in every build. All of this is `NinoStreams`.
-* A UTF-8 string of at most 32 chars (`[NinoUtf8]`, .NET 8+) is narrowed or widened by Nino's own code (overlapping
-  128-bit loads, then the Latin-1 widen) when every char is ASCII, and only otherwise by the runtime's `Utf8`
-  transcoder; the reader checks each byte below 0x80 and rejects the rest as the transcoder does. The bytes are the
-  same. The runtime's ReadyToRun CoreLib transcoder uses SSE encodings, and after Nino's own 256-bit code (an inlined
-  UTF-16 string kernel) each call paid an AVX-SSE transition until the method tiered up: a class of a UTF-16 and a
-  UTF-8 string took 177 ns to write at TC=0 against 25 ns with the members swapped, and a class of seven members with
-  both 179 ns, 26 ns with Nino's own path (a word-at-a-time scalar loop there was slower than the transcoder at
-  Tier1).
+* A UTF-8 string (`[NinoUtf8]`, .NET 8+) of ASCII chars is narrowed or widened by Nino's own code at every length, and
+  so are the ASCII chars a longer text starts with; other text takes a kernel for its script where one fits, else the
+  runtime's `Utf8` transcoder. The reader checks each byte below 0x80 and rejects the rest as the transcoder does. The
+  bytes are the same. The runtime's ReadyToRun CoreLib transcoder uses SSE encodings, and after Nino's own 256-bit code
+  (an inlined UTF-16 string kernel) each call paid an AVX-SSE transition until the method tiered up: a class of a
+  UTF-16 and a UTF-8 string took 177 ns to write at TC=0 against 25 ns with the members swapped, and a class of seven
+  members with both 179 ns, 26 ns with Nino's own path (a word-at-a-time scalar loop there was slower than the
+  transcoder at Tier1).
 
 ## Reader
 
@@ -202,10 +202,11 @@ the same items: one cursor read per item, #347).
 
 Classes whose body is flat take a third kind of their own (`NinoFlatRuns`, #355). The generator marks a body flat
 (`FlatRules`) when it is a class without reference tracking, pooling, callbacks or a factory, made by a
-constructor without arguments, with at least one string, raw `T?` or nested flat body and at most twelve levels (each
-is a level of inlining, and the JIT inlines at most 20 deep), and every member a field or property generated code reads
-and assigns directly, of a raw type, a bool, a raw `T?` (`NinoSlotItem`), a string, or another generated type whose
-body is flat. Version-tolerant and keyed bodies take the same chain, for their runs, through leaves of their own:
+constructor without arguments, with at least one string, raw `T?` or nested flat body (or, for its runs alone, a sealed
+class of raw fields, #452) and at most twelve levels (each is a level of inlining, and the JIT inlines at most 20
+deep), and every member a field or property generated code reads and assigns directly, of a raw type, a bool, a raw `T?`
+(`NinoSlotItem`), a string, or another generated type whose body is flat. Version-tolerant and keyed bodies take the
+same chain, for their runs, through leaves of their own:
 `NinoRegionItem` (the length-prefixed region: a read gets its bytes only and skips what a newer version appended; a
 region longer than the data, or one with deferred bodies, leaves the element), `NinoTolerantItem` (a member past the
 region's end keeps its value), and for keyed bodies `NinoKeyItem` (the member's key and its value's length, written
@@ -222,25 +223,32 @@ after a read). A non-raw struct of the same members with a string is flat too, f
 (`NinoFlatValues`), as a pair's, reached through the same `HasFlat` hooks from the run kernels' branch. A generic type
 whose members name no type parameter is flat for its runs where every type argument is a value type (`HasFlat` tests
 `typeof(T).IsValueType`): over a class argument its code is shared and each accessor would be a call. Such a formatter writes no member-by-member body: it names its members once, as a
-chain of items nested in type arguments, the one chain every composite is (`NinoItemAt<TMember, TItem, TNext>` with a
-bottom item per member, `NinoRawItem`, `NinoStructItem`, `NinoBoolItem`, `NinoUtf16Item`, `NinoUtf8Item`, and
-`NinoBlockAt`, the raw item, the last item without a next; `NinoFlat<TLayout, TBody>` names it once), each item reaching its
+chain of items nested in type arguments, the one chain every composite is (`NinoItemAt` with a bottom item per member,
+`NinoRawItem`, `NinoStructItem`, `NinoBoolItem`, `NinoUtf16Item`, `NinoUtf8Item`, and `NinoBlockAt`, the raw item, in
+groups of two to four, `NinoGroup`; `NinoFlat<TLayout, TBody>` names it once), each item reaching its
 field through a one-line accessor struct (`INinoMember.Ref(ref byte item)`: `NinoMemberAccess.As<T>(ref item).Field`, the
 struct in place or, for a class, a reference to the object, which the element item hands the chain from a local; a constant offset into the
 object once inlined, and a literal `Size`) and the layout struct (`INinoFlatLayout`: create, exact type, type id).
-`HasFlat` (read once per formatter into `NinoKind<TFormatter>.Flat`) sends every run of such elements, one included,
-to `WriteFlat`/`ReadFlat` (the run by `in`, the writer or reader by reference: an entry as cheap as the loop element by
-element at one element), which run the string kernels' write loop and a read loop over the chain: one check of an
-element's longest form against the bytes left, then every member straight into the buffer; a read goes into the object
-an element holds (of exactly the type, its strings kept where unchanged) or a new one. A subtype, another type id, or
+`HasFlat` (read once per formatter into `NinoKind<TFormatter>.Flat`) sends the runs of such elements to
+`WriteFlat`/`ReadFlat` (the run by `in`, the writer or reader by reference), and on .NET 8 and later a sealed class's or
+a struct's values in a row to `WriteDenseRun`, in the caller's loop or one call away. A class's runs are all written so,
+and read so from two elements on: from one where every body has one size (`INinoFixedBody`), from four where the class is
+not sealed (`NinoFlatRuns.MinTypedReadRun`), since below that the set-up costs more than the formatter's own read. A
+flat struct's take the kernels from 16 elements on (`NinoFlatRuns.MinRun`), its `WriteDenseRun` at any count. One loop
+writes and one reads the parts of a chain, the position in registers (`NinoFlatRuns`): the room an element's raw members
+and short strings need is checked once, then every member goes straight into the buffer. Sealed classes of one size move
+as blocks behind one check for the run, and a body that nests another or holds UTF-8 text is written by the string
+kernels' loop. A read goes into the object an element holds (of exactly the type, its strings kept where unchanged) or a
+new one. A subtype, another type id, or
 a run nested past `NinoDepth.Inline` goes through the formatter, out of line (an element holding an object once left
 the run too, and a million shuffled items read into their objects took twice as long). Consecutive raw members the
 class lays out next to each other in wire order are one block, copied at once, and a struct member is copied whole;
 both hold only where `__Check`, a startup check on an uninitialized instance (`NinoBlockCheck.IsAt`, `ReadsAsIs` for
 Untrusted mode's checks), proves the object's memory is the wire's, read once per call and never per element; where it
 fails, a second chain with one item per member (`__Fields`) runs instead, which also writes one body. One body is
-read member by member, as any other class's: through the chain, a body inlined into a polymorphic dispatch kept more
-values on the stack and read slower. The bytes are the member-by-member body's. A run of accessor structs, not a delegate or an offset table, keeps each member a
+read member by member, as any other class's; in a polymorphic base's run it is read through the chain, in a method of
+its own (`__ReadRunItem`): inlined into the dispatch, the chain kept more values on the stack and read slower. The bytes
+are the member-by-member body's. A run of accessor structs, not a delegate or an offset table, keeps each member a
 constant offset the JIT folds: a first form that read members through generic static fields spilled the loop to 165
 stack operands (3,708 bytes of code for one write loop; 31 operands and 1,056 bytes now).
 
@@ -434,9 +442,10 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
   * A generic base (a generic abstract class or interface, a generic class, or an abstract class nested in a
     generic type) is a root of its own. For each closed instance of it that subtypes in the same assembly derive
     from (`Box<int>` for `IntBox : Box<int>`), a static class `__NinoDispatch{n}` holds the same two methods as a
-    non-generic root; the generic formatter's methods select it with `typeof(Box<T>) == typeof(Box<int>)` and pass
-    the value or slot on as that type (`NinoObject.SameType`, `NinoObject.SameTypeSlot`, which reinterpret without a
-    check). The JIT folds the type compare where the type arguments are value types; where they are reference types
+    non-generic root, and the same loops for its runs; the generic formatter's methods select it with
+    `typeof(Box<T>) == typeof(Box<int>)` and pass the value or slot on as that type (`NinoObject.SameType`,
+    `NinoObject.SameTypeSlot`, which reinterpret without a check). The JIT folds the type compare where the type
+    arguments are value types; where they are reference types
     (shared code) it is one lookup in the generic context. The methods live in a non-generic class so that
     `ReadExactShallow` there is not shared code either. Other closed instances, and generic subtypes, go through the
     registry. Before, a generic base had no generated dispatch and went through the registry, which wrote and read an

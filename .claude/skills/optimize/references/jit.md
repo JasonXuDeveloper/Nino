@@ -180,12 +180,26 @@ where that is so, and its x64 sizes are listings, not throughput.
   allocated before the writer did not move the buffer. Nino cannot choose where a caller's pooled array lands, so this
   gap is not closable in Nino's code. Check the Tier1 listing on x64 and with the Arm64 cross JIT (`runtimes/csharp/benchmarks/asm/cross-jit.sh`): one
   method, a two-instruction prolog.
+- Repeat a difference of 2 to 3 cycles in a call of 25, or of 7 to 20 % at equal instruction counts, with
+  `DOTNET_ReadyToRun=0`, `DOTNET_TieredPGO=0` and `DOTNET_TieredCompilation=0` before believing it: each places the
+  same code elsewhere, and only what holds at all of them is the code's (#587, M4, base and head cycles):
+  `AsciiString32` read 22.7 and 25.4 by default, then 22.5 and 22.0, 26.0 and 24.6, 28.5 and 27.2; `SerializeEvents`
+  (55.2k instructions on both sides) 0.93 of the base in one session and 0.99 in the next, then 1.00–1.02; runs of
+  classes holding a tuple with a class 0.80–0.88, then 0.97 and 1.03.
 - Inlining a small out-of-line method that the JIT left as a call can be a wash: `NinoLookup.Add` inlined into the
   `ILookup` read (one call per grouping instead of two) measured 1.002 and 1.003 times main on EPYC 7763 and
   Neoverse-N2 (run 41455371503); not landed. Forcing `NinoDictionary.Refill` (the merge into an existing dictionary)
   inline, as the JIT chose for rc.7, grew every read into an existing dictionary (PooledSimpleClass `__ReadBody` 2,731
   to 3,514 bytes, 127 to 189 stack accesses) and made `NinoDeserializePooled` no faster in an in-process timing loop
   (`benchmark`); not landed.
+- Fill a tuple of three or four vector registers (a table lookup's operand) field by field from locals, never through
+  its constructor, and compute those locals first. Why: the JIT always inlines a callee of at most 16 bytes of IL; a
+  two-field `ValueTuple` constructor has 15, one of three fields 22, of four 29: a call with its registers in memory
+  where the caller's budget or profile says so, and .NET 10 sends a tuple whose fields are assigned from ternaries
+  through the stack every round. Evidence (M4, `NinoBlockCollections.Table64`): 100 `(byte, int)` written took 246
+  instructions in a process that wrote only such arrays and 308 to 314 in one that wrote others too, main's code the
+  same; the ternaries 61 to 63 cycles against 32 on .NET 10. So time a kernel for several types and both directions in
+  one process as well as alone.
 
 ## Registers
 
@@ -223,6 +237,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
+  Give each branch of a reading method its own local `Reader`: the position and the bytes left stay in registers only
+  while no call in any branch takes that local's address. `NinoDictionary.ReadFormattedEntries` hands its reader to
+  `NinoEntries.ReadRun` in one branch and walks the pairs itself in the other: a `Dictionary<int, int[]>` of 1,000
+  read in 28,954 local Arm64 cycles with one local for both and in 26,473 with one per branch (LuminPack 31,374). A
+  second local inside the loop's own method read as fast (26,791) but took maps of one pair from 85 to 93 (#587).
   Give the shared cursor kernels a concrete item selected before the loop (#347). A string formatter supplies the
   item through non-generic constrained members, and a raw value, block or nullable slot uses the checked scalar
   item. A pair composes those same items at their offsets. Keep the formatter's value type out of the kernel's
@@ -246,9 +265,9 @@ where that is so, and its x64 sizes are listings, not throughput.
   Inline reservation sizing for these short runs. Keep `RoomFor` out of line for buffer growth. The two
   `MediaContent` elements otherwise each called `RoomFor` even with enough buffer space. With sizing
   inlined, Arm64 Quick measured 26.71 and 26.70 ns against 26.58 and 26.68 ns on feat.
-  Have the dense and sparse loops return the unwritten byte distance before dividing by the stride at a
-  shared exit. Arm64 Tier1 emitted one `Stopped` call in each inspected dictionary write kernel.
-  Inlining `Stopped` had removed the calls and duplicated the division.
+  Have the dense and sparse loops count their elements and return what is left of the count. Ended by an address, each
+  exit divided a byte distance by the stride: twice where that was inlined, in a call where it was not. (Why a count:
+  [jit-collections.md](jit-collections.md), "Count the elements of a run that starts inside its entries".)
   Give a collection's first pass the free space inline too, with the result in a register, and copy the writer only
   for what is left (`NinoRuns`' `WriteStringsFree`, `NinoDictionary.WriteFree`: raw entries as one block, string
   pairs through `NinoItems.WriteFree`; bytes left in the low half, elements left in the high half): Players wrote in
@@ -453,6 +472,35 @@ where that is so, and its x64 sizes are listings, not throughput.
   not inline a property that calls one, so each value pays the call and the branch it should have removed is compiled.
   Evidence (#348, local Arm64 cycles over main 94bbf9f15, .NET 8): `NinoSerializer.Serialize` of an
   `(int, string, Guid)` 1.25 with the call in `Sized`, 1.00 with the field.
+  Read the field itself in the `if`: .NET 8 drops an arm while importing it only where the condition is a constant
+  there (an intrinsic, `BitConverter.IsLittleEndian`, an initialized `static readonly` field), not a property's result
+  or a `bool` local. An arm it imports takes the address of the caller's `T?`, which then stays in memory. Evidence
+  (M4, .NET 8, a new `decimal?`, a type the test rules out): `NullableWords<T>.Applies` as a property over the sizes
+  61.4 → 67.5 instructions and 9.1-9.4 → 11.3 cycles, as a field 61.5 and 9.15; .NET 10 ran 3 to 4 instructions more
+  without losing cycles, .NET 11 none. Time such a test on .NET 8 and 10 with the types it rules out.
+- Read a generic class's `static readonly` on the path every call takes, not only in an arm that may run for the first
+  time after Tier1. Why: the JIT folds the field and drops the class-init check only if the class is initialized when
+  it compiles the method, and it never compiles a Tier1 method again: the arm keeps a helper call and a load per static
+  for good. Have one field hold every fact, too. Evidence (M4, .NET 11; members null until Tier1, then present; main →
+  `NullableWords<T>` with one field a direction): a new `DateTime?` 96 → 57 instructions (14.5 → 7.7 cycles), `Guid?`
+  73 → 66 (14.9 → 11.6), a class of eight `T?` members 642 → 486 (91 → 69). What is left is that field, still read in
+  the present arm only: a trial that read it on every path of `Reader.ReadNullableRaw` took the `DateTime?` in 39 (not
+  landed), one that ruled out the 8-byte `T?` by size first the class in 413 (56), but slowed .NET 8 (the bullet
+  above). Time a nullable or optional member this way as well as present from the start.
+- List and time a kernel on .NET 8 and 10 too: the benchmarks run on .NET 11 only, and none of these showed there (M4,
+  the block kernels):
+  - .NET 8: `bool write = typeof(TDirection) == typeof(NinoWrites)` in a local is no constant (43 → 189 cycles for a
+    run); the `typeof` test inside each ternary folds. Ternaries assigned to `out` parameters became branches with
+    stack traffic.
+  - .NET 8: `BitOperations.TrailingZeroCount` and `Log2` of constants ran at run time (31 to 49 instructions).
+  - .NET 8: a vector intrinsic whose immediate is computed is a call (2 to 3.4 times the time): pass a literal, a
+    constant argument, a `static readonly int` read in place, or a `switch` with constant arms.
+  - .NET 8: a parameter used as the loop variable kept the loop's test at the top (3 instructions, 6 cycles a round).
+  - .NET 10: an empty constant loop with a call in it kept its saved registers. Write `if (Start > 0)` around it (12
+    instructions, 26.4 → 21.1 cycles). .NET 8 did the same for a loop of one round with a cold call.
+- Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
+  only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
+  `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
 - Put the test that removes a branch in the `if` itself and make it ask about a type: `typeof(TFormatter) ==
   typeof(X)`, `typeof(T).IsValueType`, `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()`, in front of any test that
   is a property, a `static readonly` field or a local. Why: only these fold while the branch is imported, in shared

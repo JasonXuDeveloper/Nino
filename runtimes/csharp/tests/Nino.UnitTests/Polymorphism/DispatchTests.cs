@@ -95,7 +95,7 @@ namespace Nino.UnitTests
     }
 
     [TestClass]
-    public class DispatchTests
+    public partial class DispatchTests
     {
         [TestMethod, DataRow(127), DataRow(130)]
         public void BoundedSubtypeReadsInShallowAndDeferredSlots(int parentCount)
@@ -248,6 +248,7 @@ namespace Nino.UnitTests
         [NinoType] public sealed class ScatterMove : ScatterRoot { public int X; public int Y; }
         [NinoType] public sealed class ScatterCast : ScatterRoot { public short Skill; public int Target; public short Slot; public bool Aimed; }
         [NinoType] public sealed class ScatterWait : ScatterRoot { public byte Frames; public long Until; public DayOfWeek Day; }
+        [NinoType] public sealed class ScatterStop : ScatterRoot { } // its id alone
 
         [NinoType]
         public sealed class ScatterChain
@@ -261,13 +262,14 @@ namespace Nino.UnitTests
             0 => null,
             1 => new ScatterMove { X = seed, Y = -seed },
             2 => new ScatterCast { Skill = (short)~seed, Target = seed * 65_537, Slot = (short)(seed * 257), Aimed = seed % 2 == 0 },
-            _ => new ScatterWait { Frames = (byte)seed, Until = seed * -4_294_967_311L, Day = (DayOfWeek)(seed % 7) }
+            3 => new ScatterWait { Frames = (byte)seed, Until = seed * -4_294_967_311L, Day = (DayOfWeek)(seed % 7) },
+            _ => new ScatterStop()
         };
 
         private static ScatterRoot[] ScatteredRun(int count, int seed)
         {
             var random = new Random(seed);
-            return Enumerable.Range(1, count).Select(i => Scattered(random.Next(4), i * 31 + seed)).ToArray();
+            return Enumerable.Range(1, count).Select(i => Scattered(random.Next(5), i * 31 + seed)).ToArray();
         }
 
         private static void AssertScattered(ScatterRoot[] expected, IReadOnlyList<ScatterRoot> actual, string message)
@@ -302,6 +304,7 @@ namespace Nino.UnitTests
             {
                 var expected = ScatteredRun(count, seed);
                 var bytes = NinoSerializer.Serialize(expected);
+                CollectionAssert.AreEqual(Elements(expected, count), bytes, $"array of {count}, {seed}");
                 AssertScattered(expected, NinoDeserializer.Deserialize<ScatterRoot[]>(bytes), $"array of {count}, {seed}");
                 AssertScattered(expected, NinoDeserializer.Deserialize<List<ScatterRoot>>(bytes), $"list of {count}, {seed}");
 
@@ -319,7 +322,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void ScatteredBodiesRejectInvalidData()
         {
-            ScatterRoot[] values = { Scattered(1, 5), Scattered(2, 6), null, Scattered(3, 7), Scattered(2, 8) };
+            ScatterRoot[] values = { Scattered(1, 5), Scattered(2, 6), null, Scattered(3, 7), Scattered(4, 0), Scattered(2, 8) };
             var bytes = NinoSerializer.Serialize(values);
             for (int length = 0; length < bytes.Length; length++)
             {
@@ -349,6 +352,157 @@ namespace Nino.UnitTests
             for (int i = 139; i >= 0; i--, read = read.Next)
                 AssertScattered(ScatteredRun(3, i), read.Run, $"level {i}");
             Assert.IsNull(read);
+        }
+
+        // Bodies the run loops compose from others: a nested object the constructor made, an open nested class (whose
+        // data can be of its subtype, which leaves the loop), a tuple taken apart, texts enough for more locals than one
+        // loop inlines, and a run of the root.
+        [NinoType] public abstract class NestRoot { public int A; }
+        [NinoType] public sealed class NestPoint { public int X; public int Y; [NinoIgnore] public int Marker; }
+        [NinoType] public class NestOpen { public int X; }
+        [NinoType] public sealed class NestLeaf : NestOpen { public string Text; }
+        [NinoType] public sealed class NestMade : NestRoot { public NestPoint Point = new() { Marker = 7 }; public int B; }
+        [NinoType] public sealed class NestHeld : NestRoot { public string Before; public NestOpen Open; public string After; public NestOpen Last; }
+        [NinoType] public sealed class NestPair : NestRoot { public (NestPoint Point, (string Text, long Number) Named) Pair; }
+        [NinoType] public sealed class NestTexts : NestRoot { public string B, C, D, E, F; public NestPoint Point; }
+        [NinoType] public sealed class NestOther : NestRoot { public NestPoint First, Second; public string B, C, D; }
+        [NinoType] public sealed class NestRun : NestRoot { public NestRoot[] Run; }
+
+        private static NestRoot Nested(int kind, int seed)
+        {
+            string text = new string("aé界"[seed % 3], seed % 23);
+            NestPoint point = seed % 4 == 0 ? null : new NestPoint { X = seed, Y = -seed };
+            return kind switch
+            {
+                0 => null,
+                1 => new NestMade { A = seed, Point = point, B = seed * 3 },
+                2 => new NestHeld { A = seed, Before = text, Open = Opened(seed), After = "after" + text, Last = Opened(seed / 3) },
+                3 => new NestPair { A = seed, Pair = (point, (text, seed * -4_294_967_311L)) },
+                4 => new NestTexts { A = seed, B = text, C = null, D = "", E = text + "e", F = "f", Point = point },
+                5 => new NestOther { A = seed, First = point, Second = null, B = "b", C = text, D = null },
+                _ => new NestRun { A = seed, Run = NestedRun(3, 6, seed) },
+            };
+
+            NestOpen Opened(int kind) =>
+                (kind % 3) switch { 0 => null, 1 => new NestOpen { X = seed }, _ => new NestLeaf { X = seed, Text = text } };
+        }
+
+        private static NestRoot[] NestedRun(int count, int kinds, int seed)
+        {
+            var random = new Random(seed);
+            return Enumerable.Range(1, count).Select(i => Nested(random.Next(kinds), i * 31 + seed)).ToArray();
+        }
+
+        [TestMethod]
+        public void NestedBodiesWriteAndReadInNewAndExistingRuns()
+        {
+            foreach (int count in new[] { 1, 2, 3, 60 })
+            for (int seed = 0; seed < 8; seed++)
+            {
+                var expected = NestedRun(count, 7, seed);
+                var bytes = Elements(expected, count);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(expected));
+                using var growing = new NinoArrayBufferWriter(1);
+                NinoSerializer.Serialize(expected, growing);
+                CollectionAssert.AreEqual(bytes, growing.WrittenSpan.ToArray());
+
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<NestRoot[]>(bytes)));
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<NestRoot>>(bytes)));
+
+                // A slot of the same type keeps its object; another type or none is replaced.
+                var target = NestedRun(count, 7, seed + 100);
+                var before = (NestRoot[])target.Clone();
+                NinoDeserializer.Deserialize(bytes, ref target);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+                for (int i = 0; i < count; i++)
+                    if (expected[i] != null)
+                        Assert.AreEqual(before[i]?.GetType() == expected[i].GetType(), ReferenceEquals(before[i], target[i]), $"[{i}]");
+            }
+        }
+
+        [TestMethod]
+        public void NestedSubtypesInSeveralMembersLeaveARunTogether()
+        {
+            // Seeds with a subtype in neither, one and both members, in a run of the sealed class and of its root.
+            int[] seeds = { 1, 2, 3, 6, 8, 17, 26 };
+            Assert.IsTrue(seeds.Select(s => (NestHeld)Nested(2, s)).Count(v => v.Open is NestLeaf && v.Last is NestLeaf) >= 3);
+            NestHeld[] values = seeds.Select(s => (NestHeld)Nested(2, s)).ToArray();
+            var bytes = NinoSerializer.Serialize(values);
+            var expected = new List<byte>(BitConverter.GetBytes(values.Length));
+            foreach (NestHeld value in values)
+                expected.AddRange(NinoSerializer.Serialize(value));
+            CollectionAssert.AreEqual(expected.ToArray(), bytes);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<NestHeld[]>(bytes)));
+
+            NestRoot[] mixed = values;
+            CollectionAssert.AreEqual(Elements(mixed, mixed.Length), NinoSerializer.Serialize(new List<NestRoot>(mixed)));
+        }
+
+        [TestMethod]
+        public void NestedObjectMadeByAConstructorIsFilledInARun()
+        {
+            NestRoot[] values = { Nested(1, 1), Nested(1, 4), Nested(1, 2) };
+            var bytes = NinoSerializer.Serialize(values);
+            var read = NinoDeserializer.Deserialize<NestRoot[]>(bytes);
+            Assert.AreEqual((1, 7), (((NestMade)read[0]).Point.X, ((NestMade)read[0]).Point.Marker));
+            Assert.IsNull(((NestMade)read[1]).Point);
+            Assert.AreEqual((-2, 7), (((NestMade)read[2]).Point.Y, ((NestMade)read[2]).Point.Marker));
+            Assert.AreEqual(7, ((NestMade)NinoDeserializer.Deserialize<NestRoot>(NinoSerializer.Serialize(values[0]))).Point.Marker);
+        }
+
+        [TestMethod]
+        public void NestedBodiesRejectInvalidData()
+        {
+            NestRoot[] values = { Nested(1, 5), Nested(2, 5), null, Nested(2, 7), Nested(3, 6), Nested(4, 7), Nested(5, 9), Nested(6, 11), Nested(3, 4) };
+            var bytes = NinoSerializer.Serialize(values);
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                var cut = bytes.AsSpan(0, length).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<NestRoot[]>(cut), $"{length} bytes");
+                var target = NestedRun(values.Length, 7, length);
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref target), $"{length} bytes, refill");
+            }
+
+            BitConverter.GetBytes(int.MaxValue).CopyTo(bytes, bytes.Length - NinoSerializer.Serialize(values[^1]).Length);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<NestRoot[]>(bytes));
+        }
+
+        [TestMethod]
+        public void ARejectedItemLeavesItsEmptySlotEmpty()
+        {
+            // Bodies read in one piece, their object stored after it. The general reader (6, and 2 where it leaves the
+            // piece) makes the object in its slot.
+            foreach (int kind in new[] { 1, 3, 4, 5 })
+            {
+                var bytes = NinoSerializer.Serialize(new[] { Nested(kind, 5) });
+                for (int length = 2 * sizeof(int); length < bytes.Length; length++)
+                {
+                    var cut = bytes.AsSpan(0, length).ToArray();
+                    var target = new NestRoot[1];
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref target));
+                    Assert.IsNull(target[0], $"kind {kind}, {length} bytes");
+                }
+            }
+        }
+
+        [TestMethod]
+        public void NestedBodiesReadPastTheInlineDepth()
+        {
+            // Every depth of a run around NinoDepth.Inline: the bodies of a run that opens one there are deferred.
+            NestRoot[] run = NestedRun(7, 6, 1);
+            for (int i = 0; i < 135; i++)
+                run = NestedRun(3, 6, i).Append(new NestRun { A = i, Run = run }).Concat(NestedRun(2, 6, i + 1000)).ToArray();
+            var bytes = NinoSerializer.Serialize(run);
+            var read = NinoDeserializer.Deserialize<NestRoot[]>(bytes);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(read));
+            NinoDeserializer.Deserialize(bytes, ref read);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(read));
+            for (int i = 134; i >= 0; i--)
+            {
+                CollectionAssert.AreEqual(NinoSerializer.Serialize(NestedRun(3, 6, i)), NinoSerializer.Serialize(read[..3]), $"level {i}");
+                Assert.AreEqual(i, read[3].A);
+                read = ((NestRun)read[3]).Run;
+            }
         }
 
         [NinoType] public abstract class CopyWriteRoot { public int Inherited; }
@@ -596,13 +750,14 @@ namespace Nino.UnitTests
                     public static bool RoundTrip()
                     {
                         // Both sides of the short-run cutoff must agree with single-value dispatch.
-                        foreach (int count in new[] { 0, 1, 4, 7, 8, 9 })
+                        // The null at 9 is the odd one behind the pairs of a block.
+                        foreach (int count in new[] { 0, 1, 4, 7, 8, 9, 10 })
                         {
                             var shortRun = new PairRoot[count];
                             var expectedShort = new List<byte>(BitConverter.GetBytes(count));
                             for (int i = 0; i < count; i++)
                             {
-                                shortRun[i] = i == 2 ? null : new PairCase1 { Value = i };
+                                shortRun[i] = i == 2 || i == 9 ? null : new PairCase1 { Value = i };
                                 expectedShort.AddRange(NinoSerializer.Serialize(shortRun[i]));
                             }
                             if (!NinoSerializer.Serialize(shortRun).AsSpan().SequenceEqual(expectedShort.ToArray()))
@@ -630,9 +785,47 @@ namespace Nino.UnitTests
                 """ + subtypes);
             Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
             StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteMappedRun");
-            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRun<");
-            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRawBodyEntries");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRow<");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteEntries<");
             Assert.IsTrue((bool)compiled.Assembly.GetType("PairProbe").GetMethod("RoundTrip").Invoke(null, null));
+        }
+
+        [TestMethod]
+        public void AClassBelowARootWritesManySubtypesThroughAMapOfItsOwn()
+        {
+            // Half of the root's subtypes, enough for a map, with more bodies of strings than the JIT inlines into one
+            // method: the map's switch calls those beyond that.
+            var subtypes = string.Concat(Enumerable.Range(0, 25).Select(static i =>
+                $"[NinoType] public sealed class MidCase{i} : MidClass {{ public {(i == 0 ? "int" : "string")} Value; }}\n" +
+                $"[NinoType] public sealed class TopCase{i} : MidRoot {{ public string Value; }}\n"));
+            var compiled = CornerCompiler.Compile("""
+                using System;
+                using System.Collections.Generic;
+                using Nino.Core;
+                [NinoType] public abstract class MidRoot { }
+                [NinoType] public abstract class MidClass : MidRoot { }
+                public static class MidProbe
+                {
+                    public static bool RoundTrip()
+                    {
+                        var items = new MidClass[] {
+                            new MidCase0 { Value = 7 }, new MidCase1 { Value = "a" }, null, new MidCase8 { Value = new string('b', 300) },
+                            new MidCase24 { Value = "c" }
+                        };
+                        var expected = new List<byte>(BitConverter.GetBytes(items.Length));
+                        foreach (MidRoot item in items) expected.AddRange(NinoSerializer.Serialize(item));
+                        using var buffer = new NinoArrayBufferWriter(1);
+                        NinoSerializer.Serialize(items, buffer);
+                        var output = NinoDeserializer.Deserialize<List<MidClass>>(buffer.WrittenSpan);
+                        return buffer.WrittenSpan.SequenceEqual(expected.ToArray()) &&
+                            output[1] is MidCase1 { Value: "a" } && output[2] == null &&
+                            NinoSerializer.Serialize(output).AsSpan().SequenceEqual(buffer.WrittenSpan);
+                    }
+                }
+                """ + subtypes);
+            Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
+            Assert.IsTrue(CallsBodies(compiled.GeneratedCode, "partial struct MidClassFormatter"));
+            Assert.IsTrue((bool)compiled.Assembly.GetType("MidProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
 
         [NinoType] public abstract class BoundedSequenceBase { public int Number; }
@@ -1145,10 +1338,15 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void ClosedGenericDispatchWritesPerValueAndReadsKnownRuns()
+        public void ClosedGenericDispatchWritesAndReadsRunsOfKnownSubtypes()
         {
-            Assert.IsFalse(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
+#if ENABLE_IL2CPP
+            Assert.IsFalse(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop); // each value through the dispatch
+#else
+            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
+#endif
             Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasReadRun);
+            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasRunLoop);
             Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasReadRun);
             PureBox<int>[] values = { new PureIntBox { Value = 1, X = 2 }, null!, new PureIntBox { Value = 3 } };
             byte[] arrayBytes = NinoSerializer.Serialize(values);

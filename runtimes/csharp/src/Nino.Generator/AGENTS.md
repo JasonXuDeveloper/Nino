@@ -88,7 +88,8 @@ ModelBuilder.Members.cs      the MemberModel of each serialized member, and whet
 FlatRules.cs                 whether a class's or struct's body is flat (#355) and its items (FlatModel): blocks of
                              primitives, bools and raw structs without padding (#444) the CoreCLR auto layout places as
                              on the wire (NinoLayoutCore.PlacePrimitives, then the structs in declaration order),
-                             values, structs, bools, raw T?s (slots) and strings, fields or properties, and flat bodies
+                             values, structs, bools, raw T?s (slots) and strings, fields or properties, a value tuple in
+                             a field of a positional body as its own items (TakeApart), and flat bodies
                              of other generated types nested as one item each (a raw-only class too, whose own runs
                              take its blocks when it is sealed: FlatModel.NestOnly, TypeModel.HasFlatHooks, #452);
                              positional, version-tolerant and keyed
@@ -171,7 +172,9 @@ FlatEmitter.cs               a flat type's formatter members (#355): an accessor
 RawBlock.cs                  consecutive raw members in one reservation (offsets as expressions)
 MemberCode.cs                expressions and statements reading or assigning a member, whatever its accessibility
 AccessorEmitter.cs           non-public member access: [UnsafeAccessor] (.NET 8+, generic .NET 9+) or a partial class
-DispatchEmitter.cs           single-value subtype dispatch and a case struct per base for NinoDispatch's run loops
+DispatchEmitter.cs           single-value subtype dispatch and a case struct per base for NinoDispatch's run loops,
+                             which of those loops a base takes, and which subtypes' bodies they call instead of
+                             inlining (CallBodies)
 UnionEmitter.cs              C# union case dispatch and calls to the selected case's formatter
 RegistryEmitter.cs           the assembly registry and the registrations of built-in formatters it uses
 LayoutEmitter.cs             the [assembly: NinoTypeLayout] of a type

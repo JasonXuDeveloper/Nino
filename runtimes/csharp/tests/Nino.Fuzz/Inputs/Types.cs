@@ -217,6 +217,36 @@ namespace Nino.Fuzz
         public HashSet<NinoNullable<int>> Optionals; public HashSet<int?> Nulls; public HashSet<Guid> Guids;
     }
 
+    // #587: runs of polymorphic elements, all read by one loop of NinoDispatch. The closed types of a generic base: eight
+    // leaves whose body is the base's member alone, a body with a string, and a leaf that is not sealed and holds a run
+    // itself; over raw values (an int, a DateTime, a tuple) and over tuples of a string and of classes. Two leaves close
+    // the base themselves and have members of their own. CopyShape's run is the one written through a map.
+    [NinoType] public abstract class RunBox<T> { public T Value; }
+    [NinoType] public sealed class RunA<T> : RunBox<T> { }
+    [NinoType] public sealed class RunB<T> : RunBox<T> { }
+    [NinoType] public sealed class RunC<T> : RunBox<T> { }
+    [NinoType] public sealed class RunD<T> : RunBox<T> { }
+    [NinoType] public sealed class RunE<T> : RunBox<T> { }
+    [NinoType] public sealed class RunF<T> : RunBox<T> { }
+    [NinoType] public sealed class RunG<T> : RunBox<T> { }
+    [NinoType] public sealed class RunH<T> : RunBox<T> { }
+    [NinoType] public sealed class RunText<T> : RunBox<T> { public string Text; public bool Flag; }
+    [NinoType] public class RunOpen<T> : RunBox<T> { public int X; public RunBox<T>[] Inner; }
+    [NinoType] public sealed class RunOpenSub<T> : RunOpen<T> { public List<T> Items; }
+    [NinoType] public sealed class RunInt : RunBox<int> { public int Extra; }
+    [NinoType] public sealed class RunPair : RunBox<(int, long)> { public string Name; public short Extra; }
+    [NinoType] public sealed class RunItem { public int X; public long Y; }
+    [NinoType] public class RunOpenItem { public int X; public long Y; }
+    [NinoType] public sealed class RunOpenItemSub : RunOpenItem { public string S; }
+
+    [NinoType]
+    public sealed class Runs
+    {
+        public CopyShape[] Shapes; public RunBox<int>[] Ints; public List<RunBox<(int, long)>> Tuples;
+        public RunBox<(int, string)>[] Texts; public RunBox<(RunItem, int)>[] Sealeds;
+        public List<RunBox<(RunOpenItem, int)>> Opens; public RunBox<DateTime>[] Dates;
+    }
+
     [NinoType]
     public sealed class Prims
     {
@@ -247,6 +277,10 @@ namespace Nino.Fuzz
         public Tuple<int, string, bool, string> TupleText; public Tuple<bool, DateTimeOffset> TupleFixed;
         public List<Tuple<string, int?>> TupleList; public Dictionary<int, Tuple<string, Guid>> TupleMap;
         public HashSet<Tuple<int, string>> TupleSet; public Tuple<int, long>[] TupleBlocks;
+        // Maps of value tuples with a string, as values (after a raw key and after a string) and as keys, and a slot's
+        // value after a raw key: read as one run, and into an existing map in the order of its entries.
+        public Dictionary<int, (string, int, string)> TripleMap; public Dictionary<string, (long, string)> PairMap;
+        public Dictionary<(int, string), long> ByPair; public Dictionary<int, int?> OptionalById;
     }
 
     [NinoType]

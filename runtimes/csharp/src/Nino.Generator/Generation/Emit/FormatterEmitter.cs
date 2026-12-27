@@ -47,7 +47,7 @@ internal static class FormatterEmitter
             : $"{CoreCompilerServices}INinoBodyFormatter<{t}>";
         if (m.RawStruct)
             iface += $", {CoreCompilerServices}INinoRawFormatter";
-        if (m.RawBody)
+        if (m.RawBody || m.FixedBody)
             iface += $", {CoreCompilerServices}INinoRawBodyFormatter<{t}>";
         iface += BodyMarkers(m);
 

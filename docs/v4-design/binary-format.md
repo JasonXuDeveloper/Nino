@@ -212,18 +212,19 @@ header | int32 bodyLength | { int32 key, int32 length, value }*
 
 * The key is the FNV-1a hash of the member name, computed by the generator, so no strings are written.
 * Writing stays straight-line code with constant keys; consecutive unmanaged members share one reservation.
-* Reading first assumes the declaration order (data written by the same schema): each unmanaged member is
-  matched with one 8-byte compare of (key, length), others with a 4-byte key compare. At the first mismatch it
-  falls back to a loop that dispatches any key with `switch (key)`; unknown keys are skipped by length, and
-  members that are missing keep their current value (in place) or their default (re-created types).
+* Reading assumes the declaration order (data written by the same schema): each unmanaged member is matched with
+  one 8-byte compare of (key, length), others with a 4-byte key compare. Any other key is looked up once, in a
+  `switch (key)` that jumps to that member's read, and the reads go on in order from there; unknown keys are
+  skipped by length, and members that are missing keep their current value (in place) or their default (re-created
+  types).
 * Keyed types are never raw structs and do not delegate members to or from base classes, since each member
   is self-describing. Polymorphism works as usual: the type id comes before the body.
 * Cost: 8 bytes per member. On an 8-member class (net8, no tiering) serialize takes about 1.3x and
   deserialize about 1.2x the positional time, while staying faster than MemoryPack's positional mode.
 * A member-name hash collision within one type is a compile-time error (NINO014), so it cannot corrupt data.
 * Renamed members: `[NinoFormerName("Old")]` on a field or property (once per earlier name) adds the former
-  name's key as an extra `case` of the fallback `switch`; writes and the in-order path use the current name only,
-  so members without the attribute cost nothing and renamed ones only reach the fallback when reading old data.
+  name's key as an extra `case` of that `switch`; writes and the in-order path use the current name only,
+  so members without the attribute cost nothing and renamed ones only reach the `switch` when reading old data.
   Former names take part in the collision check (NINO014). Positional and version-tolerant types write no
   names, so there the attribute is a warning (NINO024).
 

@@ -17,9 +17,10 @@ namespace Nino.Generator.Generation;
 /// a constructor with arguments, a collection, nor calling callbacks; every member a field or property generated code
 /// reads and assigns directly (a field by reference, NinoItemAt; a property through its accessors, NinoPropertyAt),
 /// raw, a raw <c>T?</c> or a string written by the built-in formatters, or of a flat non-generic type generated here
-/// written by its own formatter (a custom member formatter makes a member none of them); a struct only where it holds a
-/// reference. A positional class of raw members alone (<see cref="TypeModel.RawBody"/>) has its blocks as its chain, for
-/// its runs and the bodies that nest it (<see cref="FlatModel.NestOnly"/>).
+/// written by its own formatter (a custom member formatter makes a member none of them), or, in a positional body, a
+/// field holding a value tuple of those, which is taken apart into its items (<see cref="TakeApart"/>); a struct only
+/// where it holds a reference. A positional class of raw members alone (<see cref="TypeModel.RawBody"/>) has its blocks
+/// as its chain, for its runs and the bodies that nest it (<see cref="FlatModel.NestOnly"/>).
 /// </summary>
 internal static class FlatRules
 {
@@ -71,6 +72,7 @@ internal static class FlatRules
             members.Count == 0 || members.Count != symbols.Count)
             return null;
 
+        bool apart = positional && TakeApart(ref members, ref symbols, facts);
         var nested = new FlatModel?[members.Count];
         bool holdsReference = false, needsChain = !positional, conditionalRaw = false;
         for (int i = 0; i < members.Count; i++)
@@ -84,7 +86,7 @@ internal static class FlatRules
                     TypeOf(symbols[i]) is not ITypeParameterSymbol { HasReferenceTypeConstraint: false } ||
                     facts.Symbols.HasCustomFormatter(symbols[i]))
                     return null;
-                conditionalRaw = needsChain = true;
+                conditionalRaw = true;
                 continue;
             }
 
@@ -109,16 +111,19 @@ internal static class FlatRules
         }
 
         // A positional class of raw members alone, a non-generic one: its chain for its runs (TypeModel.HasFlatHooks) and
-        // for the flat bodies that nest it (#452).
-        bool nestOnly = !valueType && !needsChain;
-        if (valueType ? !holdsReference : nestOnly && generic)
+        // for the flat bodies that nest it (#452). With value tuples among them it is a body of fixed size
+        // (TypeModel.FixedBody), written in one reservation without a chain: declared flat, GenericUnmanagedTupleBase
+        // took 1.11 to 1.19 times as long (#491).
+        bool nestOnly = !valueType && !needsChain && !conditionalRaw;
+        if (valueType ? !holdsReference : !needsChain && (apart || nestOnly && generic))
             return null;
 
         var offsets = PredictedOffsets(members, symbols);
         var sizes = new int[members.Count];
         var joinable = new bool[members.Count];
+        // A tuple's item never joins a block: its predicted offset counts from the tuple.
         for (int i = 0; i < members.Count; i++)
-            joinable[i] = Joinable(members[i], symbols[i], out sizes[i]);
+            joinable[i] = members[i].Path.Length == 0 && Joinable(members[i], symbols[i], out sizes[i]);
         bool genericBlock = conditionalRaw && members.Count > 1;
         var items = new List<FlatItem>(members.Count);
         int depth = 0;
@@ -139,7 +144,7 @@ internal static class FlatRules
                 // The type's generated Nested (its chain as one item, a type without arguments: #451).
                 depth = System.Math.Max(depth, inner.RunDepth);
                 items.Add(new FlatItem(FlatItemKind.Nested, i, 1, property, member.Formatter.Name, !inner.ValueType,
-                    inner.Checks, inner.Locals, inner.Levels));
+                    inner.Checks, inner.Locals, inner.WriteLocals, inner.Levels));
                 i++;
                 continue;
             }
@@ -194,12 +199,13 @@ internal static class FlatRules
             if (items[i].Property && HasStableGetter(symbols[items[i].Member]) && HasAutomaticSetter(symbols[items[i].Member]))
                 items[i] = items[i] with { Automatic = true };
 
-        int locals = 0, levels = 0;
+        int locals = 0, writeLocals = 0, levels = 0;
         foreach (bool fields in new[] { false, true })
         {
             var parts = Parts(items, format, fields);
             var calls = Calls(parts, facts.Net10);
-            locals = System.Math.Max(locals, Locals(parts, calls));
+            locals = System.Math.Max(locals, Locals(parts, calls, static p => p.Locals));
+            writeLocals = System.Math.Max(writeLocals, Locals(parts, calls, static p => p.WriteLocals));
             levels = System.Math.Max(levels, Levels(parts, calls, format));
         }
 
@@ -215,8 +221,96 @@ internal static class FlatRules
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
             GenericBlock: genericBlock,
-            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true));
+            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true),
+            WriteLocals: writeLocals,
+            Parts: apart ? new EquatableArray<MemberModel>(members) : default);
     }
+
+    /// <summary>
+    /// Replaces every field holding a value tuple by the tuple's items, each a member with its own accessor
+    /// (<see cref="MemberModel.Path"/>): a tuple writes its items in order and nothing else, so the body's bytes are
+    /// the same, and one chain writes and reads the items where the tuple's formatter was a call with its own
+    /// reservations. Returns whether it took one apart. A property stays whole (its items cannot be assigned), as does
+    /// a tuple of more than seven items or one written by another formatter.
+    /// </summary>
+    private static bool TakeApart(ref IReadOnlyList<MemberModel> members, ref IReadOnlyList<ISymbol> symbols, TypeFacts facts)
+    {
+        if (!members.Any(IsTuple))
+            return false;
+        var parts = new List<MemberModel>(members.Count + 4);
+        var fields = new List<ISymbol>(members.Count + 4);
+        for (int i = 0; i < members.Count; i++)
+        {
+            if (!(symbols[i] is IFieldSymbol field && TakeItems(members[i], field, facts.Symbols.WritesUtf8(field), facts,
+                    parts, fields)))
+            {
+                parts.Add(members[i]);
+                fields.Add(symbols[i]);
+            }
+        }
+
+        // An item's accessor takes its member's name and its own: another member can already have it.
+        if (parts.Count == members.Count && parts.All(static part => part.Path.Length == 0) ||
+            parts.Select(static part => part.Name).Distinct().Count() != parts.Count)
+            return false;
+        members = parts;
+        symbols = fields;
+        return true;
+    }
+
+    // Adds the items of the tuple the member holds (a nested tuple's own items); false, adding none, for another member.
+    private static bool TakeItems(MemberModel member, IFieldSymbol field, bool utf8, TypeFacts facts,
+        List<MemberModel> parts, List<ISymbol> fields)
+    {
+        if (!IsTuple(member) || field.Type is not INamedTypeSymbol tuple || !TypeNames.IsValueTuple(tuple.OriginalDefinition) ||
+            member.Formatter.Args.Length != 2 * tuple.Arity)
+            return false;
+        int from = parts.Count;
+        for (int i = 0; i < tuple.Arity; i++)
+        {
+            string name = "Item" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var item = tuple.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault();
+            // ValueTupleFormatter<T1, T2, TF1, TF2>: the types, then their formatters.
+            if (item == null || facts.Resolver.Resolve(item.Type, utf8) is not { } resolved ||
+                !resolved.Code.Equals(member.Formatter.Args[tuple.Arity + i]))
+            {
+                parts.RemoveRange(from, parts.Count - from);
+                fields.RemoveRange(from, fields.Count - from);
+                return false;
+            }
+
+            var raw = facts.IsRawMember(item.Type)
+                ? RawLayout.SizeOf(item.Type) with { Layout = RawLayout.Describe(item.Type) }
+                : null;
+            var part = member with
+            {
+                Name = member.Name + "_" + name,
+                Path = member.Path + "." + name,
+                TypeName = TypeNames.Global(item.Type),
+                Formatter = resolved.Code,
+                ShallowFormatter = resolved.Code,
+                Traits = resolved.Traits,
+                OpensBodies = resolved.OpensBodies,
+                StructBody = resolved.StructBody,
+                Encoding = raw?.Layout ?? resolved.Encoding,
+                Raw = raw,
+                TypeId = 0,
+                Fresh = false,
+                ReadsLoop = false,
+                NullableFixedWire = false,
+            };
+            if (TakeItems(part, item, utf8, facts, parts, fields))
+                continue;
+            parts.Add(part);
+            fields.Add(item);
+        }
+
+        return true;
+    }
+
+    private static bool IsTuple(MemberModel member) =>
+        !member.IsProperty && member.Access == MemberAccess.Direct && !member.ConstructionOnly && !member.Unassignable &&
+        !member.Formatter.Open && member.Formatter.Name == TypeNames.Core + "ValueTupleFormatter";
 
     // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,
     // virtual or partial getter can invalidate the reservation by returning a different value on the second load.
@@ -262,7 +356,7 @@ internal static class FlatRules
         {
             bool whole = item.Kind == FlatItemKind.Block && !fields;
             for (int i = 0; i < (whole ? 1 : item.Count); i++)
-                parts.Add(new FlatPart(item, item.Member + i, whole, PartLocals(item, format),
+                parts.Add(new FlatPart(item, item.Member + i, whole, PartLocals(item, format), PartWriteLocals(item, format),
                     1 + (format == NinoFormat.Positional ? 0 : 1) +
                     (item.Kind == FlatItemKind.Nested ? 2 + item.NestedLevels : 0)));
         }
@@ -282,6 +376,21 @@ internal static class FlatRules
             FlatItemKind.Nested => 20 + item.NestedLocals,
             _ => 5,
         };
+
+    private static int PartWriteLocals(FlatItem item, NinoFormat format) =>
+        (format == NinoFormat.Positional ? 0 : 8) + WriteLocals(item.Kind) + item.NestedWriteLocals;
+
+    /// <summary>
+    /// What one member's write adds to the locals of the method it is inlined into, a nested body's own not counted: what
+    /// a loop that holds the writes of several bodies weighs (<c>DispatchEmitter.CallBodies</c>). In scale with the reads'
+    /// (<see cref="PartLocals"/>): loops of eight kinds of bodies reached the JIT's 512 at 480 of these.
+    /// </summary>
+    public static int WriteLocals(FlatItemKind kind) => kind switch
+    {
+        FlatItemKind.String or FlatItemKind.Utf8 => 24,
+        FlatItemKind.Slot or FlatItemKind.Nested => 16,
+        _ => 8,
+    };
 
     /// <summary>
     /// The parts of a chain that go to methods of their own (Nino.Core's NinoPartCall), as ranges in order, so that the
@@ -323,9 +432,9 @@ internal static class FlatRules
         return calls;
     }
 
-    private static int Locals(IReadOnlyList<FlatPart> parts, List<(int From, int To)> calls) =>
-        parts.Sum(static p => p.Locals) -
-        calls.Sum(call => parts.Skip(call.From).Take(call.To - call.From).Sum(static p => p.Locals) - CallLocals);
+    // The locals (of its reads or its writes) a chain adds to its caller, the called parts as calls.
+    private static int Locals(IReadOnlyList<FlatPart> parts, List<(int From, int To)> calls, System.Func<FlatPart, int> of) =>
+        parts.Sum(of) - calls.Sum(call => parts.Skip(call.From).Take(call.To - call.From).Sum(of) - CallLocals);
 
     /// <summary>The most parts of a group of a chain (Nino.Core's NinoGroup of two to four).</summary>
     public const int Fanout = 4;

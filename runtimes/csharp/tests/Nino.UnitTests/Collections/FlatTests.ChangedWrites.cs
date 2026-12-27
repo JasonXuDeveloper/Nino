@@ -27,6 +27,33 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        [DataRow(null)]
+        [DataRow("longer than the bytes a null slot reserves")]
+        public void NullSlotThatGainsAValueAfterItsSizingIsRejectedBeforeWriting(string name)
+        {
+            Type body = Formatter<FlatPoint>();
+            var item = (INinoItem)Activator.CreateInstance(
+                typeof(NullableFormatter<,>).MakeGenericType(typeof(FlatPoint), body));
+            FlatPoint? slot = null;
+            int reserved = (int)item.MaxSize(ref Unsafe.As<FlatPoint?, byte>(ref slot));
+            slot = new FlatPoint { Id = 37, Name = name };
+
+            // What the null reserved, then every reservation without room for the value's fixed bytes after its flag.
+            byte[] buffer = new byte[256];
+            int required = ((INinoItem)Activator.CreateInstance(body)).RequiredWriteSpace;
+            Assert.IsTrue(reserved <= required);
+            for (int available = reserved; available <= required; available++)
+            {
+                Array.Fill(buffer, (byte)0xA5);
+                int room = available;
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                    item.WriteAt(ref buffer[0], room, ref Unsafe.As<FlatPoint?, byte>(ref slot)));
+                foreach (byte untouched in buffer)
+                    Assert.AreEqual((byte)0xA5, untouched);
+            }
+        }
+
+        [TestMethod]
         public void RunPreservesBytesAcrossGrowthAndLongStrings()
         {
             string wide = new string('界', 1024);
@@ -118,8 +145,8 @@ namespace Nino.UnitTests
             writer.WriteLength(run.Length);
             // Model a failed first sizing pass without allocating a multi-gigabyte string. The legacy
             // write re-observes the value, whose actual body is the long-string subtype above.
-            NinoDispatch.WriteRun<FlatBodySizeProbe, ProbeCases>(NinoRun.Of<FlatBodySizeProbe>(run),
-                ref writer, entries: false);
+            var row = NinoRun.Of<FlatBodySizeProbe>(run);
+            NinoDispatch.WriteRow<ProbeCases>(ref row.First, row.Count, row.Stride, ref writer);
             writer.Flush();
 
             CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
@@ -143,16 +170,16 @@ namespace Nino.UnitTests
             public long NextSize { get; set; }
         }
 
-        private readonly struct ProbeCases : INinoSubtypeCases<FlatBodySizeProbe>
+        private readonly struct ProbeCases : INinoWriteCases
         {
-            public bool TryWrite(FlatBodySizeProbe value, ref NinoWriteCursor cursor, ref Writer writer)
+            public bool TryWrite(object value, ref NinoWriteCursor cursor, ref Writer writer)
             {
-                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, value.Id, ref cursor, ref writer);
+                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, ((FlatBodySizeProbe)value).Id, ref cursor,
+                    ref writer);
                 return true;
             }
 
-            public bool TryRead(int id, ref Reader reader, ref FlatBodySizeProbe value, bool prefixChecked) =>
-                throw new NotSupportedException();
+            public void WriteOther(object value, ref Writer writer) => throw new NotSupportedException();
         }
 
         private readonly struct ProbeLayout : INinoFlatLayout

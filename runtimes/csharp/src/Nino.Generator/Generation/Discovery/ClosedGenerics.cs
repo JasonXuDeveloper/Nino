@@ -298,11 +298,16 @@ internal static class ClosedGenerics
 
         // The open formatter has one general body for all instantiations. Its normal entry points own the body
         // traits, including nesting when an argument is a reference type.
+        var arguments = TypeNames.AllTypeArguments(type);
         return new DispatchEntry(name, formatter, "", id, IsBase: false, IsTarget: true,
             new EquatableArray<string>(bases), new EquatableArray<string>(interfaces),
             new EquatableArray<GenericAncestor>(genericAncestors), RawBody: false, Flat: false, Middle: false,
-            FlatRuns: false, FlatWrite: false, Sealed: type.IsSealed, DispatchPrefixSize: 0, ClosedGeneric: true,
-            PrefetchWrite: !facts.HasFixedClassBody(type));
+            FlatRuns: false, WindowWrite: false, Sealed: type.IsSealed, DispatchPrefixSize: 0, ClosedGeneric: true,
+            PrefetchWrite: !facts.HasFixedClassBody(type))
+        {
+            ValueDefinition = arguments.All(static a => a.IsValueType) ? TypeNames.Global(type.OriginalDefinition) : "",
+            RawArguments = arguments.All(facts.IsRawMember),
+        };
     }
 
     /// <summary>The type of <paramref name="member"/> (declared by the definition or a base) in the closed type.</summary>

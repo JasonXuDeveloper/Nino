@@ -125,6 +125,13 @@ namespace Nino.Core
             get => new(Offset1, default);
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T1, TF1, NinoKeyedPlanEnd> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset1, default);
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -133,15 +140,41 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoRuns.WriteLoop<ValueTuple<T1>, ValueTupleFormatter<T1, TF1>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteLoop<ValueTuple<T1>, ValueTupleFormatter<T1, TF1>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1>
+    {
+        private T1 _item1;
+        private static readonly TupleFields<T1> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+    }
+
+    internal static class TupleFields1
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1") &&
+            Matches(1));
+
+        private static bool Matches<T1>(T1 item1) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1), TupleFields<T1>.At1);
     }
 
     /// <summary><c>Tuple&lt;T1&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, TF1> : INinoFormatter<Tuple<T1>>
+    public struct TupleFormatter<T1, TF1> : INinoFormatter<Tuple<T1>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
     {
         // Each item's wire bytes (-1: of no fixed size), where it starts in a block, and the block's: their sum or -1.
@@ -165,16 +198,36 @@ namespace Nino.Core
             get => !Fixed && NinoCursor.Item<T1, TF1>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T1, TF1, NinoObjectPlanEnd> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1>.At1, default);
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            TupleFields1.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -457,13 +510,40 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
             NinoItems.WriteRun<T1, T2, TF1, TF2>(run, Offset1, Offset2, ref writer);
+
+        bool INinoFormatter.HasReadRun => NinoItems.ReadLoop<T1, TF1, TF2>(Offset1, Offset2);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            NinoItems.ReadRun<T1, T2, TF1, TF2>(in run, Offset1, Offset2, ref reader);
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private static readonly TupleFields<T1, T2> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+    }
+
+    internal static class TupleFields2
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2") &&
+            Matches(1, "2"));
+
+        private static bool Matches<T1, T2>(T1 item1, T2 item2) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2), TupleFields<T1, T2>.At1, TupleFields<T1, T2>.At2);
     }
 
     /// <summary><c>Tuple&lt;T1, T2&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<Tuple<T1, T2>>
+    public struct TupleFormatter<T1, T2, TF1, TF2> : INinoFormatter<Tuple<T1, T2>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
     {
@@ -492,16 +572,37 @@ namespace Nino.Core
                 NinoCursor.Item<T2, TF2>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2>.At2, new(TupleFields<T1, T2>.At1, default));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            TupleFields2.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -814,6 +915,13 @@ namespace Nino.Core
             get => new(Offset3, new(Offset2, new(Offset1, default)));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset3, new(Offset2, new(Offset1, default)));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -824,15 +932,45 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoItems.Write(run, KeyedItems, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2, T3&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2, T3>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private T3 _item3;
+        private static readonly TupleFields<T1, T2, T3> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+        public static readonly int At3 = ObjectFields.OffsetOf(s_fields, ref s_fields._item3);
+    }
+
+    internal static class TupleFields3
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2", "3") &&
+            Matches(1, "2", 3L));
+
+        private static bool Matches<T1, T2, T3>(T1 item1, T2 item2, T3 item3) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2, item3), TupleFields<T1, T2, T3>.At1, TupleFields<T1, T2, T3>.At2, TupleFields<T1, T2, T3>.At3);
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<Tuple<T1, T2, T3>>
+    public struct TupleFormatter<T1, T2, T3, TF1, TF2, TF3> : INinoFormatter<Tuple<T1, T2, T3>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -865,16 +1003,38 @@ namespace Nino.Core
                 NinoCursor.Item<T3, TF3>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2, T3>.At3, new(TupleFields<T1, T2, T3>.At2, new(TupleFields<T1, T2, T3>.At1, default)));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            TupleFields3.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType || !typeof(T3).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1225,6 +1385,13 @@ namespace Nino.Core
             get => new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -1236,15 +1403,47 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoItems.Write(run, KeyedItems, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2, T3, T4&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2, T3, T4>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private T3 _item3;
+        private T4 _item4;
+        private static readonly TupleFields<T1, T2, T3, T4> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+        public static readonly int At3 = ObjectFields.OffsetOf(s_fields, ref s_fields._item3);
+        public static readonly int At4 = ObjectFields.OffsetOf(s_fields, ref s_fields._item4);
+    }
+
+    internal static class TupleFields4
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2", "3", "4") &&
+            Matches(1, "2", 3L, (byte)4));
+
+        private static bool Matches<T1, T2, T3, T4>(T1 item1, T2 item2, T3 item3, T4 item4) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2, item3, item4), TupleFields<T1, T2, T3, T4>.At1, TupleFields<T1, T2, T3, T4>.At2, TupleFields<T1, T2, T3, T4>.At3, TupleFields<T1, T2, T3, T4>.At4);
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<Tuple<T1, T2, T3, T4>>
+    public struct TupleFormatter<T1, T2, T3, T4, TF1, TF2, TF3, TF4> : INinoFormatter<Tuple<T1, T2, T3, T4>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -1281,16 +1480,39 @@ namespace Nino.Core
                 NinoCursor.Item<T4, TF4>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2, T3, T4>.At4, new(TupleFields<T1, T2, T3, T4>.At3, new(TupleFields<T1, T2, T3, T4>.At2, new(TupleFields<T1, T2, T3, T4>.At1, default))));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            TupleFields4.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType || !typeof(T3).IsValueType || !typeof(T4).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1679,6 +1901,13 @@ namespace Nino.Core
             get => new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -1691,15 +1920,49 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoItems.Write(run, KeyedItems, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2, T3, T4, T5&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2, T3, T4, T5>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private T3 _item3;
+        private T4 _item4;
+        private T5 _item5;
+        private static readonly TupleFields<T1, T2, T3, T4, T5> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+        public static readonly int At3 = ObjectFields.OffsetOf(s_fields, ref s_fields._item3);
+        public static readonly int At4 = ObjectFields.OffsetOf(s_fields, ref s_fields._item4);
+        public static readonly int At5 = ObjectFields.OffsetOf(s_fields, ref s_fields._item5);
+    }
+
+    internal static class TupleFields5
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2", "3", "4", "5") &&
+            Matches(1, "2", 3L, (byte)4, 5));
+
+        private static bool Matches<T1, T2, T3, T4, T5>(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2, item3, item4, item5), TupleFields<T1, T2, T3, T4, T5>.At1, TupleFields<T1, T2, T3, T4, T5>.At2, TupleFields<T1, T2, T3, T4, T5>.At3, TupleFields<T1, T2, T3, T4, T5>.At4, TupleFields<T1, T2, T3, T4, T5>.At5);
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<Tuple<T1, T2, T3, T4, T5>>
+    public struct TupleFormatter<T1, T2, T3, T4, T5, TF1, TF2, TF3, TF4, TF5> : INinoFormatter<Tuple<T1, T2, T3, T4, T5>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -1740,16 +2003,40 @@ namespace Nino.Core
                 NinoCursor.Item<T5, TF5>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>>>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2, T3, T4, T5>.At5, new(TupleFields<T1, T2, T3, T4, T5>.At4, new(TupleFields<T1, T2, T3, T4, T5>.At3, new(TupleFields<T1, T2, T3, T4, T5>.At2, new(TupleFields<T1, T2, T3, T4, T5>.At1, default)))));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            TupleFields5.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType || !typeof(T3).IsValueType || !typeof(T4).IsValueType || !typeof(T5).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2176,6 +2463,13 @@ namespace Nino.Core
             get => new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>>>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -2189,15 +2483,51 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoItems.Write(run, KeyedItems, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2, T3, T4, T5, T6&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2, T3, T4, T5, T6>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private T3 _item3;
+        private T4 _item4;
+        private T5 _item5;
+        private T6 _item6;
+        private static readonly TupleFields<T1, T2, T3, T4, T5, T6> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+        public static readonly int At3 = ObjectFields.OffsetOf(s_fields, ref s_fields._item3);
+        public static readonly int At4 = ObjectFields.OffsetOf(s_fields, ref s_fields._item4);
+        public static readonly int At5 = ObjectFields.OffsetOf(s_fields, ref s_fields._item5);
+        public static readonly int At6 = ObjectFields.OffsetOf(s_fields, ref s_fields._item6);
+    }
+
+    internal static class TupleFields6
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2", "3", "4", "5", "6") &&
+            Matches(1, "2", 3L, (byte)4, 5, "6"));
+
+        private static bool Matches<T1, T2, T3, T4, T5, T6>(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2, item3, item4, item5, item6), TupleFields<T1, T2, T3, T4, T5, T6>.At1, TupleFields<T1, T2, T3, T4, T5, T6>.At2, TupleFields<T1, T2, T3, T4, T5, T6>.At3, TupleFields<T1, T2, T3, T4, T5, T6>.At4, TupleFields<T1, T2, T3, T4, T5, T6>.At5, TupleFields<T1, T2, T3, T4, T5, T6>.At6);
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5, T6&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6>>
+    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, TF1, TF2, TF3, TF4, TF5, TF6> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -2242,16 +2572,41 @@ namespace Nino.Core
                 NinoCursor.Item<T6, TF6>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>>>>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2, T3, T4, T5, T6>.At6, new(TupleFields<T1, T2, T3, T4, T5, T6>.At5, new(TupleFields<T1, T2, T3, T4, T5, T6>.At4, new(TupleFields<T1, T2, T3, T4, T5, T6>.At3, new(TupleFields<T1, T2, T3, T4, T5, T6>.At2, new(TupleFields<T1, T2, T3, T4, T5, T6>.At1, default))))));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>() &&
+            TupleFields6.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType || !typeof(T3).IsValueType || !typeof(T4).IsValueType || !typeof(T5).IsValueType || !typeof(T6).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2716,6 +3071,13 @@ namespace Nino.Core
             get => new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))))));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T7, TF7, NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>>>>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default)))))));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -2730,15 +3092,53 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write(run, Items, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoItems.Write(run, KeyedItems, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
+    }
+
+    /// <summary>The fields of a <c>Tuple&lt;T1, T2, T3, T4, T5, T6, T7&gt;</c>, and where they lie in it.</summary>
+    internal sealed class TupleFields<T1, T2, T3, T4, T5, T6, T7>
+    {
+        private T1 _item1;
+        private T2 _item2;
+        private T3 _item3;
+        private T4 _item4;
+        private T5 _item5;
+        private T6 _item6;
+        private T7 _item7;
+        private static readonly TupleFields<T1, T2, T3, T4, T5, T6, T7> s_fields = new();
+        public static readonly int At1 = ObjectFields.OffsetOf(s_fields, ref s_fields._item1);
+        public static readonly int At2 = ObjectFields.OffsetOf(s_fields, ref s_fields._item2);
+        public static readonly int At3 = ObjectFields.OffsetOf(s_fields, ref s_fields._item3);
+        public static readonly int At4 = ObjectFields.OffsetOf(s_fields, ref s_fields._item4);
+        public static readonly int At5 = ObjectFields.OffsetOf(s_fields, ref s_fields._item5);
+        public static readonly int At6 = ObjectFields.OffsetOf(s_fields, ref s_fields._item6);
+        public static readonly int At7 = ObjectFields.OffsetOf(s_fields, ref s_fields._item7);
+    }
+
+    internal static class TupleFields7
+    {
+        /// <summary>Whether this runtime's tuple keeps its items there.</summary>
+        public static readonly bool Mirror = ObjectTypes.Passes(() =>
+            Matches("1", "2", "3", "4", "5", "6", "7") &&
+            Matches(1, "2", 3L, (byte)4, 5, "6", 7L));
+
+        private static bool Matches<T1, T2, T3, T4, T5, T6, T7>(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6, T7 item7) =>
+            NinoObjectPlanEnd.Holds(Tuple.Create(item1, item2, item3, item4, item5, item6, item7), TupleFields<T1, T2, T3, T4, T5, T6, T7>.At1, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At2, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At3, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At4, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At5, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At6, TupleFields<T1, T2, T3, T4, T5, T6, T7>.At7);
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5, T6, T7&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7>>
+    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, T7, TF1, TF2, TF3, TF4, TF5, TF6, TF7> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -2787,16 +3187,42 @@ namespace Nino.Core
                 NinoCursor.Item<T7, TF7>();
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<T7, TF7, NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoObjectPlanEnd>>>>>>> Items
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At7, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At6, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At5, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At4, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At3, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At2, new(TupleFields<T1, T2, T3, T4, T5, T6, T7>.At1, default)))))));
+        }
+
+        // A run of tuples each after its key, by the run kernels.
+        bool INinoFormatter.HasKeyedRunLoop =>
+            NinoCursor.Item<T1, TF1>() &&
+            NinoCursor.Item<T2, TF2>() &&
+            NinoCursor.Item<T3, TF3>() &&
+            NinoCursor.Item<T4, TF4>() &&
+            NinoCursor.Item<T5, TF5>() &&
+            NinoCursor.Item<T6, TF6>() &&
+            NinoCursor.Item<T7, TF7>() &&
+            TupleFields7.Mirror;
+
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);
+
         // In code shared over a class, NinoRuns.ReadLoop calls this formatter by a run-time lookup for each
         // tuple; from this type's own method the call is direct, and inlined.
         bool INinoFormatter.HasReadRun => !typeof(T1).IsValueType || !typeof(T2).IsValueType || !typeof(T3).IsValueType || !typeof(T4).IsValueType || !typeof(T5).IsValueType || !typeof(T6).IsValueType || !typeof(T7).IsValueType;
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6, T7>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6, T7>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3300,6 +3726,13 @@ namespace Nino.Core
             get => new(Offset8, new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))))));
         }
 
+        // The plan of the items' chain (last item first), for the run kernels.
+        private static NinoItemPlan<TRest, TF8, NinoItemPlan<T7, TF7, NinoItemPlan<T6, TF6, NinoItemPlan<T5, TF5, NinoItemPlan<T4, TF4, NinoItemPlan<T3, TF3, NinoItemPlan<T2, TF2, NinoItemPlan<T1, TF1, NinoKeyedPlanEnd>>>>>>>> KeyedItems
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new(Offset8, new(Offset7, new(Offset6, new(Offset5, new(Offset4, new(Offset3, new(Offset2, new(Offset1, default))))))));
+        }
+
         // A run of tuples whose every item is a string or moves beside one, a string among them, through the string
         // run kernels, one call per run.
         bool INinoFormatter.HasCursorRun =>
@@ -3315,15 +3748,22 @@ namespace Nino.Core
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoRuns.WriteLoop<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
 
+        // The same with a key in front of each tuple.
+        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteLoop<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>, ValueTupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8>>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref writer);
+
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read(run, Items, ref data, end);
+
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
+            reader.UnsafeAdvance(NinoItems.Read(run, KeyedItems, ref reader.Peek(), reader.Remaining));
     }
 
     /// <summary><c>Tuple&lt;T1, T2, T3, T4, T5, T6, T7, TRest&gt;</c>: a presence byte, then the items in order (one block where every item
     /// is raw or a block).</summary>
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext,
         all: FormatterTraits.Raw | FormatterTraits.PreservesReadContext)]
-    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>
+    public struct TupleFormatter<T1, T2, T3, T4, T5, T6, T7, TRest, TF1, TF2, TF3, TF4, TF5, TF6, TF7, TF8> : INinoFormatter<Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>, INinoKeyedRuns
         where TF1 : struct, INinoFormatter<T1>
         where TF2 : struct, INinoFormatter<T2>
         where TF3 : struct, INinoFormatter<T3>
@@ -3368,10 +3808,16 @@ namespace Nino.Core
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            int stride = run.Stride;
+            int stride = run.Stride, key = run.Key;
             ref byte slot = ref run.First;
+            Reader items = reader; // a local: its position stays in registers
             for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
-                Deserialize(ref reader, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>(ref slot));
+            {
+                NinoItems.ReadKey(ref slot, key, ref items);
+                Deserialize(ref items, ref Unsafe.As<byte, Tuple<T1, T2, T3, T4, T5, T6, T7, TRest>>(ref slot));
+            }
+
+            reader = items;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

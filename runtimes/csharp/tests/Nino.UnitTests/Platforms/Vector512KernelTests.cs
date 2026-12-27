@@ -20,6 +20,8 @@ namespace Nino.UnitTests;
 /// around its vector widths, its source placed against a guard page (<see cref="GuardedMemory"/>) so a read past it
 /// crashes, its destination followed by bytes that must stay untouched; kernels that reject data get one invalid
 /// element at the first, a middle and the last position. Hosts without the instructions report inconclusive.
+/// The narrowing and the widening of text are one kernel for every width, so the narrower ones are checked here too, on
+/// any host.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -186,76 +188,137 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoSimd.Text.cs: Narrow512 and Widen512 (n >= 64; Nino calls them from 128), their destinations at several
-    // offsets from a 64-byte boundary, which their aligned middle stores depend on.
+    // NinoSimd.Text.cs: the narrowing of text, one kernel at every vector width (NarrowGroups, from one group up) and
+    // NarrowMedium for 17 to 63 chars, and its widening (WidenGroups, from one group up, and Widen8To15), for Latin-1
+    // and for UTF-8 that must be ASCII. Their destinations lie at several offsets from a 64-byte boundary, which their
+    // aligned middle stores depend on.
 
     [TestMethod]
-    public void Narrow512NarrowsLatin1AndStopsAboveIt()
+    public void Narrow512NarrowsTextAndStopsBeforeAWideChar()
     {
         Require(Avx512BW.IsSupported, "AVX-512BW");
-        foreach (int n in Lengths(64, 16, 32, 64))
+        AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth512>, Lengths(128, 32, 64, 128));
+    }
+
+    [TestMethod]
+    public void NarrowingAtTheOtherWidthsStopsBeforeAWideChar()
+    {
+        AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth256>, Lengths(64, 16, 32, 64));
+        AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth128>, Lengths(64, 16, 32, 64));
+        AssertNarrows(NinoSimd.NarrowMedium, Enumerable.Range(17, 47).ToArray());
+    }
+
+    private delegate int Narrowing(ref ushort source, ref byte destination, nuint n, ushort wide);
+
+    private static void AssertNarrows(Narrowing narrow, int[] lengths)
+    {
+        foreach (ushort wide in new[] { NinoStrings.NotLatin1, NinoStrings.NotAscii })
+        foreach (int n in lengths)
         foreach (int shift in new[] { 0, 1, 31, 63 })
         {
             var random = new Random(n * 64 + shift);
             var chars = new ushort[n];
             for (int i = 0; i < n; i++)
-                chars[i] = (ushort)random.Next(256);
+                chars[i] = (ushort)(random.Next(256) & ~wide);
             var guarded = MemoryMarshal.Cast<byte, ushort>(Guard(MemoryMarshal.AsBytes(chars.AsSpan())));
             ref ushort source = ref MemoryMarshal.GetReference(guarded);
             var target = GC.AllocateArray<byte>(n + 128, pinned: true);
-            string what = $"{n} chars at +{shift}";
+            string what = $"{n} chars at +{shift}, wide {wide:X4}";
 
             target.AsSpan().Fill(Sentinel);
-            Assert.IsTrue(NinoSimd.Narrow512(ref source, ref target[shift], (nuint)n), what);
+            Assert.AreEqual(n, narrow(ref source, ref target[shift], (nuint)n, wide), what);
             AssertUntouched(target.AsSpan(0, shift), what);
             for (int i = 0; i < n; i++)
                 Assert.AreEqual((byte)chars[i], target[shift + i], $"{what}: char {i}");
             AssertUntouched(target.AsSpan(shift + n), what);
 
-            foreach (int bad in new[] { 0, n / 2, n - 1 })
+            // The low bits stay a valid char: the whole char must be checked, its highest bit (the sign a saturating
+            // pack looks at) included.
+            foreach (int bad in new[] { 0, 15, 16, 31, 32, n / 2, n - 17, n - 1 })
+            foreach (ushort bit in new ushort[] { 0x80, 0x100, 0x8000 })
             {
-                // The low byte stays a valid Latin-1 value: the whole char must be checked.
-                guarded[bad] = (ushort)(0x100 | chars[bad]);
+                if (bad >= n || (bit & wide) == 0)
+                    continue;
+                guarded[bad] = (ushort)(bit | chars[bad]);
                 target.AsSpan().Fill(Sentinel);
-                Assert.IsFalse(NinoSimd.Narrow512(ref source, ref target[shift], (nuint)n), $"{what}: U+0100 at {bad}");
-                // Only whole vectors of Latin-1 are stored: each byte is untouched or its char's.
+                int done = narrow(ref source, ref target[shift], (nuint)n, wide);
+                string stop = $"{what}: U+{guarded[bad]:X4} at {bad}, stopped at {done}";
+                Assert.IsTrue(done >= 0 && done <= bad, stop);
+                // Only whole groups without a wide char are stored: all of them up to the stop, and from there on each
+                // byte is untouched or its char's.
                 for (int i = 0; i < n; i++)
                 {
                     byte written = target[shift + i];
-                    Assert.IsTrue(written == Sentinel || (i != bad && written == (byte)chars[i]),
-                        $"{what}: U+0100 at {bad}, byte {i} is {written:X2}");
+                    if (i < done ? written != (byte)chars[i]
+                        : written != Sentinel && (i == bad || written != (byte)chars[i]))
+                        Assert.Fail($"{stop}: byte {i} is {written:X2}");
                 }
 
-                Assert.AreEqual(Sentinel, target[shift + bad], $"{what}: the char above U+00FF at {bad} was stored");
-                AssertUntouched(target.AsSpan(0, shift), what);
-                AssertUntouched(target.AsSpan(shift + n), what);
+                AssertUntouched(target.AsSpan(0, shift), stop);
+                AssertUntouched(target.AsSpan(shift + n), stop);
                 guarded[bad] = chars[bad];
             }
         }
     }
 
     [TestMethod]
-    public void Widen512WidensEveryByte()
+    public void Widen512WidensEveryByteAndFindsTheOneThatIsNotAscii()
     {
         Require(Avx512BW.IsSupported, "AVX-512BW");
-        const ushort marker = 0xCCCC;
-        foreach (int n in Lengths(64, 16, 32, 64))
+        AssertWidens(NinoSimd.WidenGroups<NinoSimd.WidenWidth512, Vector512<byte>>, Lengths(64, 16, 32, 64));
+    }
+
+    [TestMethod]
+    public void WideningAtTheOtherWidthsFindsTheByteThatIsNotAscii()
+    {
+        AssertWidens(NinoSimd.WidenGroups<NinoSimd.WidenWidth256, Vector256<byte>>, Lengths(32, 16, 32));
+        // From 512 chars on the 128-bit stores are aligned too.
+        AssertWidens(NinoSimd.WidenGroups<NinoSimd.WidenWidth128, Vector128<byte>>, Lengths(16, 8, 16, 512));
+        AssertWidens(NinoSimd.Widen8To15, Enumerable.Range(8, 8).ToArray());
+    }
+
+    private delegate bool Widening(ref byte source, ref ushort destination, nuint n, bool ascii);
+
+    private static void AssertWidens(Widening widen, int[] lengths)
+    {
+        foreach (int n in lengths)
         foreach (int shift in new[] { 0, 1, 15, 31 })
         {
-            var random = new Random(n * 32 + shift);
             var bytes = new byte[n];
-            random.NextBytes(bytes);
+            new Random(n * 32 + shift).NextBytes(bytes);
             var guarded = Guard(bytes);
+            ref byte source = ref MemoryMarshal.GetReference(guarded);
             var target = GC.AllocateArray<ushort>(n + 64, pinned: true);
-            target.AsSpan().Fill(marker);
-            NinoSimd.Widen512(ref MemoryMarshal.GetReference(guarded), ref target[shift], (nuint)n);
-            string what = $"{n} bytes at +{shift} chars";
-            for (int i = 0; i < shift; i++)
-                Assert.AreEqual(marker, target[i], $"{what}: char {i} before the destination was written");
-            for (int i = 0; i < n; i++)
-                Assert.AreEqual((ushort)bytes[i], target[shift + i], $"{what}: char {i}");
-            for (int i = shift + n; i < target.Length; i++)
-                Assert.AreEqual(marker, target[i], $"{what}: char {i} past the destination was written");
+            foreach (bool ascii in new[] { false, true })
+            {
+                string what = $"{n} bytes at +{shift} chars, {(ascii ? "ASCII" : "Latin-1")}";
+                if (ascii)
+                {
+                    foreach (ref byte b in guarded)
+                        b &= 0x7F;
+                }
+
+                MemoryMarshal.AsBytes(target.AsSpan()).Fill(Sentinel);
+                Assert.IsTrue(widen(ref source, ref target[shift], (nuint)n, ascii), what);
+                for (int i = 0; i < n; i++)
+                    Assert.AreEqual((ushort)guarded[i], target[shift + i], $"{what}: char {i}");
+                AssertOutsideUntouched(what);
+            }
+
+            for (int bad = 0; bad < n; bad++)
+            {
+                guarded[bad] |= 0x80;
+                Assert.IsFalse(widen(ref source, ref target[shift], (nuint)n, true), $"{n} bytes, {guarded[bad]:X2} at {bad}");
+                guarded[bad] &= 0x7F;
+            }
+
+            AssertOutsideUntouched($"{n} bytes at +{shift} chars, not ASCII");
+
+            void AssertOutsideUntouched(string what)
+            {
+                AssertUntouched(MemoryMarshal.AsBytes(target.AsSpan(0, shift)), what);
+                AssertUntouched(MemoryMarshal.AsBytes(target.AsSpan(shift + n)), what);
+            }
         }
     }
 

@@ -427,8 +427,22 @@ namespace Nino.Core
     {
         public static readonly int HasValueOffset = ProbeHasValue();
 
+#if NET8_0_OR_GREATER
+        // The value's own address: a T whose explicit size is no multiple of its alignment (two ints and Size = 9) has
+        // the bytes T? is rounded up by behind it, not in front.
+        public static readonly int ValueOffset = ProbeValue();
+
+        private static int ProbeValue()
+        {
+            T? probe = default(T);
+            ref T value = ref Unsafe.AsRef(in Nullable.GetValueRefOrDefaultRef(ref probe));
+            return (int)Unsafe.ByteOffset(ref Unsafe.As<T?, byte>(ref probe), ref Unsafe.As<T, byte>(ref value));
+        }
+#else
+        // Too large where T? is also rounded up behind the value: who reads this compares the size of T? as well.
         public static readonly int ValueOffset =
             HasValueOffset == 0 ? Unsafe.SizeOf<T?>() - Unsafe.SizeOf<T>() : 0;
+#endif
 
         private static int ProbeHasValue()
         {
@@ -445,23 +459,46 @@ namespace Nino.Core
     /// A single <c>T?</c> of 16 bytes read from its wire form (the presence byte, then T) as two 8-byte words built in
     /// registers: memory holds the flag, zeros up to T's alignment, then T. Through a local the JIT stored T (12 bytes
     /// of <c>SimpleStruct</c>: 8 and 4) and loaded the 16-byte nullable over those stores, two store-forwarding stalls
-    /// a read (NullableTest.NinoDeserializeNullableStruct, 15 ns against MemoryPack's 1 ns in v4.0.0-rc.10).
+    /// a read (NullableTest.NinoDeserializeNullableStruct, 15 ns against MemoryPack's 1 ns in v4.0.0-rc.10). A larger one
+    /// is its flag and one copy of T's bytes: a <c>Guid?</c> went through a local too, 9.6 cycles against 7.2 on Arm64.
     /// </summary>
     internal static class NullableWords<T> where T : struct
     {
-        /// <summary>Where T starts in <c>T?</c>: its alignment, the flag being first.</summary>
-        private static readonly int Offset = NullableLayout<T>.ValueOffset;
+        // One field a direction holds every fact, and all else these methods need is a constant: an arm that first runs
+        // after its method reached Tier1 (a member that was null until then) pays a helper call and a load for each
+        // static of a generic class. Never a property over the sizes instead: .NET 8 folds one only after it has imported
+        // the arm it rules out, and that arm takes the value's address, which keeps a T? local on the stack (a new
+        // decimal?, 11.3 cycles against 9.1 on Arm64).
 
         /// <summary>
-        /// Whether <c>T?</c> is two words in the wire's order: a little-endian runtime with the flag first, and
-        /// <c>T?</c> 16 bytes, T filling it from its alignment on (so the wire's 17 - Offset bytes cover both words).
+        /// Whether <see cref="Read"/> applies: T read as its bytes, and <c>T?</c> two words of a little-endian runtime or
+        /// larger with T at an offset below 8. At 8 the JIT's own copy of the value is aligned, and one copy of its bytes
+        /// took a single <c>decimal?</c> from 6.6 cycles to 7.3.
         /// </summary>
-        private static readonly bool Fits = BitConverter.IsLittleEndian && Unsafe.SizeOf<T?>() == 16 &&
-                                            NullableLayout<T>.HasValueOffset == 0 && Offset is > 0 and <= 8 &&
-                                            Unsafe.SizeOf<T>() == 16 - Offset;
+        public static readonly bool Applies =
+            (Unsafe.SizeOf<T?>() == 16 ? BitConverter.IsLittleEndian : Unsafe.SizeOf<T?>() > 16 && Offset < 8) &&
+            Ends && NinoLayout<T>.CopiesAsIs;
 
-        /// <summary>Whether <see cref="Read"/> applies: <see cref="Fits"/>, T read as its bytes.</summary>
-        public static readonly bool Applies = Fits && NinoLayout<T>.CopiesAsIs;
+        /// <summary>
+        /// Whether <see cref="Write"/> applies: <c>T?</c> two words of a little-endian runtime, T written as it lies in
+        /// memory (canonical, no padding to clear).
+        /// </summary>
+        public static readonly bool Writes =
+            Unsafe.SizeOf<T?>() == 16 && BitConverter.IsLittleEndian && Ends && NinoLayout<T>.IsCanonical &&
+            !NinoLayout<T>.HasPadding;
+
+        /// <summary>
+        /// Where T starts in <c>T?</c> wherever this class is used (<see cref="Ends"/>): its alignment, the flag being
+        /// first.
+        /// </summary>
+        private static int Offset => Unsafe.SizeOf<T?>() - Unsafe.SizeOf<T>();
+
+        /// <summary>
+        /// Whether <c>T?</c> is the flag, then T from <see cref="Offset"/> to its end: nothing is rounded up behind the
+        /// value. In 16 bytes the wire's 17 - Offset then cover both words.
+        /// </summary>
+        private static bool Ends => NullableLayout<T>.HasValueOffset == 0 && NullableLayout<T>.ValueOffset == Offset &&
+                                    Offset <= 8;
 
         /// <summary>
         /// Stores the value whose present flag <paramref name="flag"/> is (checked by the caller), and T after it, as two
@@ -471,17 +508,20 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read(ref byte flag, ref T? value)
         {
+            if (Unsafe.SizeOf<T?>() > 16)
+            {
+                ref byte slot = ref Unsafe.As<T?, byte>(ref value);
+                slot = NinoWire.NotNull;
+                Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref slot, Offset), ref Unsafe.Add(ref flag, 1),
+                    (uint)Unsafe.SizeOf<T>());
+                return;
+            }
+
             // The flag in byte 0 (it is 1), T's first bytes from Offset on; Offset 8 leaves T wholly in the high word.
-            ulong low = Offset == 8 ? 1UL : NinoUnsafe.Read<ulong>(ref flag) >> 8 << (8 * Offset) | 1UL;
+            ulong low = Unsafe.SizeOf<T>() == 8 ? 1UL : NinoUnsafe.Read<ulong>(ref flag) >> 8 << (8 * Offset) | 1UL;
             ulong high = NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref flag, 9 - Offset));
             Unsafe.As<T?, Words>(ref value) = new Words(low, high);
         }
-
-        /// <summary>
-        /// Whether <see cref="Write"/> applies: <see cref="Fits"/>, T written as it lies in memory (canonical, no
-        /// padding to clear).
-        /// </summary>
-        public static readonly bool Writes = Fits && NinoLayout<T>.IsCanonical && !NinoLayout<T>.HasPadding;
 
         /// <summary>
         /// Writes the present <paramref name="value"/> as the wire holds it (the presence byte, then T) from its two
@@ -494,7 +534,7 @@ namespace Nino.Core
         {
             ref Words words = ref Unsafe.As<T?, Words>(ref Unsafe.AsRef(in value));
             // Bytes 0 to 7 first (for Offset 8 only the flag counts), then bytes 9 - Offset to 16 - Offset over them.
-            NinoUnsafe.Write(ref destination, Offset == 8 ? 1UL : words.Low >> (8 * Offset) << 8 | 1UL);
+            NinoUnsafe.Write(ref destination, Unsafe.SizeOf<T>() == 8 ? 1UL : words.Low >> (8 * Offset) << 8 | 1UL);
             NinoUnsafe.Write(ref destination, 9 - Offset, words.High);
         }
 

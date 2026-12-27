@@ -49,54 +49,46 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The groups of <see cref="WriteAll{T, TFormatter}"/>, two or more (one is cheaper as single vectors than as a
-        /// call): returns the values written. Not inlined, so its dynamic PGO profile is that of long runs only:
-        /// compiled inside WriteAll after short ones, the loop took 3.5 times as long (1,000 12-byte blocks: 577 ns
-        /// instead of 160).
+        /// call), to the end of the one at <see cref="NinoBlockPlan{T, TFormatter}.LastGroup"/>. Not inlined, so its
+        /// dynamic PGO profile is that of long runs only: compiled inside WriteAll after short ones, the loop took 3.5
+        /// times as long (1,000 12-byte blocks: 577 ns instead of 160).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe int WriteGroups<T, TFormatter>(ref byte destination, ref T first, int count)
+        private static void WriteGroups<T, TFormatter>(ref byte source, ref byte destination, int count)
             where TFormatter : struct, INinoFormatter<T>
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
-            int i = 0;
             int group = NinoBlockPlan<T, TFormatter>.Group;
-            int last = NinoBlockPlan<T, TFormatter>.LastGroup(count);
-            ref byte source = ref Unsafe.As<T, byte>(ref first);
-            // The groups from the first value whose blocks start on a vector boundary: the blocks usually follow a
-            // 4-byte length, and a store across two cache lines costs two (measured on an AVX-512 Xeon, 1,000
-            // 12-byte blocks: 230 ns unaligned, 150 to 170 aligned). The values before it, and those after the last
-            // group, by one more group each, unaligned, over values the aligned groups also write (the same bytes):
-            // one at a time, up to a group less one at each end took up to a fifth of the time (1,000 (int, long):
-            // 123 to 149 ns by the alignment of the blocks, 100 to 125 with the two groups).
-            int skip = FirstAligned((nuint)Unsafe.AsPointer(ref destination), size, 0, group, 63);
-            if (skip > 0)
+            // In a long run (AlignedRun), one group, then those from a value whose blocks start on a vector boundary:
+            // the blocks usually follow a 4-byte length, and a store across two cache lines costs two (measured on an
+            // AVX-512 Xeon, 1,000 12-byte blocks: 230 ns unaligned, 150 to 170 aligned). The values left after the last
+            // whole group by one more, over values also written before (the same bytes): one at a time, up to a group
+            // less one at each end took up to a fifth of the time (1,000 (int, long): 123 to 149 ns by the alignment of
+            // the blocks, 100 to 125 with the two groups).
+            int end = NinoBlockPlan<T, TFormatter>.LastGroup(count);
+            ref byte lastSource = ref Unsafe.Add(ref source, (nint)end * Unsafe.SizeOf<T>());
+            ref byte last = ref Unsafe.Add(ref destination, (nint)end * size);
+            bool aligns = Aligns(group, size, 64);
+            ref byte stop = ref aligns && count >= AlignedRun / size ? ref destination : ref last;
+            while (true)
             {
-                WriteGroup<T, TFormatter>(ref source, ref destination, 0, size);
-                i = skip;
-            }
-
-            if (i <= last)
-            {
-                // Cursors bumped a group at a time and a count down, not two multiplications per group.
-                int n = (last - i) / group + 1;
-                ref byte from = ref Unsafe.Add(ref source, (nint)i * Unsafe.SizeOf<T>());
-                ref byte to = ref Unsafe.Add(ref destination, (nint)i * size);
-                i += n * group;
                 do
                 {
-                    Permute64x2<T, TFormatter>(ref from, 0, ref to, 0);
-                    from = ref Unsafe.Add(ref from, (nint)group * Unsafe.SizeOf<T>());
-                    to = ref Unsafe.Add(ref to, (nint)group * size);
-                } while (--n != 0);
+                    Permute64x2<T, TFormatter>(ref source, 0, ref destination, 0);
+                    source = ref Unsafe.Add(ref source, (nint)group * Unsafe.SizeOf<T>());
+                    destination = ref Unsafe.Add(ref destination, (nint)group * size);
+                } while (!Unsafe.IsAddressGreaterThan(ref destination, ref stop));
+
+                if (!aligns || Unsafe.AreSame(ref stop, ref last))
+                    break;
+                stop = ref last;
+                nint back = PastBoundary(ref destination, size, 64);
+                source = ref Unsafe.Subtract(ref source, back * Unsafe.SizeOf<T>());
+                destination = ref Unsafe.Subtract(ref destination, back * size);
             }
 
-            if (i < last + group)
-            {
-                WriteGroup<T, TFormatter>(ref source, ref destination, last, size);
-                i = last + group;
-            }
-
-            return i;
+            if (Unsafe.IsAddressLessThan(ref destination, ref Unsafe.Add(ref last, (nint)group * size)))
+                Permute64x2<T, TFormatter>(ref lastSource, 0, ref last, 0);
         }
 
         /// <summary>
@@ -157,27 +149,21 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
-            nuint at = (nuint)Unsafe.AsPointer(ref first);
-            if (NinoBlockPlan<T, TFormatter>.ReadPlan<NinoPhase8>.Enabled && at % 16 == 8)
-                return ReadGroups<T, TFormatter, NinoPhase8>(ref source, ref first, count, size, at);
-            return ReadGroups<T, TFormatter, NinoPhase0>(ref source, ref first, count, size, at);
+            if (NinoBlockPlan<T, TFormatter>.ReadPlan<NinoPhase8>.Enabled &&
+                (nuint)Unsafe.AsPointer(ref first) % 16 == 8)
+                return ReadGroups<T, TFormatter, NinoPhase8>(ref source, ref first, count, size);
+            return ReadGroups<T, TFormatter, NinoPhase0>(ref source, ref first, count, size);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadGroups<T, TFormatter, TPhase>(ref byte source, ref T first, int count, int size,
-            nuint at)
+        private static int ReadGroups<T, TFormatter, TPhase>(ref byte source, ref T first, int count, int size)
             where TFormatter : struct, INinoFormatter<T>
             where TPhase : struct, INinoPhase
         {
-            int i = 0, phase = default(TPhase).Bytes;
+            int phase = default(TPhase).Bytes;
             int group = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Group;
-            int last = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Last(count);
-            ref byte destination = ref Unsafe.As<T, byte>(ref first);
-            // The groups from the first value whose vectors start on a 64-byte boundary (from the first value,
-            // unaligned, when none does); the values before it, and those after the last group, by one more group
-            // each, unaligned (as WriteGroups). With a phase, the first value is read whole too: a group's vectors
-            // start past its first bytes, and each group's last vector writes those of the next.
-            int skip = FirstAligned(at + (nuint)phase, Unsafe.SizeOf<T>(), 0, group, 63);
+            // With a phase, the first value is read whole too: a group's vectors start past its first bytes, and each
+            // group's last vector writes those of the next.
             if (phase > 0)
                 ReadOne<T, TFormatter>(ref source, ref first);
 
@@ -191,41 +177,40 @@ namespace Nino.Core.Internal
             var bools = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.BoolMasks;
             Vector512<byte> b0 = bools[0], b1 = bools[1], b2 = bools[2], b3 = bools[3], b4 = bools[4];
             var bad = Vector512<byte>.Zero;
-            if (skip > 0)
+            // As WriteGroups: in a long run one group, then those from a value whose vectors start on a 64-byte
+            // boundary, and one more for the values left.
+            int end = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Last(count);
+            ref byte input = ref source;
+            ref byte destination = ref Unsafe.Add(ref Unsafe.As<T, byte>(ref first), phase);
+            ref byte last = ref Unsafe.Add(ref destination, (nint)end * Unsafe.SizeOf<T>());
+            bool aligns = Aligns(group, Unsafe.SizeOf<T>(), 64);
+            ref byte stop = ref aligns && count >= AlignedRun / Unsafe.SizeOf<T>() ? ref destination : ref last;
+            while (true)
             {
-                ReadGroup<T, TFormatter, TPhase>(ref source, 0, ref destination, (nuint)phase, m0, m1, m2, m3, k0, k1,
-                    k2, k3, b0, b1, b2, b3, b4, ref bad);
-                i = skip;
-            }
-
-            if (i <= last)
-            {
-                // As in WriteGroups.
-                int n = (last - i) / group + 1;
-                ref byte from = ref Unsafe.Add(ref source, (nint)i * size);
-                ref byte to = ref Unsafe.Add(ref destination, (nint)i * Unsafe.SizeOf<T>() + phase);
-                i += n * group;
                 do
                 {
-                    ReadGroup<T, TFormatter, TPhase>(ref from, 0, ref to, 0, m0, m1, m2, m3, k0, k1, k2, k3, b0, b1, b2,
-                        b3, b4, ref bad);
-                    from = ref Unsafe.Add(ref from, (nint)group * size);
-                    to = ref Unsafe.Add(ref to, (nint)group * Unsafe.SizeOf<T>());
-                } while (--n != 0);
+                    ReadGroup<T, TFormatter, TPhase>(ref input, ref destination, m0, m1, m2, m3, k0, k1, k2, k3, b0, b1,
+                        b2, b3, b4, ref bad);
+                    input = ref Unsafe.Add(ref input, (nint)group * size);
+                    destination = ref Unsafe.Add(ref destination, (nint)group * Unsafe.SizeOf<T>());
+                } while (!Unsafe.IsAddressGreaterThan(ref destination, ref stop));
+
+                if (!aligns || Unsafe.AreSame(ref stop, ref last))
+                    break;
+                stop = ref last;
+                nint back = PastBoundary(ref destination, Unsafe.SizeOf<T>(), 64);
+                input = ref Unsafe.Subtract(ref input, back * size);
+                destination = ref Unsafe.Subtract(ref destination, back * Unsafe.SizeOf<T>());
             }
 
-            if (i < last + group)
-            {
-                ReadGroup<T, TFormatter, TPhase>(ref source, (nuint)last * (nuint)size, ref destination,
-                    (nuint)last * (nuint)Unsafe.SizeOf<T>() + (nuint)phase, m0, m1, m2, m3, k0, k1, k2, k3, b0, b1, b2,
-                    b3, b4, ref bad);
-                i = last + group;
-            }
+            if (Unsafe.IsAddressLessThan(ref destination, ref Unsafe.Add(ref last, (nint)group * Unsafe.SizeOf<T>())))
+                ReadGroup<T, TFormatter, TPhase>(ref Unsafe.Add(ref source, (nint)end * size), ref last, m0, m1, m2, m3,
+                    k0, k1, k2, k3, b0, b1, b2, b3, b4, ref bad);
 
             // One test for all the groups' bools (ReadPlan.Checks): the strided pass names the bad one.
             if (NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Checks && bad != Vector512<byte>.Zero)
                 CheckBools<T, TFormatter>(ref source, count);
-            return i;
+            return end + group;
         }
 
         /// <summary>
@@ -234,8 +219,8 @@ namespace Nino.Core.Internal
         /// into <paramref name="bad"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadGroup<T, TFormatter, TPhase>(ref byte source, nuint from, ref byte destination,
-            nuint to, Vector512<byte> m0, Vector512<byte> m1, Vector512<byte> m2, Vector512<byte> m3,
+        private static void ReadGroup<T, TFormatter, TPhase>(ref byte source, ref byte destination,
+            Vector512<byte> m0, Vector512<byte> m1, Vector512<byte> m2, Vector512<byte> m3,
             Vector512<byte> k0, Vector512<byte> k1, Vector512<byte> k2, Vector512<byte> k3, Vector512<byte> b0,
             Vector512<byte> b1, Vector512<byte> b2, Vector512<byte> b3, Vector512<byte> b4, ref Vector512<byte> bad)
             where TFormatter : struct, INinoFormatter<T>
@@ -243,11 +228,11 @@ namespace Nino.Core.Internal
         {
             int loads = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Loads;
             int vectors = NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Vectors;
-            var w0 = Vector512.LoadUnsafe(ref source, from);
-            var w1 = loads > 1 ? Vector512.LoadUnsafe(ref source, from + 64) : default;
-            var w2 = loads > 2 ? Vector512.LoadUnsafe(ref source, from + 128) : default;
-            var w3 = loads > 3 ? Vector512.LoadUnsafe(ref source, from + 192) : default;
-            var w4 = loads > 4 ? Vector512.LoadUnsafe(ref source, from + 256) : default;
+            var w0 = Vector512.LoadUnsafe(ref source);
+            var w1 = loads > 1 ? Vector512.LoadUnsafe(ref source, 64) : default;
+            var w2 = loads > 2 ? Vector512.LoadUnsafe(ref source, 128) : default;
+            var w3 = loads > 3 ? Vector512.LoadUnsafe(ref source, 192) : default;
+            var w4 = loads > 4 ? Vector512.LoadUnsafe(ref source, 256) : default;
             if (NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Checks)
             {
                 bad |= w0 & b0;
@@ -262,22 +247,22 @@ namespace Nino.Core.Internal
             }
             ReadVector<T, TFormatter, TPhase>(NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Base0, w0, w1, w2, w3, w4, m0,
                 k0)
-                .StoreUnsafe(ref destination, to);
+                .StoreUnsafe(ref destination);
             if (vectors < 2)
                 return;
             ReadVector<T, TFormatter, TPhase>(NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Base1, w0, w1, w2, w3, w4, m1,
                 k1)
-                .StoreUnsafe(ref destination, to + 64);
+                .StoreUnsafe(ref destination, 64);
             if (vectors < 3)
                 return;
             ReadVector<T, TFormatter, TPhase>(NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Base2, w0, w1, w2, w3, w4, m2,
                 k2)
-                .StoreUnsafe(ref destination, to + 128);
+                .StoreUnsafe(ref destination, 128);
             if (vectors < 4)
                 return;
             ReadVector<T, TFormatter, TPhase>(NinoBlockPlan<T, TFormatter>.ReadPlan<TPhase>.Base3, w0, w1, w2, w3, w4, m3,
                 k3)
-                .StoreUnsafe(ref destination, to + 192);
+                .StoreUnsafe(ref destination, 192);
         }
 
         /// <summary>

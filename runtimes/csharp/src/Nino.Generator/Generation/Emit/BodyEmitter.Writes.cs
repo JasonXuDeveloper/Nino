@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using MemberGroups = Nino.Generator.Generation.Emit.RawBlock.MemberGroups;
 using MemberRange = Nino.Generator.Generation.Emit.RawBlock.MemberRange;
 using static Nino.Generator.Generation.Emit.MemberCode;
@@ -412,7 +413,16 @@ internal sealed partial class BodyEmitter
         }
     }
 
-    internal static bool HasBoundedDispatch(TypeModel m)
+    /// <summary>The locals of a body that a run writes in its cursor's window (<see cref="DispatchEntry.WindowWrite"/>),
+    /// counted as a flat chain's (<see cref="FlatRules.WriteLocals"/>); 0 for one it writes otherwise.</summary>
+    internal static int WindowLocals(TypeModel m) =>
+        m.RawBody || m.FixedBody ? 0
+        : m.FlatDispatchWrite || m.ClosedDispatchChain ? m.Flat!.WriteLocals
+        : HasBoundedDispatch(m) ? m.Members.Sum(static member => FlatRules.WriteLocals(
+            IsBoundedString(member) ? FlatItemKind.String : SlotBound(member) > 0 ? FlatItemKind.Slot : FlatItemKind.Value))
+        : 0;
+
+    private static bool HasBoundedDispatch(TypeModel m)
     {
         if (m.Kind != FormatterKind.SealedClass || !m.IsDispatchTarget || m.IsGeneric || m.IsCollection ||
             m.Depth.Nests || m.Inheritance.EmitMembers || m.Callbacks != null || m.TrackReferences ||
@@ -431,27 +441,20 @@ internal sealed partial class BodyEmitter
 
     private void EmitBoundedDispatch()
     {
-        string cursorType = CoreCompilerServices + "NinoWriteCursor";
         _w.Line();
         _w.Line(_names.Inline);
-        _w.Open($"internal static void __WriteDispatchBody(object instance, int id, ref {cursorType} cursor, ref {Core}Writer writer)");
+        _w.Open($"internal static int __WriteDispatchBody(object instance, int id, ref byte destination, int available, ref {Core}Writer writer)");
         _w.Line($"var value = {CoreCompilerServices}NinoObject.SameType<{T}>(instance);");
-        _w.Line("ref byte start = ref cursor.Peek(out int available);");
-        _w.Line("int written = __TryWriteBoundedBody(value, ref start, available, id);");
-        _w.Open("if (written != 0)");
-        _w.Line("cursor.Advance(written);");
-        _w.Close();
-        _w.Open("else");
-        _w.Line($"__WriteDispatchSlow(value, id, ref cursor, ref writer);");
-        _w.Close();
+        _w.Line("int written = __TryWriteBoundedBody(value, ref destination, available, id);");
+        _w.Line("return written != 0 ? written : __WriteDispatchSlow(value, id, ref destination, available, ref writer);");
         _w.Close();
 
         _w.Line(_names.NoInline);
-        _w.Open($"private static void __WriteDispatchSlow({T} value, int id, ref {cursorType} cursor, ref {Core}Writer writer)");
-        _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursorType}.Reserve(sizeof(int), ref cursor, ref writer), id);");
-        _w.Line("cursor.Back(ref writer);");
+        _w.Open($"private static int __WriteDispatchSlow({T} value, int id, ref byte destination, int available, ref {Core}Writer writer)");
+        _w.Line("writer.UnsafeSetCursor(ref destination, available);");
+        _w.Line("writer.UnsafeWrite(id);");
         _w.Line("__WriteUnboundedBody(value, ref writer);");
-        _w.Line($"cursor = new {cursorType}(ref writer);");
+        _w.Line("return -1;");
         _w.Close();
 
         _w.Line(_names.Inline);

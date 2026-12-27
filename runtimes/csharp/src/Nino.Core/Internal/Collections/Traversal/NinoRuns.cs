@@ -444,7 +444,7 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader, prechecked, fresh);
 
-        /// <summary>Reads into unpublished scratch storage, where the keyed run can fill each pair in place.</summary>
+        /// <summary>Reads into unpublished scratch storage (<c>fresh</c> of <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
@@ -458,28 +458,8 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            if (typeof(T).IsValueType && (RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
-                NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue) &&
-                NinoKind<TFormatter>.ReadRuns)
-            {
-                if (!values.IsEmpty)
-                    ReadFreshPairs<T, TFormatter>(values, ref reader);
-                return;
-            }
-
             Read<T, TFormatter>(values, ref reader, fresh: true);
         }
-
-        // CA1517 (newer SDKs) sees only the ReadOnlySpan conversion: ReadRun fills the values the run points at.
-#pragma warning disable CA1517
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadFreshPairs<T, TFormatter>(scoped Span<T> values, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            var run = NinoRun.Unscoped(NinoRun.Of((ReadOnlySpan<T>)values));
-            ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
-        }
-#pragma warning restore CA1517
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadFormattedRun<TFormatter>(in NinoRun run, ref Reader reader, bool flat)
@@ -870,16 +850,18 @@ namespace Nino.Core.Internal
         private static Reader ReadEachValue<T, TFormatter>(scoped ref T item, int count, Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            ref byte first = ref Unsafe.As<T, byte>(ref item);
+            var run = NinoRun.Unscoped(new NinoRun(ref Unsafe.As<T, byte>(ref item), count, Unsafe.SizeOf<T>(),
+                NinoRun.NoKey, NinoRun.AllInUse));
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
                 NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue && NinoKind<TFormatter>.CursorItem)
-            {
-                var run = new NinoRun(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse);
                 reader.UnsafeAdvance(NinoStringRuns.Read(run, default(TFormatter), ref reader.Peek(),
                     reader.Remaining, default(NinoStringRuns.InPlace)));
-            }
+            // One value takes the loop: its formatter's own costs more calls than the read.
+            else if (count > 1 && (RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
+                      NinoKind.Of<T, TFormatter>() == NinoElementKind.PerValue) && NinoKind<TFormatter>.ReadRuns)
+                ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
             else
-                ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref reader);
+                ReadLoop<T, TFormatter>(ref run.First, count, Unsafe.SizeOf<T>(), ref reader);
             return reader;
         }
 

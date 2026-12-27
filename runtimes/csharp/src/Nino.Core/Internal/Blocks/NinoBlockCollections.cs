@@ -131,9 +131,9 @@ namespace Nino.Core.Internal
             }
 
             if (inlinePacked)
-                WritePacked<T, TFormatter>(ref destination, ref first, count);
+                WritePacked<T, TFormatter>(ref first, ref destination, count);
             else
-                WriteEach<T, TFormatter>(ref destination, ref first, count);
+                WriteEach<T, TFormatter>(ref first, ref destination, count);
         }
 
         /// <summary>
@@ -142,7 +142,7 @@ namespace Nino.Core.Internal
         /// whole and it is never reached) they left the reader or writer of the method around it on the stack.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteEach<T, TFormatter>(ref byte destination, ref T first, int count)
+        private static void WriteEach<T, TFormatter>(ref T first, ref byte destination, int count)
             where TFormatter : struct, INinoFormatter<T>
         {
 #if NET8_0_OR_GREATER
@@ -154,17 +154,17 @@ namespace Nino.Core.Internal
                 return;
             }
 #endif
-            WritePacked<T, TFormatter>(ref destination, ref first, count);
+            WritePacked<T, TFormatter>(ref first, ref destination, count);
         }
 
         /// <summary>Writes a run whose map covers all wire bytes, including its scalar tail.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void WriteMapped<T, TFormatter>(ref byte destination, ref T first, int count)
             where TFormatter : struct, INinoFormatter<T> =>
-            WritePacked<T, TFormatter>(ref destination, ref first, count, mappedTail: true);
+            WritePacked<T, TFormatter>(ref first, ref destination, count, mappedTail: true);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe void WritePacked<T, TFormatter>(ref byte destination, ref T first, int count,
+        private static void WritePacked<T, TFormatter>(ref T first, ref byte destination, int count,
             bool mappedTail = false)
             where TFormatter : struct, INinoFormatter<T>
         {
@@ -176,31 +176,39 @@ namespace Nino.Core.Internal
             // A group of values at a time, as full vectors of blocks: one two-source permute and one store each, none
             // overlapping (Groups).
             if (NinoBlockPlan<T, TFormatter>.Groups && NinoBlockPlan<T, TFormatter>.LastGroup(count) >= NinoBlockPlan<T, TFormatter>.Group)
-                i = WriteGroups<T, TFormatter>(ref destination, ref first, count);
+            {
+                WriteGroups<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
+                i = NinoBlockPlan<T, TFormatter>.LastGroup(count) + NinoBlockPlan<T, TFormatter>.Group;
+                if (i == count)
+                    return;
+            }
+#if NET10_0_OR_GREATER
+            // Long runs of prefixes as the whole vectors of their packed bytes. IsDynamicCodeSupported, part of
+            // PrefixVectors, again: a constant to NativeAOT, which then leaves the writer out.
+            else if (AdvSimd.Arm64.IsSupported && NinoBlockPlan<T, TFormatter>.PrefixVectors &&
+                     RuntimeFeature.IsDynamicCodeSupported && count >= MinPrefixVectorRun)
+            {
+                WritePrefixVectors<T, TFormatter>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
+                return;
+            }
+#endif
             // Without AVX-512, a group of values at a time, each 16-byte lane shuffled from one or two loads (Lanes).
             else if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites>.Worth(count))
-                i = Lanes<T, TFormatter, NinoWrites>(ref Unsafe.As<T, byte>(ref first), ref destination, count);
-
-            // Several values as 64 bytes, their bytes moved to their places in the block by one 64-byte byte permute
-            // (Permute64); the tail written is overwritten by the next one.
-            if (NinoBlockPlan<T, TFormatter>.Permutes)
             {
-                var toWire = NinoBlockPlan<T, TFormatter>.ToWire64;
-                int tables = NinoBlockPlan<T, TFormatter>.WireTables64;
-                int step = NinoBlockPlan<T, TFormatter>.PerVector;
-                int last = NinoBlockPlan<T, TFormatter>.LastVector(count, size, 64);
-                ref byte source = ref Unsafe.As<T, byte>(ref first);
-                i = Permute64(ref source, Unsafe.SizeOf<T>(), ref destination, size, i, last, step, toWire, tables,
-                    default, false);
-                // The values after the last vector by one more, over values already written (the same bytes), rather
-                // than one at a time.
-                if (i < last + step && last >= 0)
-                {
-                    Permute64(ref source, (nint)last * Unsafe.SizeOf<T>(), ref destination, (nint)last * size,
-                        toWire, tables, default, false);
-                    i = last + step;
-                }
+                if (Avx2.IsSupported)
+                    Lanes<T, TFormatter, NinoWrites, Vector256<byte>>(ref Unsafe.As<T, byte>(ref first), ref destination,
+                        count, mappedTail);
+                else
+                    Lanes<T, TFormatter, NinoWrites, Vector128<byte>>(ref Unsafe.As<T, byte>(ref first), ref destination,
+                        count, mappedTail);
+                return;
             }
+
+            // Several values as 64 bytes, their bytes moved to their places in the block by one 64-byte byte permute.
+            if (NinoBlockPlan<T, TFormatter>.Permutes)
+                i += PermuteRun<T, TFormatter, NinoWrites>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i)),
+                    ref Unsafe.Add(ref destination, (nint)i * size),
+                    NinoBlockPlan<T, TFormatter>.LastVector(count, size, 64) - i);
 
             // Values of more than 16 bytes with AVX-512 VBMI: several at a time from 128 bytes of their memory by one
             // two-source permute; the tail written is overwritten by the next one, as with Permute64.
@@ -244,12 +252,15 @@ namespace Nino.Core.Internal
                 ref T from = ref Unsafe.Add(ref first, i);
                 ref byte to = ref Unsafe.Add(ref destination, (nint)i * size);
                 int n = count - i;
+                if (mappedTail)
+                {
+                    NinoBlockPlan<T, TFormatter>.WriteMapped(ref to, ref Unsafe.As<T, byte>(ref from), n);
+                    return;
+                }
+
                 do
                 {
-                    if (mappedTail)
-                        NinoBlockPlan<T, TFormatter>.WriteMapped(ref to, ref Unsafe.As<T, byte>(ref from));
-                    else
-                        default(TFormatter).WriteFixed(in from, ref to);
+                    default(TFormatter).WriteFixed(in from, ref to);
                     from = ref Unsafe.Add(ref from, 1);
                     to = ref Unsafe.Add(ref to, size);
                 } while (--n != 0);
@@ -411,6 +422,104 @@ namespace Nino.Core.Internal
             CopyPrefix<T, TFormatter, NinoWrites>(ref source, ref destination, count);
         }
 
+#if NET10_0_OR_GREATER
+        /// <summary>
+        /// The values from which <see cref="WritePrefixVectors{T, TFormatter}"/> writes a run. Its first and last rounds
+        /// overlap others: at another address each call, 29-byte blocks took 121 cycles in groups and 127 as whole
+        /// vectors for 80 values, 194 and 187 for 128, 330 and 272 for 200 (Apple M4).
+        /// </summary>
+        private const int MinPrefixVectorRun = 128;
+
+        // The values of a round, and the byte of their memory its loads are addressed from: the middle, which each of
+        // them reaches with an immediate offset.
+        private const int VectorRound = 16, VectorMiddle = VectorRound * 32 / 2;
+
+        /// <summary>
+        /// Writes 32-byte values whose blocks are their first <see cref="NinoBlockPlan{T, TFormatter}.Size"/> bytes:
+        /// sixteen blocks are as many whole vectors as a block has bytes, each of them bytes of one value or the end of
+        /// one and the start of the next. A store per vector, none overlapping, where a group of at most four vectors
+        /// leaves the end of its last one to the next group.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WritePrefixVectors<T, TFormatter>(ref byte source, ref byte destination, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            // The first round, those whose stores start on a boundary, the one that ends the run. What two rounds share
+            // is written twice, the same bytes.
+            ref byte lastSource = ref Unsafe.Add(ref source, (nint)(count - VectorRound) * 32);
+            ref byte last = ref Unsafe.Add(ref destination, (nint)(count - VectorRound) * size);
+            nint step = VectorRound - PastBoundary(ref destination, size, 16);
+            nint sourceStep = step * 32, destinationStep = step * size;
+            while (true)
+            {
+                ref byte middle = ref Unsafe.Add(ref source, VectorMiddle);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 0);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 2);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 4);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 6);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 8);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 10);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 12);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 14);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 16);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 18);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 20);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 22);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 24);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 26);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 28);
+                StoreWireVectors<T, TFormatter>(ref middle, ref destination, 30);
+                if (!Unsafe.IsAddressLessThan(ref destination, ref last))
+                    return;
+                source = ref Unsafe.Add(ref source, sourceStep);
+                destination = ref Unsafe.Add(ref destination, destinationStep);
+                sourceStep = VectorRound * 32;
+                destinationStep = VectorRound * size;
+                if (Unsafe.IsAddressGreaterThan(ref destination, ref last))
+                {
+                    source = ref lastSource;
+                    destination = ref last;
+                }
+            }
+        }
+
+        /// <summary>Stores vectors <paramref name="k"/> and k + 1 of a round, those of the two it has.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StoreWireVectors<T, TFormatter>(ref byte middle, ref byte destination, int k)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (k >= NinoBlockPlan<T, TFormatter>.Size)
+                return;
+            var first = WireVector<T, TFormatter>(ref middle, k);
+            if (k + 1 < NinoBlockPlan<T, TFormatter>.Size)
+            {
+                // Before the first store, so that the two are one instruction.
+                var second = WireVector<T, TFormatter>(ref middle, k + 1);
+                first.StoreUnsafe(ref destination, (nuint)(16 * k));
+                second.StoreUnsafe(ref destination, (nuint)(16 * k + 16));
+            }
+            else
+                first.StoreUnsafe(ref destination, (nuint)(16 * k));
+        }
+
+        /// <summary>Vector <paramref name="k"/> of the packed blocks of a round.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> WireVector<T, TFormatter>(ref byte middle, int k)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int size = NinoBlockPlan<T, TFormatter>.Size;
+            int value = 16 * k / size * 32 - VectorMiddle, start = 16 * k % size;
+            int fromNext = start + 16 - size;
+            if (fromNext <= 0)
+                return Vector128.LoadUnsafe(ref Unsafe.Add(ref middle, value + start));
+#pragma warning disable CA1857 // The count is a constant to the JITs PrefixVectors asks for, not to C#.
+            return AdvSimd.ExtractVector128(Vector128.LoadUnsafe(ref Unsafe.Add(ref middle, value + size - 16)),
+                Vector128.LoadUnsafe(ref Unsafe.Add(ref middle, value + 32)), (byte)fromNext);
+#pragma warning restore CA1857
+        }
+#endif
+
         // A short run can copy each contiguous prefix directly. On read the omitted tail is initialized too,
         // including in a new uninitialized array. The caller has already bounded both ranges.
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -561,7 +670,7 @@ namespace Nino.Core.Internal
         /// <see cref="WriteEach{T, TFormatter}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe void ReadEach<T, TFormatter>(ref byte source, ref T first, int count)
+        private static void ReadEach<T, TFormatter>(ref byte source, ref T first, int count)
             where TFormatter : struct, INinoFormatter<T>
         {
             int size = NinoBlockPlan<T, TFormatter>.Size;
@@ -575,43 +684,22 @@ namespace Nino.Core.Internal
                 NinoBlockPlan<T, TFormatter>.ReadPlan<NinoPhase0>.Group)
                 i = ReadGroups<T, TFormatter>(ref source, ref first, count);
             else if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Worth(count))
-                i = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Checks
-                    ? LanesChecked<T, TFormatter>(ref source, ref destination, count)
-                    : Lanes<T, TFormatter, NinoReads>(ref source, ref destination, count);
-
-            if (NinoBlockPlan<T, TFormatter>.Permutes)
             {
-                var toMemory = NinoBlockPlan<T, TFormatter>.ToMemory64;
-                int tables = NinoBlockPlan<T, TFormatter>.MemoryTables64;
-                var keep = NinoBlockPlan<T, TFormatter>.KeepMemory64;
-                bool pads = NinoBlockPlan<T, TFormatter>.PermutePads;
-                int step = NinoBlockPlan<T, TFormatter>.PerVector;
-                int last = NinoBlockPlan<T, TFormatter>.LastVector(count, size, 64);
-                // Where the values fill whole vectors (64 bytes a multiple of their size), the stores do not overlap
-                // and are exactly the values': from the first value on the destination's first boundary (64 bytes with
-                // AVX-512, 16 for the four Arm64 stores), so that none straddles two cache lines, and the values
-                // before it, and those after the last vector, by one more vector each, unaligned (as WriteGroups).
-                bool whole = 64 % Unsafe.SizeOf<T>() == 0;
-                if (whole && i == 0 && last >= step)
-                {
-                    int skip = FirstAligned((nuint)Unsafe.AsPointer(ref destination), Unsafe.SizeOf<T>(), 0, step,
-                        Avx512Vbmi.IsSupported ? 63u : 15u);
-                    if (skip > 0)
-                    {
-                        Permute64(ref source, 0, ref destination, 0, toMemory, tables, keep, pads);
-                        i = skip;
-                    }
-                }
-
-                i = Permute64(ref source, size, ref destination, Unsafe.SizeOf<T>(), i, last, step, toMemory, tables,
-                    keep, pads);
-                if (whole && i < last + step && last >= 0)
-                {
-                    Permute64(ref source, (nint)last * size, ref destination, (nint)last * Unsafe.SizeOf<T>(),
-                        toMemory, tables, keep, pads);
-                    i = last + step;
-                }
+                if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Checks)
+                    LanesChecked<T, TFormatter>(ref source, ref destination, count);
+                else if (Avx2.IsSupported)
+                    Lanes<T, TFormatter, NinoReads, Vector256<byte>>(ref source, ref destination, count);
+                else
+                    Lanes<T, TFormatter, NinoReads, Vector128<byte>>(ref source, ref destination, count);
+                return;
             }
+
+            // Values that fill whole vectors (64 bytes a multiple of their size) are stored without overlap, so from the
+            // destination's first boundary on: no store straddles two cache lines.
+            if (NinoBlockPlan<T, TFormatter>.Permutes)
+                i += PermuteRun<T, TFormatter, NinoReads>(ref Unsafe.Add(ref source, (nint)i * size),
+                    ref Unsafe.Add(ref destination, (nint)i * Unsafe.SizeOf<T>()),
+                    NinoBlockPlan<T, TFormatter>.LastVector(count, size, 64) - i, align: 64 % Unsafe.SizeOf<T>() == 0);
 
             if (NinoBlockPlan<T, TFormatter>.Shuffles)
             {
@@ -748,17 +836,39 @@ namespace Nino.Core.Internal
 
 #if NET8_0_OR_GREATER
         /// <summary>
-        /// The first of the <paramref name="count"/> values from <paramref name="from"/>, <paramref name="stride"/>
-        /// bytes apart from <paramref name="at"/>, that starts on a boundary of <paramref name="mask"/> + 1 bytes;
-        /// <paramref name="from"/> when none does.
+        /// The bytes written from which the groups of a run start on a boundary (<see cref="PastBoundary"/>). A store
+        /// across two cache lines costs about a cycle, the way to the boundary as much as twenty of them or one
+        /// mispredicted branch: (int, long) writes at another address each call took, unaligned and aligned, 31 and 40
+        /// cycles for 32 values, 51 and 60 for 64, 72 and 77 for 100, 133 and 128 for 200 (Apple M4).
+        /// </summary>
+        private const int AlignedRun = 1024;
+
+        /// <summary>
+        /// Whether groups of <paramref name="group"/> values, <paramref name="to"/> bytes each, start on a boundary of
+        /// <paramref name="width"/> bytes once one of them does, and only some values do.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FirstAligned(nuint at, int stride, int from, int count, nuint mask)
+        private static bool Aligns(int group, int to, int width) => group * to % width == 0 && to % width != 0;
+
+        /// <summary>
+        /// The values of <paramref name="to"/> bytes from the last one before <paramref name="at"/> whose stores start on
+        /// a boundary of <paramref name="width"/> bytes, or as near to one as values reach. Searched for, not solved from
+        /// the address: the branches are predicted, where every load and store of the groups after it would wait for the
+        /// solution (110 (int, long) writes at one address: 61 cycles searched for, 79 solved; at another one each call
+        /// 83 and 82).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nint PastBoundary(ref byte at, int to, int width)
         {
-            for (int i = from; i < from + count; i++)
-                if (((at + (nuint)(i * stride)) & mask) == 0)
-                    return i;
-            return from;
+            // In units of the stride's and the boundary's greatest common divisor, the boundaries are a power of two
+            // apart, and each value back brings the address its odd stride nearer to one, or past it to the next.
+            int unit = (to | width) & -(to | width), odd = to / unit;
+            uint mask = (uint)(width / unit) - 1;
+            nint values = 0;
+            for (uint past = (uint)((nuint)Unsafe.AsPointer(ref at) / (uint)unit) & mask; past != 0;
+                 past = (past - (uint)odd) & mask)
+                values++;
+            return values;
         }
 #endif
     }

@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
@@ -41,13 +42,20 @@ namespace Nino.Core.Internal
         /// </summary>
         private static readonly int[] Map = Description?.Runs(NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>());
 
-        /// <summary>Copies one complete mapped item without invoking its formatter.</summary>
-        internal static void WriteMapped(ref byte destination, ref byte source)
+        /// <summary>Copies complete mapped items without invoking their formatter. Never inlined: it is the rare end of
+        /// runs whose loops would keep registers across it.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void WriteMapped(ref byte destination, ref byte source, int count)
         {
             var map = Map;
-            for (int i = 0; i < map.Length; i += 3)
-                NinoUnsafe.Copy(ref Unsafe.Add(ref destination, map[i + 1]), ref Unsafe.Add(ref source, map[i]),
-                    (uint)map[i + 2]);
+            for (; count > 0; count--)
+            {
+                for (int i = 0; i < map.Length; i += 3)
+                    NinoUnsafe.Copy(ref Unsafe.Add(ref destination, map[i + 1]), ref Unsafe.Add(ref source, map[i]),
+                        (uint)map[i + 2]);
+                destination = ref Unsafe.Add(ref destination, Size);
+                source = ref Unsafe.Add(ref source, Unsafe.SizeOf<T>());
+            }
         }
 
         /// <summary>Whether the map covers every byte of a block (<see cref="Map"/> is not null).</summary>
@@ -170,6 +178,17 @@ namespace Nino.Core.Internal
         public static readonly bool IsPrefix = Map != null && Unsafe.SizeOf<T>() == 32 && Size > 16 && Size < 32 &&
                                                !Rejects && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) &&
                                                HasIdentityOffsets();
+
+#if NET10_0_OR_GREATER
+        /// <summary>
+        /// Whether long runs of prefixes are written as the whole vectors of their packed bytes
+        /// (<see cref="NinoBlockCollections"/>.WritePrefixVectors, Arm64). The vectors that span two values are extracts
+        /// at a count computed from <see cref="Size"/>: an instruction to CoreCLR's JIT from .NET 10 on, a call to .NET
+        /// 8's (2 to 3.4 times the groups' time), a jump table to a compiler that does not know the field's value.
+        /// </summary>
+        public static readonly bool PrefixVectors = IsPrefix && AdvSimd.Arm64.IsSupported &&
+                                                    ObjectTypes.CanProbeCoreClr(10);
+#endif
 
         /// <summary>Moves the final block vector to offset 16 in memory, filling its trailing padding with zero.</summary>
         public static readonly Vector128<byte> PrefixTail = IsPrefix ? BuildPrefixTail() : default;
@@ -353,8 +372,72 @@ namespace Nino.Core.Internal
                                                (Avx512Vbmi.IsSupported ||
                                                 AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<T>() <= 8);
 
-        /// <summary>Whether short runs can use the Arm64 table lookups without a bool prepass.</summary>
-        public static readonly bool ShortPermutes = AdvSimd.Arm64.IsSupported && Permutes && !Rejects;
+        /// <summary>Whether short runs use the Arm64 table lookups (a read of values with bools after checking them, as
+        /// before every permute).</summary>
+        public static readonly bool ShortPermutes = AdvSimd.Arm64.IsSupported && Permutes;
+
+        /// <summary>
+        /// The 16-byte table lookups that cover a run too short for a 64-byte round (<see cref="ShortPermutes"/>), in
+        /// the direction of <typeparamref name="TDirection"/>: each writes <see cref="Step"/> whole values, whose rest
+        /// of the vector the next one writes over, and the last one the last 16 bytes of the run.
+        /// </summary>
+        internal static class ShortPlan<TDirection> where TDirection : struct, INinoDirection
+        {
+            private static readonly bool Writes = typeof(TDirection) == typeof(NinoWrites);
+
+            private static readonly int From = Writes ? Unsafe.SizeOf<T>() : NinoBlockCollections.FixedSize<T, TFormatter>(),
+                To = Writes ? NinoBlockCollections.FixedSize<T, TFormatter>() : Unsafe.SizeOf<T>();
+
+            /// <summary>The values a lookup writes, and the values the last one draws on.</summary>
+            public static readonly int Step = ShortPermutes ? 16 / To : 1, Ends = ShortPermutes ? (15 + To) / To : 1;
+
+            /// <summary>
+            /// Whether two registers hold the values of every lookup, and one of them loaded up to the last byte of the
+            /// second lookup's values starts inside the run. Not for blocks far smaller than their values (an explicit
+            /// size, members left out): those move one at a time.
+            /// </summary>
+            public static readonly bool Fits =
+                ShortPermutes && Math.Max(Step, Ends) * From <= 32 && 2 * Step * From >= 16;
+
+            /// <summary>The fewest values that hold 16 bytes on both sides, so that every load and store stays inside
+            /// the run.</summary>
+            public static readonly int Least = Fits ? Math.Max(Ends, (15 + From) / From) : int.MaxValue;
+
+            /// <summary>The values from the last one a 64-byte round may start at to the end of a run: of its quarters,
+            /// only those marked in <see cref="WireTables64"/> are loaded or stored.</summary>
+            public static readonly int Reach = RoundReach();
+
+            private static int RoundReach()
+            {
+                if (!ShortPermutes)
+                    return 0;
+                uint tables = (uint)(Writes ? WireTables64 : MemoryTables64);
+                int loaded = 16 * (1 + BitOperations.Log2(tables >> NinoBlockCollections.Loaded));
+                int stored = 16 * (1 + BitOperations.Log2(tables >> NinoBlockCollections.Written & 15));
+                return Math.Max(PerVector, Math.Max((loaded + From - 1) / From, (stored + To - 1) / To));
+            }
+
+            /// <summary>
+            /// The indices of the first lookup (it loads from the run's first byte on), of those between (up to the
+            /// last byte of their values, so never past the run) and of the last.
+            /// </summary>
+            public static readonly Vector128<byte> First = Indices(Step, first: true), Next = Indices(Step),
+                Last = Indices(Ends);
+
+            // The last 16 bytes the values write, from the 16 or 32 loaded of them: from their first byte on and up to
+            // their last.
+            private static Vector128<byte> Indices(int values, bool first = false)
+            {
+                if (!Fits)
+                    return default;
+                int bytes = values * From, skip = Math.Max(values * To - 16, 0);
+                var indices = Bytes.Indices(Writes, values, 16 + skip).AsSpan(skip, 16);
+                foreach (ref byte index in indices)
+                    if (index != 0x80 && (bytes > 16 ? index >= 16 : !first))
+                        index += (byte)((bytes > 16 ? 32 : 16) - bytes);
+                return Vector128.Create(indices);
+            }
+        }
 
         /// <summary>
         /// Values written per two-source 64-byte byte permute (<see cref="NinoBlockCollections"/>.WritePairs), 0 when

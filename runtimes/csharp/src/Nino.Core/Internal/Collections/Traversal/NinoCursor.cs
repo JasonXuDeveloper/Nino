@@ -45,6 +45,17 @@ namespace Nino.Core.Internal
         public static int ReadAt<T, TFormatter>(ref byte source, int available, ref T value)
             where TFormatter : struct, INinoFormatter<T>
         {
+            // What NinoScalarCursor reads for a raw value, without the address of its bytes: the caller's local stays
+            // in a register.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T) != typeof(bool) &&
+                NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
+            {
+                if ((uint)available < (uint)Unsafe.SizeOf<T>())
+                    NinoThrow.EndOfData();
+                value = NinoUnsafe.ReadChecked<T>(ref source, 0);
+                return Unsafe.SizeOf<T>();
+            }
+
             ref byte item = ref Unsafe.As<T, byte>(ref value);
             if (typeof(TFormatter) == typeof(StringFormatter))
                 return NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
@@ -98,6 +109,13 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool FormatterItem<TFormatter>() where TFormatter : struct, INinoFormatter =>
             NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem;
+
+        /// <summary>As <see cref="FormatterItem{TFormatter}"/>, a JIT-time constant for a class in code shared over it:
+        /// of the classes only strings are items.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool FormatterItem<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+            typeof(T).IsValueType && NinoKind<TFormatter>.CursorItem;
 
         /// <summary>
         /// Whether a value is an item the string run kernels move beside a string without a string of its own: a value

@@ -8,13 +8,14 @@ namespace Nino.Core.CompilerServices
     /// <summary>
     /// The pieces of a generated subtype dispatch's write (#460): the writer's next byte and its free bytes, taken from
     /// the writer once (<see cref="NinoWriteCursor(ref Writer)"/>) and held in a local the JIT keeps in two registers,
-    /// and the writes the dispatch composes from them: a null (<see cref="Null"/>), a subtype whose body is one raw
-    /// block (<see cref="Raw{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/>), any other subtype's body
-    /// (<see cref="Body{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/>), a subtype the dispatch does not
-    /// know (<see cref="Other{TBase}(TBase, ref NinoWriteCursor, ref Writer)"/>) and a run entry's key
-    /// (<see cref="Key"/>). Each piece writes at the cursor or gives it back to the writer around a write through it,
-    /// so a generated run loop and the single-value dispatch (<c>__WriteSubtype</c>, the forms taking only the
-    /// writer) are the same calls in the same order, and no grow or hand-off is written in generated code.
+    /// and the writes the run loops (<see cref="NinoDispatch"/>) and the generated cases compose from them: a null
+    /// (<see cref="Null"/>), a run entry's key (<see cref="Key"/>), a subtype whose body has a fixed size
+    /// (<see cref="Raw{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/>) and any other subtype's body
+    /// (<see cref="Body{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/>). Each piece writes at the cursor
+    /// or gives it back to the writer around a write through it, so no grow or hand-off is written in generated code.
+    /// The forms that take the cursor's window (<see cref="Peek"/>) return what they wrote for one <see cref="Pass"/>
+    /// behind all cases, and the forms that take only the writer are the single-value dispatch's
+    /// (<c>__WriteSubtype</c>).
     /// </summary>
     /// <remarks>
     /// Every member is inlined, and the cursor's address never reaches a call that is not: a writer copied into a
@@ -64,6 +65,19 @@ namespace Nino.Core.CompilerServices
             return ref Cur;
         }
 
+        /// <summary>
+        /// Moves past what a call wrote into the window (<see cref="Peek"/>): <paramref name="written"/> bytes, or
+        /// negative where it gave the window to <paramref name="writer"/> and wrote through it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Pass(int written, ref Writer writer)
+        {
+            if (written < 0)
+                Take(ref writer);
+            else
+                Advance(written);
+        }
+
         /// <summary>Gives the cursor back to <paramref name="writer"/>, the writer it was taken from.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Back(ref Writer writer) => writer.UnsafeSetCursor(ref Cur, _avail);
@@ -93,9 +107,9 @@ namespace Nino.Core.CompilerServices
             return ref Cur;
         }
 
-        /// <summary>Reserves one fixed-width generated write at the run cursor.</summary>
+        /// <summary>Reserves one fixed-width write at the run cursor.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref byte Reserve(int size, ref NinoWriteCursor cursor, ref Writer writer)
+        internal static ref byte Reserve(int size, ref NinoWriteCursor cursor, ref Writer writer)
         {
             ref byte block = ref cursor.Room(size, ref writer);
             cursor.Advance(size);
@@ -104,7 +118,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Moves the cursor past <paramref name="size"/> bytes written at it (<see cref="Room"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Advance(int size)
+        internal void Advance(int size)
         {
 #if NET8_0_OR_GREATER
             _cur = ref Unsafe.Add(ref _cur, (nuint)(uint)size);
@@ -116,7 +130,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Writes a null value: the type id 0.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Null(ref NinoWriteCursor cursor, ref Writer writer)
+        internal static void Null(ref NinoWriteCursor cursor, ref Writer writer)
         {
             NinoUnsafe.Write(ref cursor.Room(sizeof(int), ref writer), 0);
             cursor.Advance(sizeof(int));
@@ -124,7 +138,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Writes <paramref name="value"/>, exactly a <typeparamref name="TSub"/> (the caller compared its type) whose
-        /// body is one raw block: its type id and its block at the cursor, after one check of the free bytes.
+        /// body has a fixed size: its type id and its body at the cursor, after one check of the free bytes.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Raw<TSub, TFormatter>(object value, ref NinoWriteCursor cursor, ref Writer writer)
@@ -138,38 +152,35 @@ namespace Nino.Core.CompilerServices
             cursor.Advance(size);
         }
 
-        /// <summary>Writes a fixed raw key followed by its exact subtype in a single reservation.</summary>
+        /// <summary>
+        /// <see cref="Raw{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/> into the cursor's window
+        /// (<see cref="Peek"/>), after <paramref name="id"/>, the formatter's type id; returns what <see cref="Pass"/>
+        /// takes.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void RawPair<TKey, TSub, TFormatter>(object value, ref byte key, ref NinoWriteCursor cursor,
+        public static int Raw<TSub, TFormatter>(object value, int id, ref byte destination, int available,
             ref Writer writer)
-            where TKey : struct
             where TSub : class
             where TFormatter : struct, INinoRawBodyFormatter<TSub>
         {
-            int keySize = Unsafe.SizeOf<TKey>();
-            int header = keySize + sizeof(int);
-            int size = header + default(TFormatter).BodySize;
-            ref byte block = ref cursor.Room(size, ref writer);
-            NinoUnsafe.Write(ref block, Unsafe.ReadUnaligned<TKey>(ref key));
-            NinoUnsafe.Write(ref block, keySize, default(TFormatter).TypeId);
-            default(TFormatter).WriteRawBody(Unsafe.As<TSub>(value), ref block, header);
-            cursor.Advance(size);
+            int size = sizeof(int) + default(TFormatter).BodySize;
+            if ((uint)size > (uint)available)
+                return Grown<TSub, TFormatter>(value, id, ref destination, available, ref writer);
+            NinoUnsafe.Write(ref destination, id);
+            default(TFormatter).WriteRawBody(Unsafe.As<TSub>(value), ref destination, sizeof(int));
+            return size;
         }
 
-        /// <summary>
-        /// <see cref="Raw{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/> through <paramref name="writer"/>
-        /// alone (the single-value dispatch): the cursor taken and given back around it, which is
-        /// <see cref="Writer.Reserve"/>'s work.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Raw<TSub, TFormatter>(object value, ref Writer writer)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Grown<TSub, TFormatter>(object value, int id, ref byte destination, int available,
+            ref Writer writer)
             where TSub : class
-            where TFormatter : struct, INinoRawBodyFormatter<TSub> =>
-            NinoObject.WriteRawWithId<TSub, TFormatter>(Unsafe.As<TSub>(value), ref writer);
+            where TFormatter : struct, INinoBodyFormatter<TSub> =>
+            Body<TSub, TFormatter>(value, id, ref destination, available, ref writer);
 
         /// <summary>
         /// Writes <paramref name="value"/>, exactly a <typeparamref name="TSub"/> (the caller compared its type), with
-        /// a body that is not one raw block: its type id at the cursor, then its body through
+        /// a body of no fixed size: its type id at the cursor, then its body through
         /// <paramref name="writer"/>, given the cursor back around it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -184,6 +195,23 @@ namespace Nino.Core.CompilerServices
             cursor.Take(ref writer);
         }
 
+        /// <summary>
+        /// <see cref="Body{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/> for the window forms, after
+        /// <paramref name="id"/>, the formatter's type id: gives the window (<see cref="Peek"/>) to
+        /// <paramref name="writer"/> and returns a negative number for <see cref="Pass"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Body<TSub, TFormatter>(object value, int id, ref byte destination, int available,
+            ref Writer writer)
+            where TSub : class
+            where TFormatter : struct, INinoBodyFormatter<TSub>
+        {
+            writer.UnsafeSetCursor(ref destination, available);
+            writer.UnsafeWrite(id);
+            NinoObject.WriteShallowBody<TSub, TFormatter>(value, ref writer);
+            return -1;
+        }
+
         /// <summary><see cref="Body{TSub,TFormatter}(object, ref NinoWriteCursor, ref Writer)"/> through
         /// <paramref name="writer"/> alone (the single-value dispatch).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -192,28 +220,8 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<TSub> =>
             NinoObject.WriteExactShallow<TSub, TFormatter>(value, ref writer);
 
-        /// <summary>
-        /// Writes <paramref name="value"/>, of a subtype the dispatch does not know, through the registry
-        /// (<see cref="NinoSubtypes{TBase}.Serialize"/>), given the cursor back around it.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer) where TBase : class =>
-            Other(value, ref cursor, ref writer, outline: false);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void Other<TBase>(TBase value, ref NinoWriteCursor cursor, ref Writer writer, bool outline)
-            where TBase : class
-        {
-            cursor.Back(ref writer);
-            if (outline)
-                NinoSubtypes<TBase>.SerializeDeep(value, ref writer);
-            else
-                Other(value, ref writer);
-            cursor.Take(ref writer);
-        }
-
-        /// <summary><see cref="Other{TBase}(TBase, ref NinoWriteCursor, ref Writer)"/> through
-        /// <paramref name="writer"/> alone (the single-value dispatch).</summary>
+        /// <summary>Writes <paramref name="value"/>, of a subtype the single-value dispatch does not know, through the
+        /// registry (<see cref="NinoSubtypes{TBase}.Serialize"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Other<TBase>(TBase value, ref Writer writer) where TBase : class =>
             NinoSubtypes<TBase>.Serialize(value, ref writer);
@@ -222,7 +230,7 @@ namespace Nino.Core.CompilerServices
         /// Writes the key of the run entry at <paramref name="entry"/>. Word-sized raw keys that fit stay on the cursor.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Key(ref byte entry, int key, ref NinoWriteCursor cursor, ref Writer writer)
+        internal static void Key(ref byte entry, int key, ref NinoWriteCursor cursor, ref Writer writer)
         {
             if (key == NinoRun.NoKey)
                 return;

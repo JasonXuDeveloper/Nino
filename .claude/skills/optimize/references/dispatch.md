@@ -13,12 +13,14 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   exact `Il2CppClass*`, which stays valid for the player lifetime. `TypeHandle.Value` represents a different
   pointer. Populate each initially empty slot through the exact type chain and leave unknown subtypes to the
   registry. The Unity Editor does not define `ENABLE_IL2CPP`; the IL2CPP player compilation does.
-- Write closed generic polymorphic bases value by value, and select their closed dispatch once per run only on
-  reads (#346). The run-level write tried (`__WriteRun` per closed instance) synced the cursor to the `Writer` around
-  every body: llvm-mca znver5 put the hot path at 13.7 cycles against 9.5. Two runner A/Bs (49754835154,
-  49794127723) agreed on Zen 5: 9V45 `SerializeGenericSealedClassTupleBase` 0.77 and `ManagedTupleBase` 0.86,
-  9V74 `OpenClassTupleBase` 0.72, while the Xeon 6975 and N2 gained up to 1.30. Revisit only with a write loop
-  that keeps the cursor in registers across bodies.
+- Give a closed generic polymorphic base the run loop of a plain base, on writes as on reads, its closed dispatch
+  selected once per run (#587), with the cursor in registers across the bodies ("The run loops of a base", below). Local
+  Arm64 cycles per 1,000 values before / after: `SerializeGenericIntBase` 7,471 / 2,148, `GenericUnmanagedTupleBase`
+  18,870 / 5,160, `GenericSealedClassTupleBase` 24,547 / 7,382, `GenericManagedTupleBase` 25,224 / 8,686. The first
+  run-level write (#346) synced the cursor to the `Writer` around every body and lost: llvm-mca znver5 13.7 cycles
+  against 9.5 on the hot path, and two runner A/Bs (49754835154, 49794127723) agreed on Zen 5: 9V45
+  `SerializeGenericSealedClassTupleBase` 0.77 and `ManagedTupleBase` 0.86, 9V74 `OpenClassTupleBase` 0.72, while the
+  Xeon 6975 and N2 gained up to 1.30.
 - Keep `typeof(TFormatter) == typeof(X)` tests in shared generic code instead of `static readonly` capability
   flags of a generic class: in `__Canon` instantiations the flag became a runtime lookup
   (`CORINFO_HELP_RUNTIMEHANDLE_METHOD`), and `asm.py compare --filter Polymorphic` found 15 of 647 methods worse
@@ -300,7 +302,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   call (random 10 µs even in the probe). Writing only the first subtype (3.9 µs) against only the 19th (6.9) did not
   change with the table, so that difference is the 19th subtype's larger body, not its place in the chain: close the
   gap in the bodies (`WriteRawBody`), not in the dispatch. The read side's switch on ids measured the same way
-  (`DispatchEmitter.EmitReadSwitch`). Nor through a table of delegates, one generated lambda per subtype found by that hash (what injecting a
+  (`DispatchEmitter.EmitReadCases`). Nor through a table of delegates, one generated lambda per subtype found by that hash (what injecting a
   virtual method gives LuminPack without making the user's classes partial): 5.0 to 5.7 us for the same list,
   fixed order, since each element pays a delegate call and the writer's cursor goes back to memory across it
   (local x64, after 98518d32). Nor through a virtual method generated into partial classes (LuminPack's form: the base declares it, each
@@ -387,7 +389,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   (#441): `INinoFormatter.HasReadRun` / `ReadRun` (non-generic, as `WriteRun`), asked once per collection by
   `NinoRuns.ReadClassElements`; the generic base's formatter selects `__NinoDispatch<n>.__ReadRun` by `typeof` once, and that
   loop, in a non-generic class, reads each id and runs the switch with every case's `NinoObject.ReadExactShallow`
-  inline, so a value costs one call, its body's `ReadBody`. Local x64, Tier1, LuminPack 2.0.0-rc.2 in the same
+  inline, so a value costs one call, its body's `ReadBody` (since #587 every base's loop is `NinoDispatch.ReadItems`,
+  "The run loops of a base" below). Local x64, Tier1, LuminPack 2.0.0-rc.2 in the same
   processes, Nino and LuminPack sampled alternately, base `feat/storage-layer` 1d74935d and head alternated, 8 rounds:
   GenericSealedClassTupleBase read LuminPack/Nino 0.84 to 0.99 (Nino 29.6 to 24.1 us), GenericOpenClassTupleBase 0.82
   to 1.00 (29.3 to 23.7 us), GenericManagedTupleBase 1.07 to 1.20; GenericIntBase (1.03, 1.04), GenericUnmanagedTupleBase
@@ -431,8 +434,66 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   direct and inlined. Step by `run.Stride`, never by `Unsafe.SizeOf<T>()`: a set's run is its entries. Evidence (local
   Arm64 cycles over main 94bbf9f15, .NET 10 / 11 / 8, 32 `Tuple<int, string>`): an array 0.89 / 0.85 / 0.75, a
   `LinkedList` 0.81 / 0.83 / 0.73, the values of a `ConcurrentDictionary` 0.78 / 0.80 / 0.66. The values of a
-  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94: `NinoDictionary.ReadEntries` takes its inlined `ReadMixedItems` only
-  where the value's formatter has no `ReadRun`.
+  `Dictionary<int, ...>` took 1.02 / 1.22 / 0.94 then, through a call per entry; since #587 the same `ReadRun` reads
+  them, each with its key in front (`INinoKeyedRuns`, `NinoKind<TFormatter>.KeyedReadRuns`).
+- Make a class that only holds its items (`Tuple`) one more item of the shared run loops (`NinoObjectItem<TItems>`,
+  which `NinoObjectPlanEnd` puts in front of the chain): exact item types at places proven at startup (`TupleFields1`
+  to `TupleFields7`, classes that mirror the fields, checked against a sample object). Write no loop per arity and
+  none generic over the class: code generic over the `Tuple` or its formatter is shared over the class, where each
+  item's constrained call stays an indirect call per element, on .NET 11 too. Keep the ends of a plan non-generic, so
+  that shared code calls and inlines them directly. Evidence (#587, `Dictionary<int, Tuple<int, string>>` of 1,000,
+  local Arm64, instructions per entry of its write): 150 through a call per value, 110 with the value written at a
+  cursor through its formatter (which took an array of pairs from 8,397 to 12,259 cycles), 98 as an item of the chain,
+  79 with the key's kind asked once (next bullet); 21,084 to 8,562 cycles (LuminPack 12,941). The x64 loop had 357
+  instructions, 24 stack accesses and 10 calls and has 144, 8 and 3 (the string's). Loops written out per arity by the
+  template wrote in 7,275 cycles but read in 37,258 against 33,405, for 3,000 generated lines and 39.9 KB of IL (all
+  of #587's changes now: 25.6 KB): kept for no arity.
+- Ask what kind of key a run has once, before the loop, and give each kind its own chain (`NinoKeyedPlanEnd`: four
+  bytes, a string, any other memory). Why: as data in the loop the kind took 16 instructions and 4 stack accesses an
+  entry, and the key's string encoder beside the items' own used up the JIT's inlining. Evidence (#587, values of
+  `Tuple<int, string>`, local Arm64 cycles, the kind as data against one chain per kind): a map of 1,000 written in
+  10,222 and 8,562, of one in 56 and 49, an array of 1,000 pairs in 9,806 and 7,821, for 512 bytes of IL. AOT builds
+  pay for it: a tuple type whose maps use all three kinds carries 5.0 KB of write loops and 3.8 KB of read loops
+  (x64).
+- Bind both formatters of a pair in the loop that walks the pairs (`NinoItems.WriteEach`, `ReadMixedItems`), never
+  through the entry's or the pair's own formatter: there an entry holding a class is copied (24 bytes) and passed down
+  two indirect calls. Evidence (#587, maps of 1,000 with `int` keys, local Arm64): an entry's write went from 150 to
+  108 instructions for `Tuple` values, from 88 to 49 and 14.1 to 6.3 cycles for `int[]`, from 80 to 43 and 12.9 to 5.2
+  for a fixed-size class; the map's read from 36,829 to 30,774 cycles for `int[]` values, 52,244 to 46,013 for
+  `List<int>`, 97,948 to 90,574 for `List<string>`.
+- Keep a branch that no caller can take out of a method shared over a class, value tuples and structs that hold a
+  reference included (their code is shared too): its test is no JIT-time constant there, and what it guards is
+  compiled into every caller. Evidence (#587, x64, `NinoDictionary.WriteEntries` for `<int, (int, string, long)>`):
+  1,217 instructions (5,594 bytes) where it called `NinoItems.WriteRun`, which also takes runs with a key of their own
+  in front, 938 (4,316) where it calls `WriteRunLoop`: a map's entries never have such a key.
+- Move value tuples and pairs that hold a string through that keyed chain too, as a map's values and as its keys. As
+  keys the chain is shifted by one item: on the wire the second item of a pair lies in front of the next pair's first,
+  so the first item's loop takes it as the key of its run (`WriteShifted` from 8 pairs, `ReadShifted` from 4, runs
+  without free entries, no loop of their own). Evidence (#587, 1,000 pairs, local Arm64 cycles; before, after,
+  LuminPack): `<int, (int, string)>` write 22,066, 8,100, 11,018, read 45,966, 32,750, 43,714; `<(int, string), int>`
+  write 22,339, 8,704, 14,174, read 73,227, 57,674, 67,262. `Tuple<int, string>` keys write in 11,147 instead of
+  17,264, `Tuple<int, long>` keys in 3,550 instead of 15,185; their reads take only 5 to 6 % fewer instructions, since
+  `Tuple.GetHashCode` boxes each item (about 450 of 600 instructions a pair).
+  Do not shift a first item whose loop writes the key by itself (`NinoRun.WriteKey`, `NinoWriteCursor.Key`): lists
+  took 97 cycles instead of 84 for 8 pairs, 6,952 instead of 6,124 for 1,000. A hierarchy gains only where all its
+  subtypes are raw and the second item has 4 or 8 bytes: 1,000 pairs in 0.56 (`int`) and 0.62 (`long`) of the time,
+  `MixedPairsPolymorphicKey` 9,562 to 4,519 (LuminPack 5,988), but `Guid`s 3.2 times as long. With a string in one
+  subtype `int` values took 0.63 to 0.89 where half the objects are of it and up to 1.17 where none is, `long` and
+  string values 1.4. Only the generator knows which hierarchy it is (`DispatchEntry.RawBody` of every case);
+  telling the loops, by a flag of `BodyTraits`, is still open.
+- Keep two loops that one run-time test chooses between in two methods, and share no inlined helper between them whose
+  branch goes the other way. Why: Tier1 lays out as cold code the one that had not run when the profile was taken.
+  Evidence (#587, local Arm64): keyed and plain runs of value tuples behind one test in one method took 18 to 46 %
+  more cycles at 2 to 3 % more instructions, one of them moved out of line 10 to 20 % more for small arrays, separate
+  hooks (`NinoItems.WriteRun` with a key in front, `Write` without) none. Still open: `NinoRun.Skips` is inlined in
+  the loops for runs with and without free entries, and a map with freed entries takes 12 % more cycles in a process
+  that also writes dense runs, none alone or with `DOTNET_TieredPGO=0`. Time such a case alone, after the other one,
+  and without the profile. Compare the listings before the times, and list each build twice: the cycles of equal code
+  differed by 28 % over three rounds (`SortedListIntLong` write, 645 and 826) and by 1 % over eight (662 to 669).
+- Tried for maps and pairs of tuples and not kept (#587, local Arm64 cycles): a rule for one pair (inside `WriteRun` a
+  map of one entry went from 68 to 63, but four `(int, (int, string))` from 55 to 68; in the map itself 64 to 59, but
+  eight entries 121 to 137); the items' offsets as data into one loop out of line (3 more instructions an entry); the
+  keyed read loop for tuples whose items all have a fixed size (a map of 1,000 `Tuple<int, long>` 21,579 to 26,812).
 - Write the deep path of a generated write dispatch through the registry (`NinoSubtypes<T>.SerializeDeep`, the
   writer by reference with a local copy, `NoInlining`), never as a second generated chain (`__WriteSubtypeDeep`): it is cold, and the second
   chain was a copy of every subtype per base. Evidence (#355 switch step): same Tier1 code for every hot method
@@ -440,7 +501,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   `__WriteSubtype` and in the run loop: one shared `AggressiveInlining` chain (returning whether it wrote, or ending in
   the registry) stayed a call per element in PolymorphicFooBase's run loop at Tier1 ("too many locals"; `WriteRun`
   2,620 to 1,391 bytes plus the call) and was a root of its own at FullOpts; serialize 1.06-1.15x as long (FooList
-  random 1.12-1.15x, PolymorphicClass grouped 1.13-1.17x; local, three rounds). The run loops themselves live in Nino.Core (`NinoDispatch.WriteRun`, `ReadRun` over the base's generated `__Cases`, `INinoSubtypeCases`), called from the generated `WriteRun`, `__WriteEntries` and `__ReadRun`, which keep their inlining boundaries: the cases inline into the Core loop (PolymorphicFooBase's Tier1 `WriteRun` 3,144 bytes, all 20 cases inline; `asm.py compare --filter Polymorphic`: 606 methods, none worse) and `Dispatch.g.cs` lost a sixth (11,516 to 9,598 lines). Keep the single-value dispatch cursor-free and its read cases `AggressiveInlining`: through the cursor, single writes went from 45-49 to 55-57 stack accesses, and the case methods became calls. Never mark `WriteRun` `NoInlining` to
+  random 1.12-1.15x, PolymorphicClass grouped 1.13-1.17x; local, three rounds). The run loops themselves live in Nino.Core (`NinoDispatch.WriteRow`, `WriteEntries` and `ReadItems` over the base's generated `__Cases`: `INinoWriteCases` for writes, `INinoReadCases` for reads), called from the generated `WriteRun` and `__ReadRun`: the cases inline into the Core loop (PolymorphicFooBase's Tier1 `WriteRun` 3,144 bytes, all 20 cases inline; `asm.py compare --filter Polymorphic`: 606 methods, none worse) and `Dispatch.g.cs` lost a sixth (11,516 to 9,598 lines). Keep the single-value dispatch cursor-free and its read cases `AggressiveInlining`: through the cursor, single writes went from 45-49 to 55-57 stack accesses, and the case methods became calls. Never mark `WriteRun` `NoInlining` to
   silence the "too many locals" a body holding the collection reports: callers inline it for small hierarchies
   (ProbeBase, CardAction, Shape, AoiEvent), which then became calls. Nor loop over a run of one subtype inside its
   case (`while (next.GetType() == typeof(Sub))`, arrays and lists only): grouped order wrote no faster (FooArray
@@ -453,13 +514,15 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   padding checks when the classes were not initialized at JIT time: the fix is in the raw body (#436, #355's seam),
   not in the chain.
 
-- Let a step never carry a large dispatch into a Nino.Core loop: Nino.Core owns the skeleton of a loop over a run
-  (the cursor `NinoRun`, its steps, the in-use test, the key's write, the count, the depth checked once, the deep path
-  `NinoRun.WriteEach`) and the generator writes the base's compare chain inside it, in one non-generic member per
-  polymorphic base (`INinoFormatter.WriteRun` where `HasRunLoop`, read once into `NinoKind<TFormatter>.Runs`;
-  `DispatchEmitter.EmitWriteRun`), which every contiguous collection of the base reaches through `NinoRuns`. Why: a
-  kernel in Nino.Core generic over a generated step struct lost on large hierarchies, and a Core-generic pair step over
-  a class value is shared code, an indirect call (`call rax`) per pair. Evidence (#355's probe, `claude/step-probe`
+- Inline a base's whole compare chain, bodies included, into the loop over its run: a step that stays a call for each
+  value loses on large hierarchies. Nino.Core owns the loop over a run (the cursor `NinoRun`, its steps, the in-use
+  test, the key's write, the count, the depth checked once, the deep path `NinoRun.WriteEach`) and the generator writes
+  the chain it calls (`INinoWriteCases`), selected in one non-generic member per polymorphic base
+  (`INinoFormatter.WriteRun` where `HasRunLoop`, read once into `NinoKind<TFormatter>.Runs`;
+  `DispatchEmitter.EmitWriteRun`), which every contiguous collection of the base reaches through `NinoRuns`. What lets
+  the JIT inline 20 and more bodies there is in "The run loops of a base" (below). Why: the first Core kernel over a
+  generated step struct lost, and a Core-generic pair step over a class value is shared code, an indirect call
+  (`call rax`) per pair. Evidence (#355's probe, `claude/step-probe`
   1ca26846, `StepProbe`/`StepDictProbe`, run 44379569172, 3 rounds; median time against the per-base generated loop
   then, 1.00, Xeon 6975P-C / Neoverse-N2): Foo20 (20 subtypes) array and list of 1,000, step with the bodies out of
   line 1.48 / 1.80, step with the bodies inline 1.40 / 1.44 (the JIT refused to inline it, #305's limit: RyuJIT sizes
@@ -471,10 +534,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   dictionary's entries (next bullet), and the pieces take them as arguments: through the run (a struct the writer's
   stores may alias) each would be a load per element. A dictionary's key is written by `NinoRun.WriteKey` where its
   memory is its wire form (raw without padding, a block that is its memory) or it is a string (`NinoRuns.KeyOf`); any
-  other key goes value by value, since a generic member would trip Unity 2022.3's IL2CPP (#405). The inline-body step
-  for hierarchies of up to 3-4 subtypes (on par or faster above) is not emitted: one member serves every hierarchy
-  until the landing A/B says otherwise.
-- Keep the writer's cursor and free bytes in two locals in the generated run loop, as one `NinoWriteCursor` local
+  other key goes value by value, since a generic member would trip Unity 2022.3's IL2CPP (#405).
+- Keep the writer's cursor and free bytes in two locals in the run loop, as one `NinoWriteCursor` local
   (Nino.Core, #460: taken from the writer once, given back by its pieces around anything else that writes: a key, a
   body that is not one raw block, the registry; the grow out of line where a raw body or a null does not fit), each
   raw subtype's id and block written at the cursor after one check of the free bytes; generate the loop and
@@ -490,8 +551,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   (314 to 1,961 bytes), with no change in time measured. The cursor is a `ref struct` with a reference field on
   .NET 8+ and an empty span over the next byte on netstandard2.1 (no reference fields before .NET 7); its constructor
   takes the writer `scoped`, or C# rejects passing the cursor and the writer together (CS8350); and give an array's or a list's run, which has no keys and no free
-  entries, a loop without either test, a set's or a dictionary's entries a loop of their own (`__WriteEntries`,
-  `NoInlining`, selected once per run). Why: a writer copied into the loop's local (`target.CopyTo(ref writer)`) stays
+  entries, a loop without either test, a set's or a dictionary's entries a loop of their own
+  (`NinoDispatch.WriteEntries`, `NoInlining`, selected once per run). Why: a writer copied into the loop's local (`target.CopyTo(ref writer)`) stays
   in memory once its address reaches a call (the registry's fallback), so every element stored the cursor and the
   free bytes and loaded them back; and a loop holding the key and the in-use test, even behind one test of a local,
   kept them in two of x64's six callee-saved registers and spilled the count and the value. Evidence (#305 lead step,
@@ -545,17 +606,17 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   of locals ("too many locals"), which measured nothing; cases that hold only the body fixed it (below).
 - Keep each case of a generated read run loop (`__ReadRun`) free of locals: copy a raw body's block with
   `Unsafe.CopyBlockUnaligned` of its constant size (`NinoBlockAt.Read`, static, the reader's `ReadBlock` passed
-  straight in), never `NinoUnsafe.Copy`, and advance the run's cursor at the top of the loop. Why: the JIT stops
-  inlining once a method holds 512 locals ("too many locals"), and `NinoUnsafe.Copy`'s parts each brought locals
-  before their branches folded; the loop's increment, imported last, was the first call left out. Evidence (#477,
-  PolymorphicFooBase's 20 subtypes, asm.py, Arm64 Tier1): feat inlined 13 cases and called `NinoRun.Next` per
-  element (4,044 bytes, 36 stack accesses); the advance at the top inlined it; the static two-argument `Read` one case
-  more; the constant-size block copy all 20 (4,616 bytes, 7 stack accesses, as main's `ReadEach`). Out-of-line cases
-  (`__ReadRunCaseN`, 1,264 bytes, 5) measured no faster than 13 inline (run 46290644362).
-- Keep the depth check inside the sparse read loop until moving it out shows a repeatable win. A trial moved it to
-  the run entry and sent deep runs to an outlined registry loop. In two alternated local Arm64 probes, the best
-  samples were 87.3 and 82.6 µs for PolymorphicClassArray, against 86.3 and 82.3 µs on the base. Zoos also stayed on
-  par at 55.7 and 55.3 µs against 55.5 and 55.4 µs (#355).
+  straight in), never `NinoUnsafe.Copy`. A case returns the next item's address (#587), so the loop has no advance to
+  lose. Why: the JIT stops inlining once a method holds 512 locals ("too many locals"), and `NinoUnsafe.Copy`'s parts
+  each brought locals before their branches folded; the loop's increment, imported last, was the first call left out.
+  Evidence (#477, PolymorphicFooBase's 20 subtypes, asm.py, Arm64 Tier1): feat inlined 13 cases and called
+  `NinoRun.Next` per element (4,044 bytes, 36 stack accesses); the advance at the top inlined it; the static
+  two-argument `Read` one case more; the constant-size block copy all 20 (4,616 bytes, 7 stack accesses, as main's
+  `ReadEach`). Out-of-line cases (`__ReadRunCaseN`, 1,264 bytes, 5) measured no faster than 13 inline (run
+  46290644362).
+- Test the depth once in front of the read loop (`NinoDispatch.ReadRun`), a run too deep going to the registry out of
+  line. Alone the move measured nothing (#355, local Arm64: 87.3 and 82.6 µs for PolymorphicClassArray against 86.3
+  and 82.3, Zoos 55.7 and 55.3 against 55.5 and 55.4); it is what lets the loop hold its cursor in registers (#587).
 - Write an array or a list of a polymorphic base through the base's generated loop (since #355 PR 3 the run loop
   above; before it `INinoFormatter<T>.WriteElements`, `DispatchEmitter.EmitWriteElements`): the chain of type checks
   inline in the loop, the writer in a local, the depth checked once before it. Why: written one element at a time through
@@ -565,19 +626,19 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   element with the writer by reference 4.90-5.05, Nino before e178937c 5.0, after 3.7-3.9 (LuminPack 4.4-4.7). Not
   the tag: a 1-byte tag in place of the 4-byte id wrote in 3.80-3.93 against 3.77-3.99. Not the writer's bookkeeping:
   an end pointer in place of `Writer._avail` (one store fewer per write) left the list at 4.9-5.0, the same.
-  Keep the loop in generated code; never move it into Nino.Core as a loop calling a generated single-element write
-  marked `AggressiveInlining`: the JIT refused to inline a 20-subtype chain even so (a call per element again, 4.9 us),
-  and a test for a generic interface (`default(TFormatter) is INinoElementsFormatter<T>`, removed in #346) per element in a loop over
-  a reference type is shared code that looks the interface up and boxes each time: 20 us for the same list (a
-  non-generic interface folds). Dictionaries: the next bullet.
-  Generic bases keep the element loop out too: the same loop in each closed dispatch class (`__NinoDispatch<n>`),
+  A loop in Nino.Core over a generated single-element write marked `AggressiveInlining` is as fast only where the JIT
+  does inline the write: it refused a 20-subtype chain then (a call per element again, 4.9 us) and takes it since #587
+  ("The run loops of a base", below). Never test for a generic interface per element in a loop over a reference type
+  (`default(TFormatter) is INinoElementsFormatter<T>`, removed in #346): shared code looks the interface up and boxes
+  each time, 20 us for the same list (a non-generic interface folds). Dictionaries: the next bullet.
+  Generic bases kept the element loop out until #587: the same loop in each closed dispatch class (`__NinoDispatch<n>`),
   selected once per collection, wrote GenericSealedClassTupleBase 22 % and GenericOpenClassTupleBase 12 % slower
   (7.2 to 8.8 us, 7.5 to 8.4; two rounds, local x64), their subtypes each holding a class whose nested writes, all
-  inlined into one loop, ran out of registers; the other generic bases moved within noise. The closed dispatch stays
-  marked to inline into the collection loop, as before. Measured again with the cursor-local loop above (#305 lead
-  step, local x64, three rounds, Tier1): GenericIntBase 2.77 to 2.15 us, but GenericUnmanagedTupleBase 4.43 to 5.60,
-  GenericSealedClassTupleBase 6.84 to 7.62, GenericManagedTupleBase 7.94 to 8.78, GenericOpenClassTupleBase 6.93 to
-  7.32; not kept.
+  inlined into one loop, ran out of registers; the other generic bases moved within noise. Measured again with the
+  cursor-local loop above (#305 lead step, local x64, three rounds, Tier1): GenericIntBase 2.77 to 2.15 us, but
+  GenericUnmanagedTupleBase 4.43 to 5.60, GenericSealedClassTupleBase 6.84 to 7.62, GenericManagedTupleBase 7.94 to 8.78,
+  GenericOpenClassTupleBase 6.93 to 7.32. One reservation per item in place of one per piece of a body made it pay
+  ("The run loops of a base", below).
 - Write a `Dictionary<TKey, Base>` of a polymorphic base through the base's generated loop with the entries walked in
   place and the writer in a local (since #355 PR 3 the run loop above, a key written by `NinoRun.WriteKey`, free entries
   skipped; the measurements below are of its predecessor, the pair loop: `INinoFormatter.HasPairLoop`,
@@ -635,8 +696,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   keyed entries and variable-width runs. Use the packed word loop for dense runs of at least
   eight items when every candidate writes four bytes. A failed layout proof can use the same
   exact chain as the short run. Wider hierarchies keep the existing table and ordinal plans.
-  The closed generic base has no generated write run, so its single-value selection matters
-  for every array element.
+  A closed generic base takes the same strategies as a plain one (#587).
 - Inspect the caller as well as its callees. For Shape, #589 inlined the two exact comparisons
   into the dense loop. #590 moved the hash, exact handle check, width and variable copy into
   WriteMappedRun. The hash is imul, shrx and a mask on x64, mul, lsr and and on Arm64. The
@@ -670,8 +730,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   constant shift. The generated run still has a variable shift, stride and verified field offset.
 - In a mixed run, resolve one element and enter its generated body switch directly. A delegate per ordinal
   cost 17.86 / 640.16 µs on the cyclic / shuffled mixed runs versus 5.39 / 510.87 µs for the inlined switch
-  on local Arm64. Keep the paired-copy kernel when the first eight values of a long run all have plans.
-  The one-at-a-time loop alone raised the fixed shuffled write from about 200 to 361 µs.
+  on local Arm64. Keep a loop for copies alone when the first eight values of a long run all have plans:
+  without it the fixed shuffled write went from about 200 to 361 µs.
 - For fixed refill, look up the destination object's exact type before examining the source bytes. The width
   then depends on the next slot and can be computed independently of the input cursor. Check remaining bytes
   and the on-wire id before any store, then fall back to the generated reader on a miss. Fixed ordered and
@@ -703,8 +763,6 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   samples. In a loop that inlines dozens of bodies, read `run.Stride` once before it (the JIT leaves the property a
   call, 3 % of the samples), but leave the table's multiplier, shift and mask where they are: five more values
   held across the bodies cost the cyclic run 11.4 to 13.3 µs (local x64 Haswell).
-- Give such a loop one call site and let it inline into the generated `WriteRun`; a second call site made it a
-  shared generic method of its own (12.5 against 11.6 µs, same machine).
 - Prefer a dense ordinal switch when at least two cases need generated bodies and fewer than half
   can copy. This path has one subtype jump even when the selected case could copy. Retain the copy
   loop for the other hierarchies and for long fixed runs drawn from a mixed hierarchy. The
@@ -730,3 +788,98 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   (3.70 → 4.97 µs at 32). The mixed-refill experiment lost at both lengths. Header warming for the
   20-case chain helped the 50,000-element shuffled write (316 → 254 µs) and cost the ordered and
   1,000-element runs. Keep those reader and short-chain kernels until their own guarded forms are proved.
+
+### The run loops of a base (#587)
+
+Local Arm64 (M4), best cycles per 1,000 values unless a bullet says otherwise; a ratio is the time before over the
+time after, above 1 where the change is faster; x64 counts are AVX2 listings with a profile.
+
+- Take the cursor and the free bytes once per item (`NinoWriteCursor.Peek`), test the types in a row with the bodies
+  behind labels (`DispatchEmitter.EmitWindowCases`), write the id and all fields in one reservation and step once
+  (`Pass`). Bodies of a fixed size that are no raw block take the same reservation (`DispatchEntry.FixedBody`), and a
+  value tuple in a field is taken apart into the body's own chain (`FlatRules.TakeApart`). Why: bodies written as
+  several pieces each tested and stepped the cursor, and with six of them in one loop it lived on the stack.
+  `SerializeGenericUnmanagedTupleBase` went from 79.9k to 41.1k instructions and from 18,870 to 5,160 cycles, an array
+  of a plain base whose subtypes hold value tuples from 18,077 to 4,427, `PolymorphicWideMixedArray` from 12,981 to
+  10,069. An item that leaves its window (a member's object of another type than declared) is written again by its
+  formatter: a run where every item does took 1.15 to 1.3 times as long, one where half do 0.83.
+- Let the case step the cursor and answer with a `bool` that the loop tests once, not with the size it wrote. The JIT
+  drops an inlined result's test by copying it into each case's end, which it does for a compare of one local with a
+  constant and not for a size that is tested and then added: four more instructions an element, chains of fixed-size
+  bodies 0.90 to 0.93 in place of 1.06 to 1.09. (.NET 8 alone preferred the size: 1.16 against 0.95 for chains of 8 and
+  12 subtypes of a string and an `int?`.)
+- Give each run loop a method of its own that calls the generated cases itself (`NinoDispatch.WriteEntries`,
+  `WriteNodes`; `NoInlining`, one per kind of key). The JIT weighs an inlined loop by its call site: a `HashSet` of 20
+  subtypes written after a dictionary of them ran as cold code for the rest of the process, 7,801 to 19,510 cycles.
+  Over its time budget, which grows with the compiled method's IL (`inline exceeds budget`, [jit.md](jit.md)), it
+  inlines only what that method calls itself: behind a method that only forwarded, a chain of 32 types (16 on .NET 8)
+  stayed a call an element, 0.80 to 0.91 against 1.005 to 1.05, and one of 64 types 0.885 against 1.025. And a body's
+  chain takes up to 12 of the JIT's 20 inlining levels (`FlatRules.MaxItems`): below the nine of an array's write its
+  last members became calls (`SerializeGenericUnmanagedTupleBase` 5,232 against 15,372 cycles). So the loops share
+  their parts, never a helper that holds the case's call.
+- Keep the loop of a small hierarchy of raw bodies inside the collection's write (`WriteRowInline`): outlined, the one
+  to five components of `StateSnapshot` paid a call each time (Haswell, 1,411 to 2,045 ns). Keep only the loop out of
+  line, not the run's entry: with the whole hook a call, sets of one to four values wrote at 0.93 and lists of a
+  closed base at 0.94, with the entry inline at 1.15 and 1.15 to 1.75.
+- Make such a loop generic over structs only, its values `object`s, and its stride an `nint`. With the base as a type
+  argument it is shared code that looks the class up for each value (0.95 to 0.97); an `int` stride is widened for each
+  (`PolymorphicFooShuffled` 0.95).
+- Count the locals the bodies bring into a run loop and call the heaviest ones (`DispatchEmitter.CallBodies`: 448
+  locals a loop, counted from the table the flat chains use, `FlatRules.WriteLocals`; a type test is 8 and a fixed-size
+  body, which is never called, 16; the lightest others inline first).
+  Past 512 locals the JIT stops inlining without a word: the last bodies become calls that take the cursor's address,
+  and the cursor stays in memory for all of them. Kept below it, PolymorphicFooBase's int-keyed loop went from 819
+  instructions and 281 stack accesses to 503 and 23 on x64, and its sorted, concurrent and immutable dictionaries wrote
+  at 1.34 to 1.46. A called body gets the window and returns the bytes, about 7 instructions and 4 cycles: with every
+  body called, four subtypes of a string and an int took 1.27 times as long. Decide it in the pipeline before the
+  models are compared (`NinoGenerator.RegisterDispatch`), so that a member added to one subtype does not emit the
+  dispatch file again.
+- Write a hot loop without any call and return what it could not do (`WriteMap.Table.WriteWordBlock`,
+  `WriteCopyBlock`): a call in the loop, even one that is never taken, leaves x64 five registers (Linux) for the values
+  that live across it. The loop of copies wrote at 1.5 to 2.0, with the calls inside at 1.15 to 1.35.
+- Let a loop chosen by a run's first values hand over when the rest differs (`NinoDispatch.WriteMappedRun`: the loop of
+  copies returns once more than one value in four had another body). After 16 copies, nothing but strings wrote at 1.64
+  (0.55 without the hand-over), a string at every third value at 1.22, at every sixth at 1.25, none at 1.60. At one in
+  eight every sixth fell to 1.09.
+- Around a body written through the writer, put the id at the cursor and then set the writer's cursor
+  (`NinoWriteCursor.Body`): the id written through the writer read its fields back (0.87 at 16 to 32 types). Where a
+  body does not fit, call a method that writes it and returns; growing and rejoining the path cost 2 %.
+- Read every hierarchy through one loop (`NinoDispatch.ReadItems`) and one generated switch (`INinoReadCases`). The
+  loop holds the cursor and the end; a case makes or checks its object, fills it, stores it when it is full and
+  returns the next item's address; the reader follows behind the run. Slots are typed `object`, so plain and closed
+  bases share the code. x64: 65 types 2,000 to 1,629 instructions, 20 types 972 to 420, eight types 777 to 200; stack
+  accesses an item 15 to 2; 28 instructions an item at eight types and 36 to 38 at 65, beside the allocation and the
+  write barrier. Cycles main / before / after: `DeserializePolymorphicWideArray` 21,886 / 23,389 / 20,169,
+  `PolymorphicFooArray` 23,746 / 23,820 / 21,941, `GenericUnmanagedTupleBase` 25,282 / 24,074 / 21,475,
+  `PolymorphicClass` 25,322 / 24,849 / 23,470.
+- Set the reader from the item where a case needs it (`NinoObject.ReadRunItem`), never step it from its own fields: a
+  load of two fields that were just stored one by one waits for both stores (8 to 21 % of generic leaves' reads).
+- Make a nested sealed object whose body has one size in the loop, behind one length check (`NinoFlat`'s
+  `HasFixedBody`): a subtype that nests costs the run's case a call already, and its small object's own call was a
+  second frame (class-tuple reads 261.8k to 239.0k instructions, with the check still per item of the chain). What was
+  left there against a hand-written loop was 26 to 32 instructions an item: those checks, the running rest, two sign
+  tests and six saved registers.
+- Two forms of the read loop that did not pay: collecting the new objects in a stack buffer and storing them in one
+  copy (no gain; the barrier per object is cheap), and a small loop per type entered at each change of type (15 %
+  faster on runs of one type, 99 against 117 instructions an item, but a second path per type; not taken).
+- Emit the exact-type table for refills only from eight proved layouts on (`MinMappedReads`, the count
+  `NinoDispatch.ReadMap` asks for): below it the generated test never passed and only cost the read of every small
+  hierarchy.
+- Pass a run's parts in registers to an out-of-line loop, never `in NinoRun`: the caller then builds the struct in
+  memory. With it and the loop inlined where it is small, `DeserializeLockstepFrames` (runs of one or two commands)
+  went from 45.2k to 43.1k instructions and 7,470 to 7,137 cycles. That case is at its limit: allocating the same
+  objects and writing no field takes 30.9k and 6,062 to 6,181.
+- Make a mark that can be added survive addition. "This member leaves the window" was `long.MinValue`; two of them in
+  one item sum to 0, and a valid object with two members holding subtypes was refused as changed during serialization.
+  It is `-(1L << 50)` now (`NinoFlatRuns.Leave`). Test a reservation for its sign and its room together
+  (`NinoFlat.Fits`): `(uint)(max + 4) > available` accepts -1 to -4 and writes past the buffer.
+- Compare allocated bytes and collections before timing a read that allocates megabytes, then compare medians with the
+  GC pauses taken out: 41 to 53 % of the shuffled reads of 32,768 to 50,000 values is pause, at LuminPack's same bytes
+  and collections. The best round is the one with the fewest collections, not the fastest code: on native x64
+  `DeserializePolymorphicWideMixedShuffled` stood at 0.94 of LuminPack by the best rounds and 1.04 by the medians.
+- Do not judge the table write in random order on an M4: it learns a repeated order of 32,768 values, so the compare
+  chain looks free there (`SerializePolymorphicWideMixedShuffled` took twice main's time) while on Haswell the table
+  is 1.42 times as fast as the chain.
+- Time a class's cases in one process and in two orders, and chains of 2 to 64 types on .NET 8 and 10 as well as 11: a
+  loop's profile, the inlining budget and the limit of 512 locals show only there. The JIT's
+  `MethodJitInliningFailed` events name the reason ([jit.md](jit.md)).

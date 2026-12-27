@@ -33,12 +33,13 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static ref byte ReadDense<T, TItem>(scoped in NinoRun run, TItem item, ref byte data, int available,
             out int bytesLeft, bool fresh = false)
-            where TItem : struct, INinoItem =>
-            ref (fresh
-                ? ref ReadCore(run, ref item, ref data, available, default(FreshEntries), default(byte), 0, false,
-                    out _, out bytesLeft, Unsafe.SizeOf<T>())
-                : ref ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), 0, false,
-                    out _, out bytesLeft, Unsafe.SizeOf<T>()));
+            where TItem : struct, INinoItem
+        {
+            bytesLeft = fresh
+                ? ReadDenseRemaining<T, TItem, FreshEntries>(run, item, ref data, available)
+                : ReadDenseRemaining<T, TItem, InPlace>(run, item, ref data, available);
+            return ref Unsafe.Add(ref data, (nint)(uint)(available - bytesLeft));
+        }
 
         /// <summary>Writes the run into the current buffer, growing only for the unwritten range.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -51,10 +52,10 @@ namespace Nino.Core.Internal
             ref Writer writer)
             where TItem : struct, INinoItem
         {
-            ref byte last = ref Unsafe.Add(ref first, (nint)count * stride);
-            ref byte stopped = ref WriteToBuffer(ref first, ref last, stride, inUse, item, ref writer);
-            if (Unsafe.IsAddressLessThan(ref stopped, ref last))
-                Grow(ref stopped, ref last, stride, inUse, item, allowLeave: false, ref writer);
+            int left = WriteToBuffer(ref first, count, stride, inUse, item, ref writer);
+            if (left != 0)
+                Grow(ref Unsafe.Add(ref first, (nint)(count - left) * stride), left, stride, inUse, item,
+                    allowLeave: false, ref writer);
         }
 
         /// <summary>Writes a cursor run until its item needs the full formatter or the run ends.</summary>
@@ -62,23 +63,20 @@ namespace Nino.Core.Internal
         internal static int WriteUntilLeave<TItem>(scoped in NinoRun run, int next, ref Writer writer)
             where TItem : struct, INinoItem
         {
-            int stride = run.Stride;
+            int stride = run.Stride, count = run.Count - next;
             ref byte first = ref Unsafe.Add(ref run.First, (nint)next * stride);
-            ref byte last = ref Unsafe.Add(ref run.First, (nint)run.Count * stride);
             if (default(TItem).SupportsCursorWrite)
             {
-                WriteUntilFull(ref first, ref last, stride, run.InUse, default(TItem), ref Unsafe.NullRef<byte>(),
+                WriteUntilFull(ref first, count, stride, run.InUse, default(TItem), ref Unsafe.NullRef<byte>(),
                     ref Unsafe.NullRef<byte>(), ref writer, streaming: true, commit: false, out _);
                 return run.Count;
             }
 
-            ref byte stopped = ref WriteToBuffer(ref first, ref last, stride, run.InUse, default(TItem), ref writer);
-            if (Unsafe.AreSame(ref stopped, ref last))
-                return run.Count;
-
-            ref byte end = ref Grow(ref stopped, ref last, stride, run.InUse, default(TItem), allowLeave: true,
-                ref writer);
-            return run.Count - (int)((nint)Unsafe.ByteOffset(ref end, ref last) / (nint)stride);
+            int left = WriteToBuffer(ref first, count, stride, run.InUse, default(TItem), ref writer);
+            if (left != 0)
+                left = Grow(ref Unsafe.Add(ref first, (nint)(count - left) * stride), left, stride, run.InUse,
+                    default(TItem), allowLeave: true, ref writer);
+            return run.Count - left;
         }
 
         /// <summary>Writes into the caller's free space. Returns the bytes left in the low half and the
@@ -88,66 +86,67 @@ namespace Nino.Core.Internal
             int entryStride = 0)
             where TItem : struct, INinoItem
         {
-            ref byte first = ref run.First;
             nint stride = entryStride == 0 ? run.Stride : entryStride;
-            ref byte last = ref Unsafe.Add(ref first, run.Count * stride);
             ref byte end = ref Unsafe.Add(ref destination, (nint)(uint)available);
             Writer unused = default;
-            ref byte stopped = ref WriteBounded(ref first, ref last, stride, run.InUse, item,
-                ref destination, ref end, ref unused, commit: false, out int left);
-            return Unsafe.AreSame(ref stopped, ref last)
-                ? (uint)left
-                : Stopped(Unsafe.ByteOffset(ref stopped, ref last), stride, left);
+            int entries = WriteBounded(ref run.First, run.Count, stride, run.InUse, item, ref destination, ref end,
+                ref unused, commit: false, out int left);
+            return ((ulong)(uint)entries << 32) | (uint)left;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte WriteToBuffer<TItem>(ref byte first, scoped ref byte last, nint stride, int inUse,
+        private static int WriteToBuffer<TItem>(scoped ref byte first, int count, nint stride, int inUse,
             TItem item, scoped ref Writer writer) where TItem : struct, INinoItem
         {
             ref byte cursor = ref writer.FreeSpace(out int available);
             ref byte end = ref Unsafe.Add(ref cursor, (nint)(uint)available);
-            return ref WriteBounded(ref first, ref last, stride, inUse, item, ref cursor, ref end, ref writer,
+            return WriteBounded(ref first, count, stride, inUse, item, ref cursor, ref end, ref writer,
                 commit: true, out _);
         }
 
         // Fold the occupancy check out of the dense instantiation of the shared loop.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte WriteBounded<TItem>(ref byte first, scoped ref byte last, nint stride, int inUse,
+        private static int WriteBounded<TItem>(scoped ref byte first, int count, nint stride, int inUse,
             TItem item, scoped ref byte cursor, scoped ref byte end, scoped ref Writer writer, bool commit,
             out int bytesLeft) where TItem : struct, INinoItem =>
-            ref (inUse == NinoRun.AllInUse
-                ? ref WriteUntilFull(ref first, ref last, stride, NinoRun.AllInUse, item, ref cursor, ref end,
+            inUse == NinoRun.AllInUse
+                ? WriteUntilFull(ref first, count, stride, NinoRun.AllInUse, item, ref cursor, ref end,
                     ref writer, streaming: false, commit, out bytesLeft)
-                : ref WriteUntilFull(ref first, ref last, stride, inUse, item, ref cursor, ref end,
-                    ref writer, streaming: false, commit, out bytesLeft));
+                : WriteUntilFull(ref first, count, stride, inUse, item, ref cursor, ref end,
+                    ref writer, streaming: false, commit, out bytesLeft);
 
-        // Growth only needs the unwritten range and the writer's committed cursor.
+        // Growth only needs the unwritten range and the writer's committed cursor. Returns the elements left.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ref byte Grow<TItem>(ref byte value, scoped ref byte last, nint stride, int inUse, TItem item,
+        private static int Grow<TItem>(scoped ref byte value, int left, nint stride, int inUse, TItem item,
             bool allowLeave, scoped ref Writer writer) where TItem : struct, INinoItem
         {
-            while (Unsafe.IsAddressLessThan(ref value, ref last))
+            while (left != 0)
             {
                 int room = RoomFor(item, ref value);
                 if (allowLeave && room == int.MinValue)
                     break;
                 writer.Ensure(room);
-                value = ref WriteToBuffer(ref value, ref last, stride, inUse, item, ref writer);
+                int count = left;
+                left = WriteToBuffer(ref value, count, stride, inUse, item, ref writer);
+                value = ref Unsafe.Add(ref value, (nint)(count - left) * stride);
             }
 
-            return ref value;
+            return left;
         }
 
-        /// <summary>Writes until space runs out, or grows per member for items that cannot leave. Returns the
-        /// first unwritten element, or the end of the run if every element fit.</summary>
+        /// <summary>
+        /// Writes until space runs out, or grows per member for items that cannot leave. Returns the elements left. It
+        /// counts them: a pair's member or a set's value lies inside its entry, so the address one entry after the last
+        /// may be the next object's, which a collection in the middle of the run moves by another distance.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte WriteUntilFull<TItem>(ref byte value, scoped ref byte last, nint stride, int inUse,
+        private static int WriteUntilFull<TItem>(scoped ref byte value, int left, nint stride, int inUse,
             TItem item, scoped ref byte cursor, scoped ref byte end, scoped ref Writer writer, bool streaming,
             bool commit, out int bytesLeft)
             where TItem : struct, INinoItem
         {
             var growable = streaming ? new NinoWriteCursor(ref writer) : default;
-            for (; Unsafe.IsAddressLessThan(ref value, ref last); value = ref Unsafe.Add(ref value, stride))
+            for (; left != 0; left--, value = ref Unsafe.Add(ref value, stride))
             {
                 if (NinoRun.Skips(ref value, inUse))
                     continue;
@@ -188,17 +187,7 @@ namespace Nino.Core.Internal
                 growable.Back(ref writer);
             else if (commit)
                 writer.UnsafeSetCursor(ref cursor, bytesLeft);
-            return ref value;
-        }
-
-        /// <summary>
-        /// Converts the unwritten run's byte distance to an element count at the shared stop of the two loops.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ulong Stopped(nint remaining, nint stride, int left)
-        {
-            int entries = (int)(remaining / stride);
-            return ((ulong)(uint)entries << 32) | (uint)left;
+            return left;
         }
 
         /// <summary>
@@ -247,7 +236,7 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, available, store, slot, 0, false, out _, out int bytesLeft);
+            ReadCore(run, ref item, ref data, available, store, slot, false, out _, out int bytesLeft);
             return bytesLeft;
         }
 
@@ -262,16 +251,24 @@ namespace Nino.Core.Internal
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
         {
-            ReadCore(run, ref item, ref data, end, store, default(byte), 0, false, out _, out int bytesLeft);
+            ReadCore(run, ref item, ref data, end, store, default(byte), false, out _, out int bytesLeft);
             return end - bytesLeft;
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadDenseRemaining<T, TItem>(scoped in NinoRun run, ref byte data, int available)
+            where TItem : struct, INinoItem =>
+            ReadDenseRemaining<T, TItem, InPlace>(run, default, ref data, available);
+
+        // The bytes left in a register: the address of an out parameter stayed in one of the five registers x64 keeps
+        // across a string's allocation, so its length went through the stack.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadDenseRemaining<T, TItem, TStore>(scoped in NinoRun run, TItem item, ref byte data,
+            int available)
             where TItem : struct, INinoItem
+            where TStore : struct, INinoRunStore
         {
-            TItem item = default;
-            ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), 0, false,
+            ReadCore(run, ref item, ref data, available, default(TStore), default(byte), false,
                 out _, out int bytesLeft, Unsafe.SizeOf<T>());
             return bytesLeft;
         }
@@ -280,28 +277,15 @@ namespace Nino.Core.Internal
         internal static bool TryReadInPlace<TItem>(scoped in NinoRun run, TItem item, ref byte data, int end, out int read)
             where TItem : struct, INinoItem
         {
-            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), 0, true,
+            ReadCore(run, ref item, ref data, end, default(InPlace), default(byte), true,
                 out int left, out int bytesLeft);
             read = end - bytesLeft;
             return left == 0;
         }
 
-        /// <summary>Reads a cursor run in place, returning the elements and bytes left at the first element
-        /// that needs the full reader.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static (int ElementsLeft, int BytesLeft) ReadUntilLeave<TItem>(scoped in NinoRun run, int next,
-            ref byte data, int available)
-            where TItem : struct, INinoItem
-        {
-            TItem item = default;
-            ReadCore(run, ref item, ref data, available, default(InPlace), default(byte), next, true,
-                out int left, out int bytesLeft);
-            return (left, bytesLeft);
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte ReadCore<TItem, TStore, TSlot>(scoped in NinoRun run, scoped ref TItem item, ref byte data,
-            int available, TStore store, TSlot slot, int next, bool allowLeave, out int left, out int bytesLeft,
+            int available, TStore store, TSlot slot, bool allowLeave, out int left, out int bytesLeft,
             int denseStride = 0)
             where TItem : struct, INinoItem
             where TStore : struct, INinoRunStore
@@ -311,9 +295,9 @@ namespace Nino.Core.Internal
             // JIT can promote its fields and knows their assignments do not need heap write barriers.
             bool oneSlot = store.OneSlot;
             nint stride = oneSlot ? 0 : denseStride == 0 ? run.Stride : denseStride;
-            ref byte element = ref Unsafe.Add(ref run.First, (nint)next * stride);
+            ref byte element = ref run.First;
             bool fresh = oneSlot || typeof(TStore) == typeof(FreshEntries);
-            int remaining = run.Count - next;
+            int remaining = run.Count;
             for (; remaining > 0; remaining--)
             {
                 ref byte target = ref (typeof(TSlot) == typeof(byte)

@@ -50,6 +50,9 @@ namespace Nino.UnitTests
         public DateTimeOffset? Stamp;
         public IntPtr? Address;
         public KeyValuePair<int, bool>? Pair;
+        public Guid? Id;
+        public decimal? Price;
+        public OddSizedWords? Odd;
     }
 
     /// <summary>
@@ -165,6 +168,9 @@ namespace Nino.UnitTests
                     Stamp = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)),
                     Address = new IntPtr(23),
                     Pair = new KeyValuePair<int, bool>(29, true),
+                    Id = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+                    Price = -31.25m,
+                    Odd = new OddSizedWords { A = 37, B = -41 },
                 },
                 new CursorNullableBody(),
             };

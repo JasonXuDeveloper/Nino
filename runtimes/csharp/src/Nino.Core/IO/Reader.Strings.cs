@@ -2,10 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.X86;
-#endif
 using System.Text;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
@@ -147,15 +143,15 @@ namespace Nino.Core
                     if (shortSize > (uint)(available - 2))
                         NinoThrow.EndOfData();
                     return new SizedString(
-                        Decode(ref Unsafe.Add(ref source, 2), (int)shortSize, (int)shortHeader - 1),
+                        DecodeUtf8(ref Unsafe.Add(ref source, 2), (int)shortSize, (int)shortHeader - 1),
                         (int)shortSize + 2);
                 }
             }
 
             uint header, bytes;
             int at;
-            // Both counts of three bytes (64 to 32,766 chars of up to 65,535 bytes: descriptions, paragraphs) read
-            // here at constant offsets, with no call before the decoding (which is inlined here too).
+            // Both counts of three bytes (127 to 65,534 chars of up to 65,535 bytes: descriptions, paragraphs) read
+            // here at constant offsets, with no call before the decoding.
             if (source == NinoStrings.Header16 && available >= 6 && Unsafe.Add(ref source, 3) == NinoStrings.Header16)
             {
                 header = NinoUnsafe.Read<ushort>(ref Unsafe.Add(ref source, 1));
@@ -185,7 +181,7 @@ namespace Nino.Core
 
             if (bytes > (uint)(available - at))
                 NinoThrow.EndOfData();
-            return new SizedString(Decode(ref Unsafe.Add(ref source, at), (int)bytes, (int)(header - 1)),
+            return new SizedString(DecodeUtf8(ref Unsafe.Add(ref source, at), (int)bytes, (int)(header - 1)),
                 at + (int)bytes);
         }
 
@@ -256,118 +252,34 @@ namespace Nino.Core
         /// <paramref name="length"/> (&gt; 0) chars, in one pass. Bytes that are not UTF-8, or that decode to another
         /// number of chars, throw; a char count above the byte count throws before the string is allocated.
         /// </summary>
+        // A byte a char is ASCII text, and the caller knows both counts: chosen there, each text is one call away (behind
+        // one more, short ASCII read 4 % slower and short text of mixed chars 3 to 6 %).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static string DecodeUtf8(ref byte src, int size, int length) =>
+#if NET8_0_OR_GREATER
+            size == length ? NinoStrings.NewAscii(ref src, length) :
+#endif
+            DecodeWideUtf8(ref src, size, length);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeUtf8(ref byte src, int size, int length)
+        private static unsafe string DecodeWideUtf8(ref byte src, int size, int length)
         {
 #if NET8_0_OR_GREATER
-            if (Avx2.IsSupported && length == 32 && size == 32)
-                return DecodeAvx2Ascii32(ref src);
+            // Three bytes a char: all of them chars of three bytes (one of four is two UTF-16 units).
+            if ((uint)size == 3ul * (uint)length && NinoSimd.HasThreeByteUtf8)
+                return DecodeThreeByteUtf8(ref src, length);
 #endif
-            return Decode(ref src, size, length);
-        }
-
-#if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeShortAscii(ref byte source, int length)
-        {
-            if (Avx2.IsSupported && length >= Vector128<byte>.Count)
-                return length == 32 ? DecodeAvx2Ascii32(ref source) : DecodeAvx2Ascii(ref source, length);
-
-            if (!NinoStrings.IsShortAscii(ref source, (uint)length))
-                NinoThrow.InvalidData("invalid UTF-8 string.");
-            return NinoStrings.NewLatin1(ref source, length);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeAvx2Ascii32(ref byte source)
-        {
-            string value = NinoStrings.Allocate(32);
-            ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
-            DecodeAsciiBlock32(ref source, ref destination, 0);
-            return value;
-        }
-
-        // Equal UTF-8 byte and UTF-16 character counts require ASCII. The final load and store overlap the
-        // previous block when needed, and both stay within the already validated payload and the private string.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeAvx2Ascii(ref byte source, int length)
-        {
-            string value = NinoStrings.Allocate(length);
-            ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
-            if (length >= Vector256<byte>.Count)
-            {
-                nuint last = (uint)(length - Vector256<byte>.Count);
-                for (nuint offset = 0; offset < last; offset += (uint)Vector256<byte>.Count)
-                    DecodeAsciiBlock32(ref source, ref destination, offset);
-                DecodeAsciiBlock32(ref source, ref destination, last);
-            }
-            else
-            {
-                DecodeAsciiBlock16(ref source, ref destination, 0);
-                if (length != Vector128<byte>.Count)
-                    DecodeAsciiBlock16(ref source, ref destination, (uint)(length - Vector128<byte>.Count));
-            }
-            return value;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void DecodeAsciiBlock16(ref byte source, ref ushort destination, nuint offset)
-        {
-            var bytes = Vector128.LoadUnsafe(ref source, offset);
-            if (Sse2.MoveMask(bytes) != 0)
-                NinoThrow.InvalidData("invalid UTF-8 string.");
-            Avx2.ConvertToVector256Int16(bytes).AsUInt16().StoreUnsafe(ref destination, offset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void DecodeAsciiBlock32(ref byte source, ref ushort destination, nuint offset)
-        {
-            var bytes = Vector256.LoadUnsafe(ref source, offset);
-            if (Avx2.MoveMask(bytes) != 0)
-                NinoThrow.InvalidData("invalid UTF-8 string.");
-            Avx2.ConvertToVector256Int16(bytes.GetLower()).AsUInt16().StoreUnsafe(ref destination, offset);
-            Avx2.ConvertToVector256Int16(bytes.GetUpper()).AsUInt16()
-                .StoreUnsafe(ref destination, offset + (uint)Vector128<byte>.Count);
-        }
-#endif
-
-        /// <summary><see cref="DecodeUtf8"/> inline, for <see cref="ReadUtf8At"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe string Decode(ref byte src, int size, int length)
-        {
             // Every char (UTF-16 code unit) takes 1 to 3 bytes (a surrogate pair 4 for 2): size >= length bounds the
             // allocation by the data. size > 3 * length decodes to more chars than the string holds, which the
             // transcoder reports (DestinationTooSmall).
             if (size < length)
                 NinoThrow.InvalidData("invalid UTF-8 string.");
-#if NET8_0_OR_GREATER
-            // A short string of a byte per char is ASCII if it is UTF-8 at all: read as Latin-1, not by the runtime's
-            // transcoder, whose precompiled code pays a vector state transition after Nino's own vector code where
-            // tiering has not replaced it (NinoStrings.NarrowShortAscii; #436). Any other byte is invalid, as the
-            // transcoder says.
-            if (size == length && (uint)(length - 1) < NinoStrings.ShortAsciiChars)
-                return DecodeShortAscii(ref src, length);
-            // Only three-byte BMP scalars can reach three bytes per UTF-16 unit. The size guard also
-            // keeps short mixed text on the ordinary transcoder.
-            if (size >= 96 && (uint)(size - length) == 2u * (uint)length && NinoSimd.HasThreeByteUtf8)
-                return DecodeThreeByteUtf8(ref src, length);
-#endif
-            return DecodeLongOrNonAscii(ref src, size, length);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe string DecodeLongOrNonAscii(ref byte src, int size, int length)
-        {
-#if NET8_0_OR_GREATER
-            if (Avx2.IsSupported && size == length && length >= 128)
-                return DecodeAvx2Ascii(ref src, length);
-#endif
             var value = NinoStrings.Allocate(length);
 #if NET8_0_OR_GREATER
             // Done means every byte was decoded; the chars must then fill the string exactly.
             var source = MemoryMarshal.CreateReadOnlySpan(ref src, size);
             ref char chars = ref Unsafe.AsRef(in value.GetPinnableReference());
-            if (size >= 64 && length >= 32 && size != length && NinoSimd.HasThreeByteUtf8 &&
+            if (size >= 64 && length >= 32 && NinoSimd.HasThreeByteUtf8 &&
                 NinoSimd.StartsWithUtf8Pairs(ref src))
             {
                 if (!NinoSimd.TryDecodeMixedUtf8(ref src, size, ref chars, length))
@@ -376,11 +288,8 @@ namespace Nino.Core
             }
 
             var destination = MemoryMarshal.CreateSpan(ref chars, length);
-            // Equal counts can only describe ASCII. For a longer payload, validate and widen it in one pass.
-            int written;
-            var status = size == length && length >= 128
-                ? System.Text.Ascii.ToUtf16(source, destination, out written)
-                : System.Text.Unicode.Utf8.ToUtf16(source, destination, out _, out written, replaceInvalidSequences: false);
+            var status = System.Text.Unicode.Utf8.ToUtf16(source, destination, out _, out int written,
+                replaceInvalidSequences: false);
             if (status != System.Buffers.OperationStatus.Done || written != length)
                 NinoThrow.InvalidData("invalid UTF-8 string.");
 #else

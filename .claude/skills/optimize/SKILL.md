@@ -578,9 +578,10 @@ says which CPUs and cases moved.
   ReadyToRun CoreLib's `Utf8.FromUtf16`/`ToUtf16` are SSE-encoded, and an inlined AVX2 string kernel before them
   leaves the upper vector state dirty, so each call paid an AVX-SSE transition until the caller tiered up (TC=0, and
   every first call): a class `{ string Name; [NinoUtf8] string Tag; }` wrote in 177 ns, with the members swapped
-  25 ns, with `DOTNET_ReadyToRun=0` 28 ns. Strings of at most 32 chars take Nino's own ASCII path
-  (`NinoStrings.NarrowShortAscii`: overlapping 128-bit loads narrowed; `IsShortAscii` then the Latin-1 widen), the
-  rest the transcoder: a seven-member flat class 179 to 26 ns to write and 223 to 73 ns to read at TC=0. A
+  25 ns, with `DOTNET_ReadyToRun=0` 28 ns. On .NET 8+ ASCII text takes Nino's own kernels at every length
+  (`NinoStrings.NarrowShortAscii` up to 63 chars, then `NinoSimd.NarrowLong`; reads `NinoStrings.NewAscii`, #587),
+  other text a kernel for its script (`EncodeWideUtf8`) or the transcoder: a seven-member flat class 179 to 26 ns to
+  write and 223 to 73 ns to read at TC=0. A
   word-at-a-time scalar loop there was slower than the transcoder at Tier1 (a 32-char read 1.36x, a write 1.21x). Suspect this whenever a TC=0 case is several times its Tier1
   time and the order of members changes it.
 - **CPU policy in one place.** Choose by instruction support and vector width. The shared ISA predicates live in

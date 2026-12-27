@@ -192,7 +192,7 @@ public class Utf8WireTests
     [DoNotParallelize]
     public void EqualCountsValidateEveryByteAtVectorBoundaries()
     {
-        foreach (int length in new[] { 15, 16, 17, 31, 32, 33, 127, 128, 129, 143, 144, 145 })
+        foreach (int length in Enumerable.Range(1, 145).Concat(new[] { 255, 256, 257, 511, 512, 513 }))
         {
             string expected = new string(Enumerable.Range(0, length).Select(i => (char)(i % 95 + 32)).ToArray());
             byte[] data = Wire(length, Encoding.ASCII.GetBytes(expected));
@@ -270,9 +270,10 @@ public class Utf8WireTests
     [TestMethod]
     public void ShortAsciiTakesItsOwnPathWithTheSameBytes()
     {
-        // Up to 32 chars, ASCII is narrowed and widened by Nino's own code (not the runtime's transcoder): the bytes
-        // and the checks are the transcoder's, at every length around the bound and with a non-ASCII char anywhere.
-        for (int length = 1; length <= 40; length++)
+        // ASCII is narrowed (up to 63 chars by code of its own, both counts one byte) and widened by Nino's own code, not
+        // by the runtime's transcoder: the bytes and the checks are the transcoder's, at every length around the bounds
+        // and with a non-ASCII char anywhere.
+        for (int length = 1; length <= 70; length++)
         {
             string ascii = new string(Enumerable.Range(0, length).Select(i => (char)('!' + i % 90)).ToArray());
             CollectionAssert.AreEqual(Wire(length, Encoding.UTF8.GetBytes(ascii)), Write(ascii), ascii);
@@ -298,6 +299,36 @@ public class Utf8WireTests
             writer.WriteUtf8(value);
             writer.Flush();
             return buffer.WrittenSpan.ToArray();
+        }
+    }
+
+    [TestMethod]
+    [DataRow("é")]
+    [DataRow("ニ")]
+    [DataRow("😀")]
+    [DataRow("\ud800")]
+    public void TheEncoderGoesOnFromTheAsciiBeforeAnotherChar(string other)
+    {
+        // The first groups of ASCII chars are narrowed, the rest is the encoder's: the other char at every position of
+        // every length around the groups (8, 16, 32, 64 and 128 chars), alone or up to the end, where the byte count
+        // takes three bytes from 128 on (43 chars can), written into exactly the space reserved.
+        const byte sentinel = 0xCC;
+        for (int length = 1; length <= 140; length++)
+        {
+            string ascii = new string(Enumerable.Range(0, length).Select(i => (char)('!' + i % 90)).ToArray());
+            for (int at = 0; at < length; at++)
+            foreach (int count in new[] { 1, length - at })
+            {
+                string value = ascii.Substring(0, at) + string.Concat(Enumerable.Repeat(other, count)) +
+                               ascii.Substring(at + count);
+                byte[] expected = Wire(value.Length, Encoding.UTF8.GetBytes(value));
+                byte[] storage = new byte[Writer.Utf8MaxSize(value) + 2];
+                storage.AsSpan().Fill(sentinel);
+                int written = Writer.WriteUtf8At(ref storage[1], storage.Length - 2, value);
+                if (!expected.AsSpan().SequenceEqual(storage.AsSpan(1, written)) || storage[0] != sentinel ||
+                    storage[^1] != sentinel)
+                    Assert.Fail($"{length} chars, {count} not ASCII at {at}: {BitConverter.ToString(storage)}");
+            }
         }
     }
 
@@ -333,9 +364,9 @@ public class Utf8WireTests
     [DoNotParallelize]
     public void ThreeByteRunsEndAtTheCheckedPayload()
     {
-        for (int length = 8; length <= 49; length++)
+        for (int length = 1; length <= 70; length++)
         {
-            string expected = new string(Enumerable.Range(0, length).Select(i => (char)(0x800 + i * 997)).ToArray());
+            string expected = new string(Enumerable.Range(0, length).Select(i => (char)(0x800 + i * 443)).ToArray());
             byte[] data = Wire(length, Encoding.UTF8.GetBytes(expected));
             ReadOnlySpan<byte> input = data;
 #if NET8_0_OR_GREATER
@@ -350,6 +381,35 @@ public class Utf8WireTests
             // Truncation leaves the original declared count intact whenever the header is present.
             for (int available = 0; available < data.Length; available++)
                 Throws(data.AsSpan(0, available).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void ThreeByteRunsOfEveryLengthFindAnInvalidCharAnywhere()
+    {
+        // A lead byte of two bytes, a missing continuation, an overlong form and a surrogate, each three bytes.
+        byte[][] invalid =
+        {
+            new byte[] { 0xC7, 0x95, 0x8C }, new byte[] { 0xE7, 0x95, 0x0C }, new byte[] { 0xE0, 0x95, 0x8C },
+            new byte[] { 0xED, 0xA5, 0x8C },
+        };
+        for (int length = 1; length <= 70; length++)
+        {
+            byte[] payload = Encoding.UTF8.GetBytes(new string('界', length));
+            byte[] data = Wire(length, payload);
+            int start = data.Length - payload.Length;
+            for (int at = start; at < data.Length; at += 3)
+            {
+                foreach (byte[] bytes in invalid)
+                {
+                    bytes.CopyTo(data, at);
+                    Throws(data);
+                }
+
+                Array.Copy(payload, 0, data, at, 3);
+            }
+
+            Assert.AreEqual(new string('界', length), Read(data, out _));
         }
     }
 
@@ -496,6 +556,7 @@ public class Utf8WireTests
         Throws(Wire(2, 1, 0x61, 0x62));
         Throws(Wire(int.MaxValue, 1, 0x61));
         Throws(Wire(int.MaxValue, 8, Encoding.UTF8.GetBytes("abcdefgh")));
+        Throws(Wire(1_431_655_766, 2, 0x61, 0x62)); // 3 * chars is 2 in 32 bits: not a run of three-byte chars
         Throws(Wire(1, 0));
         Throws(Wire(1, 4, 0x61, 0x61, 0x61, 0x61));
         Throws(Wire(2, 7, 0xE3, 0x83, 0x8B, 0xE3, 0x83, 0x8E, 0x61));

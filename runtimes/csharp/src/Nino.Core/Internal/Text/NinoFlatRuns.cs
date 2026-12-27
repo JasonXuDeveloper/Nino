@@ -16,8 +16,13 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoFlatRuns
     {
-        /// <summary>What an element item's MaxSize returns for an element the run leaves (ReadAt returns any negative).</summary>
-        public const long Leave = long.MinValue;
+        /// <summary>
+        /// What an element item's MaxSize returns for an element the run leaves (ReadAt returns any negative): so far
+        /// below zero that the sizes of the chain's other items, added to it, keep the sum negative, and so far above
+        /// <see cref="long.MinValue"/> that a chain with several such members does too (twice that value is zero, which
+        /// refused a class with two members of subtypes as modified during the write).
+        /// </summary>
+        public const long Leave = -(1L << 50);
 
         /// <summary>
         /// What ReadAt returns for an element the run leaves (a body with a subtype, another type id or key): so far

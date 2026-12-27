@@ -1208,6 +1208,40 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
     }
 
     [TestMethod]
+    public void ClosedDispatchFollowsAGenericSubtypeEditedInAnotherFile()
+    {
+        // The base's runs write a closed type's body through the chain of its definition (__WriteDispatchBody), which
+        // the definition's file alone can take away: the file that names the closed type does not change.
+        const string chained = "public T Value;", unchained = "public T Value; public System.Collections.Generic.Dictionary<int, int> Map;";
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new Generator.Generation.NinoGenerator().AsSourceGenerator() },
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+        var compilation = Project(chained);
+        driver = driver.RunGenerators(compilation);
+        string source = DispatchSource(driver);
+        StringAssert.Contains(source, "Inc_Leaf_1Formatter<int, __C.UnmanagedFormatter<int>>.__WriteDispatchBody(");
+
+        compilation = Edit(compilation, "Uses.cs", "public int Count;", "public long Count;");
+        driver = driver.RunGenerators(compilation);
+        Assert.AreEqual(source, DispatchSource(driver));
+        var closed = driver.GetRunResult().Results[0].TrackedSteps["ClosedDispatch"].SelectMany(s => s.Outputs).Single().Reason;
+        Assert.IsTrue(closed is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, closed.ToString());
+
+        compilation = Edit(compilation, "Leaf.cs", chained, unchained);
+        driver = driver.RunGenerators(compilation);
+        Assert.IsFalse(DispatchSource(driver).Contains("__WriteDispatchBody("));
+        Assert.AreEqual(DispatchSource(CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
+            .RunGenerators(Project(unchained))), DispatchSource(driver));
+
+        static CSharpCompilation Project(string members) => Create(
+            ("Leaf.cs", Usings + "[NinoType] public abstract class Root { public int Id; }\n" +
+                        "[NinoType] public sealed class Leaf<T> : Root { " + members + " }\n}"),
+            ("Uses.cs", Usings + "[NinoType] public sealed class Holder { public Root[] Items; public Leaf<int> One; public int Count; }\n}"));
+
+        static string DispatchSource(GeneratorDriver driver) => driver.GetRunResult().Results[0].GeneratedSources
+            .Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
+    }
+
+    [TestMethod]
     public void DispatchOutputUsesTheSymbolAtCompileTimeAndUpdatesWhenATypeIsSealed()
     {
         // Managed members keep this hierarchy on the generated exact-type chain.

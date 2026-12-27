@@ -31,9 +31,61 @@ internal sealed partial class BodyEmitter
         (m.DispatchesSubtypes || m.Inheritance.NinoBaseClasses.Length != 0 ||
          m.Inheritance.NinoInterfaces.Length != 0 || m.Inheritance.NinoGenericAncestors.Length != 0);
 
-    internal static bool CanReadRawDispatch(TypeModel m) =>
-        m.Kind == FormatterKind.SealedClass && m.RawBodyFields && !m.Construction.Recreate &&
-        !m.Pooled && DispatchPrefixSize(m) > 0;
+    /// <summary>
+    /// How a polymorphic run reads the body at its cursor (<see cref="EmitCursorRead"/>), or null for a body it reads
+    /// through the reader: one whose size is not known before it is read, or whose object is made from its values.
+    /// </summary>
+    internal static CursorRead? CursorReadOf(TypeModel m)
+    {
+        if (!HasDispatchRead(m) || !(m.RawBody || m.FixedBody) || m.Construction.Recreate || m.Pooled)
+            return null;
+
+        int bytes = 0;
+        bool constant = true;
+        foreach (var member in m.Members)
+        {
+            // A generated struct has the block read only where its own members allow one.
+            if (member.Raw == null && !IsItem(m, member))
+                return null;
+            if (member.Raw is { IsConstant: true } raw)
+                bytes += raw.Bytes;
+            else
+                constant = false;
+        }
+
+        return new CursorRead(bytes, constant, ReadsBlock(m));
+    }
+
+    // One field has no layout to prove and is one load and one store either way.
+    private static bool ReadsBlock(TypeModel m) => m.RawBodyFields && m.Members.Length > 1;
+
+    /// <summary>
+    /// What a case of a polymorphic run calls for a body of fixed size (<see cref="CursorReadOf"/>): the object an
+    /// empty slot gets, and the read of the body into it from an item at the run's cursor, which starts with the type
+    /// id. The caller checked that the item is whole.
+    /// </summary>
+    private void EmitCursorRead(CursorRead read)
+    {
+        const int typeId = sizeof(int);
+        var (offsets, size) = FixedLayout(emitOffsets: true, typeId);
+        if (!read.IsConstant)
+            _w.Line($"internal static int __ItemSize {{ {_names.Inline} get => {size}; }}");
+        _w.Line(_names.Inline);
+        _w.Line($"internal static {T} __New() => {Create(_m, _names.CompactSyntax)};");
+        _w.Line(_names.Inline);
+        _w.Open($"internal static void __ReadItem(ref byte item, {T} value, bool contiguous)");
+        if (read.Block)
+        {
+            _w.Open("if (contiguous)");
+            EmitRawParts(offsets, "item", "value");
+            _w.Line("return;");
+            _w.Close();
+            _w.Line();
+        }
+
+        EmitFixedReads(offsets, "item");
+        _w.Close();
+    }
 
     // Only the leading fixed block can use the outer reader's bounds. Framed bodies have their own
     // boundary. The raw-field path reads its whole block even when the field-by-field path delegates.
@@ -68,29 +120,12 @@ internal sealed partial class BodyEmitter
     {
         if (!_mode.Shallow && HasDispatchRead(_m))
         {
+            if (CursorReadOf(_m) is { } cursorRead)
+                EmitCursorRead(cursorRead);
             int size = DispatchPrefixSize(_m);
             _w.Line($"internal const int __DispatchPrefixSize = {size.ToString(CultureInfo.InvariantCulture)};");
             if (size != 0)
             {
-                if (CanReadRawDispatch(_m))
-                {
-                    _w.Line(_names.Inline);
-                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value, {T} existing, bool contiguous)");
-                    _w.Line($"if (available < {size}) return -1;");
-                    _w.Line("if (existing == null)");
-                    _w.IndentedLine($"value = existing = {Create(_m, _names.CompactSyntax)};");
-                    var members = new MemberRange(_m.Members, 0, _m.Members.Length);
-                    var block = new RawBlock(members);
-                    _w.Open("if (contiguous)");
-                    EmitRawParts(block, "source", "existing");
-                    _w.Close();
-                    _w.Open("else");
-                    for (int i = 0; i < members.Count; i++)
-                        _w.Line(Set(_m, members[i], "existing", ReadRaw(members[i], "source", block.Offsets[i])));
-                    _w.Close();
-                    _w.Line($"return {size};");
-                    _w.Close();
-                }
                 string parameters = Signature.ReadParameters(T);
                 _w.Line(EmitForwardersReturningSignature("ReadBody", parameters) +
                         " => __ReadDispatchBody(ref reader, ref value, false);");
@@ -455,7 +490,7 @@ internal sealed partial class BodyEmitter
                 source = "__raw";
             }
 
-            EmitRawParts(block, source, _mode.Target);
+            EmitRawParts(block.Offsets, source, _mode.Target);
             _w.Close();
             _w.Open("else");
             EmitMemberReadsCore(r, inPlace, eof);
@@ -467,14 +502,14 @@ internal sealed partial class BodyEmitter
     }
 
     /// <summary>
-    /// A body of raw fields read from <paramref name="p"/> where the startup check holds: each block by one copy, the
-    /// fields beside the blocks one by one.
+    /// A body of raw fields read from <paramref name="p"/> (each member at its offset) where the startup check holds: each
+    /// block by one copy, the fields beside the blocks one by one.
     /// </summary>
-    private void EmitRawParts(RawBlock block, string p, string target)
+    private void EmitRawParts(string[] offsets, string p, string target)
     {
         foreach (var part in FlatEmitter.RawParts(_m))
         {
-            string offset = block.Offsets[part.Member];
+            string offset = offsets[part.Member];
             string source = offset == "0" ? p : $"{CoreCompilerServices}NinoUnsafe.Add(ref {p}, {offset})";
             _w.Line(part.Kind == FlatItemKind.Block
                 ? $"{FlatEmitter.BlockType(_m, part, _m.Self + ".")}.Read(ref {source}, " +

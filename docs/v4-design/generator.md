@@ -361,7 +361,8 @@ generator as well (linked files, `NINO_GENERATOR` switches their namespace):
   boundary would otherwise be written as one block, since splitting that block costs an extra reservation.
 * A class whose body is flat (`TypeModel.Flat`, built by `FlatRules`: untracked, raw members, bools, raw `T?`s,
   strings and other generated types whose body is flat (`TypeFacts.Flat`, memoized per compilation; a cycle is not
-  flat), at least one string, slot or nested body; [runtime.md](runtime.md), the flat kernels) writes its runs
+  flat), at least one string, slot or nested body, or a sealed class of raw fields alone, `TypeModel.HasFlatHooks`;
+  [runtime.md](runtime.md), the flat kernels) writes its runs
   through a chain of items (`FlatEmitter`). One value's write takes the chain too, with no member-by-member write body,
   where `FlatModel.WriteSingle` holds: a class that nests no class body and whose body is not one raw block, either
   positional and not generic, or with stable getters (a generic one over value-type arguments only, without a member
@@ -374,9 +375,9 @@ generator as well (linked files, `NINO_GENERATOR` switches their namespace):
   once per call; a sealed class's `WriteBody` calls the chain of fields out of line whatever the body's size
   (inlined into a dispatch, the chain took the caller's inlining budget; its top-level writes have `__WriteTop`), a
   small one of a class that is not sealed inline, and `WriteMembers` inline. One value's read (`ReadBody`,
-  `ReadMembers`, the `__Top` twin's) is `BodyEmitter`'s member-by-member read, as for any class, except a
-  version-tolerant or keyed class with `FlatModel.ReadSingle` (ordinary fields and auto-accessors), which reads through
-  the chain and has no `ReadTop` twin. `FlatModel` is equatable, so an edit elsewhere leaves it cached
+  `ReadMembers`, the `__Top` twin's) is `BodyEmitter`'s member-by-member read, as for any class; a positional body in
+  a polymorphic base's run is read through the chain at the run's cursor, in a method of its own (`__ReadRunItem`).
+  `FlatModel` is equatable, so an edit elsewhere leaves it cached
   (`IncrementalGeneratorTests.FlatBodiesFollowTheirMembers`).
 * `[assembly: NinoTypeLayout(typeof(T), format, header, trackReferences, raw, typeId, "members", Deferrable = ...)]`
   publishes what the formatter writes (issue #197): whether a body nested past `NinoDepth.Inline` is deferred (the

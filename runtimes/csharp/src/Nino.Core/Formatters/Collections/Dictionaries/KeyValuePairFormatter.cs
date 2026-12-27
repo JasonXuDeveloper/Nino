@@ -84,7 +84,8 @@ namespace Nino.Core
         // runtime's pair is known (CollectionFields.PairLayout): a run with a string among the items through the string
         // run kernels (a list's, an array's, a sorted or concurrent dictionary's gathered), one call per run; a
         // polymorphic value's run loop, the keys written by it; a dropped pair's items recycled.
-        bool INinoFormatter.HasCursorRun => NinoItems.Cursor<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        private static bool Cursor => NinoItems.Cursor<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
+        bool INinoFormatter.HasCursorRun => Cursor;
 
         void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
             NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
@@ -93,8 +94,7 @@ namespace Nino.Core
             NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref data, end);
 
         private static bool KeyedWrite => NinoItems.RunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
-        private static bool KeyedRead =>
-            NinoItems.KeyedRead<TKey, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
+        private static bool KeyedRead => NinoItems.ReadLoop<TKey, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
         private static bool Mixed =>
             NinoItems.Mixed<TKey, TValue, TKeyFormatter, TValueFormatter>.Supported && KeyAt >= 0 && ValueAt >= 0;
 
@@ -110,8 +110,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
         {
-            if (KeyedRead)
-                NinoItems.ReadKeyedRun<TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
+            if (KeyedRead || Cursor)
+                NinoItems.ReadRun<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref reader);
             else
                 NinoItems.ReadMixed<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItems.BorrowedReader>(
                     in run, KeyAt, ValueAt, ref reader);
@@ -120,7 +120,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter.WriteRun(NinoRun run, ref Writer writer)
         {
-            if (KeyedWrite)
+            if (KeyedWrite || Cursor)
                 NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
             else
                 NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in run, ref writer);

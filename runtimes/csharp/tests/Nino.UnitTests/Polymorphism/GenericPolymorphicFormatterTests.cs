@@ -79,6 +79,17 @@ namespace Nino.UnitTests.GenericPolymorphism
     [NinoType(format: NinoFormat.VersionTolerant)] public class OpenTupleArg : ArgBox<(OpenArg, int)> { public int A; }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class OpenTupleArgChild : OpenTupleArg { public int C; }
 
+    // Positional, so that the run loops of each closed base compose the bodies: of a fixed size with the id in one
+    // reservation, a tuple taken apart into its items, a class item and a text.
+    [NinoType] public sealed class RunSealed { public int S; public short T; }
+    [NinoType] public class RunOpen { public int O; }
+    [NinoType] public sealed class RunOpenLeaf : RunOpen { public string C; }
+    [NinoType] public abstract class RunBox<T> { public T Value; }
+    [NinoType] public sealed class RunNumber<T> : RunBox<T> { public int Number; }
+    [NinoType] public sealed class RunText<T> : RunBox<T> { public string Text; }
+    [NinoType] public class RunFlag<T> : RunBox<T> { public byte Flag; }
+    [NinoType] public sealed class RunFlagLeaf<T> : RunFlag<T> { public long Last; }
+
     // A generic class with instances of its own and subtypes.
     [NinoType(format: NinoFormat.VersionTolerant)] public class Node<T> { public T Value; }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class IntNode : Node<int> { public int N; }
@@ -511,6 +522,77 @@ namespace Nino.UnitTests.GenericPolymorphism
             var sealedTuples = NinoDeserializer.Deserialize<List<ArgBox<(SealedArg, int)>>>(NinoSerializer.Serialize(
                 new List<ArgBox<(SealedArg, int)>> { new SealedTupleArg { Value = (new SealedArg { S = 1 }, 2), A = 3 } }));
             Assert.AreEqual(1, sealedTuples[0].Value.Item1.S);
+        }
+
+        [TestMethod]
+        public void RunsOfClosedInstancesWriteAndReadEveryBody()
+        {
+            CheckRuns(new RunNumber<int> { Value = 1, Number = -2 }, new RunText<int> { Value = 3, Text = "é" },
+                new RunFlag<int> { Value = 4, Flag = 5 }, new RunFlagLeaf<int> { Value = 6, Last = long.MinValue });
+            CheckRuns(new RunNumber<(int, long)> { Value = (1, -2), Number = 3 }, new RunText<(int, long)> { Value = (4, 5), Text = "" },
+                new RunFlag<(int, long)> { Value = (6, 7), Flag = 8 }, new RunFlagLeaf<(int, long)> { Value = (9, 10), Last = 11 });
+            CheckRuns(new RunNumber<(int, string)> { Value = (1, "a"), Number = 2 }, new RunText<(int, string)> { Value = (3, null), Text = "界" },
+                new RunFlag<(int, string)> { Value = (4, new string('b', 40)), Flag = 5 }, new RunFlagLeaf<(int, string)> { Value = (6, ""), Last = 7 });
+            var item = new RunSealed { S = 1, T = -2 };
+            CheckRuns(new RunNumber<(RunSealed, int)> { Value = (item, 3), Number = 4 }, new RunText<(RunSealed, int)> { Value = (null, 5), Text = "t" },
+                new RunFlag<(RunSealed, int)> { Value = (item, 6), Flag = 7 }, new RunFlagLeaf<(RunSealed, int)> { Value = (null, 8), Last = 9 });
+            RunOpen open = new() { O = 1 }, leaf = new RunOpenLeaf { O = 2, C = "leaf" };
+            CheckRuns(new RunNumber<(RunOpen, int)> { Value = (open, 3), Number = 4 }, new RunText<(RunOpen, int)> { Value = (leaf, 5), Text = null },
+                new RunFlag<(RunOpen, int)> { Value = (null, 6), Flag = 7 }, new RunFlagLeaf<(RunOpen, int)> { Value = (leaf, 8), Last = 9 });
+        }
+
+        /// <summary>
+        /// Runs of <paramref name="kinds"/> and nulls in random order: every element's bytes are those it writes alone (also
+        /// into a buffer that grows in the run), they read back into new and existing instances, and cut anywhere they are
+        /// invalid data.
+        /// </summary>
+        private static void CheckRuns<T>(params RunBox<T>[] kinds)
+        {
+            for (int seed = 0; seed < 12; seed++)
+            {
+                int count = seed < 4 ? seed : seed * 7;
+                RunBox<T>[] values = Shuffled(kinds, count, seed);
+                var expected = new List<byte>(BitConverter.GetBytes(count));
+                foreach (RunBox<T> value in values)
+                    expected.AddRange(NinoSerializer.Serialize(value));
+                byte[] bytes = expected.ToArray();
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values));
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(values.ToList()));
+                using var growing = new NinoArrayBufferWriter(1);
+                NinoSerializer.Serialize(values, growing);
+                CollectionAssert.AreEqual(bytes, growing.WrittenSpan.ToArray());
+
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<List<RunBox<T>>>(bytes)));
+                RunBox<T>[] target = Copies(Shuffled(kinds, count, seed + 100));
+                var before = (RunBox<T>[])target.Clone();
+                NinoDeserializer.Deserialize(bytes, ref target);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+                for (int i = 0; i < count; i++)
+                    if (values[i] != null)
+                        Assert.AreEqual(before[i]?.GetType() == values[i].GetType(), ReferenceEquals(before[i], target[i]), $"[{i}]");
+            }
+
+            RunBox<T>[] run = kinds.Append(null).Concat(kinds).ToArray();
+            byte[] data = NinoSerializer.Serialize(run);
+            for (int length = 0; length < data.Length; length++)
+            {
+                byte[] cut = data.AsSpan(0, length).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<RunBox<T>[]>(cut), $"{length} bytes");
+                RunBox<T>[] target = Copies(Shuffled(kinds, run.Length, length));
+                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref target), $"{length} bytes, refill");
+            }
+
+            BitConverter.GetBytes(int.MaxValue).CopyTo(data, data.Length - NinoSerializer.Serialize(run[^1]).Length);
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<RunBox<T>[]>(data));
+
+            static RunBox<T>[] Shuffled(RunBox<T>[] kinds, int count, int seed)
+            {
+                var random = new Random(seed);
+                return Enumerable.Range(0, count).Select(_ => random.Next(5) is var kind and < 4 ? kinds[kind] : null).ToArray();
+            }
+
+            static RunBox<T>[] Copies(RunBox<T>[] values) =>
+                values.Select(value => NinoDeserializer.Deserialize<RunBox<T>>(NinoSerializer.Serialize(value))).ToArray();
         }
 
         [TestMethod]

@@ -65,6 +65,11 @@ namespace Nino.Fuzz
             TupleMap = new() { [1] = Tuple.Create("ü", new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")), [2] = null },
             TupleSet = new() { Tuple.Create(1, "x"), Tuple.Create(2, "ÿĀ"), Tuple.Create(3, (string)null) },
             TupleBlocks = new[] { Tuple.Create(1, 2L), null, Tuple.Create(-3, -4L) },
+            // Nine pairs: keys that are tuples are read as a run from four pairs and written as one from eight.
+            TripleMap = Enumerable.Range(0, 9).ToDictionary(i => i * 7, i => (i % 3 == 0 ? null : "t" + i, -i, i % 4 == 0 ? "日本" : "ÿ")),
+            PairMap = Enumerable.Range(0, 9).ToDictionary(i => "k" + i, i => (i * 10L, i % 2 == 0 ? "v" : null)),
+            ByPair = Enumerable.Range(0, 9).ToDictionary(i => (i, i % 3 == 0 ? "日" : "p" + i), i => -(long)i),
+            OptionalById = Enumerable.Range(0, 9).ToDictionary(i => i, i => i % 3 == 0 ? (int?)null : i),
         };
 
         public static RawRoot RawRoot() => new()
@@ -269,6 +274,42 @@ namespace Nino.Fuzz
             Nulls = Enumerable.Range(0, 33).Select(i => i == 5 ? (int?)null : i * 17).ToHashSet(),
             Guids = Enumerable.Range(0, 21).Select(i => new Guid(i * 257, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)).ToHashSet(),
         };
+
+        public static Runs Runs()
+        {
+            return new Runs
+            {
+                Shapes = Enumerable.Range(0, 60).Select(i => (i < 20 ? 0 : i % 9) switch
+                {
+                    0 => new CopyShapeA { X = i, Y = -i }, 1 => new CopyShapeB { X = i, Y = 8, Z = 32 },
+                    2 => new CopyShapeC { Y = i }, 3 => new CopyShapeD { Y = i }, 4 => new CopyShapeE { Y = i },
+                    5 => new CopyShapeF { Y = i }, 6 => new CopyShapeG { Y = i }, 7 => new CopyShapeH { Y = i },
+                    _ => i % 2 == 0 ? null : (CopyShape)new CopyShapeText { Text = "shape " + i },
+                }).ToArray(),
+                Ints = Boxes(48, i => i).Append(new RunInt { Value = 1, Extra = -1 }).ToArray(),
+                Tuples = Boxes(40, i => (i, -1000L * i)).Append(new RunPair { Value = (1, 2), Name = "pair", Extra = 3 }).ToList(),
+                Texts = Boxes(40, i => (i, i % 5 == 0 ? null : i % 7 == 3 ? "日本" + i : "text " + i)),
+                Sealeds = Boxes(40, i => (i % 6 == 5 ? null : new RunItem { X = i, Y = -i }, i)),
+                Opens = Boxes(40, i => (i % 6 == 5 ? null : i % 4 == 3 ? new RunOpenItemSub { X = i, S = "sub" } : new RunOpenItem { X = i, Y = -i }, i)).ToList(),
+                Dates = Boxes(36, i => new DateTime(2024, 1, 2, 3, 4, 5, (DateTimeKind)(i % 3)).AddDays(i)),
+            };
+
+            // A run of one type, then every type in turn, with a null among them.
+            static RunBox<T>[] Boxes<T>(int count, Func<int, T> value) => Enumerable.Range(0, count)
+                .Select(i => Box(i < count / 3 ? 0 : i % 12, i, value)).ToArray();
+
+            static RunBox<T> Box<T>(int kind, int i, Func<int, T> value) => kind switch
+            {
+                0 => new RunA<T> { Value = value(i) }, 1 => new RunB<T> { Value = value(i) },
+                2 => new RunC<T> { Value = value(i) }, 3 => new RunD<T> { Value = value(i) },
+                4 => new RunE<T> { Value = value(i) }, 5 => new RunF<T> { Value = value(i) },
+                6 => new RunG<T> { Value = value(i) }, 7 => new RunH<T> { Value = value(i) },
+                8 => new RunText<T> { Value = value(i), Text = "t" + i, Flag = i % 2 == 0 },
+                9 => new RunOpen<T> { Value = value(i), X = i, Inner = new[] { Box(i % 3, i, value), Box(8, i, value), null } },
+                10 => new RunOpenSub<T> { Value = value(i), X = -i, Items = new() { value(i), value(i + 1) } },
+                _ => null,
+            };
+        }
 
         public static Holder Holder()
         {
