@@ -343,8 +343,9 @@ namespace Nino.Core.Internal
             {
                 if (n < 16)
                     return NinoSimd.Widen8To15(ref source, ref destination, n, ascii);
+                // Inline: NewAscii, its one caller, is out of line already, and a second call cost 32 chars a tenth.
                 if (ascii)
-                    return WidenAsciiVector(ref source, ref destination, n);
+                    return WidenText(ref source, ref destination, n, ascii: true);
                 WidenVector(ref source, ref destination, n);
                 return true;
             }
