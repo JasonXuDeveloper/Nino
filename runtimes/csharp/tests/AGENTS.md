@@ -139,7 +139,8 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              LayoutBaselineTests, LayoutMatchesParityTests (LayoutEmitter.Matches against Emit)
   GeneratedCode/             what the emitted code does: regions only patched (PatchOnlyRegionTests), formatters that
                              keep the read context (ReadContextParityTests), __Top twins (TopLevelInlineTests),
-                             receiver aliases (ReceiverAliasTests)
+                             receiver aliases (ReceiverAliasTests), windows that hold raw and variable members at
+                             every buffer capacity (WriteWindowTests)
 Corner/                      corner cases grouped into Api/, Layout/, Modeling/, and ObjectGraphs/;
                              CornerCompiler builds in-memory fixtures, and Modeling/ShapeMatrixTests.cs
                              generates, compiles and round-trips type hierarchies

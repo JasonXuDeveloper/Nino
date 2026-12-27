@@ -792,25 +792,20 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T>
         {
+            // The next item is where the cursor stopped: from a difference of the bytes left its address waited for three
+            // stores and loads of them an item (class-tuple reads 1.05 of the time on x64).
+            var cursor = new NinoReadCursor(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int));
             object value = slot;
-            int size;
             if (value == null)
             {
                 value = default(TLayout).Create();
-                size = NinoReadCursor.ReadAt(default(TBody), ref Unsafe.Add(ref item, sizeof(int)),
-                    available - sizeof(int), ref Unsafe.As<object, byte>(ref value), fresh: true);
-                if (default(TBody).Leaves && size < 0)
+                if (!cursor.Read(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: true))
                     goto Left;
                 slot = value;   // After the read: a rejected or left item leaves no new object.
             }
-            else
-            {
-                size = NinoReadCursor.ReadAt(default(TBody), ref Unsafe.Add(ref item, sizeof(int)),
-                    available - sizeof(int), ref Unsafe.As<object, byte>(ref value), fresh: false);
-                if (default(TBody).Leaves && size < 0)
-                    goto Left;
-            }
-            return ref Unsafe.Add(ref item, size + sizeof(int));
+            else if (!cursor.Read(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: false))
+                goto Left;
+            return ref cursor.Peek(out _);
 
         Left:
             return ref NinoObject.ReadLeftItem<T, TFormatter>(ref item, available, ref slot, ref reader);

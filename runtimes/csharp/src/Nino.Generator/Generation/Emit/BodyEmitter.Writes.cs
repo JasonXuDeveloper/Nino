@@ -243,17 +243,34 @@ internal sealed partial class BodyEmitter
             ? FlatRules.SlotBytes(member)
             : 0;
 
+    /// <summary>Whether a window's size is known before its stores: its members are raw but for a raw sequence.</summary>
+    private static bool IsExactRun(MemberRange run)
+    {
+        for (int i = 0; i < run.Count; i++)
+            if (run[i].Raw == null && RawSequenceElement(run[i]) == null)
+                return false;
+        return true;
+    }
+
     private void EmitBoundedRun(MemberRange run, bool keyed, bool presence = false)
     {
         string id = "__run" + _blocks++;
-        string cursor = id + "Start", available = id + "Available", written = id + "Written";
+        string start = id + "Start", available = id + "Available", size = id + "Size", end = id + "End";
         string bound = EmitBoundedSize(run, keyed, id, out string layoutChecks, presence ? 1 : 0);
-        _w.Line($"ref byte {cursor} = ref writer.UnsafeCursor(out int {available});");
-        _w.Open($"if ((ulong)(0L + {bound}) <= (uint){available}{layoutChecks})");
+        _w.Line($"ref byte {start} = ref writer.UnsafeCursor(out int {available});");
+        _w.Line($"long {size} = 0L + {bound};");
+        _w.Open($"if ((ulong){size} <= (uint){available}{layoutChecks})");
+        bool exact = IsExactRun(run);
+        if (exact)
+        {
+            _w.Line($"ref byte {end} = ref {CompilerServices}Unsafe.Add(ref {start}, (nint){size});");
+            _w.Line($"writer.UnsafeSetCursor(ref {end}, {available} - (int){size});");
+        }
         if (presence)
-            _w.Line($"{cursor} = {NinoWire.NotNull};");
-        EmitBoundedStores(run, keyed, id, cursor, written, presence ? "1" : "0");
-        _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}), {available} - {written});");
+            _w.Line($"{start} = {NinoWire.NotNull};");
+        string written = EmitBoundedStores(run, keyed, id, start, exact ? end : null, "", presence ? 1 : 0);
+        if (!exact)
+            _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {start}, {written}), {available} - ({written}));");
         _w.Close();
         _w.Open("else");
         _w.Line($"writer.UnsafeSetPosition({id}Slow(value, writer.UnsafeBuffer, writer.Position));");
@@ -310,51 +327,79 @@ internal sealed partial class BodyEmitter
         return RawBlock.Offset(fixedSize, symbolic);
     }
 
-    private void EmitBoundedStores(MemberRange run, bool keyed, string id, string cursor, string written, string startOffset)
+    /// <summary>
+    /// The stores of a window behind its check, each at a constant distance: from <paramref name="start"/>, or behind a
+    /// member of variable size from where that one ended (<paramref name="ended"/>: the local or, first, the header).
+    /// Where the size was known before (<see cref="IsExactRun"/>), the members behind the sequence count back from
+    /// <paramref name="end"/> and the sequence comes last: its copy may be a call, and then no more than the writer's
+    /// new cursor lives across it (x64 has five registers a call keeps, and a run loop holds its element, its count,
+    /// the buffer, the cursor and the free bytes). Returns the bytes written.
+    /// </summary>
+    private string EmitBoundedStores(MemberRange run, bool keyed, string id, string start, string? end, string ended,
+        int offset)
     {
-        _w.Line($"int {written} = {startOffset};");
-        int prefix = 0;
+        string from = start, last = "";
+        int i = 0;
         if (!keyed && run.Start == 0 && _m.WritePrefixBlocks.Length != 0)
         {
-            prefix = WritePrefixCount();
-            int bytes = 0;
-            for (int i = 0; i < prefix; i++)
-                bytes += run[i].Raw!.Bytes;
-            _w.Line($"__WritePrefix(value, ref {CompilerServices}Unsafe.Add(ref {cursor}, {written}));");
-            _w.Line($"{written} += {bytes};");
+            _w.Line($"__WritePrefix(value, ref {CompilerServices}Unsafe.Add(ref {start}, {RawBlock.Offset(offset, ended)}));");
+            for (int prefix = WritePrefixCount(); i < prefix; i++)
+                offset += run[i].Raw!.Bytes;
         }
-        for (int i = prefix; i < run.Count; i++)
+        for (; i < run.Count; i++)
         {
             var member = run[i];
-            string start = id + "Member" + i, size = id + "Size" + i;
-            if (keyed)
-            {
-                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursor}, {written}, {member.Key});");
-                _w.Line($"int {start} = {written} + {NinoWire.KeySize + NinoWire.LengthSize};");
-            }
-            string offset = keyed ? start : written;
             if (member.Raw is { } raw)
             {
-                _w.Line(RawWrite(_m, member, cursor, offset));
-                _w.Line($"int {size} = {raw.Expression};");
+                if (keyed)
+                {
+                    _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {from}, {RawBlock.Offset(offset, ended)}, {PackKeyHeader(member.Key, raw.Bytes)}L);");
+                    offset += NinoWire.KeySize + NinoWire.LengthSize;
+                }
+                _w.Line(RawWrite(_m, member, from, RawBlock.Offset(offset, ended)));
+                offset += raw.Bytes;
+                continue;
             }
-            else if (IsBoundedString(member) || RawSequenceElement(member) != null)
-                _w.Line($"int {size} = {id}Snapshot{i}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {cursor}, {offset}));");
+
+            string length = RawBlock.Offset(offset + NinoWire.KeySize, ended);
+            if (keyed)
+            {
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {from}, {RawBlock.Offset(offset, ended)}, {member.Key});");
+                offset += NinoWire.KeySize + NinoWire.LengthSize;
+            }
+            string at = RawBlock.Offset(offset, ended);
+            if (end != null)
+            {
+                if (keyed)
+                    _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {start}, {length}, (int){id}Snapshot{i}.MaxSize);");
+                last = $"{id}Snapshot{i}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {start}, {at}));";
+                (from, ended, offset) = (end, "", 0);
+                for (int behind = i + 1; behind < run.Count; behind++)
+                    offset -= run[behind].Raw!.Bytes + (keyed ? NinoWire.KeySize + NinoWire.LengthSize : 0);
+                continue;
+            }
+
+            string next = id + "Ended" + i;
+            if (SlotBound(member) is var slot && slot == 0)
+                _w.Line($"int {next} = {at} + {id}Snapshot{i}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {start}, {at}));");
             else
             {
                 string value = id + "Nullable" + i;
                 _w.Line($"var {value} = {Get(_m, member, "value")};");
-                _w.Line($"int {size} = 1;");
-                _w.Line($"{CompilerServices}Unsafe.Add(ref {cursor}, {offset}) = {value}.HasValue ? (byte){NinoWire.NotNull} : (byte){NinoWire.Null};");
+                _w.Line($"{CompilerServices}Unsafe.Add(ref {start}, {at}) = {value}.HasValue ? (byte){NinoWire.NotNull} : (byte){NinoWire.Null};");
+                _w.Line($"int {next} = {RawBlock.Offset(offset + 1, ended)};");
                 _w.Open($"if ({value}.HasValue)");
-                _w.Line($"{CoreCompilerServices}NinoUnsafe.WriteValue(ref {cursor}, {offset} + 1, {value}.GetValueOrDefault());");
-                _w.Line($"{size} = {SlotBound(member)};");
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.WriteValue(ref {start}, {next}, {value}.GetValueOrDefault());");
+                _w.Line($"{next} = {RawBlock.Offset(offset + slot, ended)};");
                 _w.Close();
             }
             if (keyed)
-                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {cursor}, {written} + {NinoWire.KeySize}, {size});");
-            _w.Line($"{written} = {offset} + {size};");
+                _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {start}, {length}, {next} - ({at}));");
+            (ended, offset) = (next, 0);
         }
+        if (last.Length != 0)
+            _w.Line(last);
+        return RawBlock.Offset(offset, ended);
     }
 
     private int WritePrefixCount()
@@ -460,11 +505,15 @@ internal sealed partial class BodyEmitter
         _w.Line(_names.Inline);
         _w.Open($"private static int __TryWriteBoundedBody({T} value, ref byte start, int available, int id)");
         string bound = EmitBoundedSize(AllMembers, keyed: false, "__body", out string layoutChecks);
+        bool exact = IsExactRun(AllMembers);
         _w.Line("int header = id == 0 ? 0 : sizeof(int);");
-        _w.Open($"if ((ulong)(header + 0L + {bound}) <= (uint)available{layoutChecks})");
+        _w.Line($"long size = header + 0L + {bound};");
+        _w.Open($"if ((ulong)size <= (uint)available{layoutChecks})");
         _w.Line($"if (header != 0) {CoreCompilerServices}NinoUnsafe.Write(ref start, id);");
-        EmitBoundedStores(AllMembers, keyed: false, "__body", "start", "written", "header");
-        _w.Line("return written;");
+        if (exact)
+            _w.Line($"ref byte end = ref {CompilerServices}Unsafe.Add(ref start, (nint)size);");
+        string written = EmitBoundedStores(AllMembers, keyed: false, "__body", "start", exact ? "end" : null, "header", 0);
+        _w.Line($"return {(exact ? "(int)size" : written)};");
         _w.Close();
         _w.Line("return 0;");
         _w.Close();
