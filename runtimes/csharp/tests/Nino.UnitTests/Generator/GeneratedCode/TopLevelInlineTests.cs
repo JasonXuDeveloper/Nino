@@ -29,6 +29,7 @@ namespace Top
     [NinoType] public sealed class Text { public string A; [NinoUtf8] public string B; }
     [NinoType] public sealed class Dates { public List<DateTime> A; }
     [NinoType] public sealed class Map { public Dictionary<int, string> A; }
+    [NinoType] public sealed class Raw { public int Id; public bool On; public long Stamp; public Guid Key; }
     [NinoType] public struct Pair { public int Id; public string Name; }
     [NinoType] public sealed class Big { public string A, B, C; }
     [NinoType] public struct Wide { public string A, B, C; }
@@ -245,6 +246,14 @@ namespace Top
                 Check<Text[], ArrayFormatter<Text, NinoGen.Top_TextFormatter.__Top>, ArrayFormatter<Text, NinoGen.Top_TextFormatter>>(
                     new[] { new Text { A = ""a"", B = ""é"" }, null, new Text() }),
                 Check<Text[], ArrayFormatter<Text, NinoGen.Top_TextFormatter.__Top>, ArrayFormatter<Text, NinoGen.Top_TextFormatter>>(null),
+                Check<Raw[], ArrayFormatter<Raw, NinoGen.Top_RawFormatter.__Top>, ArrayFormatter<Raw, NinoGen.Top_RawFormatter>>(
+                    new[] { new Raw { Id = 1, On = true, Stamp = -2, Key = new Guid(3, 4, 5, new byte[8]) }, new Raw { Stamp = 9 } }),
+                Check<Raw[], ArrayFormatter<Raw, NinoGen.Top_RawFormatter.__Top>, ArrayFormatter<Raw, NinoGen.Top_RawFormatter>>(
+                    new[] { null, new Raw { Id = 1, On = true }, null, new Raw { Stamp = 9 } }),
+                Check<Raw[], ArrayFormatter<Raw, NinoGen.Top_RawFormatter.__Top>, ArrayFormatter<Raw, NinoGen.Top_RawFormatter>>(new Raw[0]),
+                Check<Raw[], ArrayFormatter<Raw, NinoGen.Top_RawFormatter.__Top>, ArrayFormatter<Raw, NinoGen.Top_RawFormatter>>(null),
+                Check<List<Raw>, ListFormatter<List<Raw>, Raw, NinoGen.Top_RawFormatter.__Top>, ListFormatter<List<Raw>, Raw, NinoGen.Top_RawFormatter>>(
+                    new List<Raw> { new Raw { Id = 5 }, null, new Raw { On = true } }),
                 Check<List<Ints>, ListFormatter<List<Ints>, Ints, NinoGen.Top_IntsFormatter.__Top>, ListFormatter<List<Ints>, Ints, NinoGen.Top_IntsFormatter>>(
                     Enumerable.Range(0, 50).Select(i => i % 7 == 0 ? null : new Ints { Id = i, A = new[] { i } }).ToList()),
                 Check<Dictionary<int, Map>, DictionaryFormatter<int, Map, UnmanagedFormatter<int>, NinoGen.Top_MapFormatter.__Top>,
@@ -334,29 +343,25 @@ namespace Top
 
         string tolerantBase = sources["NinoGen.Top_TolerantBaseFormatter.g.cs"];
         StringAssert.Contains(tolerantBase, "static void WriteMembers(");
-        StringAssert.Contains(tolerantBase, "=> __Flat.ReadMembersInline(ref reader, value);");
         Assert.IsFalse(tolerantBase.Contains("=> __Flat.WriteInline(value, ref writer);"));
         StringAssert.Contains(sources["NinoGen.Top_TolerantDerivedFormatter.g.cs"],
             "Top_TolerantBaseFormatter.WriteMembers(value, ref writer);");
 
-        string tolerant = sources["NinoGen.Top_TolerantFormatter.g.cs"];
-        StringAssert.Contains(tolerant, "=> __Flat.ReadInline(ref reader, ref value);");
-        Assert.IsFalse(tolerant.Contains(".Eof"));
-        Assert.IsFalse(tolerant.Contains("__ReadBodyFresh"));
-
+        // One framed body is read by generated code, each member's read written once: data in another order comes back
+        // into the reads in order.
         string keyed = sources["NinoGen.Top_KeyedFormatter.g.cs"];
-        StringAssert.Contains(keyed, "__Flat.ReadKeyedInline<");
-        StringAssert.Contains(keyed, ".ReadMember(ref source, available, ref item, false);");
-        Assert.IsFalse(keyed.Contains("while ("));
-        Assert.IsFalse(keyed.Contains("TryReadKeyed"));
+        StringAssert.Contains(keyed, "var __reader = reader.ReadRegion();");
+        StringAssert.Contains(keyed, "goto __keyed;");
+        StringAssert.Contains(keyed, "goto __read1;");
+        StringAssert.Contains(keyed, "NinoKeyedEntry.ReadLength(ref ");
+        Assert.AreEqual(1, keyed.Split("__read1:").Length - 1, keyed);
 
-        foreach (var type in new[] { "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
+        foreach (var type in new[] { "Tolerant", "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
         {
             string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
             StringAssert.Contains(formatter, "reader.OpenCursorRegion()");
             StringAssert.Contains(formatter, "if (__avail <= 0) goto __commitCursor;");
             StringAssert.Contains(formatter, "reader.CloseCursorRegion(__region,");
-            Assert.IsFalse(formatter.Contains("=> __Flat.ReadInline("), type);
         }
 
         foreach (var type in new[] { "Shared_1", "Nested", "CustomGetter" })

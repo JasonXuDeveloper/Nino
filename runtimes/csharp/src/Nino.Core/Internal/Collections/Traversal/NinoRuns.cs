@@ -145,6 +145,19 @@ namespace Nino.Core.Internal
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            // A flat struct's values in a row, however few: one call of the loop its class runs take.
+            if (row && typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoKind<TFormatter>.DenseWriteRuns)
+            {
+                if (counted)
+                    writer.WriteLength(length);
+                if (count != 0)
+                    default(TFormatter).WriteDenseRun(ref run.First, count, ref writer);
+                return;
+            }
+
+#endif
             // Pairs holding strings and flat structs use the formatter's run hook.
             if (typeof(T).IsValueType && NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
             {
@@ -165,7 +178,14 @@ namespace Nino.Core.Internal
                     if (counted)
                         writer.WriteLength(length);
                     if (count != 0)
-                        default(TFormatter).WriteFlat(run, ref writer);
+                    {
+#if NET8_0_OR_GREATER
+                        if (row && NinoKind<TFormatter>.DenseWriteRuns)
+                            default(TFormatter).WriteDenseRun(ref run.First, count, ref writer);
+                        else
+#endif
+                            default(TFormatter).WriteFlat(run, ref writer);
+                    }
                 }
                 else
                 {
@@ -217,12 +237,33 @@ namespace Nino.Core.Internal
             writer.UnsafeSetPosition(target.Position);
             if (length != NoLength)
                 writer.WriteLength(length);
-            if (count > NinoKind<TFormatter>.PrefetchThreshold &&
-                NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref writer))
-                return writer.Position;
+            if (count > NinoKind<TFormatter>.PrefetchThreshold)
+            {
+                int end = WriteScattered<T, TFormatter>(ref first, count, writer.UnsafeBuffer, writer.Position);
+                if (end >= 0)
+                    return end;
+            }
 
             WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse, ref writer);
             return writer.Position;
+        }
+
+        /// <summary>
+        /// Writes a long row from <paramref name="position"/> of <paramref name="buffer"/> where its objects lie
+        /// scattered, each warmed ahead (<see cref="NinoPrefetch"/>), and returns the position after it; -1, nothing
+        /// written, where they do not. Its own writer: one whose address the caller passed here would stay in memory,
+        /// and the caller's loop would load and store its cursor for every element (1,000 events: 1.22 of the time).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int WriteScattered<T, TFormatter>(scoped ref byte first, int count, NinoArrayBufferWriter buffer,
+            int position)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var writer = new Writer(buffer);
+            writer.UnsafeSetPosition(position);
+            return NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref writer)
+                ? writer.Position
+                : -1;
         }
 
         /// <summary>
@@ -408,7 +449,8 @@ namespace Nino.Core.Internal
         internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (NinoKind<TFormatter>.Strings)
+            // Written out, as ListFormatter.ReadElements says.
+            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
             {
                 ref byte cursor = ref NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(values), default,
                     ref reader.Peek(), reader.Remaining, out int bytesLeft, fresh: true);
@@ -542,7 +584,8 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Whether a run of <paramref name="count"/> values is a flat struct's (#355) too short for the flat kernels
-        /// (under <see cref="NinoFlatRuns.MinRun"/>): it takes the loops of values one at a time.
+        /// (under <see cref="NinoFlatRuns.MinRun"/>): it is read, and written where its formatter has no
+        /// <c>WriteDenseRun</c> (whose one loop takes any count), by the loops of values one at a time.
         /// Through the kernels, out of line twice, a run of one flat struct wrote in 2.1 times main's time and one of a
         /// version-tolerant struct 2.8 (their fixed cost; Tier1, local, alternated). The count first: the static
         /// after it only for short runs.
@@ -840,11 +883,28 @@ namespace Nino.Core.Internal
             return reader;
         }
 
-        /// <summary>Short typed runs use the ordinary loop, which already reads their type ids.</summary>
+        /// <summary>
+        /// Whether a run takes the flat kernels. One value does where they are inlined into the run (a body of one size);
+        /// elsewhere their set-up, or a forwarded run's virtual call, costs more than the formatter's own read. Short
+        /// typed runs use the ordinary loop, which already reads their type ids.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool UseFlatClassRead<TFormatter>(int count) where TFormatter : struct, INinoFormatter =>
-            NinoKind<TFormatter>.Flat && (count > 1 || !NinoKind<TFormatter>.Forwards) &&
+            NinoKind<TFormatter>.Flat &&
+#if NET8_0_OR_GREATER
+            (count > 1 || typeof(INinoFixedBody).IsAssignableFrom(typeof(TFormatter))) &&
+#else
+            (count > 1 || FixedBody<TFormatter>.Is) &&
+#endif
             (count >= NinoFlatRuns.MinTypedReadRun || (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) == 0);
+
+#if !NET8_0_OR_GREATER
+        // Asked once: Mono and IL2CPP do not fold the type test, so every run of one value would ask reflection.
+        private static class FixedBody<TFormatter>
+        {
+            internal static readonly bool Is = typeof(INinoFixedBody).IsAssignableFrom(typeof(TFormatter));
+        }
+#endif
 
         /// <summary>
         /// Reads a nonempty run of references for an array or list that opened its slots itself. A short run of a
@@ -867,7 +927,10 @@ namespace Nino.Core.Internal
             ReadClassElements<T, TFormatter>(ref first, count, ref reader);
         }
 
-        /// <summary>Reads a nonempty class run, using the same loop or generated run hook for each collection.</summary>
+        /// <summary>
+        /// Reads a nonempty class run, using the same loop or generated run hook for each collection. The loops are
+        /// written out: .NET 8 inlines no helper that is generic over the class, so a run paid for a lookup and a call.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReadClassElements<T, TFormatter>(scoped ref T item, int count, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
@@ -893,12 +956,14 @@ namespace Nino.Core.Internal
             {
                 Reader local = default;
                 reader.CopyCursorTo(ref local);
-                ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref local);
+                for (; count > 0; count--, item = ref Unsafe.Add(ref item, 1))
+                    default(TFormatter).Deserialize(ref local, ref item);
                 local.CopyPositionTo(ref reader);
                 return;
             }
 #endif
-            ReadLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), ref reader);
+            for (; count > 0; count--, item = ref Unsafe.Add(ref item, 1))
+                default(TFormatter).Deserialize(ref reader, ref item);
         }
 
         /// <summary>

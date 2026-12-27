@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -26,7 +27,7 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void ShortRecordRunPreservesBytesAcrossGrowthAndLongStrings()
+        public void RunPreservesBytesAcrossGrowthAndLongStrings()
         {
             string wide = new string('界', 1024);
             var values = new[]
@@ -45,6 +46,53 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(new List<FlatShortTexts>(values)));
             CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(
                 NinoDeserializer.Deserialize<FlatShortTexts[]>(expected)));
+        }
+
+        /// <summary>
+        /// An element's room is checked once, with each string at its longest short form, and a longer string checks its
+        /// own: the buffer grows at every byte of the run in turn, for fields, properties and a struct.
+        /// </summary>
+        [TestMethod]
+        public void RunPreservesBytesWhereverTheBufferGrows()
+        {
+            GrowAtEveryByte((id, first, second) => new FlatShortTexts { Id = id, First = first, Second = second });
+            GrowAtEveryByte((id, first, second) =>
+                new FlatShortProps { Id = id, First = first, Second = second, At = ~id });
+            GrowAtEveryByte((id, first, second) =>
+                new FlatShortPoint { Id = id, First = first, Second = second, At = ~id });
+        }
+
+        // The longest text the one room check of an element covers and longer ones, of two bytes a char, then of one.
+        private static readonly string[] GrowingTexts =
+        {
+            null, "", new string('界', 16), new string('界', 20), "0123456789abcdef", "0123456789abcdefghijklmnopqrstuv",
+        };
+
+        private static void GrowAtEveryByte<T>(Func<int, string, string, T> element)
+        {
+            Assert.IsTrue(HasFlat(Formatter<T>()));
+            var values = new List<T>();
+            foreach (string first in GrowingTexts)
+            {
+                foreach (string second in GrowingTexts)
+                    values.Add(element(values.Count, first, second));
+                values.Add(default);
+            }
+
+            const int start = 5;
+            byte[] expected = Enumerable.Repeat((byte)0xA5, start).Concat(Each(values.ToArray())).ToArray();
+            for (int capacity = start; capacity <= expected.Length + 1; capacity++)
+            {
+                var pool = new ExactPool();
+                using var buffer = pool.Buffer = new NinoArrayBufferWriter(capacity, pool);
+                buffer.GetSpan().Slice(0, start).Fill(0xA5);
+                buffer.Advance(start);
+                var writer = new Writer(buffer);
+                NinoSerializer.Serialize(values, ref writer);
+                writer.Flush();
+                pool.AssertInside();
+                Assert.IsTrue(buffer.WrittenSpan.SequenceEqual(expected), $"{typeof(T).Name}, capacity {capacity}");
+            }
         }
 
         [TestMethod]
@@ -114,9 +162,10 @@ namespace Nino.UnitTests
             public int TypeId => throw new NotSupportedException();
         }
 
-        private readonly struct ProbeBody : INinoItem
+        private readonly struct ProbeBody : INinoPart
         {
             public int RequiredWriteSpace => 0;
+            public int FixedBytes => 0;
             public bool Leaves => false;
 
             public long MaxSize(ref byte item)
@@ -136,17 +185,52 @@ namespace Nino.UnitTests
 
             public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
                 throw new NotSupportedException();
+
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh) =>
+                throw new NotSupportedException();
         }
 
         [TestMethod]
-        public void GrowingStringPropertyThrowsForSingleValueAndClassRuns()
+        public void GrowingStringPropertyThrowsForSingleValueAndIsLoadedOnceInRuns()
         {
             Assert.IsTrue(HasFlat(Formatter<GrowingFlatClass>()));
 
             // The second string fits the full reservation but cannot fit beside the four longs after it.
             AssertBoundedWrite(new GrowingFlatClass());
-            AssertBoundedWrite(new[] { new GrowingFlatClass() });
-            AssertBoundedWrite(new List<GrowingFlatClass> { new() });
+
+            // A run sizes the text it writes, so there is no second string: the first one's bytes, and none after them.
+            foreach (int count in new[] { 1, 2, 20 })
+            {
+                var values = new GrowingFlatClass[count];
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                writer.WriteLength(count);
+                for (int i = 0; i < count; i++)
+                {
+                    values[i] = new GrowingFlatClass();
+                    writer.Write(NinoWire.NotNull);
+                    writer.Write((string)null);
+                    for (int j = 0; j < 4; j++)
+                        writer.Write(0L);
+                }
+
+                writer.Flush();
+                AssertFirstLoads(values, buffer.WrittenSpan.ToArray());
+                foreach (var value in values)
+                    value.Name = null;
+                AssertFirstLoads(new List<GrowingFlatClass>(values), buffer.WrittenSpan.ToArray());
+            }
+        }
+
+        // A generic call writes through the elements' generated formatter, as their own assembly does; one from here
+        // writes a run of one as the single value it is.
+        private static void AssertFirstLoads<T>(T values, byte[] expected)
+        {
+            using var buffer = new NinoArrayBufferWriter(128);
+            var writer = new Writer(buffer);
+            NinoSerializer.Serialize(values, ref writer);
+            writer.Flush();
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
         }
 
         [TestMethod]
@@ -157,6 +241,44 @@ namespace Nino.UnitTests
             // Flat struct runs switch to the chain at 16 elements. A run may write each value through a path that loads it
             // once, or bound it by the writer's free space: it either rejects the value or writes it within bounds.
             AssertBoundedWrite(new GrowingFlatStruct[16], mayFit: true);
+        }
+
+        [TestMethod]
+        [DoNotParallelize] // Forces process-wide compacting collections.
+        public void ASetsRunEndsAtItsLastEntryWhileTheHeapMoves()
+        {
+            Assert.IsTrue(HasFlat(Formatter<WatchedFlatStruct>()));
+
+            // As many values as the set has entries, a prime. Its values lie behind the hash code and the next index, so
+            // the address one entry after the last value is the next object's: here one that stays where it is, while
+            // the entries move into the room before them.
+            const int count = 17;
+            var values = Enumerable.Range(0, count)
+                .Select(i => new WatchedFlatStruct { Name = "name " + i, Id = i }).ToArray();
+            byte[] expected = NinoSerializer.Serialize(values);
+            foreach (int moved in new[] { 1, 9, count })
+            {
+                GC.KeepAlive(new byte[1024]);
+                var set = new HashSet<WatchedFlatStruct>(count);
+                var next = GCHandle.Alloc(new byte[64], GCHandleType.Pinned);
+                int loads = 0;
+                try
+                {
+                    set.UnionWith(values);
+                    WatchedFlatStruct.Loading = () =>
+                    {
+                        Assert.IsLessThanOrEqualTo(count, ++loads, "The run went past its last entry.");
+                        if (loads == moved)
+                            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    };
+                    CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(set));
+                }
+                finally
+                {
+                    WatchedFlatStruct.Loading = null;
+                    next.Free();
+                }
+            }
         }
 
         private static void AssertBoundedWrite<T>(T value, bool mayFit = false)

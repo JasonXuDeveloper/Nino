@@ -14,18 +14,11 @@ namespace Nino.Generator.Generation.Emit;
 /// <item>positional: members back to back, consecutive raw members as one block;</item>
 /// <item>version tolerant: positional, the members of the whole hierarchy in one length-prefixed region, checking
 /// for the region's end before each member;</item>
-/// <item>keyed: (key, length, value) per member inside a slice, read in order with a fallback dispatch loop.</item>
+/// <item>keyed: (key, length, value) per member inside a slice, read in order; another key is looked up.</item>
 /// </list>
 /// </summary>
 internal sealed partial class BodyEmitter
 {
-    /// <summary>
-    /// Keyed fallback switches of at most this many members open the member reader in each known case (the JIT then
-    /// drops the unused child reader: 1,000 reused <c>KeyedStruct</c>s 8.4 to 7.4 µs, M4); larger switches share one
-    /// region read so it is not repeated at every case (`audit-generated-code`, read-paths.md).
-    /// </summary>
-    private const int MaxSplitRegionMembers = 3;
-
     /// <summary>
     /// Constructor argument lists up to this long are scanned for each member; longer ones go through a set (the unit
     /// tests' constructors take at most three; `audit-generator`, emit-text.md).
@@ -394,8 +387,15 @@ internal sealed partial class BodyEmitter
         {
             _w.Line("if (__Check.Write)");
             _w.Open();
-            _w.Line($"default({FlatEmitter.RawBlockType(_m)}).WriteAt(ref {CoreCompilerServices}NinoUnsafe.Add(ref destination, offset), " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));");
+            foreach (var part in FlatEmitter.RawParts(_m))
+            {
+                string at = block.Offsets[part.Member] == "0" ? "offset" : "offset + " + block.Offsets[part.Member];
+                _w.Line(part.Kind == FlatItemKind.Block
+                    ? $"default({FlatEmitter.BlockType(_m, part)}).WriteAt(ref {CoreCompilerServices}NinoUnsafe.Add(ref destination, {at}), " +
+                      $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));"
+                    : RawWrite(_m, _m.Members[part.Member], "destination", at));
+            }
+
             _w.Line("return;");
             _w.Close();
             _w.Line();
@@ -445,12 +445,6 @@ internal sealed partial class BodyEmitter
     public void EmitReadMembers()
     {
         _w.Line(_names.Inline);
-        if (_m.Tolerant && _m.Flat is { ReadSingle: true })
-        {
-            _w.Line($"{Signature.ReadMembers(T)} => {FlatEmitter.Body(_m)}.ReadMembersInline(ref reader, value);");
-            return;
-        }
-
         // Version tolerant: reading the region of the type that called it, which may end before any member.
         bool dispatchPrefix = DispatchPrefixSize(_m) != 0;
         string signature = Signature.ReadMembers(T);

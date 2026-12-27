@@ -78,8 +78,13 @@ namespace Nino.Core
                 return;
             }
 
-            // Keep dense leaf reads straight into the list. Flat bodies keep their run driver.
-            if (!recursive && (NinoKind<TFormatter>.Strings || NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat))
+            // Keep dense leaf reads straight into the list. Flat bodies keep their run driver. NinoKind.Strings' two tests
+            // are written out: the JIT folds a typeof while it imports the method, a property only once it has inlined it,
+            // and by then this loop, dead for every other element, had used up the locals one method may inline (a list
+            // of a class with two strings: 300 inlines for nothing, and calls where the read itself needed inlines).
+            if (!recursive && (typeof(TFormatter) == typeof(StringFormatter) ||
+                typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+                NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat))
             {
                 ReadCursor(ref value, length, ref reader, plain);
                 return;
@@ -124,6 +129,9 @@ namespace Nino.Core
                     value = created;
                     first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
                 }
+                // The slots of a list that drops none, here for the same reason.
+                else if (value != null && value.Count <= length)
+                    first = ref ListAccess.SetCountOverwritten(value, length);
                 else
                     first = ref OpenReferences(ref value, length, plain, recursive);
                 if (length != 0)

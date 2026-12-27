@@ -238,6 +238,10 @@ namespace Nino.Fuzz
                 Id = i % 3 == 0 ? null : i, R = i % 5 == 1 ? null : new FlatRawFuzz { W = i * 99L, X = -i, Y = (short)i },
                 S = i % 4 == 2 ? null : "u" + i, W = i, Q = i % 2 == 0 ? null : new FlatRawFuzz { W = -i },
             }).ToList(),
+            Wraps = Enumerable.Range(0, 20).Select(i => new FlatWrapFuzz
+            {
+                N = (short)i, R = i % 6 == 2 ? null : new FlatRawFuzz { W = i * 99L, X = i, Y = (short)-i }, X = -i,
+            }).ToArray(),
         };
 
         public static CursorRoot Cursor() => new()

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -13,7 +14,8 @@ namespace Nino.UnitTests;
 /// <summary>
 /// Exact-size serialization of fixed-size types: NinoSerializer.Serialize(T) to byte[] (and the NinoDirect.SerializeFixed
 /// call the interceptors route it to) allocates the array at its final size and writes it in place, as it does for
-/// tuples, pairs, DateTimeOffset and closed generic structs of fixed items. The bytes must equal the regular writer's.
+/// tuples, pairs, DateTimeOffset, closed generic structs of fixed items and arrays of fixed-size classes. The bytes
+/// must equal the regular writer's.
 /// </summary>
 [TestClass]
 public class FixedSizeTests
@@ -169,10 +171,65 @@ public class FixedSizeTests
     }
 
     [TestMethod]
-    public void ArraysOfFixedTypesAreNotAffected()
+    public void ArraysOfFixedClassesHaveAKnownSizeUnlessOneIsNull()
     {
-        var array = new[] { Sealed(), null, Sealed() };
-        CollectionAssert.AreEqual(ViaWriter(array), NinoSerializer.Serialize(array));
-        Assert.AreEqual(3, NinoDeserializer.Deserialize<FixedSealed[]>(NinoSerializer.Serialize(array)).Length);
+        CheckArrays(static () => Sealed(), 53, static array => NinoSerializer.Serialize(array));
+        CheckArrays(static () => FlatTests.Splits(1, 3)[0], 45, static array => NinoSerializer.Serialize(array));
+    }
+
+    // With the generated formatter of the elements and with the twin the interceptors name.
+    private static void CheckArrays<T>(Func<T> create, int size, Func<T[], byte[]> direct) where T : class
+    {
+        foreach (string twin in new[] { null, "__Top" })
+            typeof(FixedSizeTests).GetMethod(nameof(CheckArraysOf), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(typeof(T), FlatTests.Formatter<T>(twin)).Invoke(null, new object[] { create, size, direct });
+    }
+
+    private static void CheckArraysOf<T, TFormatter>(Func<T> create, int size, Func<T[], byte[]> direct)
+        where T : class where TFormatter : struct, INinoFormatter<T>
+    {
+        static byte[] Sized(T[] array) => NinoSized.Serialize<T[], ArrayFormatter<T, TFormatter>>(array);
+
+        CollectionAssert.AreEqual(ViaWriter<T[]>(null), Sized(null));
+        Check<T[]>(null, direct(null), 4);
+        foreach (int count in new[] { 0, 1, 2, 3, 100 })
+        {
+            var array = new T[count];
+            for (int i = 0; i < count; i++)
+                array[i] = create();
+            CollectionAssert.AreEqual(ViaWriter(array), Sized(array));
+            Check(array, direct(array), 4 + count * size);
+
+            for (int i = 0; i < count; i += Math.Max(1, count / 3))
+            {
+                array[i] = null;
+                Assert.IsNull(Sized(array), $"null at {i} of {count}");
+                Check(array, direct(array), 4 + 1 + (count - 1) * size);
+                var read = NinoDeserializer.Deserialize<T[]>(direct(array));
+                Assert.AreEqual(count, read.Length);
+                Assert.IsNull(read[i]);
+                array[i] = create();
+            }
+        }
+    }
+
+    /// <summary>An element another thread sets to null once the size is known: rejected before it is written.</summary>
+    [TestMethod]
+    public void AnElementLostDuringAnExactWriteIsRejected() =>
+        typeof(FixedSizeTests).GetMethod(nameof(WriteWithoutTheSecond), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(typeof(FixedSealed), FlatTests.Formatter<FixedSealed>())
+            .Invoke(null, new object[] { Sealed(), 53 });
+
+    private static void WriteWithoutTheSecond<T, TFormatter>(T value, int size)
+        where T : class where TFormatter : struct, INinoFormatter<T>
+    {
+        INinoFormatter<T[]> formatter = default(ArrayFormatter<T, TFormatter>);
+        var destination = new byte[4 + 3 * size];
+        Array.Fill(destination, (byte)0xCC);
+        Assert.ThrowsExactly<InvalidOperationException>(
+            () => formatter.WriteSized(new[] { value, null, value }, ref destination[0]));
+        CollectionAssert.AreEqual(ViaWriter(value), destination.AsSpan(4, size).ToArray());
+        foreach (byte behind in destination.AsSpan(4 + size))
+            Assert.AreEqual((byte)0xCC, behind);
     }
 }

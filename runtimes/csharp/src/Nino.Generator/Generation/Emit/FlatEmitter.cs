@@ -11,7 +11,7 @@ namespace Nino.Generator.Generation.Emit;
 /// The members of a formatter whose body is flat (<see cref="TypeModel.Flat"/>, #355). A member accessor struct per
 /// item (one line each), a layout struct,
 /// the chain of items as the base class of <c>__Flat</c> (and of <c>__Fields</c>, one item per member, the fallback),
-/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and eligible single bodies.
+/// the startup check that picks one of them once per call (<c>__Check</c>), the run hooks and the single writes.
 /// </summary>
 internal static class FlatEmitter
 {
@@ -66,17 +66,12 @@ internal static class FlatEmitter
         w.Line($"public int TypeId => {FormatterEmitter.TypeIdValue(m)};"); // a generic class's from its formatter
         if (flat.HasGenericRawRunBody)
             w.Line($"public bool HasFixedRunBody => default({m.Self}).HasFlat;");
-        if (CanWriteShortRecord(m))
-            EmitShortRecord(w, m, names);
+        else if (flat.NestOnly)
+            w.Line("public bool HasFixedRunBody => true;");
         w.Close();
         w.Line();
         string element = m.Kind == FormatterKind.SealedClass ? "Sealed" : "Typed";
-        bool tolerantRead = flat.ReadSingle && m.Tolerant;
-        string chain = Chain(m, fields: false, out var parts, unframed: tolerantRead);
-        string kernel = tolerantRead ? "NinoFlatRegion" : "NinoFlat";
-        ChainClass(w, m, names, "__Flat", $"{Services}{kernel}<__Layout, {chain}>", element);
-        if (flat.ReadSingle && m.Keyed)
-            EmitKeyDispatch(w, m, names, parts);
+        ChainClass(w, m, names, "__Flat", $"{Services}NinoFlat<__Layout, {Chain(m, fields: false)}>", element);
         if (flat.Checks)
         {
             ChainClass(w, m, names, "__Fields", $"{Services}NinoFlat<__Layout, {Chain(m, fields: true)}>", element);
@@ -97,8 +92,8 @@ internal static class FlatEmitter
             EmitCheck(w, m, new[] { block }, System.Array.Empty<string>(), genericBlock: true);
         }
 
-        // A raw body (#452) shares its block with nested bodies and needs no run hooks.
-        if (flat.NestOnly)
+        // A raw body (#452) writes and reads one value itself, through the same blocks.
+        if (!m.HasFlatHooks)
             return;
         w.Line();
         EmitHooks(w, m, names, m.Self);
@@ -106,46 +101,6 @@ internal static class FlatEmitter
             return;
         w.Line();
         EmitBodies(w, m, names);
-    }
-
-    private static bool CanWriteShortRecord(TypeModel m) =>
-        HasSealedRunItem(m) && !m.Flat!.Checks &&
-        m.Members.All(static member => !member.IsProperty &&
-            (member.Raw is { IsConstant: true } || member.Formatter.Name == Core + "StringFormatter")) &&
-        m.Members.Count(static member => member.Formatter.Name == Core + "StringFormatter") is >= 2 and <= 4;
-
-    private static void EmitShortRecord(CodeWriter w, TypeModel m, FormatterNames names)
-    {
-        w.Line($"public bool HasShortRecord {{ {names.Inline} get => true; }}");
-        w.Line(names.Inline);
-        w.Open("public int TryWriteShortRecord(object instance, ref byte destination, int available)");
-        w.Line($"var value = {Services}NinoObject.SameType<{m.TypeName}>(instance);");
-        int fixedBytes = 1 + m.Members.Sum(static member => member.Raw?.Bytes ?? 0);
-        int texts = m.Members.Count(static member => member.Raw == null);
-        w.Line($"if (available < {fixedBytes} + {texts} * {Services}NinoUtf16Item.Snapshot.ShortMaxSize) return 0;");
-        for (int i = 0; i < m.Members.Length; i++)
-        {
-            var member = m.Members[i];
-            if (member.Raw != null)
-                continue;
-            w.Line($"var text{i} = new {Services}NinoUtf16Item.Snapshot({MemberCode.Get(m, member, "value")});");
-            w.Line($"if (!text{i}.IsShort) return 0;");
-        }
-        w.Line($"destination = {NinoWire.NotNull};");
-        w.Line("int written = 1;");
-        for (int i = 0; i < m.Members.Length; i++)
-        {
-            var member = m.Members[i];
-            if (member.Raw is { } raw)
-            {
-                w.Line(MemberCode.RawWrite(m, member, "destination", "written"));
-                w.Line($"written += {raw.Expression};");
-            }
-            else
-                w.Line($"written += text{i}.WriteShortAt(ref {CompilerServices}Unsafe.Add(ref destination, written));");
-        }
-        w.Line("return written;");
-        w.Close();
     }
 
     /// <summary>Emits the same block and proof for raw bodies that cannot be nested in a flat chain.</summary>
@@ -170,6 +125,13 @@ internal static class FlatEmitter
     public static string RawBlockType(TypeModel m, string owner = "") => BlockType(m, RawBodyBlock(m), owner);
 
     private static FlatItem RawBodyBlock(TypeModel m) => new(FlatItemKind.Block, 0, m.Members.Length);
+
+    /// <summary>
+    /// The parts of a body of raw fields in wire order: the blocks of fields that adjoin in the object and the fields
+    /// beside them, or one block of the whole body for a type without a chain.
+    /// </summary>
+    public static EquatableArray<FlatItem> RawParts(TypeModel m) =>
+        m.Flat?.Items ?? EquatableArray<FlatItem>.Single(RawBodyBlock(m));
 
     /// <summary>Builds a copy plan only if the whole body, including any inherited fields, is contiguous.</summary>
     public static void EmitDispatchCopyPlan(CodeWriter w, TypeModel m)
@@ -198,7 +160,7 @@ internal static class FlatEmitter
     private const string GenericBlockAccessor = "__GenericBlock";
     private const string GenericBlockBools = "__GenericBlockBools";
 
-    private static string BlockType(TypeModel m, FlatItem item, string owner = "") =>
+    public static string BlockType(TypeModel m, FlatItem item, string owner = "") =>
         $"{Services}NinoBlockAt<{owner}{BlockName(m, item)}, {CheckName(m, item, owner)}>";
 
     /// <summary>
@@ -223,11 +185,11 @@ internal static class FlatEmitter
         w.Line($"public int RequiredWriteSpace {{ {names.Inline} get => default({item}).RequiredWriteSpace; }}");
         w.Line($"{names.Inline} public int WriteAt(ref byte destination, int available, ref byte item) => " +
                $"default({item}).WriteAt(ref destination, available, ref item);");
+        // Typed's own ReadAt is this same call, a level of inlining further down (the JIT has 20 for classes that nest).
         w.Line($"{names.Inline} public int ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
-               $"default({item}).ReadAt(ref source, available, ref item, fresh);");
-        if (HasSealedRunItem(m))
-            w.Line($"{names.Inline} public int ReadFreshAt(ref byte source, int available, ref byte item, bool fresh) => " +
-                   $"default({item}).ReadFreshAt(ref source, available, ref item, fresh);");
+               (item == "Typed"
+                   ? $"{Services}NinoReadCursor.ReadAt(default({item}), ref source, available, ref item, fresh);"
+                   : $"default({item}).ReadAt(ref source, available, ref item, fresh);"));
         w.Close();
         w.Close();
     }
@@ -258,6 +220,11 @@ internal static class FlatEmitter
         {
             if (flat.RunDepth == 0 && flat.StableGetters && flat.Format == NinoFormat.Positional)
                 EmitCursorItem(w, names, "__Flat.Item", sealedItem: false);
+            w.Line("#if NET8_0_OR_GREATER");
+            w.Line($"bool {Core}INinoFormatter.HasDenseWriteRun => HasFlat && __Flat.WritesRows;");
+            w.Line(names.Inline);
+            w.Line($"void {Core}INinoFormatter.WriteDenseRun(ref byte first, int count, ref {Core}Writer writer) => __Flat.WriteRow<{t}>(ref first, count, ref writer);");
+            w.Line("#endif");
             w.Line(names.Inline);
             w.Line($"public void WriteFlat(in {Services}NinoRun run, ref {Core}Writer writer) => __Flat.Write<{t}, {formatter}>(in run, ref writer, {depth});");
             w.Line(names.Inline);
@@ -266,7 +233,21 @@ internal static class FlatEmitter
         }
 
         if (HasSealedRunItem(m))
-            EmitCursorItem(w, names, flat.Checks ? "__Fields.Nested" : "__Flat.Nested", sealedItem: true);
+            EmitCursorItem(w, names, "__Flat.Sealed", sealedItem: true, flat.Checks ? "__Fields.Sealed" : null);
+
+        if (m.Kind == FormatterKind.SealedClass)
+        {
+            // Values in a row, in the caller's loop or a call away. A twin's writer is new: no body is open there, and
+            // no depth test takes its address.
+            string row = formatter == m.Self ? depth : "0";
+            w.Line("#if NET8_0_OR_GREATER");
+            string rows = m.FixedRunBody ? "" : " && __Flat.WritesRows" + (flat.Checks ? " && __Fields.WritesRows" : "");
+            w.Line($"bool {Core}INinoFormatter.HasDenseWriteRun => HasFlat{rows};");
+            Hook(w, names, flat.Checks,
+                $"void {Core}INinoFormatter.WriteDenseRun(ref byte first, int count, ref {Core}Writer writer)",
+                "Write", $"WriteSealedRow<{t}, {formatter}>(ref first, count, ref writer, {row})", flat.GenericBlock);
+            w.Line("#endif");
+        }
 
         Hook(w, names, flat.Checks, $"public void WriteFlat(in {Services}NinoRun run, ref {Core}Writer writer)",
             "Write", $"Write{kind}<{t}, {formatter}>(in run, ref writer, {depth})", flat.GenericBlock);
@@ -281,14 +262,15 @@ internal static class FlatEmitter
         }
         else
             Hook(w, names, flat.Checks, $"public void ReadFlat(in {Services}NinoRun run, ref {Core}Reader reader)",
-                "Read", $"Read{kind}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
+                "Read", $"Read{kind}{(m.FixedRunBody ? "Row" : "")}<{t}, {formatter}>(in run, ref reader, {depth})", flat.GenericBlock);
     }
 
     private static bool HasSealedRunItem(TypeModel m) =>
         m.Kind == FormatterKind.SealedClass && !m.IsGeneric && !m.TrackReferences &&
         m.Flat is { RunDepth: 1, StableGetters: true, Format: NinoFormat.Positional };
 
-    private static void EmitCursorItem(CodeWriter w, FormatterNames names, string body, bool sealedItem)
+    // fields: the chain for a layout the startup check did not confirm, which takes the same bytes.
+    private static void EmitCursorItem(CodeWriter w, FormatterNames names, string body, bool sealedItem, string? fields = null)
     {
         string item = $"{Services}INinoItem";
         string capability = sealedItem ? "HasSealedRunItem" : "HasCursorItem";
@@ -296,11 +278,23 @@ internal static class FlatEmitter
         w.Line($"bool {item}.Leaves {{ {names.Inline} get => {(sealedItem ? "true" : "false")}; }}");
         w.Line($"int {item}.RequiredWriteSpace {{ {names.Inline} get => default({body}).RequiredWriteSpace; }}");
         w.Line($"{names.Inline} long {item}.MaxSize(ref byte item) => default({body}).MaxSize(ref item);");
-        w.Line($"{names.Inline} int {item}.WriteAt(ref byte destination, int available, ref byte item) => " +
-               $"default({body}).WriteAt(ref destination, available, ref item);");
-        string read = sealedItem ? "ReadFreshAt" : "ReadAt";
-        w.Line($"{names.Inline} int {item}.ReadAt(ref byte source, int available, ref byte item, bool fresh) => " +
-               $"default({body}).{read}(ref source, available, ref item, fresh);");
+        Forward("Write", "WriteAt(ref byte destination, int available, ref byte item)",
+            "WriteAt(ref destination, available, ref item)");
+        const string read = "ReadAt(ref byte source, int available, ref byte item, bool fresh)";
+        if (sealedItem)
+            Forward("Read", read, "ReadFreshAt(ref source, available, ref item, fresh)");
+        else
+            // The body, not the item around it: a level of inlining less (NinoReadCursor.ReadAt).
+            w.Line($"{names.Inline} int {item}.{read} => " +
+                   $"{Services}NinoReadCursor.ReadAt(__Flat.Body, ref source, available, ref item, fresh);");
+
+        void Forward(string operation, string signature, string call)
+        {
+            string chain = fields == null
+                ? $"default({body}).{call}"
+                : $"__Check.{operation} ? default({body}).{call} : default({fields}).{call}";
+            w.Line($"{names.Inline} int {item}.{signature} => {chain};");
+        }
     }
 
     private static void Hook(CodeWriter w, FormatterNames names, bool checks, string signature, string operation,
@@ -366,27 +360,6 @@ internal static class FlatEmitter
         w.Line();
         w.Line(names.Inline);
         w.Line($"{Signature.WriteMembers(t)} => {body}.WriteInline(value, ref writer);");
-    }
-
-    /// <summary>Maps each accepted key to the same member item the run uses in declaration order.</summary>
-    private static void EmitKeyDispatch(CodeWriter w, TypeModel m, FormatterNames names, List<string> parts)
-    {
-        w.Line();
-        w.Open($"private readonly struct __ReadKeys : {Services}INinoKeyedRead");
-        w.Line(names.Inline);
-        w.Open("public int ReadKey(int key, ref byte source, int available, ref byte item)");
-        w.Open("switch (key)");
-        for (int i = 0; i < parts.Count; i++)
-        {
-            var member = m.Members[i];
-            foreach (int key in member.FormerKeys)
-                w.Line($"case {key.ToString(CultureInfo.InvariantCulture)}:");
-            w.Line($"case {member.Key.ToString(CultureInfo.InvariantCulture)}: return {parts[i]}.ReadMember(ref source, available, ref item, false);");
-        }
-        w.Line("default: return __Flat.UnknownKey;");
-        w.Close();
-        w.Close();
-        w.Close();
     }
 
     /// <summary>
@@ -507,81 +480,86 @@ internal static class FlatEmitter
             : Services + "NinoUnchecked";
 
     /// <summary>
-    /// The items as nested type arguments in wire order: blocks copied whole (<c>NinoBlockAt</c>), or
-    /// (<paramref name="fields"/>) one item per member (<c>NinoItemAt</c> with its bottom item), as a tree of groups
-    /// (<c>NinoGroup</c>, <see cref="FlatRules.Tree"/>): the one chain of items every composite is (Nino.Core's
+    /// The items as nested type arguments in wire order: blocks copied whole (<c>NinoBlockAt</c>, a raw field alone too),
+    /// or (<paramref name="fields"/>) one part per member, and any other member <c>NinoItemAt</c> with its bottom item, as
+    /// a tree of groups (<c>NinoGroup</c>, <see cref="FlatRules.Tree"/>), those past what one method takes in calls
+    /// (<c>NinoPartCall</c>, <see cref="FlatRules.Calls"/>): the one chain of items every composite is (Nino.Core's
     /// NinoItemChain.cs).
     /// </summary>
-    private static string Chain(TypeModel m, bool fields) => Chain(m, fields, out _);
-
-    private static string Chain(TypeModel m, bool fields, out List<string> memberParts, bool unframed = false)
+    private static string Chain(TypeModel m, bool fields)
     {
         // Each part: "NinoBlockAt<__B_A, __C_A>" or "NinoItemAt<__M_S, NinoUtf16Item>". A version-tolerant or keyed
         // body: one item per member, each wrapped (NinoTolerantItem, NinoKeyItem), the chain in its region
         // (NinoRegionItem; a keyed one's entries NinoEntriesItem).
         var flat = m.Flat!;
-        var format = flat.Format;
-        fields |= format != NinoFormat.Positional;
-        var parts = new List<string>();
-        memberParts = parts;
-        foreach (var item in flat.Items)
+        var parts = FlatRules.Parts(flat.Items, flat.Format, fields);
+        var texts = parts.Select(part => ChainPart(m, part, fields)).ToList();
+        // What holds the members: a class's reference by value, or the struct in place.
+        string owner = flat.ValueType ? m.TypeName : Services + "NinoReference";
+        var nodes = new List<string>();
+        int at = 0;
+        foreach (var (from, to) in FlatRules.Calls(parts, flat.Net10))
         {
-            if (!fields && item.Kind == FlatItemKind.Block)
-            {
-                parts.Add(BlockType(m, item));
-                continue;
-            }
-
-            for (int i = item.Member; i < item.Member + item.Count; i++)
-            {
-                var member = m.Members[i];
-                // A block's members one by one: each by its own kind.
-                var kind = item.Kind != FlatItemKind.Block ? item.Kind
-                    : FlatRules.IsNativeWord(member) ? FlatItemKind.NativeWord
-                    : member.Raw!.Read == RawRead.Bool ? FlatItemKind.Bool
-                    : member.Raw.IsConstant && member.Raw.Read == RawRead.Plain ? FlatItemKind.Value
-                    : FlatItemKind.Struct;
-                string bottom = kind switch
-                {
-                    FlatItemKind.String => Services + (flat.HasNativeWords ? "NinoUtf16Item.Bounded" : "NinoUtf16Item"),
-                    FlatItemKind.Utf8 => Services + "NinoUtf8Item",
-                    FlatItemKind.Bool => Services + "NinoBoolItem",
-                    FlatItemKind.NativeWord => $"{Services}NinoNativeWordItem<{member.TypeName}>",
-                    FlatItemKind.Struct => $"{Services}NinoStructItem<{member.TypeName}>",
-                    FlatItemKind.GenericRaw => $"{Services}NinoRawFormatterItem<{member.TypeName}>",
-                    FlatItemKind.Slot => $"{Services}NinoSlotItem<{member.TypeName}, {member.Formatter}, " +
-                                         $"{(item.Property ? PropertyName(member) : MemberName(member))}>",
-                    // The chain of blocks nests the type's blocks (its check is in this one's), the chain of fields its
-                    // fields.
-                    // A nested body past the locals budget read out of line (#456).
-                    FlatItemKind.Nested when item.Called => $"{Services}NinoReadCall<{item.Nested}" +
-                        (fields && item.NestedChecks ? ".__Fields" : ".__Flat") + ".Nested>",
-                    FlatItemKind.Nested => item.Nested + (fields && item.NestedChecks ? ".__Fields" : ".__Flat") + ".Nested",
-                    _ => $"{Services}NinoRawItem<{member.TypeName}>",
-                };
-                string accessor = item.Property ? PropertyName(member) : MemberName(member);
-                string At(string inner) => item.Property
-                    ? $"{Services}NinoPropertyAt<{accessor}, {PropertyValue(item, member)}, {inner}>"
-                    : $"{Services}NinoItemAt<{accessor}, {inner}>";
-                string Wrap(string inner) => format switch
-                {
-                    NinoFormat.VersionTolerant => $"{Services}NinoTolerantItem<{inner}>",
-                    NinoFormat.Keyed => $"{Services}NinoKeyItem<{accessor}, {inner}>",
-                    _ => inner,
-                };
-                // Check the frame before touching the member. The keyed dispatcher also uses this item
-                // after reading the entry header itself.
-                parts.Add(flat.ReadSingle ? Wrap(At(bottom)) : At(Wrap(bottom)));
-            }
+            nodes.AddRange(texts.GetRange(at, from - at));
+            nodes.Add($"{Services}NinoPartCall<{owner}, {Group(texts.GetRange(from, to - from))}>");
+            at = to;
         }
 
+        nodes.AddRange(texts.GetRange(at, texts.Count - at));
+        string chain = Group(nodes);
+        return flat.Format switch
+        {
+            NinoFormat.VersionTolerant => $"{Services}NinoRegionItem<{chain}>",
+            NinoFormat.Keyed => $"{Services}NinoRegionItem<{Services}NinoEntriesItem<{chain}>>",
+            _ => chain,
+        };
+    }
+
+    private static string ChainPart(TypeModel m, FlatPart part, bool fields)
+    {
+        var item = part.Item;
+        if (part.Whole)
+            return BlockType(m, item);
+        var member = m.Members[part.Member];
+        // A block's members one by one: each by its own kind.
+        var kind = item.Kind != FlatItemKind.Block ? item.Kind
+            : FlatRules.IsNativeWord(member) ? FlatItemKind.NativeWord
+            : member.Raw!.Read == RawRead.Bool ? FlatItemKind.Bool
+            : member.Raw.IsConstant && member.Raw.Read == RawRead.Plain ? FlatItemKind.Value
+            : FlatItemKind.Struct;
+        string accessor = item.Property ? PropertyName(member) : MemberName(member);
+        string bottom = kind switch
+        {
+            FlatItemKind.String => Services + (m.Flat!.HasNativeWords ? "NinoUtf16Item.Bounded" : "NinoUtf16Item"),
+            FlatItemKind.Utf8 => Services + "NinoUtf8Item",
+            FlatItemKind.Bool => Services + "NinoBoolItem",
+            FlatItemKind.NativeWord => $"{Services}NinoNativeWordItem<{member.TypeName}>",
+            FlatItemKind.Struct => $"{Services}NinoStructItem<{member.TypeName}>",
+            FlatItemKind.GenericRaw => $"{Services}NinoRawFormatterItem<{member.TypeName}>",
+            FlatItemKind.Slot => $"{Services}NinoSlotItem<{member.TypeName}, {member.Formatter}, {accessor}>",
+            // The chain of blocks nests the type's blocks (its check is in this one's), the chain of fields its fields.
+            FlatItemKind.Nested => item.Nested + (fields && item.NestedChecks ? ".__Fields" : ".__Flat") + ".Nested",
+            _ => $"{Services}NinoRawItem<{member.TypeName}>",
+        };
+        // A raw field is a block of one.
+        string text = kind == FlatItemKind.Value && !item.Property ? $"{Services}NinoBlockAt<{accessor}, {Services}NinoUnchecked>"
+            : item.Property ? $"{Services}NinoPropertyAt<{accessor}, {PropertyValue(item, member)}, {bottom}>"
+            : $"{Services}NinoItemAt<{accessor}, {bottom}>";
+        // The frame is checked before the member is touched.
+        return m.Flat!.Format switch
+        {
+            NinoFormat.VersionTolerant => $"{Services}NinoTolerantItem<{text}>",
+            NinoFormat.Keyed => $"{Services}NinoKeyItem<{accessor}, {text}>",
+            _ => text,
+        };
+    }
+
+    /// <summary>The <paramref name="nodes"/> under their groups; one is the chain itself.</summary>
+    private static string Group(List<string> nodes)
+    {
         var text = new StringBuilder();
-        if (format == NinoFormat.VersionTolerant && !unframed)
-            text.Append(Services).Append("NinoRegionItem<");
-        else if (format == NinoFormat.Keyed)
-            text.Append(Services).Append("NinoRegionItem<").Append(Services).Append("NinoEntriesItem<");
         // A group's parts are separated by commas: one after each part or group that is not its group's last.
-        var left = new System.Collections.Generic.Stack<int>();
+        var left = new Stack<int>();
         void Next()
         {
             if (left.Count == 0)
@@ -592,9 +570,9 @@ internal static class FlatEmitter
                 text.Append(", ");
         }
 
-        FlatRules.Tree(parts.Count, (i, _) =>
+        FlatRules.Tree(nodes.Count, (i, _) =>
             {
-                text.Append(parts[i]);
+                text.Append(nodes[i]);
                 Next();
             },
             count =>
@@ -608,7 +586,6 @@ internal static class FlatEmitter
                 left.Pop();
                 Next();
             });
-        text.Append('>', format == NinoFormat.Keyed ? 2 : format == NinoFormat.VersionTolerant && !unframed ? 1 : 0);
         return text.ToString();
     }
 
@@ -644,6 +621,7 @@ internal static class FlatEmitter
                $"{(key != null ? $", {Services}INinoKey" : "")} {{ " +
                $"{names.Inline} public {value} Load(ref byte v) => {load}; " +
                $"{names.Inline} public void Store(ref byte v, {value} value) => {access} = {store}; " +
+               $"public bool Automatic {{ {names.Inline} get => {(item.Automatic ? "true" : "false")}; }} " +
                $"public int Size {{ {names.Inline} get => {size}; }} " +
                $"{(key != null ? $"public int Key {{ {names.Inline} get => {key}; }} " : "")}}}");
     }

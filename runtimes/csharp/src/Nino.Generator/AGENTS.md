@@ -89,15 +89,16 @@ FlatRules.cs                 whether a class's or struct's body is flat (#355) a
                              primitives, bools and raw structs without padding (#444) the CoreCLR auto layout places as
                              on the wire (NinoLayoutCore.PlacePrimitives, then the structs in declaration order),
                              values, structs, bools, raw T?s (slots) and strings, fields or properties, and flat bodies
-                             of other generated types nested as one item each (a raw-only class too, which then has no
-                             hooks of its own: FlatModel.NestOnly, #452); positional, version-tolerant and keyed
+                             of other generated types nested as one item each (a raw-only class too, whose own runs
+                             take its blocks when it is sealed: FlatModel.NestOnly, TypeModel.HasFlatHooks, #452);
+                             positional, version-tolerant and keyed
                              bodies; the chain as a balanced tree of groups (Tree, Fanout); the levels within the
                              JIT's inline depth (MaxItems) and the depth literal of the
                              class bodies an element opens; single writes of eligible classes (FlatModel.WriteSingle),
                              including framed bodies with stable getters and generics constrained to value-type
-                             arguments; single reads of framed classes with context-preserving leaves and ordinary
-                             fields or auto-accessors (FlatModel.ReadSingle); the read's locals budgeted (Locals,
-                             MaxLocals: over it the heaviest nested body reads out of line, FlatItem.Called, #456)
+                             arguments; whether a property's accessors are the compiler's (FlatItem.Automatic); the
+                             locals of a run's loop budgeted for the target's JIT (Locals, MaxLocals, MaxNestedLocals:
+                             over it the heaviest neighbors are written and read by methods of their own, Calls, #456)
 PrefetchRules.cs             which classes' top-level arrays and lists prefetch their objects (INinoFormatter.PrefetchBytes):
                              the object's estimated bytes for the cache budget, and which members' objects it prefetches
 TypeFacts.cs                 everything model builds ask about one compilation's symbols, memoized and shared (Flat: a
@@ -155,16 +156,15 @@ BodyEmitter.cs               WriteBody / ReadBody and WriteMembers / ReadMembers
                              keyed layouts, __Shallow and fresh bodies; raw structs, fixed-size and block bodies
 BodyEmitter.Writes.cs        the member writes: positional, raw blocks, a region opened with its first raw members
 BodyEmitter.Reads.cs         the member reads: in place, recreating (constructor arguments), split fresh bodies,
-                             through a local reader where every member allows it (TypeModel.LocalReadBody),
-                             and forwarding eligible framed single reads to the flat chain
-BodyEmitter.Keyed.cs         keyed bodies: (key, length, value) writes and the in-order reads with their fallback
+                             through a local reader where every member allows it (TypeModel.LocalReadBody)
+BodyEmitter.Keyed.cs         keyed bodies: (key, length, value) writes and the read, each member's written once: in the
+                             declared order by one compare each, any other key through a switch that jumps to its member
 FlatEmitter.cs               a flat type's formatter members (#355): an accessor struct per item (a field's, or a
                              property's), the layout, the chains of items (__Flat, and __Fields with the startup check
                              __Check; a struct's NinoFlatValues), the shared block and proof for raw class bodies,
                              the run hooks (a generic type's over value-type
-                             arguments only, with the depth literal), eligible single writes and a key dispatch to
-                             the member items for single reads; a version-tolerant base's unframed WriteMembers stays
-                             in BodyEmitter; keyed and version-tolerant chains (a
+                             arguments only, with the depth literal) and eligible single writes; a version-tolerant
+                             base's unframed WriteMembers stays in BodyEmitter; keyed and version-tolerant chains (a
                              region around them, a key item or a tolerant item per member) and the nested types' items,
                              reached through each chain class's non-generic Nested struct (#451: a node whose type
                              arguments hold a whole nested chain was refused as a "recursive" inline)

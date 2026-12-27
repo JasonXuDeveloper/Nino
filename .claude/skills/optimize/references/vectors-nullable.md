@@ -678,8 +678,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   faster with the 24-byte check (#300).
 
 - Do not add a single reservation per record (LuminPack's snapshot of each reference member, then one
-  `ReserveRecord`) on top of the flat body's one `Ensure` (`NinoFlat.WriteInline`), except for the short records of
-  a sealed-class run (`TryWriteShortRecord`: constant raw fields and two to four strings, a7786884e). Why:
+  `ReserveRecord`) on top of one flat body's `Ensure` (`NinoFlat.WriteInline`); a run of bodies checks each
+  element's room once instead of sizing it ([jit-collections.md](jit-collections.md), "Check a run's room"). Why:
   SimpleClass, SimpleClasses and NullableObjects writes are within 1.05 of LuminPack 2.0.0-rc.2 on 9V74, 7763, Xeon
   6975P and N2 without it (run 47276801859, #302); LuminPack still led on class reads (EventStream, LockstepFrames,
   RpcCall: #305).

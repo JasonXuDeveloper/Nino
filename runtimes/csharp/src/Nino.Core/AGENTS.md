@@ -75,38 +75,42 @@ NinoDispatch.cs              INinoSubtypeCases<TBase>: a generated base's exact 
 NinoItemChain.Groups.cs      balanced groups of two to four items
 NinoItemChain.Blocks.cs      fixed blocks, validation and offset-based access
 NinoItemChain.Properties.cs  property access and references in shared code
-NinoItemChain.Regions.cs     version regions, key entries and tolerant reads
+NinoItemChain.Regions.cs     version regions, key entries and tolerant reads; NinoKeyedEntry, an entry's length as the
+                             generated read of one keyed body checks it
 NinoItemChain.Values.cs      raw, struct, bool, formatter and nullable items
 NinoItemChain.Text.cs        UTF-16 and UTF-8 string items
 NinoItemChain.cs             the one item chain of #355, every composite's (a pair, a value tuple, a dictionary's entry,
                              a generated flat type): INinoItem (one interface over one base, `ref byte item`: a run's
-                             element, a chain, a bottom item), INinoMember (where a member lies: a generated field
-                             accessor, a constant offset, or NinoOffset, an offset as data for composites holding a
-                             class), NinoMemberAccess, the nodes NinoItemAt<TMember, TItem, TNext> and NinoBlockAt
-                             (the raw item: primitives, bools and raw structs copied as one block, its bools checked
-                             in its bytes by a TCheck, INinoBlockCheck, NinoUnchecked, NinoBlockCheck: #444; layout
-                             proofs use NinoBlockCheck and an uninitialized instance), the last
+                             element, a chain, a bottom item), INinoPart (an item that moves the run's position
+                             itself: every node of a generated body), INinoMember (where a member lies: a generated
+                             field accessor, a constant offset, NinoWhole, the item itself, or NinoOffset, an offset as
+                             data for composites holding a class), NinoMemberAccess, the nodes
+                             NinoItemAt<TMember, TItem, TNext> and NinoBlockAt (the raw item: primitives, bools and
+                             raw structs copied as one block, its bools checked in its bytes by a TCheck,
+                             INinoBlockCheck, NinoUnchecked, NinoBlockCheck: #444; layout proofs use NinoBlockCheck and
+                             an uninitialized instance), the last
                              item without a next (NinoItemAt<TMember, TItem>, NinoBlockAt<TMember, TCheck>), bounded
                              WriteAt (MaxSize reserves one element; RequiredWriteSpace protects following items,
                              and a property item checks the value its getter returned before writing), the
                              groups that balance a long chain into a tree (NinoGroup of two to four parts: #451), the
-                             first item at the element's start (NinoItemFirst, a rebased pair run), a nested body read
-                             out of line (NinoReadCall, the generated read's locals budget: #456), and the
-                             bottom items, one per element kind
+                             first item at the element's start (NinoItemFirst, a rebased pair run), a part of a long
+                             body with a method of its own for its write and its read (NinoPartCall, the position by
+                             value: the run loops' locals budget, #456), and the bottom items, one per element kind
                              (NinoUtf16Item, NinoUtf8Item, NinoRawItem, NinoStructItem, NinoBoolItem, NinoValueItem,
                              NinoSlotItem: a raw T?'s single value, its size a generator literal through INinoSize);
                              INinoProperty and NinoPropertyAt, a member reached through its accessors (the bottom item
-                             over a local copy); the leaves of keyed and version-tolerant bodies (NinoRegionItem: the
+                             over a local copy); the parts of keyed and version-tolerant bodies (NinoRegionItem: the
                              length-prefixed region, NinoEntriesItem: a keyed region read whole, NinoKeyItem: a member's
                              key and length or an already framed payload, INinoKey, NinoTolerantItem: a member past the
                              region's end keeps its value);
                              an item that leaves the element (NinoFlatRuns.Left) ends the chain's read
 NinoFlat.cs                  the generator seam of #355: INinoFlatLayout (construction, exact type, type id) and
                              NinoFlat<TLayout, TBody>, which a generated flat class derives over its chain of items: runs
-                             (Write/ReadSealed, Write/ReadTyped), one body's write (WriteBody out of line, WriteInline),
-                             and keyed reads through INinoKeyedRead; NinoFlatRegion<TLayout, TMembers> reads a
-                             version-tolerant body or its unframed members through the same chain;
-                             NinoFlatValues<TBody>, a generated flat struct's runs, each element in place (Write, Read);
+                             (Write/ReadSealed, Write/ReadTyped; Write/ReadSealedRow, in the caller's loop, a run of
+                             one too: INinoFixedBody) and one body's write (WriteBody out of line, WriteInline); one
+                             body is read by the formatter's own code;
+                             NinoFlatValues<TBody>, a generated flat struct's runs, each element in place (Write,
+                             WriteRow, Read);
                              the element items of a class (NinoFlat.Sealed: presence byte, NinoFlat.Typed: type id
                              and exact type), which also make a flat body nested in another one item of its chain
                              (through the generated non-generic Nested struct; NinoFlatValues.Item for a struct)
@@ -119,6 +123,9 @@ NinoRun.cs                   NinoRun: the run cursor over any contiguous storage
                              the pieces of a loop over it (Next, Skips, WriteKey, Value, Slot; WriteEach, the deep path,
                              through NinoRuns.WriteLoop);
                              what INinoFormatter.WriteRun and ReadRun take
+NinoReadCursor.cs            NinoReadCursor: the one position of a flat run's read (next byte, bytes left), which the
+                             parts of a chain move themselves; ReadAt, a chain read for a caller that keeps its own
+                             position
 NinoWriteCursor.cs           NinoWriteCursor: the writer's cursor and free bytes a generated subtype dispatch holds in a
                              local (taken once, given back around any other write), and the pieces NinoDispatch
                              and the generated cases compose (Null, Raw, Body, Other, Key; #460)
@@ -502,12 +509,15 @@ NinoStringRuns.cs            the string run kernels (#355): a run of strings, or
                              check per element and read with each string's lengths checked before it is allocated;
                              stores (InPlace, a set's and a dictionary's adds) and a set's read (ReadSet, with an add loop
                              of its own where the set guards its buckets)
-NinoFlatRuns.cs              the flat kernels (#355): the runs of flat classes and structs, the write loop (NinoStringRuns'
-                             WriteFitting, or WriteSkipping over free entries) and the read loops that stop at an element
-                             the items leave (Leave, Left: a subtype, another id or key, an existing object), which goes
-                             through the formatter out of line (a sealed class's run has one for slots that hold an
-                             object and one for empty slots); element by element where the bodies a run opens would
-                             pass NinoDepth.Inline (the generator's depth literal)
+NinoFlatRuns.cs              the flat kernels (#355): the runs of flat classes and structs. Writes: one loop over parts
+                             that move one position (WriteParts, behind WriteRow and WriteEntries: one check per element
+                             for each string at its longest short form), NinoStringRuns' loop for bodies that cannot (a
+                             nested body, a region, UTF-8 text), and blocks of one size (WriteSealedBlocks; SizedBytes
+                             and WriteSized into an array of the exact size). Reads: one loop (ReadUntilLeft), and one
+                             for blocks (ReadSealedBlocks). An element the items leave (Leave, Left: a subtype, another
+                             id or key, a slot of the other kind) goes through the formatter out of line, and so does
+                             the rest of a run where they leave often; element by element where the bodies a run opens
+                             would pass NinoDepth.Inline (the generator's depth literal)
 NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compared (the scalar and word paths; the
                              vector kernels are NinoSimd.Text)
 ```

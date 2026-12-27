@@ -17,9 +17,9 @@ namespace Nino.Generator.Generation;
 /// a constructor with arguments, a collection, nor calling callbacks; every member a field or property generated code
 /// reads and assigns directly (a field by reference, NinoItemAt; a property through its accessors, NinoPropertyAt),
 /// raw, a raw <c>T?</c> or a string written by the built-in formatters, or of a flat non-generic type generated here
-/// written by its own formatter (a custom member formatter makes a member none of them); a positional class with at
-/// least one string, <c>T?</c> or nested body (one of raw members alone is one block already,
-/// <see cref="TypeModel.RawBody"/>), a struct holding a reference.
+/// written by its own formatter (a custom member formatter makes a member none of them); a struct only where it holds a
+/// reference. A positional class of raw members alone (<see cref="TypeModel.RawBody"/>) has its blocks as its chain, for
+/// its runs and the bodies that nest it (<see cref="FlatModel.NestOnly"/>).
 /// </summary>
 internal static class FlatRules
 {
@@ -56,8 +56,8 @@ internal static class FlatRules
         bool trackReferences, bool collection, bool pooled, bool callbacks, ConstructionModel construction,
         IReadOnlyList<MemberModel> members, IReadOnlyList<ISymbol> symbols, TypeFacts facts)
     {
-        // A positional body of raw members alone is one block already (TypeModel.RawBody): a string, a T? or a nested
-        // body makes it flat; a version-tolerant or keyed one is never raw, its region makes it a chain.
+        // A string, a T? or a nested body needs a chain for one value too; a positional body of raw members alone does not
+        // (TypeModel.RawBody). A version-tolerant or keyed one is never raw, its region makes it a chain.
         // A struct (not raw: a raw one is a block) composes in place, its runs only, as a pair does: with a reference
         // (a string, or one inside a nested body), so that collections move it through the run kernels (NinoCursor.Own);
         // never in blocks (no startup check).
@@ -108,8 +108,8 @@ internal static class FlatRules
             holdsReference = needsChain = true;
         }
 
-        // A positional class of raw members alone is one block already (TypeModel.RawBody): flat only to be nested in
-        // other flat bodies (#452), a non-generic one.
+        // A positional class of raw members alone, a non-generic one: its chain for its runs (TypeModel.HasFlatHooks) and
+        // for the flat bodies that nest it (#452).
         bool nestOnly = !valueType && !needsChain;
         if (valueType ? !holdsReference : nestOnly && generic)
             return null;
@@ -139,7 +139,7 @@ internal static class FlatRules
                 // The type's generated Nested (its chain as one item, a type without arguments: #451).
                 depth = System.Math.Max(depth, inner.RunDepth);
                 items.Add(new FlatItem(FlatItemKind.Nested, i, 1, property, member.Formatter.Name, !inner.ValueType,
-                    inner.Checks));
+                    inner.Checks, inner.Locals, inner.Levels));
                 i++;
                 continue;
             }
@@ -190,38 +190,31 @@ internal static class FlatRules
                 i++, 1, property));
         }
 
-        // Past the JIT's locals, the heaviest nested bodies read out of line, one at a time (#456).
-        int locals = Locals(items, nested, format);
-        while (locals > MaxLocals)
+        for (int i = 0; i < items.Count; i++)
+            if (items[i].Property && HasStableGetter(symbols[items[i].Member]) && HasAutomaticSetter(symbols[items[i].Member]))
+                items[i] = items[i] with { Automatic = true };
+
+        int locals = 0, levels = 0;
+        foreach (bool fields in new[] { false, true })
         {
-            int heaviest = -1;
-            for (int i = 0; i < items.Count; i++)
-                if (items[i].Kind == FlatItemKind.Nested && !items[i].Called &&
-                    (heaviest < 0 || nested[items[i].Member]!.Locals > nested[items[heaviest].Member]!.Locals))
-                    heaviest = i;
-            if (heaviest < 0)
-                break;
-            items[heaviest] = items[heaviest] with { Called = true };
-            locals = Locals(items, nested, format);
+            var parts = Parts(items, format, fields);
+            var calls = Calls(parts, facts.Net10);
+            locals = System.Math.Max(locals, Locals(parts, calls));
+            levels = System.Math.Max(levels, Levels(parts, calls, format));
         }
 
-        int levels = Levels(items, members, nested, format);
         if (levels > MaxItems)
             return null;
 
         bool stableGetters = symbols.All(HasStableGetter) && nested.All(static inner => inner?.StableGetters != false);
         if (conditionalRaw && !stableGetters)
             return null;
-        // Nested cursor items can leave after reading some members, and cannot dispatch a subtype or defer its body.
-        // A property item reads the getter even for a raw value, and can store before a keyed length check.
-        bool readSingle = !valueType && !positional && stableGetters &&
-                          nested.All(static inner => inner == null) && members.All(static m => m.PlainStore);
         return new FlatModel(new EquatableArray<FlatItem>(items.ToArray()), valueType, generic, format, depth, levels,
-            kind == FormatterKind.SealedClass, nestOnly, locals,
+            kind == FormatterKind.SealedClass, nestOnly, locals, facts.Net10,
             StableGetters: stableGetters,
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
-            ReadSingle: readSingle, GenericBlock: genericBlock,
+            GenericBlock: genericBlock,
             HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true));
     }
 
@@ -229,47 +222,110 @@ internal static class FlatRules
     // virtual or partial getter can invalidate the reservation by returning a different value on the second load.
     private static bool HasStableGetter(ISymbol symbol) =>
         symbol is IFieldSymbol { IsVolatile: false } ||
-        symbol is IPropertySymbol { IsVirtual: false, IsOverride: false, GetMethod: { IsExtern: false } getter } &&
-        getter.DeclaringSyntaxReferences is { Length: 1 } references &&
+        symbol is IPropertySymbol { IsVirtual: false, IsOverride: false } property && IsAutomatic(property.GetMethod);
+
+    // A setter with a body runs for every value read, also for one equal to the value held.
+    private static bool HasAutomaticSetter(ISymbol symbol) =>
+        symbol is IPropertySymbol { IsVirtual: false, IsOverride: false } property && IsAutomatic(property.SetMethod);
+
+    private static bool IsAutomatic(IMethodSymbol? accessor) =>
+        accessor is { IsExtern: false, DeclaringSyntaxReferences: { Length: 1 } references } &&
         references[0].GetSyntax() is AccessorDeclarationSyntax
             { Body: null, ExpressionBody: null, Parent.Parent: PropertyDeclarationSyntax declaration } &&
         !declaration.Modifiers.Any(SyntaxKind.PartialKeyword);
 
     /// <summary>
-    /// The most locals a chain's read inlined whole may take (<see cref="FlatModel.Locals"/>), in the units of
-    /// <see cref="Locals"/>: past it, nested bodies read out of line (Nino.Core's NinoReadCall), each its own root for
-    /// the JIT. The JIT stops inlining into a root once its locals, every inlinee's temporaries included, reach its
-    /// limit (MAX_LV_NUM_COUNT_FOR_INLINING), and the rest of each element was calls: Comment (two ShallowUsers each
-    /// nesting BadgeCount, about 98 here) failed 12 inlines in NinoFlatRuns.Read at Tier1, ShallowUser (36) none.
+    /// The most locals the parts of a chain may take in one method (<see cref="FlatPart.Locals"/>). The JIT stops
+    /// inlining into a method at 512 locals, every inlined method's included, and leaves the rest as calls, which take
+    /// the run's cursor by reference: from there on the position lies in memory for every member of every element. Parts
+    /// past the budget go to methods of their own (<see cref="Calls"/>). The run's loop takes about 30 of the 512, and
+    /// the rest is a margin. The JITs before .NET 10's make more locals of the same code: .NET 8's takes 252 of these, not
+    /// 265, and reading over 100 objects of four strings past it took 3.5 times as long.
     /// </summary>
-    public const int MaxLocals = 64;
+    private static int MaxLocals(bool net10) => net10 ? 430 : 255;
+
+    // The same for what stays in the loop of a chain with a nested body: the string kernels write it (NinoStringRuns), and
+    // their loop holds an element's write twice (295 fit on .NET 11, 354 did not; before .NET 10 less in proportion).
+    private static int MaxNestedLocals(bool net10) => net10 ? 300 : 175;
+
+    // What a call of parts leaves in its caller.
+    private const int CallLocals = 10;
 
     /// <summary>
-    /// The locals a chain of <paramref name="items"/> takes once its read is inlined whole, roughly in proportion to
-    /// what the JIT counts: a string's read the most (its lengths, its allocation and the transcoding), a raw
-    /// <c>T?</c>'s less, a raw value or a block least, a nested body its element item's and its own (or a call's,
-    /// read out of line), and a wrapper per member in a version-tolerant or keyed body; over both chains (the blocks',
-    /// and the fields' with a block's members one by one), the larger.
+    /// The parts of a chain of <paramref name="items"/>, in order: that of blocks, a block one part; or
+    /// (<paramref name="fields"/>) that of one part per member.
     /// </summary>
-    private static int Locals(List<FlatItem> items, FlatModel?[] nested, NinoFormat format)
+    public static List<FlatPart> Parts(IEnumerable<FlatItem> items, NinoFormat format, bool fields)
     {
-        int wrapper = format == NinoFormat.Positional ? 0 : 2;
-        int blocks = 0, fields = 0;
+        var parts = new List<FlatPart>();
         foreach (var item in items)
         {
-            int weight = item.Kind switch
-            {
-                FlatItemKind.String or FlatItemKind.Utf8 => 6,
-                FlatItemKind.Slot => 4,
-                FlatItemKind.Nested => item.Called ? 2 : 4 + nested[item.Member]!.Locals,
-                _ => 2,
-            };
-            blocks += weight + wrapper;
-            fields += (item.Kind == FlatItemKind.Block ? item.Count * 2 : weight) + wrapper;
+            bool whole = item.Kind == FlatItemKind.Block && !fields;
+            for (int i = 0; i < (whole ? 1 : item.Count); i++)
+                parts.Add(new FlatPart(item, item.Member + i, whole, PartLocals(item, format),
+                    1 + (format == NinoFormat.Positional ? 0 : 1) +
+                    (item.Kind == FlatItemKind.Nested ? 2 + item.NestedLevels : 0)));
         }
 
-        return System.Math.Max(blocks, fields);
+        return parts;
     }
+
+    // Counted by .NET 11's inlining events over classes of up to 50 members of a kind, reading into existing objects (the
+    // most): a string's read has its lengths, the comparison with the string held, its allocation and the transcoding.
+    private static int PartLocals(FlatItem item, NinoFormat format) =>
+        (format == NinoFormat.Positional ? 0 : 13) + (!item.Property ? 0 : item.Reference ? 20 : 12) +
+        item.Kind switch
+        {
+            FlatItemKind.String => 65,
+            FlatItemKind.Utf8 => 15,
+            FlatItemKind.Slot => 13,
+            FlatItemKind.Nested => 20 + item.NestedLocals,
+            _ => 5,
+        };
+
+    /// <summary>
+    /// The parts of a chain that go to methods of their own (Nino.Core's NinoPartCall), as ranges in order, so that the
+    /// rest fits <see cref="MaxLocals"/> (<see cref="MaxNestedLocals"/> with a nested body): each time the heaviest
+    /// neighbors that fit one method (or one part that is heavier alone, a nested body), since a call costs an element the
+    /// same whatever it holds.
+    /// </summary>
+    public static List<(int From, int To)> Calls(IReadOnlyList<FlatPart> parts, bool net10)
+    {
+        var calls = new List<(int From, int To)>();
+        var called = new bool[parts.Count];
+        int method = MaxLocals(net10);
+        int most = parts.Any(static p => p.Item.Kind == FlatItemKind.Nested) ? MaxNestedLocals(net10) : method;
+        for (int left = parts.Sum(static p => p.Locals); left > most;)
+        {
+            int from = 0, to = 0, heaviest = CallLocals;
+            for (int start = 0; start < parts.Count; start++)
+            {
+                int sum = 0;
+                for (int end = start; end < parts.Count && !called[end]; end++)
+                {
+                    sum += parts[end].Locals;
+                    if (sum > method && end > start)
+                        break;
+                    if (sum > heaviest)
+                        (from, to, heaviest) = (start, end + 1, sum);
+                }
+            }
+
+            if (to == 0)
+                break;
+            for (int i = from; i < to; i++)
+                called[i] = true;
+            calls.Add((from, to));
+            left -= heaviest - CallLocals;
+        }
+
+        calls.Sort();
+        return calls;
+    }
+
+    private static int Locals(IReadOnlyList<FlatPart> parts, List<(int From, int To)> calls) =>
+        parts.Sum(static p => p.Locals) -
+        calls.Sum(call => parts.Skip(call.From).Take(call.To - call.From).Sum(static p => p.Locals) - CallLocals);
 
     /// <summary>The most parts of a group of a chain (Nino.Core's NinoGroup of two to four).</summary>
     public const int Fanout = 4;
@@ -303,25 +359,32 @@ internal static class FlatRules
     }
 
     /// <summary>
-    /// The levels of inlining a chain of <paramref name="items"/> takes (<see cref="FlatModel.Levels"/>): over both
-    /// chains (the blocks', and the fields' with a block's members one by one), each part's groups and its own node,
-    /// a region (and a keyed body's entries) around them and a wrapper of each member in one, and a nested body's
-    /// <c>Nested</c>, its element item (a class's) and its own levels.
+    /// The levels of inlining a chain takes (<see cref="FlatModel.Levels"/>): each part's groups and its own node, a
+    /// region (and a keyed body's entries) around them and a wrapper of each member in one, and a nested body's
+    /// <c>Nested</c>, its element item (a class's) and its own levels; the parts of a call start again at its method.
     /// </summary>
-    private static int Levels(List<FlatItem> items, IReadOnlyList<MemberModel> members, FlatModel?[] nested,
-        NinoFormat format)
+    private static int Levels(IReadOnlyList<FlatPart> parts, List<(int From, int To)> calls, NinoFormat format)
     {
-        bool positional = format == NinoFormat.Positional;
-        int wrappers = positional ? 0 : format == NinoFormat.Keyed ? 2 : 1;
-        int levels = 0;
-        Tree(items.Count, (i, groups) => levels = System.Math.Max(levels, wrappers + groups + 1 +
-            (positional ? 0 : 1) + (nested[items[i].Member] is { } inner ? 2 + inner.Levels : 0)));
-        // The chain of fields: the members of a block one by one.
-        var parts = items.SelectMany(static i => i.Kind == FlatItemKind.Block ? Enumerable.Range(i.Member, i.Count)
-            : new[] { i.Member }).ToArray();
-        Tree(parts.Length, (i, groups) => levels = System.Math.Max(levels, wrappers + groups + 1 +
-            (positional ? 0 : 1) + (nested[parts[i]] is { } inner ? 2 + inner.Levels : 0)));
-        return levels;
+        int frames = format == NinoFormat.Positional ? 0 : format == NinoFormat.Keyed ? 2 : 1;
+        var nodes = new List<int>();
+        int at = 0, levels = 0;
+        foreach (var (from, to) in calls)
+        {
+            nodes.AddRange(parts.Skip(at).Take(from - at).Select(static p => p.Levels));
+            nodes.Add(1);
+            levels = System.Math.Max(levels, Deepest(parts.Skip(from).Take(to - from).Select(static p => p.Levels).ToList()));
+            at = to;
+        }
+
+        nodes.AddRange(parts.Skip(at).Select(static p => p.Levels));
+        return System.Math.Max(levels, frames + Deepest(nodes));
+
+        static int Deepest(List<int> nodes)
+        {
+            int deepest = 0;
+            Tree(nodes.Count, (i, groups) => deepest = System.Math.Max(deepest, groups + nodes[i]));
+            return deepest;
+        }
     }
 
     /// <summary>

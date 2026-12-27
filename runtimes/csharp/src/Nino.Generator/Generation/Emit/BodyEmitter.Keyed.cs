@@ -85,7 +85,9 @@ internal sealed partial class BodyEmitter
 
     /// <summary>
     /// Reads members written in declaration order straight through (raw members check key and length with one
-    /// 8-byte compare); at the first unexpected key, falls back to a loop that dispatches any key.
+    /// 8-byte compare). Any other key (a member only the writer or only this type has, another order) is looked up
+    /// once, and the reads go on in order from the member it names. So each member's read is in the body once, and data
+    /// of another version takes the same reads as this type's own.
     /// </summary>
     private void EmitKeyedReads(MemberRange members, string r, bool inPlace)
     {
@@ -93,76 +95,87 @@ internal sealed partial class BodyEmitter
         {
             var member = members[i];
             var header = KeyHeader(member);
-            if (header != null)
+            if (KeyedLocal(member, i) is var (type, local))
             {
-                var read = member.Raw!.Read;
-                if (read is RawRead.Plain or RawRead.Bool)
-                {
-                    string local = "__k" + i;
-                    // Read the wire byte so non-canonical bool values still reach the check.
-                    string type = read == RawRead.Bool ? "byte" : member.TypeName;
-                    _w.Line($"if (!{r}.TryReadKeyed({header}, out {type} {local})) goto __keyed;");
-                    string value = read == RawRead.Bool ? $"{CoreCompilerServices}NinoUnsafe.ReadBool(ref {local}, 0)" : local;
-                    _w.Line(Store(_m, member, inPlace, value, _mode.Target));
-                    continue;
-                }
-
-                _w.Line($"if (!{r}.TryReadInt64({header})) goto __keyed;");
-                EmitMemberRead(member, r, inPlace);
+                _w.Line($"if (!{r}.TryReadKeyed({header}, out {type} {local})) goto __keyed;");
+                _w.Line($"__read{i}:");
+                string value = type == "byte" && member.Raw!.Read == RawRead.Bool
+                    ? $"{CoreCompilerServices}NinoUnsafe.ReadBool(ref {local}, 0)" : local;
+                _w.Line(Store(_m, member, inPlace, value, _mode.Target));
                 continue;
             }
 
-            _w.Line($"if (!{r}.TryReadInt32({member.Key})) goto __keyed;");
-            _w.Open();
-            _w.Line($"var __m = {r}.ReadRegion();");
-            EmitMemberRead(member, "__m", inPlace);
-            // A context-preserving member only needs the exact-length check.
-            string end = PreservesReadContext(member) ? "if (!__m.Eof) " : "";
-            _w.Line($"{end}{r}.EndMember(in __m);");
-            _w.Close();
+            _w.Line(header != null
+                ? $"if (!{r}.TryReadInt64({header})) goto __keyed;"
+                : $"if (!{r}.TryReadInt32({member.Key})) goto __keyed;");
+            _w.Line($"__read{i}:");
+            if (header != null)
+                EmitMemberRead(member, r, inPlace);
+            else
+                EmitKeyedRegionRead(member, r, inPlace);
         }
 
-        // Unknown members appended by a newer version, or members in another order.
-        if (members.Count != 0)
-            _w.Line("__keyed:");
-        _w.Open($"while (!{r}.Eof)");
-        _w.Line($"int __key = {r}.UnsafeRead<int>();");
-        bool splitRegion = members.Count is > 0 and <= MaxSplitRegionMembers;
-        _w.Line(splitRegion ? $"{Core}Reader __m;" : $"var __m = {r}.ReadRegion();");
-        if (members.Count != 0)
+        if (members.Count == 0)
         {
-            // A member's value fills its entry exactly; an unknown member is skipped with its entry.
-            _w.Open("switch (__key)");
-            bool preservesContext = true;
-            for (int i = 0; i < members.Count; i++)
-            {
-                var member = members[i];
-                preservesContext &= PreservesReadContext(member);
-                _w.Line($"case {member.Key}:");
-                // Data written before a [NinoFormerName] rename; writes always use the current name.
-                foreach (int formerKey in member.FormerKeys)
-                    _w.Line($"case {formerKey}:");
-                using (_w.Indent())
-                {
-                    if (splitRegion)
-                        _w.Line($"__m = {r}.ReadRegion();");
-                    EmitMemberRead(member, "__m", inPlace);
-                    _w.Line("break;");
-                }
-            }
+            _w.Open($"while (!{r}.Eof)");
+            _w.Line($"{r}.UnsafeRead<int>();");
+            _w.Line($"{r}.ReadRegion();");
+            _w.Close();
+            return;
+        }
 
-            _w.Line("default:");
+        _w.Line("__keyed:");
+        _w.Open($"while (!{r}.Eof)");
+        _w.Open($"switch ({r}.UnsafeRead<int>())");
+        for (int i = 0; i < members.Count; i++)
+        {
+            var member = members[i];
+            _w.Line($"case {member.Key}:");
+            // Data written before a [NinoFormerName] rename; writes always use the current name.
+            foreach (int formerKey in member.FormerKeys)
+                _w.Line($"case {formerKey}:");
             using (_w.Indent())
             {
-                if (splitRegion)
-                    _w.Line($"{r}.ReadRegion();");
-                _w.Line("continue;");
+                // The rest of what the check in order takes at once.
+                if (KeyHeader(member) != null)
+                    _w.Line($"{CoreCompilerServices}NinoKeyedEntry.ReadLength(ref {r}, {member.Raw!.Bytes});");
+                if (KeyedLocal(member, i) is var (type, local))
+                    _w.Line($"{local} = {r}.UnsafeRead<{type}>();");
+                _w.Line($"goto __read{i};");
             }
-            _w.Close();
-            string end = preservesContext ? "if (!__m.Eof) " : "";
-            _w.Line($"{end}{r}.EndMember(in __m);");
         }
 
+        // A member this type does not have is skipped with its entry.
+        _w.Line("default:");
+        using (_w.Indent())
+        {
+            _w.Line($"{r}.ReadRegion();");
+            _w.Line("break;");
+        }
+        _w.Close();
+        _w.Close();
+    }
+
+    /// <summary>
+    /// The local a raw member read as it lies is stored from, and its type (a bool's byte, which its store checks);
+    /// null for a member read by a statement of its own.
+    /// </summary>
+    private static (string Type, string Local)? KeyedLocal(MemberModel member, int index) => member.Raw switch
+    {
+        { IsConstant: true, Read: RawRead.Bool } => ("byte", "__k" + index),
+        { IsConstant: true, Read: RawRead.Plain } => (member.TypeName, "__k" + index),
+        _ => null,
+    };
+
+    /// <summary>A member's entry after its key: a region that the value fills exactly.</summary>
+    private void EmitKeyedRegionRead(MemberModel member, string r, bool inPlace)
+    {
+        _w.Open();
+        _w.Line($"var __m = {r}.ReadRegion();");
+        EmitMemberRead(member, "__m", inPlace);
+        // A context-preserving member only needs the exact-length check.
+        string end = PreservesReadContext(member) ? "if (!__m.Eof) " : "";
+        _w.Line($"{end}{r}.EndMember(in __m);");
         _w.Close();
     }
 }

@@ -91,29 +91,27 @@ namespace Nino.Core.CompilerServices
     /// checks nothing in it. A part of a generated chain (<see cref="NinoGroup{T1,T2}"/>).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem, INinoFixedFlatBlock
+    public readonly struct NinoBlockAt<TMember, TCheck> : INinoPart, INinoFixedFlatBlock
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public bool SupportsCursorWrite => false;
+
+        /// <inheritdoc/>
+        public bool SupportsUnsafeWrite => true;
+
+        /// <inheritdoc/>
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => true;
+            get => default(TMember).Size;
         }
 
-        public int MaxCursorSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => RequiredWriteSpace;
-        }
-
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            int size = RequiredWriteSpace;
-            ref byte destination = ref cursor.Room(size, ref writer);
-            cursor.Advance(WriteAt(ref destination, size, ref item));
-        }
+        public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+            NinoArrayBufferWriter buffer) => at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), ref item);
 
         /// <inheritdoc/>
         public bool Leaves
@@ -148,19 +146,31 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, ref byte item)
         {
-            NinoUnsafe.Copy(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
+            if (_member.Size <= 64)
+                Unsafe.CopyBlockUnaligned(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
+            else
+                NinoUnsafe.Copy(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
             return _member.Size;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+            NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
+
+        /// <inheritdoc/>
+        public int FixedBytes
         {
-            int size = _member.Size;
-            if ((uint)available < (uint)size)
-                NinoThrow.EndOfData();
-            Read(ref source, ref item);
-            return size;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _member.Size;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+        {
+            Read(ref cursor.Take(_member.Size), ref item);
+            return true;
         }
 
         /// <summary>
@@ -172,7 +182,7 @@ namespace Nino.Core.CompilerServices
         /// its own before its branches fold, were most of what a case cost.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read(ref byte source, ref byte item)
+        public static void Read(ref byte source, scoped ref byte item)
         {
             default(TCheck).Check(ref source);
             Unsafe.CopyBlockUnaligned(ref default(TMember).Ref(ref item), ref source, (uint)default(TMember).Size);
@@ -180,8 +190,27 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>A closed generic class's proven block, written in address order on x64 for small bodies.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Ordered : INinoItem
+        public readonly struct Ordered : INinoPart
         {
+            /// <inheritdoc/>
+            public bool SupportsCursorWrite => false;
+
+            /// <inheritdoc/>
+            public bool SupportsUnsafeWrite => true;
+
+            /// <inheritdoc/>
+            public int WriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TMember).Size;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+                NinoArrayBufferWriter buffer) =>
+                at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), default(TMember).Size, ref item);
+
             /// <inheritdoc/>
             public bool Leaves
             {
@@ -223,6 +252,18 @@ namespace Nino.Core.CompilerServices
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
                 default(NinoBlockAt<TMember, TCheck>).ReadAt(ref source, available, ref item, fresh);
+
+            /// <inheritdoc/>
+            public int FixedBytes
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TMember).Size;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh) =>
+                default(NinoBlockAt<TMember, TCheck>).UnsafeRead(ref cursor, ref item, fresh);
 
 #if NET8_0_OR_GREATER
             // The size folds per generated member. The final word ends at the end of the body.

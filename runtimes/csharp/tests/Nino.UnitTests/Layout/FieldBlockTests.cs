@@ -7,8 +7,8 @@ using Nino.UnitTests.Subset.FieldBlocks;
 namespace Nino.UnitTests
 {
     /// <summary>
-    /// Raw class bodies copied as one block where the runtime lays the fields out as the body does
-    /// (<c>NinoBlockAt</c>), and written field by field where it does not: the bytes are the same either way.
+    /// Raw class bodies copied in blocks where the runtime lays fields out as the body does (<c>NinoBlockAt</c>), and
+    /// written field by field where it does not: the bytes are the same either way.
     /// </summary>
     [TestClass]
     public class FieldBlockTests
@@ -39,17 +39,35 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void ReorderedFieldsAreWrittenOneByOne()
+        public void ReorderedFieldsAreWrittenInTheirBlocks()
         {
             var value = new FieldBlockReordered { A = 7, B = 0x0102030405060708, C = 9 };
             var bytes = NinoSerializer.Serialize(value);
 
             CollectionAssert.AreEqual(Concat(new byte[] { 1, value.A }, BitConverter.GetBytes(value.B),
                 BitConverter.GetBytes(value.C)), bytes);
-            Assert.IsFalse(FlatTests.Checked<FieldBlockReordered>("Write"));
-            Assert.IsFalse(FlatTests.Checked<FieldBlockReordered>("Read"));
+            if (Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
+            {
+                Assert.IsTrue(FlatTests.Checked<FieldBlockReordered>("Write"));
+                Assert.IsTrue(FlatTests.Checked<FieldBlockReordered>("Read"));
+            }
+
             var read = NinoDeserializer.Deserialize<FieldBlockReordered>(bytes);
             Assert.AreEqual((value.A, value.B, value.C), (read.A, read.B, read.C));
+        }
+
+        [TestMethod]
+        public void FieldsThatNowhereAdjoinAreWrittenOneByOne()
+        {
+            var value = new FieldBlockAscending { A = 7, B = -8, C = 9, D = 0x0102030405060708 };
+            var bytes = NinoSerializer.Serialize(value);
+
+            CollectionAssert.AreEqual(Concat(new byte[] { 1, value.A }, BitConverter.GetBytes(value.B),
+                BitConverter.GetBytes(value.C), BitConverter.GetBytes(value.D)), bytes);
+            Assert.IsFalse(FlatTests.Checked<FieldBlockAscending>("Write"));
+            Assert.IsFalse(FlatTests.Checked<FieldBlockAscending>("Read"));
+            var read = NinoDeserializer.Deserialize<FieldBlockAscending>(bytes);
+            Assert.AreEqual((value.A, value.B, value.C, value.D), (read.A, read.B, read.C, read.D));
         }
 
         [TestMethod]
