@@ -268,14 +268,16 @@ namespace Nino.Core.Internal
 
             private static readonly int End = Plan?.End ?? 0;
 
-            // The values from a group's first one to the end of its loads or of its stores (Last). Worked out once:
-            // where the sizes are no constants to the JIT, Last took two divisions a call.
-            private static readonly int Reach = Plan == null ? 0 : typeof(TDirection) == typeof(NinoWrites)
-                ? Values(Unsafe.SizeOf<T>(), NinoBlockCollections.FixedSize<T, TFormatter>())
-                : Values(NinoBlockCollections.FixedSize<T, TFormatter>(), Unsafe.SizeOf<T>());
+            /// <summary>
+            /// The values from the last one a group may start at to the end of a run: its loads and its stores reach
+            /// over that many, those after its own <see cref="Group"/> to be moved one at a time.
+            /// </summary>
+            public static readonly int Reach = Math.Max(Values(End, typeof(TDirection) != typeof(NinoWrites)),
+                Values(Vectors * (Plan?.Width ?? 0), typeof(TDirection) == typeof(NinoWrites)));
 
-            private static int Values(int from, int to) =>
-                Math.Max((End + from - 1) / from, (Vectors * Plan.Width + to - 1) / to);
+            // From where the groups pay for their call and their two ends: a 16-byte group moves few values, so a run
+            // of little more than one does; 32-byte ones were only measured from three groups on.
+            private static readonly int Least = Start + Math.Max(Plan is { Width: 16 } ? Group + 5 : 3 * Group + 2, Reach);
 
             /// <summary>Six five-byte blocks per 32-byte store, with all loads inside their six values.</summary>
             public static readonly bool SixValuesPerStore =
@@ -341,19 +343,17 @@ namespace Nino.Core.Internal
             }
 
             /// <summary>
-            /// Whether <paramref name="count"/> values hold three groups past <see cref="Start"/> (and the values moved
-            /// alone to align the stores): fewer are moved one at a time.
+            /// Whether <paramref name="count"/> values are enough for groups: fewer are moved one at a time.
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static bool Worth(int count) => Enabled && count >= Start + 3 * Group + 2;
+            public static bool Worth(int count) => Enabled && count >= Least;
 
-            /// <summary>
-            /// The last of <paramref name="count"/> values a group may start at: its loads stay inside the source
-            /// (<paramref name="from"/> bytes a value) and its stores inside the destination (<paramref name="to"/>
-            /// bytes a value).
-            /// </summary>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static int Last(int count, int from, int to) => count - Reach;
+            // The values that many bytes reach over, as blocks or in memory.
+            private static int Values(int bytes, bool blocks)
+            {
+                int stride = blocks ? NinoBlockCollections.FixedSize<T, TFormatter>() : Unsafe.SizeOf<T>();
+                return bytes == 0 ? 0 : (bytes + stride - 1) / stride;
+            }
 
             private static NinoLanes Solve()
             {

@@ -147,6 +147,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   inline, as the JIT chose for rc.7, grew every read into an existing dictionary (PooledSimpleClass `__ReadBody` 2,731
   to 3,514 bytes, 127 to 189 stack accesses) and made `NinoDeserializePooled` no faster in an in-process timing loop
   (`benchmark`); not landed.
+- Fill a tuple of three or four vector registers (a table lookup's operand) field by field from locals, never through
+  its constructor, and compute those locals first. Why: the JIT always inlines a callee of at most 16 bytes of IL; a
+  two-field `ValueTuple` constructor has 15, one of three fields 22, of four 29: a call with its registers in memory
+  where the caller's budget or profile says so, and .NET 10 sends a tuple whose fields are assigned from ternaries
+  through the stack every round. Evidence (M4, `NinoBlockCollections.Table64`): 100 `(byte, int)` written took 246
+  instructions in a process that wrote only such arrays and 308 to 314 in one that wrote others too, main's code the
+  same; the ternaries 61 to 63 cycles against 32 on .NET 10. So time a kernel for several types and both directions in
+  one process as well as alone.
 
 ## Registers
 
@@ -407,6 +415,35 @@ where that is so, and its x64 sizes are listings, not throughput.
   not inline a property that calls one, so each value pays the call and the branch it should have removed is compiled.
   Evidence (#348, local Arm64 cycles over main 94bbf9f15, .NET 8): `NinoSerializer.Serialize` of an
   `(int, string, Guid)` 1.25 with the call in `Sized`, 1.00 with the field.
+  Read the field itself in the `if`: .NET 8 drops an arm while importing it only where the condition is a constant
+  there (an intrinsic, `BitConverter.IsLittleEndian`, an initialized `static readonly` field), not a property's result
+  or a `bool` local. An arm it imports takes the address of the caller's `T?`, which then stays in memory. Evidence
+  (M4, .NET 8, a new `decimal?`, a type the test rules out): `NullableWords<T>.Applies` as a property over the sizes
+  61.4 → 67.5 instructions and 9.1-9.4 → 11.3 cycles, as a field 61.5 and 9.15; .NET 10 ran 3 to 4 instructions more
+  without losing cycles, .NET 11 none. Time such a test on .NET 8 and 10 with the types it rules out.
+- Read a generic class's `static readonly` on the path every call takes, not only in an arm that may run for the first
+  time after Tier1. Why: the JIT folds the field and drops the class-init check only if the class is initialized when
+  it compiles the method, and it never compiles a Tier1 method again: the arm keeps a helper call and a load per static
+  for good. Have one field hold every fact, too. Evidence (M4, .NET 11; members null until Tier1, then present; main →
+  `NullableWords<T>` with one field a direction): a new `DateTime?` 96 → 57 instructions (14.5 → 7.7 cycles), `Guid?`
+  73 → 66 (14.9 → 11.6), a class of eight `T?` members 642 → 486 (91 → 69). What is left is that field, still read in
+  the present arm only: a trial that read it on every path of `Reader.ReadNullableRaw` took the `DateTime?` in 39 (not
+  landed), one that ruled out the 8-byte `T?` by size first the class in 413 (56), but slowed .NET 8 (the bullet
+  above). Time a nullable or optional member this way as well as present from the start.
+- List and time a kernel on .NET 8 and 10 too: the benchmarks run on .NET 11 only, and none of these showed there (M4,
+  the block kernels):
+  - .NET 8: `bool write = typeof(TDirection) == typeof(NinoWrites)` in a local is no constant (43 → 189 cycles for a
+    run); the `typeof` test inside each ternary folds. Ternaries assigned to `out` parameters became branches with
+    stack traffic.
+  - .NET 8: `BitOperations.TrailingZeroCount` and `Log2` of constants ran at run time (31 to 49 instructions).
+  - .NET 8: a vector intrinsic whose immediate is computed is a call (2 to 3.4 times the time): pass a literal, a
+    constant argument, a `static readonly int` read in place, or a `switch` with constant arms.
+  - .NET 8: a parameter used as the loop variable kept the loop's test at the top (3 instructions, 6 cycles a round).
+  - .NET 10: an empty constant loop with a call in it kept its saved registers. Write `if (Start > 0)` around it (12
+    instructions, 26.4 → 21.1 cycles). .NET 8 did the same for a loop of one round with a cold call.
+- Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
+  only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
+  `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
 - Put the test that removes a branch in the `if` itself and make it ask about a type: `typeof(TFormatter) ==
   typeof(X)`, `typeof(T).IsValueType`, `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()`, in front of any test that
   is a property, a `static readonly` field or a local. Why: only these fold while the branch is imported, in shared

@@ -134,34 +134,43 @@ namespace Nino.UnitTests
         public void MaskedCopyMatchesTheMaskAtEveryLengthAndAlignment()
         {
             var random = new System.Random(7);
-            foreach (int size in new[] { 2, 3, 12, 16, 24, 40, 64, 72 })
+            // Sizes whose masks repeat after 1 to 7 vectors and after more; counts on both sides of one round and of two.
+            foreach (int size in new[] { 2, 3, 8, 12, 16, 20, 24, 28, 36, 40, 56, 64, 72, 104 })
             {
                 var pattern = new byte[size];
                 for (int i = 0; i < size; i++)
                     pattern[i] = (byte)(i % 3 == 1 ? 0 : 0xFF);
                 var mask = NinoMask.Create(pattern);
                 Assert.IsNotNull(mask);
-                foreach (int count in new[] { 0, 1, 2, 3, 5, 8, 13, 33, 100 })
+                foreach (int count in Enumerable.Range(0, 14).Concat(new[] { 17, 33, 64, 100 }))
                 {
                     for (int offset = 0; offset < 8; offset++)
                     {
-                        var src = new byte[count * size];
+                        int from = offset * 5 % 16;
+                        var src = new byte[from + count * size + 1];
                         random.NextBytes(src);
                         var dst = new byte[offset + src.Length + 8];
                         random.NextBytes(dst);
                         var expected = (byte[])dst.Clone();
-                        for (int i = 0; i < src.Length; i++)
-                            expected[offset + i] = (byte)(src[i] & pattern[i % size]);
-                        if (src.Length != 0)
-                            mask.Copy(ref dst[offset], ref src[0], count);
+                        for (int i = 0; i < count * size; i++)
+                            expected[offset + i] = (byte)(src[from + i] & pattern[i % size]);
+                        if (count != 0)
+                            mask.Copy(ref dst[offset], ref src[from], count);
                         CollectionAssert.AreEqual(expected, dst, $"size {size}, count {count}, offset {offset}");
 
-                        // In place: only the padding changes.
-                        var inPlace = (byte[])src.Clone();
-                        if (inPlace.Length != 0)
-                            mask.Clear(ref inPlace[0], count);
-                        for (int i = 0; i < src.Length; i++)
-                            Assert.AreEqual((byte)(src[i] & pattern[i % size]), inPlace[i]);
+                        // In place, by the copy over its own bytes and by the clear: only the padding changes.
+                        expected = (byte[])src.Clone();
+                        for (int i = 0; i < count * size; i++)
+                            expected[from + i] &= pattern[i % size];
+                        var copied = (byte[])src.Clone();
+                        if (count != 0)
+                        {
+                            mask.Copy(ref copied[from], ref copied[from], count);
+                            mask.Clear(ref src[from], count);
+                        }
+
+                        CollectionAssert.AreEqual(expected, copied, $"copy in place: size {size}, count {count}");
+                        CollectionAssert.AreEqual(expected, src, $"clear: size {size}, count {count}");
                     }
                 }
             }

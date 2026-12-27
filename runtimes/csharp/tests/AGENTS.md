@@ -103,7 +103,8 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
 Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
-                             (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs,
+                             (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs
+                             (BlockStructTests: their kernels too, runs of every length between inaccessible pages),
                              composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
                              pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
                              composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
@@ -142,7 +143,7 @@ Platforms/                   Unity (UnityTypesTests against the UnityEngine stub
                              assemblies, IL2CPP's split generic struct layouts (Il2CppSplitLayoutTests: the refusal
                              rule, the generator's SplitLayouts, NinoLayoutOffsets against reflection), the NinoKernels hook, ET framework collection shapes
 Infrastructure/              shared helpers: Rt (round trips, FromHex/ToHex, OnSmallStack), GuardedMemory (bytes placed
-                             against an inaccessible page, so a read past them crashes), SharedTypes,
+                             right before or after an inaccessible page, so a read past them crashes), SharedTypes,
                              TestCompilation, TestReferences (the analyzer tests' references, created once),
                              MSTestSettings (classes run in parallel)
 Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTypes, the

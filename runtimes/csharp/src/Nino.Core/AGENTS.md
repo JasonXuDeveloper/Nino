@@ -400,10 +400,12 @@ BclDictionaries.cs           runtime-owned concurrent and sorted dictionaries, g
 ```
 NinoBlockBytes.cs            a value's bytes matched to its block's, built once per type for the plans
 NinoBlockCollections.cs      collections of block values (INinoFormatter.BlockMap): whole-block reads and writes, value
-                             by value or through a kernel; the vector paths (.NET 8+) in the files below
+                             by value or through a kernel; prefixes of values as whole vectors (Arm64), where a long
+                             run's groups start (AlignedRun); the other vector paths (.NET 8+) in the files below
 NinoBlockCollections.Groups.cs     AVX-512: groups by two-source permutes, pairs (PerPair)
 NinoBlockCollections.Lanes.cs      groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, Wasm), as LanePlan describes
-NinoBlockCollections.Permute64.cs  values moved by one 64-byte permute each step (AVX-512 VBMI, Arm64 table lookups)
+NinoBlockCollections.Permute64.cs  values moved by one 64-byte permute each step (AVX-512 VBMI, Arm64 table lookups), a
+                             short run by one 16-byte lookup a store (Arm64)
 NinoBlockPlan.cs             NinoBlockPlan<T, TFormatter>: the per-type block plan (the formatter's FixedSize and
                              BlockMap read once), its flags and tables as static
                              fields in initialization order (KernelTables in the netstandard2.1 build)
@@ -424,7 +426,7 @@ NinoLayoutCore.cs            the struct layout algorithm shared with the generat
                              (one runtime's rules; Canonical), Measure, CoreCLR's auto layout (PlaceAuto)
 NinoMask.Cleared.cs          AVX-512 cleared copies and their tables
 NinoMask.Lanes.cs            lane masks, periods and vector operations
-NinoMask.Copy.cs             masked copy, scalar word loops and absent values
+NinoMask.Copy.cs             masked copy in rounds of whole elements, scalar word loops and absent values
 NinoMask.cs                  NinoMask: padding, and Nullable values without one, cleared while copying values to the wire
                              (vector masks, 8-byte words; CopyCleared: both in one pass with AVX-512 VBMI and GFNI)
 ObjectFields.cs              an object's fields at byte offsets

@@ -41,8 +41,8 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The masked copy (<see cref="CopyVectors{TVector, TOps}"/>, aligned to the source) with the absent values cleared
-        /// in the same pass, for elements whose values are lanes of <see cref="_laneDistance"/> bytes each with its
+        /// The masked copy (<see cref="CopyRounds{TVector, TOps, TRound}"/>, aligned to the source) with the absent values
+        /// cleared in the same pass, for elements whose values are lanes of <see cref="_laneDistance"/> bytes each with its
         /// flag at the start of the lane before: each vector is also loaded that many bytes earlier, where every
         /// value lane finds its flag lane, tested by one compare of lanes of that width. Without it the values were
         /// cleared element by element after the copy: 1,000 structs of an int, a long? and a double? took 3.3 us on
@@ -516,6 +516,18 @@ namespace Nino.Core.Internal
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public Vector128<byte> Absent(Vector128<byte> flags) => Vector128.Equals(flags, Vector128<byte>.Zero);
+        }
+
+        /// <summary>
+        /// <c>end % period</c> from the loop's state, without a division (an <c>idiv</c> of about 12 cycles, 5% of
+        /// copying 1,000 8-byte structs): <paramref name="m"/> is <paramref name="i"/> % <paramref name="period"/>,
+        /// and the last vector at <paramref name="end"/> starts less than a vector before <paramref name="i"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint TailOffset(nuint m, nuint i, nuint end, nuint period)
+        {
+            nuint back = i - end;
+            return m >= back ? m - back : m + period - back;
         }
     }
 }

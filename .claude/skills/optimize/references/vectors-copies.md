@@ -30,9 +30,9 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - Skip the copy of an empty growing writer; copy byte writer results up to 64 bytes inline (M4).
 - Keep per-segment reservations and the per-segment Writer for `ReadOnlySequence` writes (M4).
 - In the masked copy: full words in the scalar tail with the indexed loop and the predictable wrap branch; paired
-  loads for one-, two- and three-word periods; 512/256/128-bit adapters; head and tail for one to two vectors; the
-  final store owning a one-vector period; the inclusive multi-vector bound and the phase check kept; mask tables built
-  by doubling with the modulo loop (M4 timings; x64 listings).
+  loads for one-, two- and three-word periods; 512/256/128-bit adapters; head and tail for one to two vectors; above
+  that rounds of whole elements with every mask in a register and an overlapping last round; mask tables built by
+  doubling with the modulo loop (M4 timings; x64 listings).
 
 - On x64 copy a run element's raw body (presence byte, then 8 to 64 bytes, so the body lands at every alignment) as
   address-ordered 8-byte words only for the block a closed generic sealed class gets (`NinoBlockAt<,>.Ordered`);
@@ -173,6 +173,14 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
     string and raw-array callers preserved sampled FullOpts sizes but moved default-JIT controls: 23-character Latin-1
     reuse slowed until both string call sites were restored, and fresh 96-byte array writes slowed by about 5%. Leave
     those gates local (`78f93168`).
+- Look for a struct of 17 to 32 bytes stored at a constant offset (`NinoUnsafe.WriteIn`, a raw member inside a body)
+  when an Arm64 write takes more cycles at the same instruction count. The JIT splits that copy where the *offset*, not
+  the address, is a multiple of 16: 32 bytes at offset 59 become 8 + 16 + 16 bytes that overlap, seven instructions.
+  Alone that costs about a cycle. With the writer's count stored and read back in the same call it costs 6 to 8, so
+  time the whole call, not only its stores. Two whole `Vector128` loads and stores took
+  `NinoNullableSerializeNullableFields` from 76 to 68 instructions and from 27.1 to 18.8 cycles on the M4 (0.78 to 1.13
+  of main), the array of 100 objects to 1.12, with the same x64 code in every caller. Not in the tree: Neoverse N2 and
+  V3 have not timed it.
 
 ## Long copies and writers
 
@@ -182,7 +190,19 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   Guids 247 to 207. Under default tiering ints were on par, and on Neoverse-N2 `SerializeInts10000` lost 17%
   (runner A/B 49472782373: base/head 0.83; x64 on par). This is the same split as the aligned nullable-slot
   prologue, which also lost on N2. Apple tolerates the extra loop control; N2 does not. The x64 raw copy already
-  aligns the destination to 32 or 64 bytes.
+  aligns the destination to 32 or 64 bytes. On the M4 this is the whole gap of writing 1,000 `NinoNullable<T>`
+  behind MemoryPack's `SafeNullable<T>` (one copy of 8,000 to 32,000 bytes, seven element types, equal instruction
+  counts): 1.37 to 1.48 times its cycles, but 0.93 to 1.11 with aligned stores and 0.95 to 1.04 with `Memmove` from
+  1 KB on. The masked copy splits the same way and keeps its aligned loads until an N2 runner says otherwise: with
+  aligned stores `PaddedRaws1000` wrote in 663 cycles against 890 on the M4 and `RawNullables` in 1,712 against
+  2,176, but `PaddedRaws32` in 42 against 37.
+
+- Leave a case that is one copy alone, and prove such a limit by timing the case and a bare copy of the same bytes
+  between the same arrays in turns in one process. Evidence (M4, .NET 11): writing 40,000 and 80,000 bytes
+  (`SerializeInts10000`, `SerializeDoubles10000`) runs 18 to 47 instructions more than `Memmove` alone in the same
+  cycles, reading them no more than 40; reading 32 or 1,000 padded structs costs an uninitialized array and its copy
+  (32: 346 instructions and 85 cycles against 353 and 90). The place of the arrays moves these cases by 10 to 20 %
+  from process to process, more than is left to win.
 
 - Use 64-byte vectors through 32 KiB and 32-byte vectors through 1 MiB for existing storage.
   Use Memmove for fresh uninitialized arrays from the allocation threshold. Check the old vendor-specific
@@ -309,40 +329,42 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   39 M4 cases and five emulated x64 cases, with zero steady-state allocation. The 512-bit specialization passed 57
   software checks for dirty padding and destination bounds. Native AVX-512 throughput was unmeasured.
 - Select fixed 512-, 256-, and 128-bit adapters for the managed masked copy in that order. Keep the existing 512-bit
-  CPU policy. Repeat the mask for the widest eligible adapter and retain a phase period per width, so shorter inputs
-  can use the same table at a narrower width. The netstandard path keeps its existing native hook and numeric-vector
-  adapter. The shared copy loop passed 12,042 forced-width, stride and offset cases. All 48 public wire outputs
-  matched with zero steady allocation. An apparent two-element slowdown did not reproduce with isolated longer warmup
-  and identical-binary controls. Arm64 throughput and first use were broadly flat. Copy grew from 508 to 559 IL bytes
-  while its Arm64 listing fell from 460 to 412 bytes. The loop stayed at 761 IL and 456 Arm64 bytes. The x64 audit
+  CPU policy. Repeat the mask over a round of the widest eligible adapter; a run shorter than that round reads the same
+  table from its start, at the widest width it fills. The netstandard path keeps its existing native hook and
+  numeric-vector adapter. The shared copy loop passed 12,042 forced-width, stride and offset cases. All 48 public wire
+  outputs matched with zero steady allocation. An apparent two-element slowdown did not reproduce with isolated longer
+  warmup and identical-binary controls. Arm64 throughput and first use were broadly flat. Copy grew from 508 to 559 IL
+  bytes while its Arm64 listing fell from 460 to 412 bytes. The loop stayed at 761 IL and 456 Arm64 bytes. The x64 audit
   emitted 325/318/366-byte kernels at the corresponding 128/256/512-bit ceilings. Native x64 throughput remains
   unmeasured.
-- Let the final store own the vector at the end of a one-vector mask period. Skipping the tail with an extra branch
-  slowed a 48-byte block with a 12-byte stride by about 8%, even when the branch was limited to one-vector periods.
-  Make the aligned body's bound exclusive instead, including its Arm64 paired loop. Four M4 pairs improved the 48-byte
-  aligned kernel by 4–8%, with an identical-binary control near flat by median. The public writer, the 12-byte stride
-  and the 64 KiB boundary had mixed timing. IL grew from 758 to 761 bytes, with Arm64 and emulated AVX2 FullOpts
-  unchanged at 456 and 324 bytes. Wire bytes and destination sentinels matched across 128-bit, emulated AVX2 and
-  software 512-bit probes.
-- Keep the inclusive loop when a mask spans several vectors. Making it exclusive took 27–33% less time for an aligned
-  192-byte kernel probe but increased the aligned 48-byte time by 8% by median across four M4 pairs. Using the tail's
-  absolute offset in the first period did not fix the 48-byte result and increased the aligned 60-byte time by 15%.
-  Keeping the inclusive bound within the first period removed the repeatable 48-byte penalty, but the 192-byte public
-  writer and 64 KiB boundary gains did not repeat. The three candidates used 761, 774 and 777 IL bytes against 761,
-  with Arm64 FullOpts at 456, 472 and 460 bytes against 456 and emulated AVX2 at 324, 334 and 333 against 324. All
-  matched dirty-padding wire bytes and steady allocations. The candidates were withdrawn. The retry against `5069bda0`
-  confirmed the short aligned penalty. The exclusive bound slowed three of four 48-byte direct comparisons by 7–9%,
-  with A/A within 2%. Keeping the inclusive branch opcode by comparing against `end - 1` moved the penalty to the
-  unaligned 96-byte case (11–16% slower in three pairs). Public writes and first use varied. The exclusive-bound audit
-  kept 761 IL, 456 Arm64 and 325/318/366 offline x64 bytes at the three width ceilings. It matched all 57 wire
-  outputs, 12,042 software cases and the five targeted configurations. Withdraw both retries.
-- Keep the initial phase check on the multi-vector loop for now. Its condition cannot fire because the initial offset
-  is at most one vector and the period is strictly wider. Removing it nevertheless changed Arm64 register choice and
-  loop alignment. Four longer M4 default-JIT pairs slowed the aligned 192-byte kernel by 31–68%, versus -12% to +24%
-  for the identical-binary control. The unaligned and near-64 KiB cases varied. The change removed 13 IL bytes and 7
-  bytes from the emulated AVX2 FullOpts listing, with Arm64 still at 456 bytes. All 54 local wire cases and three
-  emulated AVX2 cases matched, including the software 512-bit path and destination sentinels. Steady-state allocation
-  was zero. The candidate was withdrawn.
+- Copy a masked run in rounds of whole elements, every mask of a round in a register and one pointer compare a round
+  (`NinoMask.CopyRounds`), the last round ending where the run does. A round is the elements' period in vectors,
+  repeated to at least four of them, so its vectors have the same masks each time: four to seven stay in registers
+  (`Round4` to `Round7`), a longer round loads each where it is used, and a run shorter than a round goes in pairs
+  (`CopyPartRound`). Why: the loop before loaded a mask, wrapped its offset and tested its index for every vector, ten
+  x64 instructions each; five vectors now take 14, without a stack access or a call. Evidence (M4, .NET 11, the copy
+  alone, that loop → this one, median cycles; x64 listed for SSSE3, AVX2 and AVX-512, not timed):
+
+  | Elements | Instructions | 8 pairs of buffers in turn | 512 pairs |
+  |---|---|---|---|
+  | 8 bytes, 32 / 1,000 | 161 → 127 / 2,097 → 1,579 | 24 → 24 / 607 → 596 | 29 → 31 / 696 → 679 |
+  | 12 bytes, 32 / 1,000 | 333 → 150 / 8,077 → 2,086 | 42 → 25 / 1,046 → 810 | 46 → 38 / 1,175 → 917 |
+  | 16 bytes, 32 / 1,000 | 225 → 175 / 4,097 → 3,079 | 38 → 38 / 1,011 → 1,035 | 47 → 44 / 1,142 → 1,118 |
+  | 24 bytes, 32 / 1,000 | 589 → 214 / 16,078 → 4,087 | 68 → 45 / 2,049 → 1,463 | 77 → 63 / 2,410 → 1,632 |
+  | 40 bytes, 32 / 1,000 | 909 → 324 / 26,079 → 7,585 | 102 → 76 / 3,094 → 2,253 | 124 → 101 / 4,173 → 2,645 |
+  | 72 bytes, 32 / 1,000 | 1,549 → 1,122 / 46,080 → 32,584 | 188 → 144 / 5,300 → 4,637 | 206 → 186 / 6,437 → 5,795 |
+
+  `PaddedRaws100000` (1.6 MB) takes 25 % fewer instructions in the same cycles, those of a bare copy of its bytes:
+  memory bounds it. The old loop's bounds could not be tuned one by one: an exclusive bound, a skipped tail and a
+  dropped phase check each won at one size (4 to 33 %) and lost at another (7 to 68 %).
+- Time the masked copy in several processes, over changing buffers and with the run lengths drawn at random too. Why:
+  100 elements of 8 bytes took 48 to 52 cycles in five processes, as the old loop, and 59 and 68 in two others (about one
+  mispredicted loop exit per copy); two elements of 72 to 120 bytes take 18 to 27 cycles in one process and 35 to 45 in
+  the next at the same instructions (the old loop 23 to 30 in each). Leave a round of eight or more vectors in its loop
+  of pairs. Lost on the M4: pairs with an overlapping end, or four vectors a time (1.25 to 1.8 times the cycles at 1,000
+  elements); the start and the end of a run in fours (1.1 to 1.2 times); one round copied as a part round (two or three
+  elements at random 0.8 of the old loop's speed against 1.0 to 1.1). The first vector stored behind the rounds instead
+  of before them took 0.83 to 1.08 of the cycles, within 3 % in 29 of 36 cases: not worth a second order.
 - Build repeated mask tables by doubling a filled prefix. The last copy can be partial, and each earlier copy
   preserves the mask phase. Four M4 default-JIT pairs reduced warmed `NinoMask.Create` medians by 36–51% for 8-, 12-
   and 24-byte masks, with equal allocations. The one-byte repeat and first public write varied within their
