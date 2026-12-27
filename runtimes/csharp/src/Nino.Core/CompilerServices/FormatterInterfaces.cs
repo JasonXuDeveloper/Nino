@@ -67,9 +67,10 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
-    /// Generated formatters of classes whose body is one block of raw members (<see cref="BodySize"/> bytes, a
-    /// JIT-time constant). The type id or presence byte in front of it is written into the same reservation (one
-    /// capacity check rather than two: see <see cref="NinoObject"/>'s <c>...Raw</c> methods).
+    /// Generated formatters of classes whose body always takes <see cref="BodySize"/> bytes, a JIT-time constant: one
+    /// block of raw members, or members of fixed sizes one after the other. The type id or presence byte in front of
+    /// it is written into the same reservation (one capacity check rather than two: see <see cref="NinoObject"/>'s
+    /// <c>...Raw</c> methods).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoRawBodyFormatter<T> : INinoBodyFormatter<T>

@@ -31,9 +31,62 @@ internal sealed partial class BodyEmitter
         (m.DispatchesSubtypes || m.Inheritance.NinoBaseClasses.Length != 0 ||
          m.Inheritance.NinoInterfaces.Length != 0 || m.Inheritance.NinoGenericAncestors.Length != 0);
 
-    internal static bool CanReadRawDispatch(TypeModel m) =>
-        m.Kind == FormatterKind.SealedClass && m.RawBodyFields && !m.Construction.Recreate &&
-        !m.Pooled && DispatchPrefixSize(m) > 0;
+    /// <summary>
+    /// How a polymorphic run reads the body at its cursor (<see cref="EmitCursorRead"/>), or null for a body it reads
+    /// through the reader: one whose size is not known before it is read, or whose object is made from its values.
+    /// </summary>
+    internal static CursorRead? CursorReadOf(TypeModel m)
+    {
+        if (!HasDispatchRead(m) || !(m.RawBody || m.FixedBody) || m.Construction.Recreate || m.Pooled)
+            return null;
+
+        int bytes = 0;
+        bool constant = true;
+        foreach (var member in m.Members)
+        {
+            // A generated struct has the block read only where its own members allow one.
+            if (member.Raw == null && !IsItem(m, member))
+                return null;
+            if (member.Raw is { IsConstant: true } raw)
+                bytes += raw.Bytes;
+            else
+                constant = false;
+        }
+
+        return new CursorRead(bytes, constant, ReadsBlock(m));
+    }
+
+    // One field has no layout to prove and is one load and one store either way.
+    private static bool ReadsBlock(TypeModel m) => m.RawBodyFields && m.Members.Length > 1;
+
+    /// <summary>
+    /// What a case of a polymorphic run calls for a body of fixed size (<see cref="CursorReadOf"/>): the object an
+    /// empty slot gets, and the read of the body into it from an item at the run's cursor, which starts with the type
+    /// id. The caller checked that the item is whole.
+    /// </summary>
+    private void EmitCursorRead(CursorRead read)
+    {
+        const int typeId = sizeof(int);
+        var (offsets, size) = FixedLayout(emitOffsets: true, typeId);
+        if (!read.IsConstant)
+            _w.Line($"internal static int __ItemSize {{ {_names.Inline} get => {size}; }}");
+        _w.Line(_names.Inline);
+        _w.Line($"internal static {T} __New() => {Create(_m, _names.CompactSyntax)};");
+        _w.Line(_names.Inline);
+        _w.Open($"internal static void __ReadItem(ref byte item, {T} value, bool contiguous)");
+        if (read.Block)
+        {
+            _w.Open("if (contiguous)");
+            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {CoreCompilerServices}NinoUnsafe.Add(ref item, {typeId}), " +
+                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));");
+            _w.Line("return;");
+            _w.Close();
+            _w.Line();
+        }
+
+        EmitFixedReads(offsets, "item");
+        _w.Close();
+    }
 
     // Only the leading fixed block can use the outer reader's bounds. Framed bodies have their own
     // boundary. The raw-field path reads its whole block even when the field-by-field path delegates.
@@ -68,30 +121,12 @@ internal sealed partial class BodyEmitter
     {
         if (!_mode.Shallow && HasDispatchRead(_m))
         {
+            if (CursorReadOf(_m) is { } cursorRead)
+                EmitCursorRead(cursorRead);
             int size = DispatchPrefixSize(_m);
             _w.Line($"internal const int __DispatchPrefixSize = {size.ToString(CultureInfo.InvariantCulture)};");
             if (size != 0)
             {
-                if (CanReadRawDispatch(_m))
-                {
-                    _w.Line(_names.Inline);
-                    _w.Open($"internal static int __ReadRawDispatch(ref byte source, int available, ref {T} value, {T} existing, bool contiguous)");
-                    _w.Line($"if (available < {size}) return -1;");
-                    _w.Line("if (existing == null)");
-                    _w.IndentedLine($"value = existing = {Create(_m, _names.CompactSyntax)};");
-                    _w.Open("if (contiguous)");
-                    _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref source, " +
-                            $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref existing));");
-                    _w.Close();
-                    _w.Open("else");
-                    var members = new MemberRange(_m.Members, 0, _m.Members.Length);
-                    var block = new RawBlock(members);
-                    for (int i = 0; i < members.Count; i++)
-                        _w.Line(Set(_m, members[i], "existing", ReadRaw(members[i], "source", block.Offsets[i])));
-                    _w.Close();
-                    _w.Line($"return {size};");
-                    _w.Close();
-                }
                 string parameters = Signature.ReadParameters(T);
                 _w.Line(EmitForwardersReturningSignature("ReadBody", parameters) +
                         " => __ReadDispatchBody(ref reader, ref value, false);");

@@ -110,7 +110,7 @@ namespace Nino.Core.Internal
                 if (shortText || n <= 16)
                 {
                     var v = LoadMasked16(ref chars, n);
-                    if ((v & Vector256.Create((ushort)0xFF00)) == Vector256<ushort>.Zero)
+                    if ((v & Vector256.Create(NotLatin1)) == Vector256<ushort>.Zero)
                     {
                         StoreNarrow16(ref body, v);
                         destination = (byte)(length * 2 + 1);
@@ -128,13 +128,11 @@ namespace Nino.Core.Internal
             {
                 if (!shortText && n > 16)
                 {
-                    if (HasArm64 && BitConverter.IsLittleEndian && (uint)(length - 64) < 32768 - 64)
-                        return WriteLatin1Header16Arm64(ref destination, ref chars, length);
                     if (Vector256.IsHardwareAccelerated && (uint)(length - 32) < 32)
                         return WriteMedium256(ref destination, ref chars, n);
                     return WriteLong(ref destination, ref chars, length);
                 }
-                if (!Narrow8To16(ref Unsafe.As<char, ushort>(ref chars), ref body, n))
+                if (!Narrow8To16(ref Unsafe.As<char, ushort>(ref chars), ref body, n, NotLatin1))
                     return WriteUtf16(ref destination, ref chars, length);
             }
             else
@@ -142,7 +140,7 @@ namespace Nino.Core.Internal
             {
                 if (n >= 8)
                     return WriteLong(ref destination, ref chars, length);
-                if (!NarrowSmall(ref chars, ref body, n))
+                if (!NarrowSmall(ref chars, ref body, n, NotLatin1))
                     return WriteUtf16(ref destination, ref chars, length);
             }
 
@@ -159,10 +157,9 @@ namespace Nino.Core.Internal
             if (length > 63)
                 return WriteLonger(ref destination, ref chars, length);
 #if NET8_0_OR_GREATER
-            // 17 to 63 chars: at most four 128-bit steps, faster than Ascii.FromUtf16's setup (a URL of 53 chars took
-            // 10% longer through it, as the header was moved to its odd offset).
             bool narrowed = Vector128.IsHardwareAccelerated
-                ? Narrow16s(ref Unsafe.As<char, ushort>(ref chars), ref Unsafe.Add(ref destination, 1), (uint)length)
+                ? NarrowMedium(ref Unsafe.As<char, ushort>(ref chars), ref Unsafe.Add(ref destination, 1), (uint)length,
+                    NotLatin1) == length
                 : Narrow(ref chars, ref Unsafe.Add(ref destination, 1), (uint)length);
             if (!narrowed)
             {
@@ -197,7 +194,7 @@ namespace Nino.Core.Internal
                 ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
                 var first = Vector256.LoadUnsafe(ref source);
                 var last = Vector256.LoadUnsafe(ref source, (uint)length - 16);
-                if (((first | last) & Vector256.Create((ushort)0xFF00)) != Vector256<ushort>.Zero)
+                if (((first | last) & Vector256.Create(NotLatin1)) != Vector256<ushort>.Zero)
                     return WriteUtf16(ref destination, ref chars, length);
                 StoreNarrow16(ref Unsafe.Add(ref destination, 1), first);
                 StoreNarrow16(ref Unsafe.Add(ref destination, length - 15), last);
@@ -230,52 +227,13 @@ namespace Nino.Core.Internal
         }
 #endif
 
-#if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private static int WriteLatin1Header16Arm64(ref byte destination, ref char chars, int length)
-        {
-            ref byte body = ref Unsafe.Add(ref destination, 3);
-            if (System.Text.Ascii.FromUtf16(MemoryMarshal.CreateReadOnlySpan(ref chars, length),
-                    MemoryMarshal.CreateSpan(ref body, length), out int written) != System.Buffers.OperationStatus.Done &&
-                !NarrowAfterAscii(ref Unsafe.As<char, ushort>(ref chars), ref body, (uint)length, written))
-                return WriteUtf16(ref destination, ref chars, length);
-            destination = Header16;
-            NinoUnsafe.Write(ref destination, 1, (ushort)(length * 2 + 1));
-            return length + 3;
-        }
-#endif
-
         // 64 chars or more: the header's size depends on the length only (2n and 2n + 1 take as many bytes).
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int WriteLonger(ref byte destination, ref char chars, int length)
         {
             uint header = (uint)length * 2;
             int start = HeaderSize(header);
-            ref byte body = ref Unsafe.Add(ref destination, start);
-            bool narrowed;
-#if NET8_0_OR_GREATER
-            if (HasMediumAsciiKernel(length))
-            {
-                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-                int written = NarrowMediumAscii(ref source, ref body, length);
-                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
-            }
-            else
-            // The unaligned kernel wins on the page's shorter records. Large strings benefit from CoreLib's
-            // aligned stores, and the 1,000-char case regressed on Zen 3 and Zen 4.
-            if (System.Runtime.Intrinsics.X86.Avx2.IsSupported && length < 512)
-            {
-                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-                int written = System.Runtime.Intrinsics.X86.Avx512BW.IsSupported && Prefer512
-                    ? NarrowAsciiAvx512(ref source, ref body, length)
-                    : NarrowAsciiAvx2(ref source, ref body, length);
-                narrowed = written == length || NarrowAfterAscii(ref source, ref body, (uint)length, written);
-            }
-            else
-#endif
-                narrowed = Narrow(ref chars, ref body, (uint)length);
-
-            if (!narrowed)
+            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
                 return WriteUtf16(ref destination, ref chars, length);
             WriteHeader(ref destination, header + 1);
             return start + length;
@@ -405,7 +363,6 @@ namespace Nino.Core.Internal
             if (available <= 0)
                 NinoThrow.EndOfData();
             uint header = source;
-            ref byte chars = ref Unsafe.Add(ref source, 1);
             // A one-byte header (up to 63 chars) inline, with the chars at a constant offset; longer out of line.
             // Latin-1 (an odd header of 3 to 127) is one test, as it was with the int32 header: (header - 3) rotated
             // right by one is below 63 exactly then (an even difference below 125; an odd one sets the top bit).
@@ -416,9 +373,10 @@ namespace Nino.Core.Internal
                 // One bounds check: the string is only allocated after it.
                 if (length >= (uint)available)
                     NinoThrow.EndOfData();
-                string value = current != null && current.Length == (int)length && SameLatin1(ref chars, current)
+                string value = current != null && current.Length == (int)length &&
+                               SameLatin1(ref Unsafe.Add(ref source, 1), current)
                     ? current
-                    : NewLatin1(ref chars, (int)length, share);
+                    : NewLatin1(ref source, 1, (int)length, share);
                 return new SizedString(value, 1 + (int)length);
             }
 
@@ -430,9 +388,10 @@ namespace Nino.Core.Internal
                 uint bytes = length * sizeof(char);
                 if (bytes >= (uint)available)
                     NinoThrow.EndOfData();
-                string value = current != null && current.Length == (int)length && SameChars(ref chars, current)
+                string value = current != null && current.Length == (int)length &&
+                               SameChars(ref Unsafe.Add(ref source, 1), current)
                     ? current
-                    : New(ref chars, (int)length);
+                    : New(ref Unsafe.Add(ref source, 1), (int)length);
                 return new SizedString(value, 1 + (int)bytes);
             }
 
@@ -522,7 +481,7 @@ namespace Nino.Core.Internal
                     size = start + (int)length;
                     return current != null && current.Length == (int)length && SameLongLatin1(ref chars, current)
                         ? current
-                        : NewLatin1(ref chars, (int)length, longHeader: true);
+                        : NewLatin1(ref chars, 0, (int)length);
                 }
 
                 ulong bytes = (ulong)length * sizeof(char);

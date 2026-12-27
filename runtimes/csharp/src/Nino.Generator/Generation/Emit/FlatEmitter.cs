@@ -29,7 +29,7 @@ internal static class FlatEmitter
         {
             if (item.Kind == FlatItemKind.Block && item.Count > 1)
             {
-                var first = m.Members[item.Member];
+                var first = m.FlatMembers[item.Member];
                 Accessor(w, m, names, first, BlockName(m, item), BlockOffset(m, item, item.Count));
             }
 
@@ -38,7 +38,7 @@ internal static class FlatEmitter
 
             for (int i = item.Member; i < item.Member + item.Count; i++)
             {
-                var member = m.Members[i];
+                var member = m.FlatMembers[i];
                 string? key = m.Keyed ? member.Key.ToString(CultureInfo.InvariantCulture) : null;
                 if (item.Property)
                     PropertyAccessor(w, m, names, item, member, item.Kind == FlatItemKind.Slot ? SlotSize(member) : "0", key);
@@ -102,17 +102,80 @@ internal static class FlatEmitter
             return;
         w.Line();
         EmitHooks(w, m, names, m.Self);
+        if (m.IsDispatchTarget && m.FlatDispatchWrite || m.ClosedDispatchChain)
+        {
+            w.Line();
+            EmitDispatchWrite(w, m, names);
+        }
+        if (ReadsRunItem(m) || m.ClosedDispatchChain)
+        {
+            w.Line();
+            EmitRunItemRead(w, m, names);
+        }
+
         if (!flat.WriteSingle)
             return;
         w.Line();
         EmitBodies(w, m, names);
     }
 
+    /// <summary>
+    /// One body in a polymorphic base's run, in the run cursor's window, its type id in the same reservation. The chain
+    /// of fields, as every single write (<see cref="EmitBodies"/>). A body that nests classes says how many bodies it
+    /// opens and names its formatter, which writes a value past the inline depth or one the chain leaves. A generic
+    /// class's, in a closed base's run, takes the chain where its type arguments allow it.
+    /// </summary>
+    private static void EmitDispatchWrite(CodeWriter w, TypeModel m, FormatterNames names)
+    {
+        string depth = m.Flat!.RunDepth.ToString(CultureInfo.InvariantCulture);
+        string call = m.Flat.Depth == 0
+            ? "WriteDispatchBody(value, id"
+            : $"WriteNestedDispatchBody<{m.TypeName}, {m.Self}>(value, id, {depth}";
+        string into = "ref destination, available, ref writer)";
+        w.Line(names.Inline);
+        w.Line($"internal static int __WriteDispatchBody(object value, int id, ref byte destination, int available, ref {Core}Writer writer) =>" +
+               (m.IsGeneric ? "" : $" {Body(m)}.{call}, {into};"));
+        if (m.IsGeneric)
+            w.IndentedLine($"default({m.Self}).HasFlat ? {Body(m)}.{call}, {into} : {Services}NinoWriteCursor.Body<{m.TypeName}, {m.Self}>(value, id, {into};");
+    }
+
+    /// <summary>
+    /// One body in a polymorphic base's run, read at the run's cursor. Out of line: the chain's code for this class
+    /// alone, called once an item. A generic class of raw members alone, a few loads and stores, stays in the loop, as
+    /// a closed one of fixed size does.
+    /// </summary>
+    private static void EmitRunItemRead(CodeWriter w, TypeModel m, FormatterNames names)
+    {
+        string signature = $"internal static ref byte {RunItemRead}(ref byte item, int available, ref object slot, ref {Core}Reader reader)";
+        string read = $"ref {Body(m)}.ReadDispatchBody<{m.TypeName}, {m.Self}>(ref item, available, ref slot, ref reader);";
+        w.Line(m.Flat!.HasGenericRawRunBody ? names.Inline : names.NoInline);
+        if (!m.IsGeneric)
+        {
+            w.Line($"{signature} => {read}");
+            return;
+        }
+
+        w.Open(signature);
+        w.Line($"if (default({m.Self}).HasFlat)");
+        w.IndentedLine($"return {read}");
+        w.Line($"return ref {Services}NinoObject.ReadRunItem<{m.TypeName}, {m.Self}>(ref item, available, ref slot, ref reader, bounded: false);");
+        w.Close();
+    }
+
+    /// <summary>The method that reads one item of a polymorphic base's run through the flat chain, at the run's
+    /// cursor.</summary>
+    public const string RunItemRead = "__ReadRunItem";
+
+    /// <summary>Whether a polymorphic base's runs read the body through its flat chain. A framed body reads through the
+    /// reader, which keeps its region.</summary>
+    public static bool ReadsRunItem(TypeModel m) => m.IsDispatchTarget && !m.IsGeneric && m.Format == NinoFormat.Positional &&
+        m.FlatDispatchWrite;
+
     private static bool CanWriteShortRecord(TypeModel m) =>
         HasSealedRunItem(m) && !m.Flat!.Checks &&
-        m.Members.All(static member => !member.IsProperty &&
+        m.FlatMembers.All(static member => !member.IsProperty &&
             (member.Raw is { IsConstant: true } || member.Formatter.Name == Core + "StringFormatter")) &&
-        m.Members.Count(static member => member.Formatter.Name == Core + "StringFormatter") is >= 2 and <= 4;
+        m.FlatMembers.Count(static member => member.Formatter.Name == Core + "StringFormatter") is >= 2 and <= 4;
 
     private static void EmitShortRecord(CodeWriter w, TypeModel m, FormatterNames names)
     {
@@ -120,12 +183,12 @@ internal static class FlatEmitter
         w.Line(names.Inline);
         w.Open("public int TryWriteShortRecord(object instance, ref byte destination, int available)");
         w.Line($"var value = {Services}NinoObject.SameType<{m.TypeName}>(instance);");
-        int fixedBytes = 1 + m.Members.Sum(static member => member.Raw?.Bytes ?? 0);
-        int texts = m.Members.Count(static member => member.Raw == null);
+        int fixedBytes = 1 + m.FlatMembers.Sum(static member => member.Raw?.Bytes ?? 0);
+        int texts = m.FlatMembers.Count(static member => member.Raw == null);
         w.Line($"if (available < {fixedBytes} + {texts} * {Services}NinoUtf16Item.Snapshot.ShortMaxSize) return 0;");
-        for (int i = 0; i < m.Members.Length; i++)
+        for (int i = 0; i < m.FlatMembers.Length; i++)
         {
-            var member = m.Members[i];
+            var member = m.FlatMembers[i];
             if (member.Raw != null)
                 continue;
             w.Line($"var text{i} = new {Services}NinoUtf16Item.Snapshot({MemberCode.Get(m, member, "value")});");
@@ -133,9 +196,9 @@ internal static class FlatEmitter
         }
         w.Line($"destination = {NinoWire.NotNull};");
         w.Line("int written = 1;");
-        for (int i = 0; i < m.Members.Length; i++)
+        for (int i = 0; i < m.FlatMembers.Length; i++)
         {
-            var member = m.Members[i];
+            var member = m.FlatMembers[i];
             if (member.Raw is { } raw)
             {
                 w.Line(MemberCode.RawWrite(m, member, "destination", "written"));
@@ -245,7 +308,7 @@ internal static class FlatEmitter
         // would be a call, and its runs go element by element.
         var eligibility = m.TypeParameters.Select(static p => $"typeof({p}).IsValueType")
             .Concat(flat.Items.Where(static i => i.Kind == FlatItemKind.GenericRaw)
-                .Select(i => m.Members[i.Member])
+                .Select(i => m.FlatMembers[i.Member])
                 .Select(member => $"{Services}NinoRawFormatterItem<{member.TypeName}>.CanUse<{member.Formatter}>()")
                 .Distinct());
         w.Line(m.IsGeneric
@@ -353,12 +416,6 @@ internal static class FlatEmitter
         string write = m.InlineBody && m.Kind != FormatterKind.SealedClass ? "WriteInline" : "WriteBody";
         w.Line(names.Inline);
         w.Line($"{Signature.WriteBody(t)} => {body}.{write}(value, ref writer);");
-        if (m.IsDispatchTarget && !m.Depth.Nests)
-        {
-            w.Line();
-            w.Line(names.Inline);
-            w.Line($"internal static void __WriteDispatchBody(object value, int id, ref {Services}NinoWriteCursor cursor, ref {Core}Writer writer) => {body}.WriteDispatchBody(value, id, ref cursor, ref writer);");
-        }
         // A subtype supplies its own region, so a version-tolerant base's unframed WriteMembers stays in BodyEmitter.
         if (!m.Inheritance.EmitMembers || m.Format != NinoFormat.Positional)
             return;
@@ -400,7 +457,7 @@ internal static class FlatEmitter
         w.Open($"internal static class {(genericBlock ? "__BlockCheck" : "__Check")}");
         // The block checks its bools in place. A checked struct needs the field path when its bytes require validation.
         var read = blocks.SelectMany(i => Enumerable.Range(i.Member, i.Count))
-            .Select(i => m.Members[i])
+            .Select(i => m.FlatMembers[i])
             .Where(static member => !FlatRules.IsNativeWord(member) && member.Raw?.Read is null or RawRead.Checked)
             .Select(member =>
             {
@@ -440,10 +497,10 @@ internal static class FlatEmitter
 
     internal static void EmitBlockProof(CodeWriter w, TypeModel m, FlatItem item, string suffix = "")
     {
-        string first = MemberCode.Ref(m, m.Members[item.Member], "value")!;
+        string first = MemberCode.Ref(m, m.FlatMembers[item.Member], "value")!;
         for (int i = item.Member; i < item.Member + item.Count; i++)
         {
-            var member = m.Members[i];
+            var member = m.FlatMembers[i];
             string end = i == item.Member + item.Count - 1 ? suffix : "";
             w.Line($"    && {Services}NinoBlockCheck.IsAt(in {first}, in {MemberCode.Ref(m, member, "value")}, " +
                    $"{BlockOffset(m, item, i - item.Member)}, {FieldSize(member)}){end}");
@@ -461,7 +518,7 @@ internal static class FlatEmitter
         string symbolic = "";
         for (int i = item.Member; i < item.Member + index; i++)
         {
-            var member = m.Members[i];
+            var member = m.FlatMembers[i];
             if (FlatRules.IsNativeWord(member))
                 constant += sizeof(long);
             else if (member.Raw is { IsConstant: true } raw)
@@ -482,10 +539,10 @@ internal static class FlatEmitter
     /// </summary>
     private static void BlockCheck(CodeWriter w, TypeModel m, FormatterNames names, FlatItem item, string? name = null)
     {
-        var flags = Enumerable.Range(item.Member, item.Count).Where(i => MayBeBool(m.Members[i]))
+        var flags = Enumerable.Range(item.Member, item.Count).Where(i => MayBeBool(m.FlatMembers[i]))
             .Select(i =>
             {
-                var member = m.Members[i];
+                var member = m.FlatMembers[i];
                 string flag = $"{Services}NinoBlockCheck.Flag(ref source, {BlockOffset(m, item, i - item.Member)})";
                 return member.Raw == null ? $"(typeof({member.TypeName}) == typeof(bool) ? {flag} : 0)" : flag;
             }).ToArray();
@@ -499,11 +556,11 @@ internal static class FlatEmitter
         !FlatRules.IsNativeWord(member) && member.Raw?.Read is null or RawRead.Bool;
 
     private static bool HasBlockBools(TypeModel m, FlatItem item) =>
-        Enumerable.Range(item.Member, item.Count).Any(i => MayBeBool(m.Members[i]));
+        Enumerable.Range(item.Member, item.Count).Any(i => MayBeBool(m.FlatMembers[i]));
 
     private static string CheckName(TypeModel m, FlatItem item, string owner = "") =>
         HasBlockBools(m, item)
-            ? owner + "__C_" + m.Members[item.Member].Name
+            ? owner + "__C_" + m.FlatMembers[item.Member].Name
             : Services + "NinoUnchecked";
 
     /// <summary>
@@ -534,7 +591,7 @@ internal static class FlatEmitter
 
             for (int i = item.Member; i < item.Member + item.Count; i++)
             {
-                var member = m.Members[i];
+                var member = m.FlatMembers[i];
                 // A block's members one by one: each by its own kind.
                 var kind = item.Kind != FlatItemKind.Block ? item.Kind
                     : FlatRules.IsNativeWord(member) ? FlatItemKind.NativeWord
@@ -667,5 +724,5 @@ internal static class FlatEmitter
 
     /// <summary>A block's accessor: its first member's where it is the only one (a struct).</summary>
     private static string BlockName(TypeModel m, FlatItem item) =>
-        item.Count > 1 ? "__B_" + m.Members[item.Member].Name : MemberName(m.Members[item.Member]);
+        item.Count > 1 ? "__B_" + m.FlatMembers[item.Member].Name : MemberName(m.FlatMembers[item.Member]);
 }

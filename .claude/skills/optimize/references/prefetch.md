@@ -92,7 +92,7 @@ prefetch again anywhere.
   median improvement, within noise. Keep the batching variants in the experiment worktree.
 
 - Exclude fixed bodies from write lookahead when generating the dispatch. Use the exact
-  cases, including a concrete root, and emit no guard in the raw pair or direct loops.
+  cases, including a concrete root, and emit no guard in front of their loops.
   Keep the read estimate independent. On native Haswell (best of two, e5f9075eb against
   feat/storage-layer), prefetch took shuffled shape writes from 29.6 to 40.7 ms, set writes
   from 30.9 to 44.0 ms and map writes from 41.8 to 49.3 ms. Exact type tests and constant

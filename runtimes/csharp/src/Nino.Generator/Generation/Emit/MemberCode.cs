@@ -23,8 +23,8 @@ internal static class MemberCode
 
     // The member of v, named in C#: through a cast to its declaring type when a derived member hides it.
     private static string Direct(MemberModel member, string v) => member.Access == MemberAccess.Cast
-        ? $"(({member.DeclaringType}){v}).{Identifier(member.SourceName)}"
-        : $"{v}.{Identifier(member.SourceName)}";
+        ? $"(({member.DeclaringType}){v}).{Identifier(member.SourceName)}{member.Path}"
+        : $"{v}.{Identifier(member.SourceName)}{member.Path}";
 
     /// <summary>
     /// The accessors of a member that generated code cannot name: <c>[UnsafeAccessor]</c> externs or the generic

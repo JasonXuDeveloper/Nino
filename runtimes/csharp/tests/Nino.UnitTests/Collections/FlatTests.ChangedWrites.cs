@@ -97,8 +97,8 @@ namespace Nino.UnitTests
             writer.WriteLength(run.Length);
             // Model a failed first sizing pass without allocating a multi-gigabyte string. The legacy
             // write re-observes the value, whose actual body is the long-string subtype above.
-            NinoDispatch.WriteRun<FlatBodySizeProbe, ProbeCases>(NinoRun.Of<FlatBodySizeProbe>(run),
-                ref writer, entries: false);
+            var row = NinoRun.Of<FlatBodySizeProbe>(run);
+            NinoDispatch.WriteRow<ProbeCases>(ref row.First, row.Count, row.Stride, ref writer);
             writer.Flush();
 
             CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
@@ -122,16 +122,16 @@ namespace Nino.UnitTests
             public long NextSize { get; set; }
         }
 
-        private readonly struct ProbeCases : INinoSubtypeCases<FlatBodySizeProbe>
+        private readonly struct ProbeCases : INinoWriteCases
         {
-            public bool TryWrite(FlatBodySizeProbe value, ref NinoWriteCursor cursor, ref Writer writer)
+            public bool TryWrite(object value, ref NinoWriteCursor cursor, ref Writer writer)
             {
-                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, value.Id, ref cursor, ref writer);
+                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, ((FlatBodySizeProbe)value).Id, ref cursor,
+                    ref writer);
                 return true;
             }
 
-            public bool TryRead(int id, ref Reader reader, ref FlatBodySizeProbe value, bool prefixChecked) =>
-                throw new NotSupportedException();
+            public void WriteOther(object value, ref Writer writer) => throw new NotSupportedException();
         }
 
         private readonly struct ProbeLayout : INinoFlatLayout

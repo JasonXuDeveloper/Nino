@@ -46,6 +46,20 @@ internal static class DispatchEmitter
     /// <summary>The most types a run loop tests that is marked to inline into the collection's write.</summary>
     private const int MaxInlinedRunLoop = 8;
 
+    /// <summary>
+    /// The locals the cases of a run loop may take, in the units of <c>BodyEmitter.WindowLocals</c>: the JIT inlines
+    /// nothing more into a method with 512 locals, and what it leaves out last is a call that takes the cursor's
+    /// address, which keeps the cursor in memory for every element. Loops of eight kinds of bodies reached that at 120
+    /// units and more, counted with <see cref="TypeTestLocals"/> and <see cref="FixedBodyLocals"/>.
+    /// </summary>
+    private const int MaxRunLocals = 112;
+
+    /// <summary>What a case of a chain takes for its type test: 88 units of bodies fit beside 24 of them, not beside 32.</summary>
+    private const int TypeTestLocals = 2;
+
+    /// <summary>What a fixed-size body takes, which is always inlined.</summary>
+    private const int FixedBodyLocals = 4;
+
     /// <summary>The fewest values of a flat root's run its run loop hands to the flat kernels (EmitWriteFlat).</summary>
     private const int FlatRunLength = 16;
 
@@ -195,8 +209,7 @@ internal static class DispatchEmitter
             EmitClosedSelection(w, t, closed, first, genericServices, write: false);
             // A single value selects the closed dispatch after reading its id. Runs already have a closed dispatch.
             w.Line("internal const int __MaxDispatchPrefix = 0;");
-            // Closed generic writes keep the per-value dispatch. A write run hands its cursor back and forth for
-            // nested bodies, which regressed on the EPYC runners in #346.
+            EmitClosedWriteRun(w, t, e.Self, closedRuns, genericServices);
             EmitClosedReadRun(w, t, closedRuns, genericServices);
             w.Close();
             w.Line();
@@ -276,8 +289,14 @@ internal static class DispatchEmitter
         w.Open(ReadSubtype(t));
         w.Line($"if (!{services}NinoObject.IsDeep(ref reader))");
         w.Open();
-        EmitReadSwitch(w, subtypes, "return;", (_, i) =>
-            w.Line($"__ReadExact{i}(ref reader, ref value, prefixChecked);"));
+        w.Open("switch (id)");
+        for (int i = 0; i < subtypes.Count; i++)
+        {
+            w.Line($"case {Number(subtypes[i].TypeId)}: // {Display(subtypes[i].TypeName)}");
+            w.IndentedLine($"__ReadExact{i}(ref reader, ref value, prefixChecked);");
+            w.IndentedLine("return;");
+        }
+        w.Close();
         w.Close();
         w.Line();
         w.Line(ReadOther(t, services) + ";");
@@ -406,7 +425,11 @@ internal static class DispatchEmitter
         int firstSubtype = hasOwnCase ? 1 : 0;
         var cases = hasOwnCase ? (subtypes ?? Enumerable.Empty<DispatchEntry>()).Prepend(root!).ToArray()
             : subtypes?.ToArray() ?? Array.Empty<DispatchEntry>();
-        var strategy = SelectWriteStrategy(cases, runLoop);
+        bool runs = closedForm || runLoop;
+        var strategy = SelectWriteStrategy(cases, runs);
+        for (int i = 0; i < cases.Length; i++)
+            if ((runs || strategy == WriteStrategy.Mapped) && cases[i].CalledBy.Contains(t))
+                cases[i] = cases[i] with { Called = true };
         if (subtypes is { Count: > 0 })
         {
             if (strategy != WriteStrategy.Mapped)
@@ -415,7 +438,7 @@ internal static class DispatchEmitter
                 EmitHeaderCache(w, subtypes);
             }
             if (strategy != WriteStrategy.Direct)
-                EmitWriteMap(w, t, cases, services, strategy);
+                EmitWriteMap(w, cases, services, strategy);
             w.Line("#if ENABLE_IL2CPP");
             w.Line(GeneratedCode.NoInline);
             if (closedForm)
@@ -452,6 +475,8 @@ internal static class DispatchEmitter
             w.Close();
             if (runLoop)
                 EmitWriteRun(w, t, root!, subtypes, services, strategy, canPrefetch);
+            else if (closedForm)
+                EmitClosedRunLoop(w, t, subtypes, services, strategy);
         }
         else
         {
@@ -469,7 +494,7 @@ internal static class DispatchEmitter
         int prefix = MaxDispatchPrefix(cases);
         w.Line($"internal const int __MaxDispatchPrefix = {prefix.ToString(CultureInfo.InvariantCulture)};");
         EmitReadSubtype(w, t, subtypes, services);
-        if (closedForm || runLoop)
+        if (runs)
             EmitReadRun(w, t, services, cases);
         if (runLoop)
         {
@@ -479,9 +504,11 @@ internal static class DispatchEmitter
             w.Line();
             w.Line($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader) => __ReadRun(run, ref reader);");
         }
-        if (closedForm || runLoop)
-            EmitRunCases(w, t, cases, firstSubtype, runLoop,
-                runLoop && WritesDenseBodies(root!, subtypes), services, strategy);
+        if (runs)
+        {
+            EmitRunCases(w, t, cases, WritesDenseBodies(root, subtypes), services, strategy);
+        }
+        EmitCalledBodies(w, cases, services);
     }
 
     private static int MaxDispatchPrefix(IEnumerable<DispatchEntry> cases)
@@ -492,38 +519,41 @@ internal static class DispatchEmitter
         return max;
     }
 
-    // Keep the out-of-line run boundary in the generated formatter. The Core loop inlines here, where the
-    // concrete base and case types are known.
+    // As NinoDispatch.ReadMap: with fewer proved layouts it stays disabled.
+    private const int MinMappedReads = 8;
+
     private static void EmitReadRun(CodeWriter w, string t, string services, DispatchEntry[] cases)
     {
+        var mapped = cases.Where(static c => c.CopyRead).ToArray();
+        var blocks = cases.Where(static c => c.CursorRead is { Block: true })
+            .Select(static c => c.FormatterName + ".__Check.Read").ToArray();
+        string scattered = blocks.Length == 0 ? "__Cases" : "__ScatteredCases";
+        string depth = cases.Max(static c => c.RunDepth).ToString(CultureInfo.InvariantCulture);
         w.Line();
-        w.Line(GeneratedCode.NoInline);
-        bool raw = cases.All(static c => c.RawCursorRead);
-        var mapped = cases.Where(static c => c.CopyPlan && c.RawCursorRead).ToArray();
+        // The loop is a method of Core's: here is only its choice, for a short run no more than a call of its own takes.
+        w.Line(mapped.Length >= MinMappedReads ? GeneratedCode.NoInline : GeneratedCode.Inline);
         w.Open($"internal static void __ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
-        if (mapped.Length >= 2)
+        if (mapped.Length >= MinMappedReads)
         {
-            w.Line($"if ({services}NinoDispatch.TryReadMappedRun<{t}, __Cases>(__ReadTypes.Map, in run, ref reader))");
+            w.Line($"if ({services}NinoDispatch.TryReadMappedRun<{t}, {scattered}>(__ReadTypes.Map, in run, ref reader, {depth}))");
             w.IndentedLine("return;");
         }
-        if (raw)
-        {
-            // One check of the layouts for the run: a static read per element is a helper call where the check is not a constant.
-            w.Line($"if ({string.Join(" && ", cases.Select(static c => c.FormatterName + ".__Check.Read"))})");
-            w.IndentedLine($"{services}NinoDispatch.ReadRawRun<{t}, __Cases>(in run, ref reader, true);");
-            w.Line("else");
-            w.IndentedLine($"{services}NinoDispatch.ReadRawRun<{t}, __ScatteredCases>(in run, ref reader, true);");
-        }
+
+        string read = $"{services}NinoDispatch.ReadRun<{t}, ";
+        if (blocks.Length == 0)
+            w.Line($"{read}__Cases>(in run, ref reader, {depth});");
         else
         {
-            // Let each fixed body check its own width. A shared prefix check would also have to keep its result across the switch.
-            string prefix = cases.All(static c => c.RawBody && c.DispatchPrefixSize > 0) ? "0" : "__MaxDispatchPrefix";
-            w.Line($"{services}NinoDispatch.ReadRun<{t}, __Cases>(in run, ref reader, {prefix});");
+            // One check of the layouts for the run: a static read per element is a helper call where the check is not a constant.
+            w.Line($"if ({string.Join(" && ", blocks)})");
+            w.IndentedLine($"{read}__Cases>(in run, ref reader, {depth});");
+            w.Line("else");
+            w.IndentedLine($"{read}__ScatteredCases>(in run, ref reader, {depth});");
         }
         w.Close();
-        if (raw)
-            EmitScatteredCases(w, t, services);
-        if (mapped.Length < 2)
+        if (blocks.Length != 0)
+            EmitScatteredCases(w, t, services, cases);
+        if (mapped.Length < MinMappedReads)
             return;
         w.Open("private static class __ReadTypes");
         w.Line($"internal static readonly {services}NinoDispatch.ReadMap<{t}> Map = new {services}NinoDispatch.ReadMap<{t}>(");
@@ -535,163 +565,145 @@ internal static class DispatchEmitter
         w.Close();
     }
 
-    // The cases of a run in which some layout is not contiguous: each body reads as a block or field by field.
-    private static void EmitScatteredCases(CodeWriter w, string t, string services)
+    // The least bytes an item of a known type takes: what the run checks once for every item.
+    private static int SmallestItem(DispatchEntry[] cases) =>
+        sizeof(int) + cases.Min(static c => c.CursorRead?.Bytes ?? 0);
+
+    // The cases of a run in which some layout is not contiguous: every body field by field.
+    private static void EmitScatteredCases(CodeWriter w, string t, string services, DispatchEntry[] cases)
     {
         w.Line();
-        w.Open($"private readonly struct __ScatteredCases : {services}INinoSubtypeCases<{t}>");
-        w.Line($"public bool TryWrite({t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) => false;");
-        w.Line();
+        w.Open($"private readonly struct __ScatteredCases : {services}INinoReadCases");
+        EmitReadCasesHead(w, t, services, cases);
         w.Line(GeneratedCode.Inline);
-        w.Line($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked) => default(__Cases).TryRead(id, ref reader, ref value, prefixChecked);");
-        w.Line();
-        w.Line(GeneratedCode.Inline);
-        w.Line($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value) => __Cases.ReadRaw(id, ref source, available, ref value, contiguous: false);");
+        w.Line($"public ref byte ReadItem({ReadItemParameters}) => ref __Cases.ReadItem(ref item, available, ref slot, ref reader, contiguous: false);");
         w.Close();
     }
 
-    private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype, bool writeCases,
-        bool writeBodies, string services, WriteStrategy strategy)
+    private const string ReadItemParameters = $"ref byte item, int available, ref object slot, ref {Core}Reader reader";
+
+    private static void EmitReadCasesHead(CodeWriter w, string t, string services, DispatchEntry[] cases)
+    {
+        w.Line($"public int SmallestItem {{ {GeneratedCode.Inline} get => {SmallestItem(cases).ToString(CultureInfo.InvariantCulture)}; }}");
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Line($"public ref byte ReadOther(int available, ref object slot, ref {Core}Reader reader) => ref {services}NinoDispatch.ReadOther<{t}>(available, ref slot, ref reader);");
+        w.Line();
+    }
+
+    // INinoReadCases.ReadItem. A body of fixed size is read here, at the cursor: the case makes or checks the object,
+    // fills it and steps over the item. Any other body is a call that returns the next item. An item no case can read
+    // leaves the switch.
+    private static void EmitReadCases(CodeWriter w, string t, DispatchEntry[] subtypes, string services)
     {
         w.Line();
-        w.Open($"private readonly struct __Cases : {services}INinoSubtypeCases<{t}>");
-        bool direct = strategy != WriteStrategy.Mapped;
-        string write = $"public bool TryWrite({t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)";
-        if (writeCases)
+        EmitReadCasesHead(w, t, services, subtypes);
+        w.Line(GeneratedCode.Inline);
+        if (subtypes.Any(static c => c.CursorRead is { Block: true }))
         {
-            w.Line("#if ENABLE_IL2CPP");
-            w.Line($"{write} => false;");
-            w.Line("#else");
+            w.Line($"public ref byte ReadItem({ReadItemParameters}) => ref ReadItem(ref item, available, ref slot, ref reader, contiguous: true);");
+            w.Line();
             w.Line(GeneratedCode.Inline);
-            w.Open(write);
-            if (direct)
-                EmitWriteCases(w, subtypes, 0, services, "return true;", cursor: true);
-            else
+            w.Open($"internal static ref byte ReadItem({ReadItemParameters}, bool contiguous)");
+        }
+        else
+            w.Open($"public ref byte ReadItem({ReadItemParameters})");
+
+        int smallest = SmallestItem(subtypes);
+        w.Line("var existing = slot;");
+        w.Open($"switch ({services}NinoUnsafe.Read<int>(ref item))");
+        foreach (var subtype in subtypes)
+        {
+            string name = subtype.TypeName;
+            string exact = subtype.Sealed ? $"existing is {name}" : $"existing.GetType() == typeof({name})";
+            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: // {Display(name)}");
+            using var indent = w.Indent();
+            if (subtype.CursorRead is not { } read)
             {
-                w.Line("var known = __WriteTypes.Map.Find(value);");
-                w.Line($"return {services}NinoDispatch.TryWriteMappedCopy(value, known, ref cursor, ref writer) || __WriteMappedBody(known.Body, value, ref cursor, ref writer);");
+                w.Line($"if (existing == null || {exact}) return ref {ReadRunItem(subtype, services)};");
+                w.Line("break;");
+                continue;
             }
-            if (direct)
-                w.Line("return false;");
-            w.Close();
-            w.Line("#endif");
+
+            string size = read.IsConstant
+                ? (sizeof(int) + read.Bytes).ToString(CultureInfo.InvariantCulture)
+                : subtype.FormatterName + ".__ItemSize";
+            if (!read.IsConstant || sizeof(int) + read.Bytes != smallest)
+                w.Line($"if (available < {size}) break;");
+            string fill = $"{subtype.FormatterName}.__ReadItem(ref item, global::System.Runtime.CompilerServices.Unsafe.As<{name}>(existing), " +
+                          $"{(read.Block ? "contiguous" : "false")});";
+            // A new object is stored full: it is then not needed after the store's call of the write barrier.
+            w.Line($"if (existing == null) {{ existing = {subtype.FormatterName}.__New(); {fill} slot = existing; }}");
+            w.Line($"else if ({exact}) {fill}");
+            w.Line("else break;");
+            w.Line($"return ref {services}NinoUnsafe.Add(ref item, {size});");
+        }
+        w.Line("case 0: // null");
+        w.IndentedLine($"if (existing != null) break;");
+        w.IndentedLine($"return ref {services}NinoUnsafe.Add(ref item, {sizeof(int)});");
+        w.Close();
+        w.Line("return ref new __Cases().ReadOther(available, ref slot, ref reader);");
+        w.Close();
+    }
+
+    // The read of an item whose body has no fixed size: its flat chain at the cursor, or its formatter through the reader.
+    private static string ReadRunItem(DispatchEntry subtype, string services)
+    {
+        const string arguments = "ref item, available, ref slot, ref reader";
+        if (subtype.ChainRead)
+            return $"{subtype.FormatterName}.{FlatEmitter.RunItemRead}({arguments})";
+        bool bounded = subtype.BoundedRead >= 0;
+        string formatter = bounded ? $"{subtype.FormatterName}.{ShallowTwinName}" : subtype.FormatterName;
+        return $"{services}NinoObject.ReadRunItem<{subtype.TypeName}, {formatter}>({arguments}, bounded: {(bounded ? "true" : "false")})";
+    }
+
+    private static void EmitRunCases(CodeWriter w, string t, DispatchEntry[] subtypes, bool writeBodies, string services,
+        WriteStrategy strategy)
+    {
+        w.Line();
+        w.Open($"private readonly struct __Cases : {services}INinoWriteCases, {services}INinoReadCases");
+        bool direct = strategy != WriteStrategy.Mapped;
+        string write = $"public bool TryWrite(object value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)";
+        w.Line("#if ENABLE_IL2CPP");
+        w.Line($"{write} => false;");
+        w.Line("#else");
+        w.Line(GeneratedCode.Inline);
+        w.Open(write);
+        if (direct)
+        {
+            EmitRunWriteCases(w, subtypes, services, ordinals: false);
         }
         else
         {
-            w.Line(GeneratedCode.Inline);
-            w.Line($"{write} => false;");
+            w.Line("var known = __WriteTypes.Map.Find(value);");
+            w.Line($"return {services}NinoDispatch.TryWriteMappedCopy(value, known, ref cursor, ref writer) || __WriteMappedBody(known.Body, value, ref cursor, ref writer);");
         }
-
-        if (writeCases && direct && subtypes.All(static subtype => subtype.RawBody))
-        {
-            w.Line();
-            w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
-            w.Line("public bool HasRawPair => true;");
-            w.Line(GeneratedCode.Inline);
-            w.Open($"public bool TryWriteRawPair<__TKey>({t} value, ref byte key, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) where __TKey : struct");
-            foreach (var subtype in subtypes)
-            {
-                w.Open($"if (value.GetType() == typeof({subtype.TypeName}))");
-                w.Line($"{services}NinoWriteCursor.RawPair<__TKey, {subtype.TypeName}, {subtype.FormatterName}>(value, ref key, ref cursor, ref writer);");
-                w.Line("return true;");
-                w.Close();
-            }
-            w.Line("return false;");
-            w.Close();
-            w.Line("#endif");
-        }
+        w.Close();
+        w.Line("#endif");
 
         if (writeBodies)
         {
             w.Line();
             w.Line("#if !ENABLE_IL2CPP");
             w.Line(GeneratedCode.Inline);
-            w.Open($"public bool TryWriteBody({t} value, ref {Core}Writer writer)");
+            w.Open($"public bool TryWriteBody(object value, ref {Core}Writer writer)");
             EmitWriteCases(w, subtypes, 0, services, "return true;");
             w.Line("return false;");
             w.Close();
             w.Line("#endif");
         }
 
-        w.Line();
-        w.Line(GeneratedCode.Inline);
-        w.Open($"public bool TryRead(int id, ref {Core}Reader reader, ref {t} value, bool prefixChecked)");
-        if (subtypes.Count(static entry => entry.CopyPlan && entry.RawCursorRead) >= 2)
-            EmitRunReadSwitch(w, t, subtypes, firstSubtype, services, reuseCases: true);
-        else
-        {
-            w.Line("#if ENABLE_IL2CPP");
-            EmitRunReadSwitch(w, t, subtypes, firstSubtype, services, reuseCases: true);
-            w.Line("#else");
-            EmitRunReadSwitch(w, t, subtypes, firstSubtype, services, reuseCases: false);
-            w.Line("#endif");
-        }
-        w.Line("return false;");
-        w.Close();
-        if (subtypes.All(static subtype => subtype.RawCursorRead))
-        {
-            w.Line();
-            w.Line(GeneratedCode.Inline);
-            w.Line($"public int TryReadRaw(int id, ref byte source, int available, ref {t} value) => ReadRaw(id, ref source, available, ref value, contiguous: true);");
-            w.Line();
-            w.Line(GeneratedCode.Inline);
-            w.Open($"internal static int ReadRaw(int id, ref byte source, int available, ref {t} value, bool contiguous)");
-            w.Line("var existing = value;");
-            w.Open("switch (id)");
-            foreach (var subtype in subtypes)
-            {
-                w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}:");
-                using var indent = w.Indent();
-                w.Line($"if (existing != null && !(existing is {subtype.TypeName})) return -1;");
-                w.Line($"return {subtype.FormatterName}.__ReadRawDispatch(ref source, available, " +
-                       $"ref {services}NinoObject.SameTypeSlot<{t}, {subtype.TypeName}>(ref value), " +
-                       $"global::System.Runtime.CompilerServices.Unsafe.As<{subtype.TypeName}>(existing), " +
-                       $"contiguous || {subtype.FormatterName}.__Check.Read);");
-            }
-            w.Close();
-            w.Line("return -1;");
-            w.Close();
-        }
-        if (writeCases && strategy != WriteStrategy.Direct)
+        EmitReadCases(w, t, subtypes, services);
+        if (strategy != WriteStrategy.Direct)
         {
             w.Line(GeneratedCode.Inline);
             string fallback = direct ? "TryWrite(value, ref cursor, ref writer)" :
                 "__WriteMappedBody(body, value, ref cursor, ref writer)";
-            w.Line($"public bool TryWriteMappedBody(int body, {t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) => {fallback};");
+            w.Line($"public bool TryWriteMappedBody(int body, object value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer) => {fallback};");
         }
-        w.Close();
-    }
-
-    private static void EmitRunReadSwitch(CodeWriter w, string t, DispatchEntry[] subtypes, int firstSubtype,
-        string services, bool reuseCases)
-    {
-        EmitReadSwitch(w, subtypes, "return true;", (subtype, i) =>
-        {
-            if (reuseCases && i >= firstSubtype)
-                w.Line($"__ReadExact{i - firstSubtype}(ref reader, ref value, prefixChecked);");
-            else
-                EmitReadCase(w, subtype, t, services);
-        }, $"{services}NinoSubtypes<{t}>.Deserialize(0, ref reader, ref value);");
-    }
-
-    private static void EmitReadSwitch(CodeWriter w, IReadOnlyList<DispatchEntry> cases, string exit,
-        Action<DispatchEntry, int> emitBody, string? readNull = null)
-    {
-        w.Open("switch (id)");
-        if (readNull != null)
-        {
-            w.Line("case 0:");
-            w.IndentedLine(readNull);
-            w.IndentedLine(exit);
-        }
-        for (int i = 0; i < cases.Count; i++)
-        {
-            var subtype = cases[i];
-            w.Line($"case {subtype.TypeId.ToString(CultureInfo.InvariantCulture)}: // {Display(subtype.TypeName)}");
-            using var indent = w.Indent();
-            emitBody(subtype, i);
-            w.Line(exit);
-        }
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Line($"public void WriteOther(object value, ref {Core}Writer writer) => {services}NinoDispatch.WriteOther<{t}>(value, ref writer);");
         w.Close();
     }
 
@@ -797,14 +809,107 @@ internal static class DispatchEmitter
         w.Close();
     }
 
-    private static void EmitWriteCases(CodeWriter w, DispatchEntry[] cases, int first, string services, string exit,
-        bool cursor = false)
+    private static void EmitWriteCases(CodeWriter w, DispatchEntry[] cases, int first, string services, string exit)
     {
         for (int i = first; i < cases.Length; i++)
-            WriteCase(w, cases[i], services, exit, cursor);
+        {
+            w.Line($"if (value.GetType() == typeof({cases[i].TypeName}))");
+            EmitWriteBody(w, cases[i], services, exit);
+        }
     }
 
-    private static void EmitWriteMap(CodeWriter w, string t, DispatchEntry[] cases, string services, WriteStrategy strategy)
+    /// <summary>
+    /// The cases of a run, by type or by the ordinal its map found: <c>return true</c> behind the write of a known
+    /// subtype, else <c>return false</c>. Raw bodies alone advance the cursor by their own constant size.
+    /// </summary>
+    private static void EmitRunWriteCases(CodeWriter w, DispatchEntry[] cases, string services, bool ordinals)
+    {
+        if (cases.Any(static entry => entry.Called || entry.WindowWrite))
+        {
+            EmitWindowCases(w, cases, services, ordinals);
+            return;
+        }
+
+        if (ordinals)
+            w.Open("switch (body)");
+        for (int i = 0; i < cases.Length; i++)
+        {
+            var s = cases[i];
+            w.Line(ordinals ? $"case {Number(i + 1)}:" : $"if (value.GetType() == typeof({s.TypeName}))");
+            w.IndentedLine($"{{ {services}NinoWriteCursor.{(s.SizedBody ? "Raw" : "Body")}<{s.TypeName}, {s.FormatterName}>(value, ref cursor, ref writer); return true; }}");
+        }
+        if (ordinals)
+            w.Close();
+        w.Line("return false;");
+    }
+
+    /// <summary>
+    /// The cases of a run whose bodies are written in the cursor's window: all share one read of it before them and one
+    /// step past them (<c>NinoWriteCursor.Pass</c>). With both inlined per case, 44 cases passed the JIT's inlining
+    /// budget and took 1.7 times as long.
+    /// </summary>
+    /// <remarks>
+    /// A chain's type tests stand in a row with the bodies behind them, and each test sets the id its body writes. A
+    /// body right behind its test costs every failed test a taken branch where the loop's profile saw other element
+    /// types (a process that writes several hierarchies: 24 subtypes took 3 times as long), and so does a bare
+    /// <c>goto</c> where there is no profile: the JIT then places a test's jump target, not its other way, behind it.
+    /// </remarks>
+    private static void EmitWindowCases(CodeWriter w, DispatchEntry[] cases, string services, bool ordinals)
+    {
+        w.Line("ref byte __destination = ref cursor.Peek(out int __available);");
+        w.Line("int __written;");
+        if (ordinals)
+        {
+            w.Open("switch (body)");
+        }
+        else
+        {
+            w.Line("int __id;");
+            for (int i = 0; i < cases.Length; i++)
+                w.Line($"if (value.GetType() == typeof({cases[i].TypeName})) {{ __id = {Number(cases[i].TypeId)}; goto __Case{Number(i)}; }}");
+            w.Line("return false;");
+        }
+
+        for (int i = 0; i < cases.Length; i++)
+        {
+            var s = cases[i];
+            w.Line(ordinals ? $"case {Number(i + 1)}:" : $"__Case{Number(i)}:");
+            w.IndentedLine($"__written = {WindowWrite(s, services, ordinals ? Number(s.TypeId) : "__id", "__destination", "__available")};");
+            if (ordinals)
+                w.IndentedLine("break;");
+            else if (i != cases.Length - 1)
+                w.IndentedLine("goto __Written;");
+        }
+
+        if (ordinals)
+        {
+            w.Line("default:");
+            w.IndentedLine("return false;");
+            w.Close();
+        }
+        else if (cases.Length > 1)
+        {
+            w.Line("__Written:");
+        }
+        w.Line("cursor.Pass(__written, ref writer);");
+        w.Line("return true;");
+    }
+
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The write of <paramref name="s"/>, id and body, into the cursor's window: the bytes written, or
+    /// negative where it went through the writer.</summary>
+    private static string WindowWrite(DispatchEntry s, string services, string id, string destination, string available)
+    {
+        string into = $"ref {destination}, {available}, ref writer)";
+        if (s.Called)
+            return $"{s.CalledWriteName}(value, {into}";
+        return s.WindowWrite
+            ? $"{s.FormatterName}.__WriteDispatchBody(value, {id}, {into}"
+            : $"{services}NinoWriteCursor.{(s.SizedBody ? "Raw" : "Body")}<{s.TypeName}, {s.FormatterName}>(value, {id}, {into}";
+    }
+
+    private static void EmitWriteMap(CodeWriter w, DispatchEntry[] cases, string services, WriteStrategy strategy)
     {
         // Favor the copy loop when most cases have a plan. For the other mixed bases the dense loop
         // uses ordinals, with copy plans still available for a run of fixed values.
@@ -828,52 +933,26 @@ internal static class DispatchEmitter
         if (strategy == WriteStrategy.DirectForShortRuns)
             return;
         w.Line(GeneratedCode.Inline);
-        w.Open($"private static bool __WriteMappedBody(int body, {t} value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)");
-        w.Open("switch (body)");
-        for (int i = 0; i < cases.Length; i++)
-        {
-            w.Line($"case {i + 1}:");
-            using var indent = w.Indent();
-            EmitWriteBody(w, cases[i], services, "return true;", cursor: true);
-        }
-        w.Close();
-        w.Line("return false;");
+        w.Open($"private static bool __WriteMappedBody(int body, object value, ref {services}NinoWriteCursor cursor, ref {Core}Writer writer)");
+        EmitRunWriteCases(w, cases, services, ordinals: true);
         w.Close();
         w.Line();
     }
 
     /// <summary>
-    /// The write of <paramref name="s"/> when the value is exactly that subtype and its body is not too deep, ending in
-    /// <paramref name="exit"/>. In a cursor run the cursor owns the reservation. In a single-value raw case emit
-    /// the reservation and exact formatter call directly, so a chain of these cases can spend its inline budget
-    /// on the subtype bodies rather than shared generic wrappers.
+    /// The write of <paramref name="s"/> through the writer, ending in <paramref name="exit"/>. A fixed-size body emits
+    /// the reservation and exact formatter call directly, so a chain of these cases can spend its inline budget on the
+    /// subtype bodies rather than shared generic wrappers.
     /// </summary>
-    private static void WriteCase(CodeWriter w, DispatchEntry s, string services, string exit, bool cursor)
-    {
-        w.Line($"if (value.GetType() == typeof({s.TypeName}))");
-        EmitWriteBody(w, s, services, exit, cursor);
-    }
-
-    private static void EmitWriteBody(CodeWriter w, DispatchEntry s, string services, string exit, bool cursor)
+    private static void EmitWriteBody(CodeWriter w, DispatchEntry s, string services, string exit)
     {
         string id = s.TypeId.ToString(CultureInfo.InvariantCulture);
-        if (s.RawBody && !cursor)
-        {
-            w.Line($"{{ ref byte __block = ref writer.Reserve(sizeof(int) + default({s.FormatterName}).BodySize); {services}NinoUnsafe.Write(ref __block, {id}); default({s.FormatterName}).WriteRawBody({services}NinoObject.SameType<{s.TypeName}>(value), ref __block, sizeof(int)); {exit} }}");
-        }
-        else if (cursor && (s.FlatWrite || s.BoundedWrite) && !s.RawBody)
-        {
-            w.Line($"{{ {s.FormatterName}.__WriteDispatchBody(value, {id}, ref cursor, ref writer); {exit} }}");
-        }
-        else
-        {
-            string method = s.RawBody ? "Raw" : "Body";
-            string args = cursor ? "ref cursor, ref writer" : "ref writer";
-            w.Line($"{{ {services}NinoWriteCursor.{method}<{s.TypeName}, {s.FormatterName}>(value, {args}); {exit} }}");
-        }
+        w.Line(s.SizedBody
+            ? $"{{ ref byte __block = ref writer.Reserve(sizeof(int) + default({s.FormatterName}).BodySize); {services}NinoUnsafe.Write(ref __block, {id}); default({s.FormatterName}).WriteRawBody({services}NinoObject.SameType<{s.TypeName}>(value), ref __block, sizeof(int)); {exit} }}"
+            : $"{{ {services}NinoWriteCursor.Body<{s.TypeName}, {s.FormatterName}>(value, ref writer); {exit} }}");
     }
 
-    /// <summary>The write of a subtype the chain does not know, through the registry, as <see cref="WriteCase"/>.</summary>
+    /// <summary>The write of a subtype the chain does not know, through the registry.</summary>
     private static string WriteOtherCase(string services, string at) => $"{services}NinoWriteCursor.Other(value, {at});";
 
     /// <summary>
@@ -911,18 +990,9 @@ internal static class DispatchEmitter
         w.Line($"{run}.WriteEach<{t}, {self}>(run, ref target);");
         w.Close();
         w.Line("#else");
-        // A small hierarchy's loop is marked to inline into the collection's write, where the JIT inlined the loop
-        // that kept the writer in a local by itself: with the cursor's hand-offs around each body it no longer did,
-        // and a collection of one to five values (StateSnapshot's components) paid a call and the run's copy. A large
-        // one's stays out of line, as main's WriteElements did: left unmarked, the JIT inlined 20 subtypes' loop into
-        // the bodies holding the collection (PolymorphicClass.__WriteBody: 25 to 116 stack accesses, #477).
-        // Lookahead changes only the long path. Outlining the entry made every short component
-        // list copy the run and call the dispatcher (StateSnapshot, Haswell: 1,411 to 2,045 ns).
-        bool writeBodies = WritesDenseBodies(root, subtypes);
         bool prefetch = canPrefetch &&
             (root.IsTarget && root.PrefetchWrite || subtypes.Any(static s => s.PrefetchWrite));
-        bool inline = subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop;
-        w.Line(inline ? GeneratedCode.Inline : GeneratedCode.NoInline);
+        w.Line(InlinesRun(strategy));
         w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer target)");
         w.Line($"if ({services}NinoObject.IsDeep(ref target))");
         w.Open();
@@ -930,62 +1000,183 @@ internal static class DispatchEmitter
         w.Line("return;");
         w.Close();
         w.Line();
-        bool rawBodies = (!root.IsTarget || root.RawBody) && subtypes.All(static subtype => subtype.RawBody);
-        EmitRunSplit(w, t, root, writeBodies, rawBodies, prefetch, services, strategy);
+        EmitRunSplit(w, t, root, subtypes, prefetch, services, strategy);
         w.Line("#endif");
         w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
         w.Line($"bool {loops}.HasNodeWrite => true;");
-        w.Line(GeneratedCode.NoInline);
+        w.Line(GeneratedCode.Inline);
         w.Open($"int {loops}.WriteNodes<__Walk>(__Walk walk, int count, int key, ref {Core}Writer writer)");
-        w.Line($"return {services}NinoDispatch.WriteNodes<{t}, __Cases, __Walk>(walk, count, key, ref writer);");
+        w.Line($"return {services}NinoDispatch.WriteNodes<__Cases, __Walk>(walk, count, key, ref writer);");
         w.Close();
         w.Line("#endif");
-        if (writeBodies)
-            EmitDenseWriteRun(w, root, services, prefetch);
+        if (!flat && strategy == WriteStrategy.Direct && OwnsRowLoop(strategy, root, subtypes))
+            EmitDenseWriteRun(w, root, subtypes, prefetch, services, strategy);
         if (flat)
             EmitWriteFlat(w, root, services);
     }
 
-    private static void EmitDenseWriteRun(CodeWriter w, DispatchEntry root, string services, bool prefetch)
+    /// <summary>
+    /// The entries, each with the bases whose run loops call its body (<see cref="DispatchEntry.CalledBy"/>). A called
+    /// body returns the bytes it wrote into the cursor's window, so the cursor stays in registers around the call. The
+    /// lightest stay inline while they fit <see cref="MaxRunLocals"/>, where a call would cost the largest part of the
+    /// body's time: with every body called, four subtypes of a string and an int took 1.27 times as long, and a map of
+    /// eight fixed-size bodies and four with a string 1.15 times.
+    /// Decided in the pipeline, which drops the weights here: a member added to a subtype emits the dispatch again only
+    /// where a body changes sides.
+    /// </summary>
+    internal static EquatableArray<DispatchEntry> CallBodies((int Locals, DispatchEntry Entry)[] entries)
     {
-        string t = root.TypeName;
+        // By base, a root's own body before its subtypes'.
+        var bodies = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (int i = 0; i < entries.Length; i++)
+            if (entries[i].Entry is { IsBase: true, IsTarget: true })
+                AddBody(entries[i].Entry.TypeName, i);
+        for (int i = 0; i < entries.Length; i++)
+            if (entries[i].Entry.IsTarget)
+                foreach (string ancestor in entries[i].Entry.BaseClasses.Concat(entries[i].Entry.Interfaces))
+                    AddBody(ancestor, i);
+
+        var calledBy = new List<string>?[entries.Length];
+        foreach (var pair in bodies)
+        {
+            var cases = pair.Value.Select(i => entries[i].Entry).ToArray();
+            int room = MaxRunLocals - FixedBodyLocals * pair.Value.Count(i => entries[i].Locals == 0);
+            if (SelectWriteStrategy(cases, runLoop: true) != WriteStrategy.Mapped)
+                room -= TypeTestLocals * cases.Length;
+            foreach (int i in pair.Value.Where(i => entries[i].Locals != 0).OrderBy(i => entries[i].Locals))
+            {
+                room -= entries[i].Locals;
+                if (room < 0)
+                    (calledBy[i] ??= new List<string>()).Add(pair.Key);
+            }
+        }
+
+        return new EquatableArray<DispatchEntry>(entries.Select((e, i) => calledBy[i] is { } bases
+            ? e.Entry with { CalledBy = new EquatableArray<string>(bases.OrderBy(static name => name, StringComparer.Ordinal)) }
+            : e.Entry));
+
+        void AddBody(string type, int index)
+        {
+            if (!bodies.TryGetValue(type, out var list))
+                bodies[type] = list = new List<int>();
+            list.Add(index);
+        }
+    }
+
+    private static void EmitCalledBodies(CodeWriter w, DispatchEntry[] cases, string services)
+    {
+        if (!cases.Any(static entry => entry.Called))
+            return;
+        w.Line();
+        foreach (var entry in cases.Where(static entry => entry.Called))
+        {
+            w.Line(GeneratedCode.NoInline);
+            w.Line($"private static int {entry.CalledWriteName}(object value, ref byte destination, int available, ref {Core}Writer writer) =>");
+            w.IndentedLine($"{WindowWrite(entry with { Called = false }, services, Number(entry.TypeId), "destination", "available")};");
+        }
+    }
+
+    /// <summary>
+    /// <c>WriteDenseRun</c>: the row loop for an array's or a list's values, whose write then builds no
+    /// <c>NinoRun</c>: the JIT does not fold its five fields.
+    /// </summary>
+    private static void EmitDenseWriteRun(CodeWriter w, DispatchEntry root, List<DispatchEntry> subtypes, bool prefetch,
+        string services, WriteStrategy strategy)
+    {
         w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
         w.Line($"bool {Core}INinoFormatter.HasDenseWriteRun => true;");
-        w.Line(GeneratedCode.NoInline);
+        w.Line(GeneratedCode.Inline);
         w.Open($"void {Core}INinoFormatter.WriteDenseRun(ref byte first, int count, ref {Core}Writer writer)");
         w.Open($"if ({services}NinoObject.IsDeep(ref writer))");
-        w.Line($"{services}NinoRun.WriteDeepRow<{t}, {root.Self}>(ref first, count, ref writer);");
+        w.Line($"{services}NinoRun.WriteDeepRow<{root.TypeName}, {root.Self}>(ref first, count, ref writer);");
         w.Line("return;");
         w.Close();
+        const string stride = "global::System.IntPtr.Size";
         if (prefetch)
-        {
-            w.Line($"if ({services}NinoPrefetched.TryWriteRow<{t}, {root.Self}>(ref first, count, ref writer))");
-            w.IndentedLine("return;");
-        }
-        w.Line($"{services}NinoDispatch.WriteBodies<{t}, __Cases>(ref first, count, global::System.IntPtr.Size, ref writer);");
+            EmitPrefetchedRow(w, root, services, "first", "count", stride, "writer");
+        EmitWriteRow(w, root, subtypes, services, strategy, "first", "count", stride, "writer");
         w.Close();
         w.Line("#endif");
     }
 
-    // A small dense dispatch with no cursor-native case can keep its run on the writer throughout.
-    private static bool WritesDenseBodies(DispatchEntry root, List<DispatchEntry> subtypes) =>
-        subtypes.Count + (root.IsTarget ? 1 : 0) <= MaxInlinedRunLoop &&
-        (!root.IsTarget || !root.RawBody && !root.FlatWrite && !root.BoundedWrite) &&
-        subtypes.All(static s => !s.RawBody && !s.FlatWrite && !s.BoundedWrite);
+    // Writes a long run whose objects are scattered with lookahead, and leaves the method.
+    private static void EmitPrefetchedRow(CodeWriter w, DispatchEntry root, string services, string first, string count,
+        string stride, string writer)
+    {
+        w.Line($"if ({services}NinoPrefetched.TryWriteRow<{root.TypeName}, {root.Self}>(ref {first}, {count}, {stride}, ref {writer}))");
+        w.IndentedLine("return;");
+    }
+
+    private static void EmitWriteRow(CodeWriter w, DispatchEntry? root, List<DispatchEntry> subtypes, string services,
+        WriteStrategy strategy, string first, string count, string stride, string writer)
+    {
+        string loop = !OwnsRowLoop(strategy, root, subtypes) ? "WriteRowInline"
+            : WritesDenseBodies(root, subtypes) ? "WriteBodies" : "WriteRow";
+        w.Line($"{services}NinoDispatch.{loop}<__Cases>(ref {first}, {count}, {stride}, ref {writer});");
+    }
+
+    // A mapped base's run is long enough for a call, and the table and the run it hands on take the stack.
+    private static string InlinesRun(WriteStrategy strategy) =>
+        strategy == WriteStrategy.Mapped ? GeneratedCode.NoInline : GeneratedCode.Inline;
 
     /// <summary>
-    /// The rest of a run loop's method after the depth check: an array's or a list's run, which has no free entries and
-    /// no keys, in this method's loop, a set's or a dictionary's entries in a loop of their own (<c>__WriteEntries</c>),
-    /// which tests both. One loop testing a local for them held the key and the in-use test in two callee-saved
-    /// registers and left the loop's count and value on the stack (x64 has six); closes the method.
+    /// Whether the loop over values in a row is a method of its own (<c>NinoDispatch.WriteRow</c>), the one loop every
+    /// collection of the base runs. The JIT gives a loop inlined beside another path the weight of its call site: a dictionary's write
+    /// made <c>WriteRun</c> hot, its row loop had not run, and a HashSet of 1,000 values of 20 subtypes ran it as cold
+    /// code for the rest of the process (7,900 to 19,400 cycles, Apple M4). 20 subtypes inlined into the body that holds
+    /// the collection took its registers as well (<c>PolymorphicClass.__WriteBody</c>: 25 to 116 stack accesses, #477),
+    /// and a body written item by item takes up to <see cref="FlatRules.MaxItems"/> of the JIT's 20 inlining levels:
+    /// below the nine of an array's write its last items were calls, with the cursor in memory (1.7 to 2.9 times as
+    /// long).
+    /// A small hierarchy of raw bodies keeps its loop in the collection's write: outlined, a collection of one to five
+    /// values paid a call and the run's copy (<c>StateSnapshot</c>'s components, Haswell: 1,411 to 2,045 ns).
     /// </summary>
-    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry root, bool writeBodies, bool rawBodies,
+    private static bool OwnsRowLoop(WriteStrategy strategy, DispatchEntry? root, List<DispatchEntry> subtypes) =>
+        strategy == WriteStrategy.DirectForShortRuns ||
+        strategy == WriteStrategy.Direct && (!IsSmall(root, subtypes) || WritesDenseBodies(root, subtypes) ||
+            root is not null && WritesChain(root) || subtypes.Any(WritesChain));
+
+    // A body written item by item through its members' chain.
+    private static bool WritesChain(DispatchEntry s) => s.WindowWrite || s.FixedBody;
+
+    private static bool IsSmall(DispatchEntry? root, List<DispatchEntry> subtypes) =>
+        subtypes.Count + (root is { IsTarget: true } ? 1 : 0) <= MaxInlinedRunLoop;
+
+    // A small dense dispatch with no cursor-native case can keep its run on the writer throughout.
+    private static bool WritesDenseBodies(DispatchEntry? root, List<DispatchEntry> subtypes) =>
+        IsSmall(root, subtypes) &&
+        (root is not { IsTarget: true } || !root.SizedBody && !root.WindowWrite) &&
+        subtypes.All(static s => !s.SizedBody && !s.WindowWrite);
+
+    /// <summary>
+    /// <c>__WriteRun</c>: the run loop of a closed instance of a generic base, called once per run by the base's
+    /// formatter, which checked the depth and selected the instance (EmitClosedWriteRun).
+    /// </summary>
+    private static void EmitClosedRunLoop(CodeWriter w, string t, List<DispatchEntry> subtypes, string services,
+        WriteStrategy strategy)
+    {
+        w.Line();
+        w.Line("#if !ENABLE_IL2CPP");
+        w.Line(InlinesRun(strategy));
+        w.Open($"internal static void __WriteRun({services}NinoRun run, ref {Core}Writer target)");
+        EmitRunSplit(w, t, root: null, subtypes, prefetch: false, services, strategy);
+        w.Line("#endif");
+    }
+
+    /// <summary>
+    /// The rest of a run loop's method after the depth check: values in a row, which have no free entries and no keys, in
+    /// one loop, a set's or a dictionary's entries in a loop of their own, which tests both. One loop testing a local for
+    /// them held the key and the in-use test in two callee-saved registers and left the loop's count and value on the
+    /// stack (x64 has six); closes the method.
+    /// </summary>
+    private static void EmitRunSplit(CodeWriter w, string t, DispatchEntry? root, List<DispatchEntry> subtypes,
         bool prefetch, string services, WriteStrategy strategy)
     {
         string run = $"{services}NinoRun";
+        string writeEntries = $"{services}NinoDispatch.WriteEntries<__Cases>(run, ref target);";
         w.Line($"if ((run.Key | (run.InUse ^ {run}.AllInUse)) != 0)");
         w.Open();
-        w.Line("__WriteEntries(run, ref target);");
+        w.Line(prefetch ? "__WriteEntries(run, ref target);" : writeEntries);
         w.Line("return;");
         w.Close();
         w.Line();
@@ -998,46 +1189,32 @@ internal static class DispatchEmitter
             w.Line();
         }
 
-        string tryWrite = $"{services}NinoPrefetched.TryWrite<{t}, {root.Self}>(in run, ref target)";
-        if (prefetch && !writeBodies)
-        {
-            w.Line($"if ({services}NinoPrefetched.TryWriteRow<{t}, {root.Self}>(ref run.First, run.Count, run.Stride, ref target))");
-            w.IndentedLine("return;");
-        }
-
-        string writeRun = $"{services}NinoDispatch.WriteRun<{t}, __Cases>";
-        if (writeBodies)
-            w.Line($"{services}NinoDispatch.WriteBodies<{t}, __Cases>(ref run.First, run.Count, run.Stride, ref target);");
-        else if (strategy != WriteStrategy.Direct)
-        {
-            if (strategy == WriteStrategy.DirectForShortRuns)
-            {
-                w.Line($"if (run.Count < {MinPackedWordRun})");
-                w.Open();
-                w.Line($"{writeRun}(run, ref target, entries: false, outlineUnknown: true);");
-                w.Line("return;");
-                w.Close();
-            }
-            w.Line($"{services}NinoDispatch.WriteMappedRun<{t}, __Cases>(__WriteTypes.Map.Lookup, run, ref target);");
-        }
-        else
-            w.Line($"{writeRun}(run, ref target, entries: false, outlineUnknown: true);");
-        w.Close();
-        w.Line();
-        w.Line(GeneratedCode.NoInline);
-        string entries = rawBodies
-            ? $"{services}NinoDispatch.WriteRawBodyEntries<{t}, __Cases>(run, ref target)"
-            : $"{writeRun}(run, ref target, entries: true, outlineUnknown: true)";
         if (prefetch)
+            EmitPrefetchedRow(w, root!, services, "run.First", "run.Count", "run.Stride", "target");
+        if (strategy == WriteStrategy.DirectForShortRuns)
         {
-            w.Open($"private static void __WriteEntries({run} run, ref {Core}Writer target)");
-            w.Line($"if ({tryWrite})");
-            w.IndentedLine("return;");
-            w.Line(entries + ";");
+            w.Line($"if (run.Count < {MinPackedWordRun})");
+            w.Open();
+            EmitWriteRow(w, root, subtypes, services, strategy, "run.First", "run.Count", "run.Stride", "target");
+            w.Line("return;");
             w.Close();
         }
+        if (strategy == WriteStrategy.Direct)
+            EmitWriteRow(w, root, subtypes, services, strategy, "run.First", "run.Count", "run.Stride", "target");
         else
-            w.Line($"private static void __WriteEntries({run} run, ref {Core}Writer target) => {entries};");
+            w.Line($"{services}NinoDispatch.WriteMappedRun<__Cases>(__WriteTypes.Map.Lookup, run, ref target);");
+        w.Close();
+        if (!prefetch)
+            return;
+
+        // On a copy: the test takes the run's address, which would keep the caller's in memory.
+        w.Line();
+        w.Line(GeneratedCode.NoInline);
+        w.Open($"private static void __WriteEntries({run} run, ref {Core}Writer target)");
+        w.Line($"if ({services}NinoPrefetched.TryWrite<{t}, {root!.Self}>(in run, ref target))");
+        w.IndentedLine("return;");
+        w.Line(writeEntries);
+        w.Close();
     }
 
     /// <summary>
@@ -1094,6 +1271,31 @@ internal static class DispatchEmitter
         $"{services}NinoSubtypes<{t}>.DeserializeOther(id, ref reader, ref value)";
 
     /// <summary>
+    /// Selects the closed dispatch once for a write run, as <see cref="EmitClosedReadRun"/>. Its loop pays only while
+    /// the cursor stays in registers across the bodies (<see cref="CallBodies"/>): one that handed it to the writer
+    /// around each nested body regressed on the EPYC runners in #346.
+    /// </summary>
+    private static void EmitClosedWriteRun(CodeWriter w, string t, string self, List<(string Type, int Index)> closed,
+        string services)
+    {
+        if (closed.Count == 0)
+            return;
+        string loops = $"{Core}INinoFormatter";
+        w.Line("#if !ENABLE_IL2CPP");
+        w.Line($"bool {loops}.HasRunLoop => {IsClosedInstance(t, closed)};");
+        w.Line();
+        w.Line(GeneratedCode.Inline);
+        w.Open($"void {loops}.WriteRun({services}NinoRun run, ref {Core}Writer target)");
+        w.Open($"if ({services}NinoObject.IsDeep(ref target))");
+        w.Line($"{services}NinoRun.WriteEach<{t}, {self}>(run, ref target);");
+        w.Line("return;");
+        w.Close();
+        EmitClosedCall(w, t, closed, "__WriteRun(run, ref target)");
+        w.Close();
+        w.Line("#endif");
+    }
+
+    /// <summary>
     /// Selects the closed dispatch once for a read run. Instances with no local cases use the ordinary formatter loop.
     /// </summary>
     private static void EmitClosedReadRun(CodeWriter w, string t, List<(string Type, int Index)> closed,
@@ -1103,17 +1305,28 @@ internal static class DispatchEmitter
             return;
         string loops = $"{Core}INinoFormatter";
         w.Line();
-        w.Line($"bool {loops}.HasReadRun => {string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c.Type})"))};");
+        w.Line($"bool {loops}.HasReadRun => {IsClosedInstance(t, closed)};");
         w.Line();
         w.Open($"void {loops}.ReadRun(in {services}NinoRun run, ref {Core}Reader reader)");
-        // Called only when HasReadRun is true, so the last instance needs no test.
+        EmitClosedCall(w, t, closed, "__ReadRun(run, ref reader)");
+        w.Close();
+    }
+
+    private static string IsClosedInstance(string t, List<(string Type, int Index)> closed) =>
+        string.Join(" || ", closed.Select(c => $"typeof({t}) == typeof({c.Type})"));
+
+    /// <summary>
+    /// Calls the closed dispatch the base's type arguments select. Made only where <see cref="IsClosedInstance"/>
+    /// holds, so the last instance needs no test.
+    /// </summary>
+    private static void EmitClosedCall(CodeWriter w, string t, List<(string Type, int Index)> closed, string call)
+    {
         for (int i = 0; i < closed.Count; i++)
         {
             var (type, index) = closed[i];
-            string read = $"__NinoDispatch{index}.__ReadRun(run, ref reader);";
-            w.Line(i + 1 < closed.Count ? $"if (typeof({t}) == typeof({type})) {{ {read} return; }}" : read);
+            string statement = $"__NinoDispatch{index}.{call};";
+            w.Line(i + 1 < closed.Count ? $"if (typeof({t}) == typeof({type})) {{ {statement} return; }}" : statement);
         }
-        w.Close();
     }
 
     /// <summary>

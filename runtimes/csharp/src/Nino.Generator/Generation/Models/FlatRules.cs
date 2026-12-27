@@ -17,8 +17,9 @@ namespace Nino.Generator.Generation;
 /// a constructor with arguments, a collection, nor calling callbacks; every member a field or property generated code
 /// reads and assigns directly (a field by reference, NinoItemAt; a property through its accessors, NinoPropertyAt),
 /// raw, a raw <c>T?</c> or a string written by the built-in formatters, or of a flat non-generic type generated here
-/// written by its own formatter (a custom member formatter makes a member none of them); a positional class with at
-/// least one string, <c>T?</c> or nested body (one of raw members alone is one block already,
+/// written by its own formatter (a custom member formatter makes a member none of them), or, in a positional body, a
+/// field holding a value tuple of those, which is taken apart into its items (<see cref="TakeApart"/>); a positional
+/// class with at least one string, <c>T?</c> or nested body (one of raw members alone is one block already,
 /// <see cref="TypeModel.RawBody"/>), a struct holding a reference.
 /// </summary>
 internal static class FlatRules
@@ -71,6 +72,7 @@ internal static class FlatRules
             members.Count == 0 || members.Count != symbols.Count)
             return null;
 
+        bool apart = positional && TakeApart(ref members, ref symbols, facts);
         var nested = new FlatModel?[members.Count];
         bool holdsReference = false, needsChain = !positional, conditionalRaw = false;
         for (int i = 0; i < members.Count; i++)
@@ -84,7 +86,7 @@ internal static class FlatRules
                     TypeOf(symbols[i]) is not ITypeParameterSymbol { HasReferenceTypeConstraint: false } ||
                     facts.Symbols.HasCustomFormatter(symbols[i]))
                     return null;
-                conditionalRaw = needsChain = true;
+                conditionalRaw = true;
                 continue;
             }
 
@@ -109,16 +111,19 @@ internal static class FlatRules
         }
 
         // A positional class of raw members alone is one block already (TypeModel.RawBody): flat only to be nested in
-        // other flat bodies (#452), a non-generic one.
-        bool nestOnly = !valueType && !needsChain;
-        if (valueType ? !holdsReference : nestOnly && generic)
+        // other flat bodies (#452), a non-generic one. With value tuples among them it is a body of fixed size
+        // (TypeModel.FixedBody), written in one reservation without a chain: declared flat, GenericUnmanagedTupleBase
+        // took 1.11 to 1.19 times as long (#491).
+        bool nestOnly = !valueType && !needsChain && !conditionalRaw;
+        if (valueType ? !holdsReference : !needsChain && (apart || nestOnly && generic))
             return null;
 
         var offsets = PredictedOffsets(members, symbols);
         var sizes = new int[members.Count];
         var joinable = new bool[members.Count];
+        // A tuple's item never joins a block: its predicted offset counts from the tuple.
         for (int i = 0; i < members.Count; i++)
-            joinable[i] = Joinable(members[i], symbols[i], out sizes[i]);
+            joinable[i] = members[i].Path.Length == 0 && Joinable(members[i], symbols[i], out sizes[i]);
         bool genericBlock = conditionalRaw && members.Count > 1;
         var items = new List<FlatItem>(members.Count);
         int depth = 0;
@@ -191,7 +196,7 @@ internal static class FlatRules
         }
 
         // Past the JIT's locals, the heaviest nested bodies read out of line, one at a time (#456).
-        int locals = Locals(items, nested, format);
+        int locals = Locals(items, nested, format), writeLocals = Locals(items, nested, format, write: true);
         while (locals > MaxLocals)
         {
             int heaviest = -1;
@@ -222,8 +227,96 @@ internal static class FlatRules
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
             ReadSingle: readSingle, GenericBlock: genericBlock,
-            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true));
+            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true),
+            WriteLocals: writeLocals,
+            Parts: apart ? new EquatableArray<MemberModel>(members) : default);
     }
+
+    /// <summary>
+    /// Replaces every field holding a value tuple by the tuple's items, each a member with its own accessor
+    /// (<see cref="MemberModel.Path"/>): a tuple writes its items in order and nothing else, so the body's bytes are
+    /// the same, and one chain writes and reads the items where the tuple's formatter was a call with its own
+    /// reservations. Returns whether it took one apart. A property stays whole (its items cannot be assigned), as does
+    /// a tuple of more than seven items or one written by another formatter.
+    /// </summary>
+    private static bool TakeApart(ref IReadOnlyList<MemberModel> members, ref IReadOnlyList<ISymbol> symbols, TypeFacts facts)
+    {
+        if (!members.Any(IsTuple))
+            return false;
+        var parts = new List<MemberModel>(members.Count + 4);
+        var fields = new List<ISymbol>(members.Count + 4);
+        for (int i = 0; i < members.Count; i++)
+        {
+            if (!(symbols[i] is IFieldSymbol field && TakeItems(members[i], field, facts.Symbols.WritesUtf8(field), facts,
+                    parts, fields)))
+            {
+                parts.Add(members[i]);
+                fields.Add(symbols[i]);
+            }
+        }
+
+        // An item's accessor takes its member's name and its own: another member can already have it.
+        if (parts.Count == members.Count && parts.All(static part => part.Path.Length == 0) ||
+            parts.Select(static part => part.Name).Distinct().Count() != parts.Count)
+            return false;
+        members = parts;
+        symbols = fields;
+        return true;
+    }
+
+    // Adds the items of the tuple the member holds (a nested tuple's own items); false, adding none, for another member.
+    private static bool TakeItems(MemberModel member, IFieldSymbol field, bool utf8, TypeFacts facts,
+        List<MemberModel> parts, List<ISymbol> fields)
+    {
+        if (!IsTuple(member) || field.Type is not INamedTypeSymbol tuple || !TypeNames.IsValueTuple(tuple.OriginalDefinition) ||
+            member.Formatter.Args.Length != 2 * tuple.Arity)
+            return false;
+        int from = parts.Count;
+        for (int i = 0; i < tuple.Arity; i++)
+        {
+            string name = "Item" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var item = tuple.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault();
+            // ValueTupleFormatter<T1, T2, TF1, TF2>: the types, then their formatters.
+            if (item == null || facts.Resolver.Resolve(item.Type, utf8) is not { } resolved ||
+                !resolved.Code.Equals(member.Formatter.Args[tuple.Arity + i]))
+            {
+                parts.RemoveRange(from, parts.Count - from);
+                fields.RemoveRange(from, fields.Count - from);
+                return false;
+            }
+
+            var raw = facts.IsRawMember(item.Type)
+                ? RawLayout.SizeOf(item.Type) with { Layout = RawLayout.Describe(item.Type) }
+                : null;
+            var part = member with
+            {
+                Name = member.Name + "_" + name,
+                Path = member.Path + "." + name,
+                TypeName = TypeNames.Global(item.Type),
+                Formatter = resolved.Code,
+                ShallowFormatter = resolved.Code,
+                Traits = resolved.Traits,
+                OpensBodies = resolved.OpensBodies,
+                StructBody = resolved.StructBody,
+                Encoding = raw?.Layout ?? resolved.Encoding,
+                Raw = raw,
+                TypeId = 0,
+                Fresh = false,
+                ReadsLoop = false,
+                NullableFixedWire = false,
+            };
+            if (TakeItems(part, item, utf8, facts, parts, fields))
+                continue;
+            parts.Add(part);
+            fields.Add(item);
+        }
+
+        return true;
+    }
+
+    private static bool IsTuple(MemberModel member) =>
+        !member.IsProperty && member.Access == MemberAccess.Direct && !member.ConstructionOnly && !member.Unassignable &&
+        !member.Formatter.Open && member.Formatter.Name == TypeNames.Core + "ValueTupleFormatter";
 
     // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,
     // virtual or partial getter can invalidate the reservation by returning a different value on the second load.
@@ -251,7 +344,7 @@ internal static class FlatRules
     /// read out of line), and a wrapper per member in a version-tolerant or keyed body; over both chains (the blocks',
     /// and the fields' with a block's members one by one), the larger.
     /// </summary>
-    private static int Locals(List<FlatItem> items, FlatModel?[] nested, NinoFormat format)
+    private static int Locals(List<FlatItem> items, FlatModel?[] nested, NinoFormat format, bool write = false)
     {
         int wrapper = format == NinoFormat.Positional ? 0 : 2;
         int blocks = 0, fields = 0;
@@ -261,6 +354,7 @@ internal static class FlatRules
             {
                 FlatItemKind.String or FlatItemKind.Utf8 => 6,
                 FlatItemKind.Slot => 4,
+                FlatItemKind.Nested when write => 4 + nested[item.Member]!.WriteLocals,
                 FlatItemKind.Nested => item.Called ? 2 : 4 + nested[item.Member]!.Locals,
                 _ => 2,
             };
