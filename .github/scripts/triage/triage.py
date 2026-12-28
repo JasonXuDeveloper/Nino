@@ -191,21 +191,20 @@ def milestone_title(latest: Version, kind: str | None, breaking: bool) -> str | 
     One milestone per stable version; a version's alpha, beta and rc tags belong to its milestone.
     - Latest is stable X.Y.Z: bug -> X.Y.(Z+1); feature, perf, docs, other -> X.(Y+1).0; breaking -> (X+1).0.0.
     - Latest is X.Y.Z-alpha.N: everything -> X.Y.Z (the version is still open to any change).
-    - Latest is X.Y.Z-beta.N or -rc.N: bug, perf, docs -> X.Y.Z; feature, other -> X.(Y+1).0; breaking -> (X+1).0.0.
+    - Latest is X.Y.Z-beta.N or -rc.N: bug, perf, docs -> X.Y.Z, breaking or not (X.Y.Z has not shipped);
+      feature, other -> X.(Y+1).0; breaking -> (X+1).0.0.
     A question, or an issue whose kind is unknown, gets no milestone.
     """
     if kind is None or kind == "question":
         return None
     x, y, z = latest.major, latest.minor, latest.patch
     stage = latest.stage
-    if stage == "alpha":
+    if stage == "alpha" or stage is not None and kind in KINDS_IN_PRERELEASE:
         target = (x, y, z)
     elif breaking:
         target = (x + 1, 0, 0)
     elif stage is None:
         target = (x, y, z + 1) if kind == "bug" else (x, y + 1, 0)
-    elif kind in KINDS_IN_PRERELEASE:
-        target = (x, y, z)
     else:
         target = (x, y + 1, 0)
     return "v{}.{}.{}".format(*target)
