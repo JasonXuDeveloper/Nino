@@ -10,12 +10,14 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
+using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
+using P = Nino.Benchmark.Proto;
 
 namespace Nino.Benchmark;
 
@@ -23,20 +25,26 @@ partial class FixedSizeTest
 {
     private MemoryStream _protobufStream;
 
+    private static readonly P.FixedStruct FixedStructProto;
     private static readonly byte[] NinoFixedStructBytes;
     private static readonly byte[] MemoryPackFixedStructBytes;
     private static readonly byte[] MessagePackFixedStructBytes;
     private static readonly byte[] ProtobufFixedStructBytes;
+    private static readonly byte[] GoogleProtobufFixedStructBytes;
     private static readonly byte[] LuminPackFixedStructBytes;
+    private static readonly P.FixedClass FixedClassProto;
     private static readonly byte[] NinoFixedClassBytes;
     private static readonly byte[] MemoryPackFixedClassBytes;
     private static readonly byte[] MessagePackFixedClassBytes;
     private static readonly byte[] ProtobufFixedClassBytes;
+    private static readonly byte[] GoogleProtobufFixedClassBytes;
     private static readonly byte[] LuminPackFixedClassBytes;
+    private static readonly P.FixedClassList FixedClassesProto;
     private static readonly byte[] NinoFixedClassesBytes;
     private static readonly byte[] MemoryPackFixedClassesBytes;
     private static readonly byte[] MessagePackFixedClassesBytes;
     private static readonly byte[] ProtobufFixedClassesBytes;
+    private static readonly byte[] GoogleProtobufFixedClassesBytes;
     private static readonly byte[] LuminPackFixedClassesBytes;
     private static readonly byte[] NinoFixedTupleBytes;
     private static readonly byte[] MemoryPackFixedTupleBytes;
@@ -54,22 +62,28 @@ partial class FixedSizeTest
     static FixedSizeTest()
     {
         OnStaticInit();
+        FixedStructProto = P.FixedStruct.Parser.ParseFrom(ProtobufModel.Serialize(FixedStruct));
         NinoFixedStructBytes = NinoSerializer.Serialize(FixedStruct);
         MemoryPackFixedStructBytes = MemoryPackSerializer.Serialize(FixedStruct);
         MessagePackFixedStructBytes = MessagePackSerializer.Serialize(FixedStruct);
         ProtobufFixedStructBytes = ProtobufModel.Serialize(FixedStruct);
+        GoogleProtobufFixedStructBytes = FixedStructProto.ToByteArray();
         LuminPackFixedStructBytes = LuminPackBuffers.Bytes(FixedStruct, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        FixedClassProto = P.FixedClass.Parser.ParseFrom(ProtobufModel.Serialize(FixedClass));
         NinoFixedClassBytes = NinoSerializer.Serialize(FixedClass);
         MemoryPackFixedClassBytes = MemoryPackSerializer.Serialize(FixedClass);
         MessagePackFixedClassBytes = MessagePackSerializer.Serialize(FixedClass);
         ProtobufFixedClassBytes = ProtobufModel.Serialize(FixedClass);
+        GoogleProtobufFixedClassBytes = FixedClassProto.ToByteArray();
         LuminPackFixedClassBytes = LuminPackBuffers.Bytes(FixedClass, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        FixedClassesProto = P.FixedClassList.Parser.ParseFrom(ProtobufModel.Serialize(FixedClasses));
         NinoFixedClassesBytes = NinoSerializer.Serialize(FixedClasses);
         MemoryPackFixedClassesBytes = MemoryPackSerializer.Serialize(FixedClasses);
         MessagePackFixedClassesBytes = MessagePackSerializer.Serialize(FixedClasses);
         ProtobufFixedClassesBytes = ProtobufModel.Serialize(FixedClasses);
+        GoogleProtobufFixedClassesBytes = FixedClassesProto.ToByteArray();
         LuminPackFixedClassesBytes = LuminPackBuffers.Bytes(FixedClasses, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoFixedTupleBytes = NinoSerializer.Serialize(FixedTuple);
@@ -111,6 +125,10 @@ partial class FixedSizeTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeFixedStruct), ProtobufFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeFixedClass), ProtobufFixedClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeFixedClasses), ProtobufFixedClassesBytes);
+
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeFixedStruct), GoogleProtobufFixedStructBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeFixedClass), GoogleProtobufFixedClassBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeFixedClasses), GoogleProtobufFixedClassesBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedStruct), LuminPackFixedStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeFixedClass), LuminPackFixedClassBytes);
@@ -161,6 +179,12 @@ partial class FixedSizeTest
     }
 
     [Benchmark, BenchmarkCategory("FixedStructSerialize")]
+    public byte[] GoogleProtobufSerializeFixedStruct()
+    {
+        return FixedStructProto.ToByteArray();
+    }
+
+    [Benchmark, BenchmarkCategory("FixedStructSerialize")]
     public byte[] LuminPackSerializeFixedStruct()
     {
         return LuminPackSerializer.Serialize(FixedStruct);
@@ -193,6 +217,12 @@ partial class FixedSizeTest
     }
 
     [Benchmark, BenchmarkCategory("FixedClassSerialize")]
+    public byte[] GoogleProtobufSerializeFixedClass()
+    {
+        return FixedClassProto.ToByteArray();
+    }
+
+    [Benchmark, BenchmarkCategory("FixedClassSerialize")]
     public byte[] LuminPackSerializeFixedClass()
     {
         return LuminPackSerializer.Serialize(FixedClass);
@@ -222,6 +252,12 @@ partial class FixedSizeTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, FixedClasses);
         return _protobufStream.ToArray();
+    }
+
+    [Benchmark, BenchmarkCategory("FixedClassesSerialize")]
+    public byte[] GoogleProtobufSerializeFixedClasses()
+    {
+        return FixedClassesProto.ToByteArray();
     }
 
     [Benchmark, BenchmarkCategory("FixedClassesSerialize")]
@@ -327,6 +363,12 @@ partial class FixedSizeTest
     }
 
     [Benchmark, BenchmarkCategory("FixedStructDeserialize")]
+    public P.FixedStruct GoogleProtobufDeserializeFixedStruct()
+    {
+        return P.FixedStruct.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufFixedStructBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("FixedStructDeserialize")]
     public FixedStruct LuminPackDeserializeFixedStruct()
     {
         FixedStruct result = default;
@@ -359,6 +401,12 @@ partial class FixedSizeTest
     }
 
     [Benchmark, BenchmarkCategory("FixedClassDeserialize")]
+    public P.FixedClass GoogleProtobufDeserializeFixedClass()
+    {
+        return P.FixedClass.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufFixedClassBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("FixedClassDeserialize")]
     public FixedClass LuminPackDeserializeFixedClass()
     {
         FixedClass result = default;
@@ -388,6 +436,12 @@ partial class FixedSizeTest
     public FixedClass[] ProtobufDeserializeFixedClasses()
     {
         return Serializer.Deserialize<FixedClass[]>(new ReadOnlySpan<byte>(ProtobufFixedClassesBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("FixedClassesDeserialize")]
+    public P.FixedClassList GoogleProtobufDeserializeFixedClasses()
+    {
+        return P.FixedClassList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufFixedClassesBytes));
     }
 
     [Benchmark, BenchmarkCategory("FixedClassesDeserialize")]

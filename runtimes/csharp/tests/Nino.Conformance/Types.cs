@@ -734,7 +734,7 @@ namespace Conformance
 
     // ------------------------------------------------------------------ self-nesting collections
 
-    /// <summary>A collection of itself: no class body in between, so nothing counts its depth but the stack.</summary>
+    /// <summary>A collection of itself: no class body in between, so its formatter counts each level (spec §9.9).</summary>
     public class Tree : List<Tree>
     {
     }

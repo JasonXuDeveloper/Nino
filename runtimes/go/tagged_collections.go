@@ -139,17 +139,16 @@ func (b *builder) slice(c *codec) error {
 	return nil
 }
 
-// slotOf: the codec of the nino.NullableSlot[T] et, the element of the collection t (a slice, or a set's key), and
-// of its value.
-func (b *builder) slotOf(t, et reflect.Type) (slot, value *codec, err error) {
-	if value, err = b.codec(et.Field(1).Type, variantDefault, nil); err != nil {
-		return nil, nil, err
+// slotOf: the codec of the nino.NullableSlot[T] et, the element of the collection t (a slice, or a set's key).
+func (b *builder) slotOf(t, et reflect.Type) (*codec, error) {
+	value, err := b.codec(et.Field(1).Type, variantDefault, nil)
+	if err != nil {
+		return nil, err
 	}
 	if !value.rawCapable() || value.kind == kDTO {
-		return nil, nil, typeErr(t, "a NullableSlot holds a raw value (a number, a date, a raw struct), not %s", value.typ)
+		return nil, typeErr(t, "a NullableSlot holds a raw value (a number, a date, a raw struct), not %s", value.typ)
 	}
-	slot, err = b.slot(et, value)
-	return slot, value, err
+	return b.slot(et, value)
 }
 
 // stride: a sequence of T? of a raw T (spec §6.2: T?[], List<T?>, Queue<T?>, ...), a slice of
@@ -158,12 +157,12 @@ func (b *builder) slotOf(t, et reflect.Type) (slot, value *codec, err error) {
 func (b *builder) stride(c *codec) error {
 	t := c.typ
 	et := t.Elem()
-	e, value, err := b.slotOf(t, et)
+	e, err := b.slotOf(t, et)
 	if err != nil {
 		return err
 	}
 	stride := e.size
-	c.kind, c.elem, c.size, c.min = kStride, value, stride, 4
+	c.kind, c.elem, c.min = kStride, e, 4
 	if f, ok := blockSlices[et]; ok && b.fast {
 		// Slots of numbers on the unsafe path: one block, as generated code reads and writes them.
 		c.read, c.write = f()
@@ -205,7 +204,7 @@ func (b *builder) mapCodec(c *codec) error {
 	var err error
 	if set && isNullableSlotType(kt) {
 		// A set of T? of a raw T (HashSet<T?>): its elements are slots, as in every sequence.
-		kc, _, err = b.slotOf(t, kt)
+		kc, err = b.slotOf(t, kt)
 	} else {
 		kc, err = b.codec(kt, variantDefault, nil)
 	}

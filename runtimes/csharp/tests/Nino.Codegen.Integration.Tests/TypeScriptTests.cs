@@ -548,6 +548,20 @@ namespace Nino.Codegen.Integration.Tests
             }
         }
 
+        [TestMethod]
+        public void StopsAtTheDepthDotNetStopsAt()
+        {
+            var cases = GenericSamples.DepthLimits();
+            var results = RunNode(cases.Select(c => (c.Type, c.Bytes)).ToList());
+            for (int i = 0; i < cases.Count; i++)
+            {
+                if (cases[i].Refused)
+                    StringAssert.StartsWith(results[i].Error, "NinoError: ", $"case {i} ({cases[i].Type})");
+                else
+                    Assert.AreEqual(GenericSamples.Hex(cases[i].Bytes), results[i].Hex, $"case {i} ({cases[i].Type}): {results[i].Error}");
+            }
+        }
+
         /// <summary>The generated code compiles under <c>tsc --strict</c> (with <c>tsc</c> on the PATH).</summary>
         [TestMethod]
         public void CompilesUnderStrictTypeScript()

@@ -3,8 +3,12 @@ package bench
 import (
 	"reflect"
 
+	"github.com/JasonXuDeveloper/Nino/runtimes/go/bench/model"
 	nino "github.com/JasonXuDeveloper/Nino/runtimes/go/v4"
 )
+
+// The error lists the types tags cannot map; a case that holds one is left out with its type's reason (Prepare).
+func init() { _ = model.NinoRegisterTypes() }
 
 // ninoTagsAdapter is the struct-tag path on the generated structs: nino.MarshalAppend and nino.Unmarshal.
 type ninoTagsAdapter struct{}

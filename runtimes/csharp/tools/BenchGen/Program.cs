@@ -10,7 +10,7 @@
 // take Nino's slower generic path, so the adapters are templates (Adapters/, not compiled) and this tool expands them as
 // text, reading syntax only. A method the class writes itself is kept: BenchGen writes the others.
 // The file holds the v4 build's class and, under NINO_BENCH_V3, the v3 build's (the adapters whose Builds name v3).
-// It also writes JSON contexts and the protobuf schema roots from the same cases.
+// It also writes the JSON contexts and the protobuf-net contracts of Google.Protobuf's messages from the same cases.
 // --check writes nothing and fails while a file is out of date (ci.yml).
 using System;
 using System.Collections.Generic;
@@ -211,11 +211,9 @@ internal static class Program
             using Nino.Benchmark.Workloads;
 
             """);
-        sb.Append('\n');
-
         foreach (var ns in formats.GroupBy(f => f.Namespace).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            sb.Append($"namespace {ns.Key}\n{{\n");
+            sb.Append($"\nnamespace {ns.Key}\n{{\n");
             foreach (var context in ns.Where(f => f.Json != null).GroupBy(f => f.JsonContext)
                          .OrderBy(g => g.Key, StringComparer.Ordinal))
             {
@@ -230,24 +228,22 @@ internal static class Program
                     sb.Append($"    [JsonSerializable(typeof({entry.ValueType}), TypeInfoPropertyName = \"{entry.Json}\")]\n");
                 sb.Append($"    public partial class {context.Key} : JsonSerializerContext;\n\n");
             }
-            sb.Append("}\n\n");
+
+            // What protobuf-net writes the namespace's messages from (ProtoFile), a class's under its condition.
+            sb.Append("    internal static class ProtoContracts\n    {\n        public static Type[] All() =>\n        [\n");
+            foreach (var contracts in ns.Where(f => f.Contract != null).GroupBy(f => f.Condition)
+                         .OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                if (contracts.Key != null) sb.Append($"#if {contracts.Key}\n");
+                foreach (string? contract in contracts.Select(f => f.Contract).Distinct().Order(StringComparer.Ordinal))
+                    sb.Append($"            {contract},\n");
+                if (contracts.Key != null) sb.Append("#endif\n");
+            }
+
+            sb.Append("        ];\n    }\n}\n");
         }
 
-        sb.Append("namespace Nino.Benchmark\n{\n    public sealed partial class ProtoFile\n    {\n");
-        AppendRoots("CaseContracts", "Nino.Benchmark");
-        sb.Append('\n');
-        AppendRoots("WorkloadContracts", "Nino.Benchmark.Workloads");
-        sb.Append("    }\n}\n");
         return sb.ToString();
-
-        void AppendRoots(string method, string ns)
-        {
-            sb.Append($"        private static Type[] {method}() =>\n        [\n");
-            foreach (string contract in formats.Where(f => f.Namespace == ns).Select(f => f.Proto).OfType<string>()
-                         .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-                sb.Append($"            typeof({contract}),\n");
-            sb.Append("        ];\n");
-        }
     }
 
     /// <summary>
@@ -315,8 +311,11 @@ internal sealed record Breakage(string Library, string Kind, string Reason);
 /// <summary>A case of one build as bench-cases.json lists it: the libraries with methods, and those that break.</summary>
 internal sealed record ManifestCase(string Class, string Case, bool Quick, List<string> Libraries, List<Breakage> Broken);
 
-/// <summary>The JSON type and protobuf schema root declared for one version of a case.</summary>
-internal sealed record CaseFormat(string Namespace, string? JsonContext, string? Json, string ValueType, string? Proto);
+/// <summary>
+/// The JSON type of one version of a case and the protobuf-net contract of its message (an expression), with the
+/// condition its class is built under.
+/// </summary>
+internal sealed record CaseFormat(string Namespace, string? Condition, string? JsonContext, string? Json, string ValueType, string? Contract);
 
 /// <summary>One partial declaration of a class and the file it is in.</summary>
 internal sealed record Part(string File, ClassDeclarationSyntax Class, CompilationUnitSyntax Unit);
@@ -520,6 +519,7 @@ internal sealed class BenchClass
     private readonly List<string> _usings;
     private readonly List<Adapter> _adapters;
     private readonly HashSet<string> _fields, _methods;
+    private readonly IReadOnlyDictionary<string, List<TypeDeclarationSyntax>> _types;
     private readonly List<(BenchCase Case, List<Row> Rows)> _cases = [];
     private readonly bool _arrays, _byCase, _toArray;
     private readonly string _buffer;
@@ -530,6 +530,7 @@ internal sealed class BenchClass
     public BenchClass(List<Part> parts, string build, List<Adapter> adapters,
         IReadOnlyDictionary<string, List<TypeDeclarationSyntax>> types)
     {
+        _types = types;
         _name = parts[0].Class.Identifier.ValueText;
         _namespace = parts[0].Class.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().First().Name.ToString();
         var fields = parts.SelectMany(p => p.Class.Members.OfType<FieldDeclarationSyntax>())
@@ -553,8 +554,7 @@ internal sealed class BenchClass
             var properties = new Dictionary<string, string>(classProperties);
             foreach (var a in arguments.Skip(1))
                 properties[a.NameEquals!.Name.Identifier.ValueText] = Program.Value(a.Expression);
-            var benchCase = new BenchCase(Program.Value(arguments[0].Expression), properties, fields,
-                (type, member) => MemberType(types, type, member));
+            var benchCase = new BenchCase(Program.Value(arguments[0].Expression), properties, fields, MemberType);
             if (benchCase.Get("Builds") is { } builds && !builds.Split(' ').Contains(build))
                 continue;
             benchCase.TypeOf(benchCase.Get("Value")!);
@@ -599,7 +599,7 @@ internal sealed class BenchClass
             .ThenBy(Namespace, StringComparer.Ordinal).ToList();
     }
 
-    private string MemberType(IReadOnlyDictionary<string, List<TypeDeclarationSyntax>> types, string type, string member)
+    private string MemberType(string type, string member)
     {
         // Contracts live beside the models. Apply the closed contract's type arguments to its member declaration.
         var syntax = SyntaxFactory.ParseTypeName(type);
@@ -610,7 +610,7 @@ internal sealed class BenchClass
             _ => throw new InvalidOperationException($"{_name}: unsupported contract type {type}"),
         };
         string scope = syntax is QualifiedNameSyntax q ? q.Left.ToString() : _namespace;
-        types.TryGetValue(scope + "." + name.Identifier.ValueText, out var declarations);
+        _types.TryGetValue(scope + "." + name.Identifier.ValueText, out var declarations);
         var args = name is GenericNameSyntax generic ? generic.TypeArgumentList.Arguments : default;
         foreach (var declaration in declarations ?? [])
         {
@@ -641,15 +641,19 @@ internal sealed class BenchClass
         foreach (var (c, _) in _cases)
         {
             if (c.Has("Json") || c.Has("Proto"))
-                yield return new CaseFormat(_namespace, c.Get("JsonContext"), c.Get("Json"),
-                    c.TypeOf(c.Get("Value")!), c.Get("Proto"));
+                yield return Format(c, c.Get("Value")!);
             if (c.Get("Old") is { } oldField && (c.Has("OldJson") || c.Has("OldProto")))
-            {
-                var old = c.Old();
-                yield return new CaseFormat(_namespace, old.Get("JsonContext"), old.Get("Json"),
-                    c.TypeOf(oldField), old.Get("Proto"));
-            }
+                yield return Format(c.Old(), oldField);
         }
+    }
+
+    private CaseFormat Format(BenchCase c, string field)
+    {
+        // Proto names a contract class, or else the message protobuf-net writes its value as.
+        string? contract = c.Get("Proto") is not { } message ? null
+            : _types.ContainsKey($"{_namespace}.{message}") ? $"typeof({message})"
+            : $"ProtoFile.TopLevel<{c.TypeOf(c.Get("ProtobufValue") ?? field)}>(\"{message}\")";
+        return new CaseFormat(_namespace, c.Get("Condition"), c.Get("JsonContext"), c.Get("Json"), c.TypeOf(field), contract);
     }
 
     private static readonly string[] Kinds = ["compile", "throws", "crash", "wrong-read"];

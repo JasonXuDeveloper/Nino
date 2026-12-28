@@ -5,10 +5,10 @@ import { describe, it } from "node:test";
 import { deserializeExact, deserializeInto, NinoError, serialize, type NinoNullable, type NullableSlot } from "../src/nino.ts";
 import { Grid, GridCodec } from "./generated/Nino.Conformance.ts";
 import {
-  Box, Flags, HoldsNinoNullable, HoldsWideNinoNullable, Measure, MeasureCodec, NinoNullableArgs, NinoNullableArgsCodec, NinoNullableRaw,
-  NinoNullableRawCodec, NinoNullableRawWide, NinoNullableRawWideCodec, NullableGrids, NullableGridsCodec,
-  NullableSlots, NullableSlotsCodec, Strides,
-  StridesCodec, TupleCell, TupleInside,
+  Assorted, AssortedHolder, AssortedHolderCodec, Box, Flags, HoldsNinoNullable, HoldsWideNinoNullable, Measure, MeasureCodec,
+  NinoNullableArgs, NinoNullableArgsCodec, NinoNullableRaw, NinoNullableRawCodec, NinoNullableRawWide, NinoNullableRawWideCodec,
+  NullableGrids, NullableGridsCodec, NullableSlots, NullableSlotsCodec, Shapes_Left_Mark, Shapes_Left_Suit, Shapes_Right_Mark,
+  Shapes_Right_Suit, Strides, StridesCodec, TupleCell, TupleInside,
 } from "./generated/Nino.Codegen.Tests.ts";
 
 function hex(bytes: Uint8Array): string {
@@ -32,6 +32,27 @@ describe("Shapes", () => {
       assert.deepEqual(deserializeExact(MeasureCodec, bytes), value);
     }
   });
+
+  it("writes a union's case as its type's own formatter does", () => {
+    // A tuple and a pair item by item, a raw struct as its memory, an array of five dimensions with its lengths: the
+    // bytes .NET writes for the AssortedValue of ModelTests.cs, AssortedHex.
+    const { Clubs } = Shapes_Left_Suit, { Hearts } = Shapes_Right_Suit;
+    const value = Object.assign(new AssortedHolder(), {
+      items: [
+        Assorted.ValueTupleByteInt64([1, 2n]),
+        Assorted.Mark(Object.assign(new Shapes_Left_Mark(), { row: 3, suit: Clubs })),
+        Assorted.MarkArray({ lengths: [1, 1, 1, 1, 1], data: [Object.assign(new Shapes_Right_Mark(), { suit: Hearts, at: 4n })] }),
+        Assorted.KeyValuePairByteSuit([5, Hearts]),
+        Assorted.String("a"),
+        null,
+      ],
+    });
+    const data = serialize(AssortedHolderCodec, value);
+    assert.equal(hex(data), "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff" +
+      "00000000000004000000000000009cbef46305ffffcbe911fc036100000000");
+    assert.deepEqual(deserializeExact(AssortedHolderCodec, data), value);
+  });
+
   it("writes T?[] of a raw struct at the stride .NET writes", () => {
     // TupleCell is aligned to 4 by the auto layout of the (byte, short) it holds: the flag, three bytes of padding,
     // then the value; as a member and as a type argument.

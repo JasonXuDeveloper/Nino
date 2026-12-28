@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Samples;
@@ -119,6 +120,79 @@ namespace Nino.Codegen.Integration.Tests
             return value;
         }
 
+        /// <summary>Each cave holds the next in another of its members, before values read after it.</summary>
+        private static Cave MakeCave(int depth)
+        {
+            var cave = new Cave { Value = depth };
+            for (int i = depth - 1; i > 0; i--)
+            {
+                var next = cave;
+                cave = new Cave { Value = i, Way = new Way("way") };
+                switch (i % 6)
+                {
+                    case 0: cave.Caves = new[,] { { new Cave { Value = -i }, next }, { null, new Cave { Value = -i } } }; break;
+                    case 1: cave.Door = new Door { Key = i, Cave = next }; break;
+                    case 2: cave.Doors = new List<Door> { new() { Key = i }, new() { Key = -i, Cave = next }, default }; break;
+                    case 3: cave.Back = new Door { Key = i, Cave = next }; break;
+                    case 4: cave.Duo = new Duo<int, Cave> { First = i, Second = next }; break;
+                    default: cave.Way = new Way(next); break;
+                }
+            }
+
+            return cave;
+        }
+
+        private static Thicket MakeThicket(int depth)
+        {
+            var thicket = new Thicket();
+            for (int i = depth; i > 0; i--)
+                thicket = new Thicket { new() { Label = "leaf" + i }, null, new() { Label = "t" + i, Value = thicket } };
+            return thicket;
+        }
+
+        /// <summary>
+        /// The deepest data .NET reads of types that nest without a deferred body, and one level more, which it refuses:
+        /// each type alone and in a class, whose body counts too.
+        /// </summary>
+        internal static List<(string Type, byte[] Bytes, bool Refused)> DepthLimits()
+        {
+            var cases = new List<(string, byte[], bool)>();
+            var nest = new Nest { Inner = new List<Nest> { default } };
+            var burrow = new Burrow(new List<Burrow> { default });
+            Add(default, nest, 0);
+            Add(new Den(), new Den { Nest = nest }, 1);
+            Add(default, burrow, 0);
+            Add(new Warren(), new Warren { Burrow = burrow }, 1);
+            Add(new Grove(), new Grove { new() }, 0);
+            return cases;
+
+            // From the values of one level and of two: after the header, each level writes the same before the next.
+            void Add<T>(T one, T two, int header)
+            {
+                byte[] last = NinoSerializer.Serialize(one), data = NinoSerializer.Serialize(two);
+                var level = data.Skip(header).Take(data.Length - last.Length).ToArray();
+                byte[] Nested(int depth) => data.Take(header).Concat(Enumerable.Repeat(level, depth - 1).SelectMany(b => b))
+                    .Concat(last.Skip(header)).ToArray();
+                bool Reads(int depth)
+                {
+                    try
+                    {
+                        NinoDeserializer.Deserialize<T>(Nested(depth));
+                        return true;
+                    }
+                    catch (NinoDataException)
+                    {
+                        return false;
+                    }
+                }
+
+                int limit = Enumerable.Range(500, 100).TakeWhile(Reads).Last();
+                string type = NinoTypeId.GetRuntimeName(typeof(T));
+                cases.Add((type, Nested(limit), false));
+                cases.Add((type, Nested(limit + 1), true));
+            }
+        }
+
         /// <summary>
         /// The cases each harness reads and writes back: the codec's .NET type name and the bytes; with maps of more
         /// than one entry when <paramref name="ordered"/> (the reader keeps their order).
@@ -154,6 +228,13 @@ namespace Nino.Codegen.Integration.Tests
             cases.Add(("Samples.Shots", NinoSerializer.Serialize(new Shots())));
             cases.Add(("Samples.Shot", NinoSerializer.Serialize(new Shot("top"))));
             cases.Add(("Samples.Pens", NinoSerializer.Serialize(new Pens { Anything = new Shot(5) })));
+            cases.Add(("Samples.Ledger", NinoSerializer.Serialize(new Ledger
+            {
+                Rows = new() { (1, long.MinValue), null, (255, 2) },
+                Notes = new() { ("a", new() { TimeSpan.MinValue, new TimeSpan(5) }), default },
+                Days = new() { [3] = new() { Access.Read | Access.Admin, default } },
+            })));
+            cases.Add(("Samples.Cave", NinoSerializer.Serialize(MakeCave(300))));
             if (ordered)
                 cases.Add(("Samples.Generics", NinoSerializer.Serialize(Full())));
             return cases;
@@ -162,19 +243,34 @@ namespace Nino.Codegen.Integration.Tests
         /// <summary>The <c>--roots</c> option every language's harness generates with.</summary>
         internal const string RootsOption =
             "Ints=System.Collections.Generic.List<System.Int32>;Tags=System.Collections.Generic.Dictionary<System.String,Samples.Tag>;" +
-            "MaybeLong=System.Nullable<System.Int64>;Words=System.String[]";
+            "MaybeLong=System.Nullable<System.Int64>;Words=System.String[];Vectors=System.Numerics.Vector4[];" +
+            "MaybeInts=System.Nullable<System.Int32>[,];Memory=System.Memory<System.Int32>;" +
+            "Pairs=System.ValueTuple<System.String,System.Int32>[,,,,];Things=System.Object[];" +
+            "Groves=Samples.Grove;Thickets=Samples.Thicket";
 
         /// <summary>Whole payloads of types with no layout of their own, read through <see cref="RootsOption"/>.</summary>
-        internal static List<(string Name, string Type, byte[] Bytes)> RootCases() => new()
+        internal static List<(string Name, string Type, byte[] Bytes)> RootCases()
         {
-            ("Ints", "System.Collections.Generic.List<System.Int32>", NinoSerializer.Serialize(new List<int> { 1, -2, int.MaxValue })),
-            ("Ints", "System.Collections.Generic.List<System.Int32>", NinoSerializer.Serialize<List<int>>(null)),
-            ("Tags", "System.Collections.Generic.Dictionary<System.String,Samples.Tag>",
-                NinoSerializer.Serialize(new Dictionary<string, Tag> { ["a"] = new Tag { Name = "a", Weight = 3 } })),
-            ("MaybeLong", "System.Nullable<System.Int64>", NinoSerializer.Serialize<long?>(-7)),
-            ("MaybeLong", "System.Nullable<System.Int64>", NinoSerializer.Serialize<long?>(null)),
-            ("Words", "System.String[]", NinoSerializer.Serialize(new[] { "x", null, "中" })),
-        };
+            var cases = new List<(string, string, byte[])>();
+            void Add<T>(string name, params T[] values)
+            {
+                foreach (var value in values)
+                    cases.Add((name, NinoTypeId.GetRuntimeName(typeof(T)), NinoSerializer.Serialize(value)));
+            }
+
+            Add("Ints", new List<int> { 1, -2, int.MaxValue }, null);
+            Add("Tags", new Dictionary<string, Tag> { ["a"] = new Tag { Name = "a", Weight = 3 } });
+            Add<long?>("MaybeLong", -7, null);
+            Add("Words", new[] { new[] { "x", null, "中" } });
+            Add("Vectors", new[] { new Vector4(1, 2, 3, 4), default }, null);
+            Add("MaybeInts", new int?[,] { { 1, null }, { null, 4 } }, null);
+            Add<Memory<int>>("Memory", new[] { 1, 2 }, default);
+            Add("Pairs", new (string, int)[,,,,] { { { { { ("a", 1), (null, 2) } } } } }, null);
+            Add("Things", new[] { new object[] { new Shot("held"), null, new Tag { Name = "tag" }, new Crate<int> { Content = 1 } } });
+            Add("Groves", new Grove { new(), null, new() { new() } }, null);
+            Add("Thickets", MakeThicket(300), null);
+            return cases;
+        }
 
         internal static string Hex(byte[] bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
 
@@ -209,19 +305,35 @@ namespace Nino.Codegen.Integration.Tests
             }
         }
 
-        /// <summary>Writes the cases one per line (<c>type hex</c>), as the Go and Rust harnesses read them.</summary>
-        internal static void WriteCases(string path, List<(string Type, byte[] Bytes)> cases) =>
+        /// <summary>
+        /// Writes what the Go and Rust harnesses read, one per line (<c>type hex</c>): <see cref="Cases"/>,
+        /// <see cref="RootCases"/> and <see cref="DepthLimits"/>.
+        /// </summary>
+        internal static List<(string Type, byte[] Bytes, bool Refused)> WriteCases(string path, bool ordered)
+        {
+            var cases = Cases(ordered).Concat(RootCases().Select(c => (c.Type, c.Bytes)))
+                .Select(c => (c.Type, c.Bytes, Refused: false)).Concat(DepthLimits()).ToList();
             File.WriteAllText(path, string.Concat(cases.Select(c => c.Type + " " + Hex(c.Bytes) + "\n")));
+            return cases;
+        }
 
-        /// <summary>The harness's lines (<c>ok hex</c> or <c>error message</c>): the bytes it wrote back are .NET's.</summary>
-        internal static void AssertRoundTrips(List<(string Type, byte[] Bytes)> cases, string output)
+        /// <summary>
+        /// The harness's lines (<c>ok hex</c> or <c>error message</c>): the bytes it wrote back are .NET's, and what .NET
+        /// refuses is an error.
+        /// </summary>
+        internal static void AssertRoundTrips(List<(string Type, byte[] Bytes, bool Refused)> cases, string output)
         {
             var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Where(l => l.StartsWith("ok ", StringComparison.Ordinal) ||
                             l.StartsWith("error ", StringComparison.Ordinal)).ToList();
             Assert.AreEqual(cases.Count, lines.Count, output);
             for (int i = 0; i < cases.Count; i++)
-                Assert.AreEqual("ok " + Hex(cases[i].Bytes), lines[i], $"case {i} ({cases[i].Type})");
+            {
+                if (cases[i].Refused)
+                    StringAssert.StartsWith(lines[i], "error ", $"case {i} ({cases[i].Type})");
+                else
+                    Assert.AreEqual("ok " + Hex(cases[i].Bytes), lines[i], $"case {i} ({cases[i].Type})");
+            }
         }
 
         /// <summary>A tool the test needs is not on the PATH: inconclusive locally, a failure in CI (which sets it up).</summary>

@@ -88,8 +88,9 @@ namespace Nino.Codegen
             var type = model.ResolveType(typeName) ?? throw new ArgumentException(
                 $"--type {typeName}: no such type in {Path.GetFileName(assembly)} or the assemblies it references " +
                 "(write its runtime-form name: Namespace.Outer+Inner, Namespace.Box<System.Int32>).");
-            var root = model.RootValue(type) ?? throw new ArgumentException(
-                $"--type {typeName}: Nino has no formatter nino-gen knows for it.");
+            var root = model.RootValue(type);
+            if (root.Kind == ValueKind.Unsupported && root.Encoding.StartsWith("formatter", StringComparison.Ordinal))
+                throw new ArgumentException($"--type {typeName}: {root.Problem}.");
 
             var (text, failed) = OnLargeStack(() =>
             {

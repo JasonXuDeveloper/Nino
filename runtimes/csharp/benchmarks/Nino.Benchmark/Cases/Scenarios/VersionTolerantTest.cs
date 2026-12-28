@@ -1,4 +1,7 @@
 using System.Linq;
+#if !NINO_BENCH_V3
+using P = Nino.Benchmark.Proto;
+#endif
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -12,8 +15,8 @@ namespace Nino.Benchmark;
 /// symbol its generated code reads for a whole project: the type is built in V3/Versioned, which defines it, and the
 /// cases call the serializers v3 generates there (V3Versioned.NinoGen), as WorkloadTest's versioned workloads do.
 /// </summary>
-[BenchCase("TolerantClass")]
-[BenchCase("TolerantClasses", Quick = true)]
+[BenchCase("TolerantClass", Proto = "TolerantClass")]
+[BenchCase("TolerantClasses", Quick = true, Proto = "TolerantClassList")]
 [BenchClass(Bytes = "{Library}{Case}Bytes", NinoGen = "V3Versioned.NinoGen")]
 [NinoJob]
 public partial class VersionTolerantTest

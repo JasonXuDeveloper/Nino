@@ -108,10 +108,12 @@ partial class CollectionsTest
     private static readonly byte[] GoogleProtobufNullableVec3sBytes;
     private static readonly byte[] JsonNullableVec3sBytes;
     private static readonly byte[] LuminPackNullableVec3sBytes;
+    private static readonly P.IntLongPairList TupleListProto;
     private static readonly byte[] NinoTupleListBytes;
     private static readonly byte[] MemoryPackTupleListBytes;
     private static readonly byte[] MessagePackTupleListBytes;
     private static readonly byte[] ProtobufTupleListBytes;
+    private static readonly byte[] GoogleProtobufTupleListBytes;
     private static readonly byte[] LuminPackTupleListBytes;
     private static readonly byte[] NinoDateTimeOffsetTupleListBytes;
     private static readonly byte[] MemoryPackDateTimeOffsetTupleListBytes;
@@ -125,60 +127,82 @@ partial class CollectionsTest
     private static readonly byte[] NinoKeyValuePairsOfBlocksBytes;
     private static readonly byte[] MemoryPackKeyValuePairsOfBlocksBytes;
     private static readonly byte[] LuminPackKeyValuePairsOfBlocksBytes;
+    private static readonly P.IntPairList KeyValuePairsProto;
     private static readonly byte[] NinoKeyValuePairsBytes;
     private static readonly byte[] MemoryPackKeyValuePairsBytes;
     private static readonly byte[] MessagePackKeyValuePairsBytes;
     private static readonly byte[] ProtobufKeyValuePairsBytes;
+    private static readonly byte[] GoogleProtobufKeyValuePairsBytes;
     private static readonly byte[] LuminPackKeyValuePairsBytes;
+    private static readonly P.IntList HashSetProto;
     private static readonly byte[] NinoHashSetBytes;
     private static readonly byte[] MemoryPackHashSetBytes;
     private static readonly byte[] MessagePackHashSetBytes;
     private static readonly byte[] ProtobufHashSetBytes;
+    private static readonly byte[] GoogleProtobufHashSetBytes;
     private static readonly byte[] LuminPackHashSetBytes;
+    private static readonly P.IntList RandomIntSetProto;
     private static readonly byte[] NinoRandomIntSetBytes;
     private static readonly byte[] MemoryPackRandomIntSetBytes;
     private static readonly byte[] MessagePackRandomIntSetBytes;
     private static readonly byte[] ProtobufRandomIntSetBytes;
+    private static readonly byte[] GoogleProtobufRandomIntSetBytes;
     private static readonly byte[] LuminPackRandomIntSetBytes;
+    private static readonly P.StringList StringSetProto;
     private static readonly byte[] NinoStringSetBytes;
     private static readonly byte[] MemoryPackStringSetBytes;
     private static readonly byte[] MessagePackStringSetBytes;
     private static readonly byte[] ProtobufStringSetBytes;
+    private static readonly byte[] GoogleProtobufStringSetBytes;
     private static readonly byte[] LuminPackStringSetBytes;
+    private static readonly P.IntMap IntDictionaryProto;
     private static readonly byte[] NinoIntDictionaryBytes;
     private static readonly byte[] MemoryPackIntDictionaryBytes;
     private static readonly byte[] MessagePackIntDictionaryBytes;
     private static readonly byte[] ProtobufIntDictionaryBytes;
+    private static readonly byte[] GoogleProtobufIntDictionaryBytes;
     private static readonly byte[] LuminPackIntDictionaryBytes;
+    private static readonly P.IntList QueueProto;
     private static readonly byte[] NinoQueueBytes;
     private static readonly byte[] MemoryPackQueueBytes;
     private static readonly byte[] MessagePackQueueBytes;
     private static readonly byte[] ProtobufQueueBytes;
+    private static readonly byte[] GoogleProtobufQueueBytes;
     private static readonly byte[] LuminPackQueueBytes;
+    private static readonly P.IntList LinkedListProto;
     private static readonly byte[] NinoLinkedListBytes;
     private static readonly byte[] MemoryPackLinkedListBytes;
     private static readonly byte[] MessagePackLinkedListBytes;
     private static readonly byte[] ProtobufLinkedListBytes;
+    private static readonly byte[] GoogleProtobufLinkedListBytes;
     private static readonly byte[] LuminPackLinkedListBytes;
+    private static readonly P.IntList SortedSetProto;
     private static readonly byte[] NinoSortedSetBytes;
     private static readonly byte[] MemoryPackSortedSetBytes;
     private static readonly byte[] MessagePackSortedSetBytes;
     private static readonly byte[] ProtobufSortedSetBytes;
+    private static readonly byte[] GoogleProtobufSortedSetBytes;
     private static readonly byte[] LuminPackSortedSetBytes;
+    private static readonly P.IntMap SortedDictionaryProto;
     private static readonly byte[] NinoSortedDictionaryBytes;
     private static readonly byte[] MemoryPackSortedDictionaryBytes;
     private static readonly byte[] MessagePackSortedDictionaryBytes;
     private static readonly byte[] ProtobufSortedDictionaryBytes;
+    private static readonly byte[] GoogleProtobufSortedDictionaryBytes;
     private static readonly byte[] LuminPackSortedDictionaryBytes;
+    private static readonly P.IntMap SortedListProto;
     private static readonly byte[] NinoSortedListBytes;
     private static readonly byte[] MemoryPackSortedListBytes;
     private static readonly byte[] MessagePackSortedListBytes;
     private static readonly byte[] ProtobufSortedListBytes;
+    private static readonly byte[] GoogleProtobufSortedListBytes;
     private static readonly byte[] LuminPackSortedListBytes;
+    private static readonly P.IntMap ConcurrentDictionaryProto;
     private static readonly byte[] NinoConcurrentDictionaryBytes;
     private static readonly byte[] MemoryPackConcurrentDictionaryBytes;
     private static readonly byte[] MessagePackConcurrentDictionaryBytes;
     private static readonly byte[] ProtobufConcurrentDictionaryBytes;
+    private static readonly byte[] GoogleProtobufConcurrentDictionaryBytes;
     private static readonly byte[] LuminPackConcurrentDictionaryBytes;
     private static readonly byte[] NinoImmutableArrayStringsBytes;
     private static readonly byte[] MemoryPackImmutableArrayStringsBytes;
@@ -318,20 +342,24 @@ partial class CollectionsTest
     private static readonly byte[] MemoryPackDictionaryOfListsBytes;
     private static readonly byte[] MessagePackDictionaryOfListsBytes;
     private static readonly byte[] LuminPackDictionaryOfListsBytes;
+    private static readonly P.NullableIntList NullableQueueIntsProto;
     private static readonly byte[] NinoNullableQueueIntsBytes;
     private static readonly byte[] NinoNullableNullableQueueIntsBytes;
     private static readonly byte[] MemoryPackNullableQueueIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableQueueIntsBytes;
     private static readonly byte[] MessagePackNullableQueueIntsBytes;
     private static readonly byte[] ProtobufNullableQueueIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableQueueIntsBytes;
     private static readonly byte[] JsonNullableQueueIntsBytes;
     private static readonly byte[] LuminPackNullableQueueIntsBytes;
+    private static readonly P.NullableIntList NullableHashSetIntsProto;
     private static readonly byte[] NinoNullableHashSetIntsBytes;
     private static readonly byte[] NinoNullableNullableHashSetIntsBytes;
     private static readonly byte[] MemoryPackNullableHashSetIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableHashSetIntsBytes;
     private static readonly byte[] MessagePackNullableHashSetIntsBytes;
     private static readonly byte[] ProtobufNullableHashSetIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableHashSetIntsBytes;
     private static readonly byte[] JsonNullableHashSetIntsBytes;
     private static readonly byte[] LuminPackNullableHashSetIntsBytes;
     private static readonly byte[] NinoNullableGridIntsBytes;
@@ -340,28 +368,34 @@ partial class CollectionsTest
     private static readonly byte[] MemoryPackUnsafeNullableGridIntsBytes;
     private static readonly byte[] MessagePackNullableGridIntsBytes;
     private static readonly byte[] LuminPackNullableGridIntsBytes;
+    private static readonly P.NullableIntList NullableLinkedListIntsProto;
     private static readonly byte[] NinoNullableLinkedListIntsBytes;
     private static readonly byte[] NinoNullableNullableLinkedListIntsBytes;
     private static readonly byte[] MemoryPackNullableLinkedListIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableLinkedListIntsBytes;
     private static readonly byte[] MessagePackNullableLinkedListIntsBytes;
     private static readonly byte[] ProtobufNullableLinkedListIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableLinkedListIntsBytes;
     private static readonly byte[] JsonNullableLinkedListIntsBytes;
     private static readonly byte[] LuminPackNullableLinkedListIntsBytes;
+    private static readonly P.NullableIntList NullableCollectionIntsProto;
     private static readonly byte[] NinoNullableCollectionIntsBytes;
     private static readonly byte[] NinoNullableNullableCollectionIntsBytes;
     private static readonly byte[] MemoryPackNullableCollectionIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableCollectionIntsBytes;
     private static readonly byte[] MessagePackNullableCollectionIntsBytes;
     private static readonly byte[] ProtobufNullableCollectionIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableCollectionIntsBytes;
     private static readonly byte[] JsonNullableCollectionIntsBytes;
     private static readonly byte[] LuminPackNullableCollectionIntsBytes;
+    private static readonly P.NullableIntList NullableConcurrentQueueIntsProto;
     private static readonly byte[] NinoNullableConcurrentQueueIntsBytes;
     private static readonly byte[] NinoNullableNullableConcurrentQueueIntsBytes;
     private static readonly byte[] MemoryPackNullableConcurrentQueueIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableConcurrentQueueIntsBytes;
     private static readonly byte[] MessagePackNullableConcurrentQueueIntsBytes;
     private static readonly byte[] ProtobufNullableConcurrentQueueIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableConcurrentQueueIntsBytes;
     private static readonly byte[] JsonNullableConcurrentQueueIntsBytes;
     private static readonly byte[] LuminPackNullableConcurrentQueueIntsBytes;
     private static readonly byte[] NinoNullableMemoryIntsBytes;
@@ -371,12 +405,14 @@ partial class CollectionsTest
     private static readonly byte[] MessagePackNullableMemoryIntsBytes;
     private static readonly byte[] JsonNullableMemoryIntsBytes;
     private static readonly byte[] LuminPackNullableMemoryIntsBytes;
+    private static readonly P.NullableIntList NullableIListIntsProto;
     private static readonly byte[] NinoNullableIListIntsBytes;
     private static readonly byte[] NinoNullableNullableIListIntsBytes;
     private static readonly byte[] MemoryPackNullableIListIntsBytes;
     private static readonly byte[] MemoryPackUnsafeNullableIListIntsBytes;
     private static readonly byte[] MessagePackNullableIListIntsBytes;
     private static readonly byte[] ProtobufNullableIListIntsBytes;
+    private static readonly byte[] GoogleProtobufNullableIListIntsBytes;
     private static readonly byte[] JsonNullableIListIntsBytes;
     private static readonly byte[] LuminPackNullableIListIntsBytes;
 
@@ -426,10 +462,12 @@ partial class CollectionsTest
         JsonNullableVec3sBytes = JsonSerializer.SerializeToUtf8Bytes(NullableVec3s, CaseJson.Default.NullableVec3Array);
         LuminPackNullableVec3sBytes = LuminPackBuffers.Bytes(NullableVec3s, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        TupleListProto = P.IntLongPairList.Parser.ParseFrom(ProtobufModel.Serialize(TupleList));
         NinoTupleListBytes = NinoSerializer.Serialize(TupleList);
         MemoryPackTupleListBytes = MemoryPackSerializer.Serialize(TupleList);
         MessagePackTupleListBytes = MessagePackSerializer.Serialize(TupleList);
         ProtobufTupleListBytes = ProtobufModel.Serialize(TupleList);
+        GoogleProtobufTupleListBytes = TupleListProto.ToByteArray();
         LuminPackTupleListBytes = LuminPackBuffers.Bytes(TupleList, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoDateTimeOffsetTupleListBytes = NinoSerializer.Serialize(DateTimeOffsetTupleList);
@@ -448,70 +486,92 @@ partial class CollectionsTest
         MemoryPackKeyValuePairsOfBlocksBytes = MemoryPackSerializer.Serialize(KeyValuePairsOfBlocks);
         LuminPackKeyValuePairsOfBlocksBytes = LuminPackBuffers.Bytes(KeyValuePairsOfBlocks, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        KeyValuePairsProto = P.IntPairList.Parser.ParseFrom(ProtobufModel.Serialize(KeyValuePairs));
         NinoKeyValuePairsBytes = NinoSerializer.Serialize(KeyValuePairs);
         MemoryPackKeyValuePairsBytes = MemoryPackSerializer.Serialize(KeyValuePairs);
         MessagePackKeyValuePairsBytes = MessagePackSerializer.Serialize(KeyValuePairs);
         ProtobufKeyValuePairsBytes = ProtobufModel.Serialize(KeyValuePairs);
+        GoogleProtobufKeyValuePairsBytes = KeyValuePairsProto.ToByteArray();
         LuminPackKeyValuePairsBytes = LuminPackBuffers.Bytes(KeyValuePairs, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        HashSetProto = P.IntList.Parser.ParseFrom(ProtobufModel.Serialize(HashSet));
         NinoHashSetBytes = NinoSerializer.Serialize(HashSet);
         MemoryPackHashSetBytes = MemoryPackSerializer.Serialize(HashSet);
         MessagePackHashSetBytes = MessagePackSerializer.Serialize(HashSet);
         ProtobufHashSetBytes = ProtobufModel.Serialize(HashSet);
+        GoogleProtobufHashSetBytes = HashSetProto.ToByteArray();
         LuminPackHashSetBytes = LuminPackBuffers.Bytes(HashSet, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        RandomIntSetProto = P.IntList.Parser.ParseFrom(ProtobufModel.Serialize(RandomIntSet));
         NinoRandomIntSetBytes = NinoSerializer.Serialize(RandomIntSet);
         MemoryPackRandomIntSetBytes = MemoryPackSerializer.Serialize(RandomIntSet);
         MessagePackRandomIntSetBytes = MessagePackSerializer.Serialize(RandomIntSet);
         ProtobufRandomIntSetBytes = ProtobufModel.Serialize(RandomIntSet);
+        GoogleProtobufRandomIntSetBytes = RandomIntSetProto.ToByteArray();
         LuminPackRandomIntSetBytes = LuminPackBuffers.Bytes(RandomIntSet, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        StringSetProto = P.StringList.Parser.ParseFrom(ProtobufModel.Serialize(StringSet));
         NinoStringSetBytes = NinoSerializer.Serialize(StringSet);
         MemoryPackStringSetBytes = MemoryPackSerializer.Serialize(StringSet);
         MessagePackStringSetBytes = MessagePackSerializer.Serialize(StringSet);
         ProtobufStringSetBytes = ProtobufModel.Serialize(StringSet);
+        GoogleProtobufStringSetBytes = StringSetProto.ToByteArray();
         LuminPackStringSetBytes = LuminPackBuffers.Bytes(StringSet, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        IntDictionaryProto = P.IntMap.Parser.ParseFrom(ProtobufModel.Serialize(IntDictionary));
         NinoIntDictionaryBytes = NinoSerializer.Serialize(IntDictionary);
         MemoryPackIntDictionaryBytes = MemoryPackSerializer.Serialize(IntDictionary);
         MessagePackIntDictionaryBytes = MessagePackSerializer.Serialize(IntDictionary);
         ProtobufIntDictionaryBytes = ProtobufModel.Serialize(IntDictionary);
+        GoogleProtobufIntDictionaryBytes = IntDictionaryProto.ToByteArray();
         LuminPackIntDictionaryBytes = LuminPackBuffers.Bytes(IntDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        QueueProto = P.IntList.Parser.ParseFrom(ProtobufModel.Serialize(Queue));
         NinoQueueBytes = NinoSerializer.Serialize(Queue);
         MemoryPackQueueBytes = MemoryPackSerializer.Serialize(Queue);
         MessagePackQueueBytes = MessagePackSerializer.Serialize(Queue);
         ProtobufQueueBytes = ProtobufModel.Serialize(Queue);
+        GoogleProtobufQueueBytes = QueueProto.ToByteArray();
         LuminPackQueueBytes = LuminPackBuffers.Bytes(Queue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        LinkedListProto = P.IntList.Parser.ParseFrom(ProtobufModel.Serialize(LinkedList));
         NinoLinkedListBytes = NinoSerializer.Serialize(LinkedList);
         MemoryPackLinkedListBytes = MemoryPackSerializer.Serialize(LinkedList);
         MessagePackLinkedListBytes = MessagePackSerializer.Serialize(LinkedList);
         ProtobufLinkedListBytes = ProtobufModel.Serialize(LinkedList);
+        GoogleProtobufLinkedListBytes = LinkedListProto.ToByteArray();
         LuminPackLinkedListBytes = LuminPackBuffers.Bytes(LinkedList, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SortedSetProto = P.IntList.Parser.ParseFrom(ProtobufModel.Serialize(SortedSet));
         NinoSortedSetBytes = NinoSerializer.Serialize(SortedSet);
         MemoryPackSortedSetBytes = MemoryPackSerializer.Serialize(SortedSet);
         MessagePackSortedSetBytes = MessagePackSerializer.Serialize(SortedSet);
         ProtobufSortedSetBytes = ProtobufModel.Serialize(SortedSet);
+        GoogleProtobufSortedSetBytes = SortedSetProto.ToByteArray();
         LuminPackSortedSetBytes = LuminPackBuffers.Bytes(SortedSet, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SortedDictionaryProto = P.IntMap.Parser.ParseFrom(ProtobufModel.Serialize(SortedDictionary));
         NinoSortedDictionaryBytes = NinoSerializer.Serialize(SortedDictionary);
         MemoryPackSortedDictionaryBytes = MemoryPackSerializer.Serialize(SortedDictionary);
         MessagePackSortedDictionaryBytes = MessagePackSerializer.Serialize(SortedDictionary);
         ProtobufSortedDictionaryBytes = ProtobufModel.Serialize(SortedDictionary);
+        GoogleProtobufSortedDictionaryBytes = SortedDictionaryProto.ToByteArray();
         LuminPackSortedDictionaryBytes = LuminPackBuffers.Bytes(SortedDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SortedListProto = P.IntMap.Parser.ParseFrom(ProtobufModel.Serialize(SortedList));
         NinoSortedListBytes = NinoSerializer.Serialize(SortedList);
         MemoryPackSortedListBytes = MemoryPackSerializer.Serialize(SortedList);
         MessagePackSortedListBytes = MessagePackSerializer.Serialize(SortedList);
         ProtobufSortedListBytes = ProtobufModel.Serialize(SortedList);
+        GoogleProtobufSortedListBytes = SortedListProto.ToByteArray();
         LuminPackSortedListBytes = LuminPackBuffers.Bytes(SortedList, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        ConcurrentDictionaryProto = P.IntMap.Parser.ParseFrom(ProtobufModel.Serialize(ConcurrentDictionary));
         NinoConcurrentDictionaryBytes = NinoSerializer.Serialize(ConcurrentDictionary);
         MemoryPackConcurrentDictionaryBytes = MemoryPackSerializer.Serialize(ConcurrentDictionary);
         MessagePackConcurrentDictionaryBytes = MessagePackSerializer.Serialize(ConcurrentDictionary);
         ProtobufConcurrentDictionaryBytes = ProtobufModel.Serialize(ConcurrentDictionary);
+        GoogleProtobufConcurrentDictionaryBytes = ConcurrentDictionaryProto.ToByteArray();
         LuminPackConcurrentDictionaryBytes = LuminPackBuffers.Bytes(ConcurrentDictionary, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoImmutableArrayStringsBytes = NinoSerializer.Serialize(ImmutableArrayStrings);
@@ -697,21 +757,25 @@ partial class CollectionsTest
         MessagePackDictionaryOfListsBytes = MessagePackSerializer.Serialize(DictionaryOfLists);
         LuminPackDictionaryOfListsBytes = LuminPackBuffers.Bytes(DictionaryOfLists, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableQueueIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableQueueIntsProtobuf));
         NinoNullableQueueIntsBytes = NinoSerializer.Serialize(NullableQueueInts);
         NinoNullableNullableQueueIntsBytes = NinoSerializer.Serialize(NullableQueueIntsAsNinoNullable);
         MemoryPackNullableQueueIntsBytes = MemoryPackSerializer.Serialize(NullableQueueIntsAsSafeNullable);
         MemoryPackUnsafeNullableQueueIntsBytes = MemoryPackSerializer.Serialize(NullableQueueInts);
         MessagePackNullableQueueIntsBytes = MessagePackSerializer.Serialize(NullableQueueInts);
         ProtobufNullableQueueIntsBytes = ProtobufModel.Serialize(NullableQueueIntsProtobuf);
+        GoogleProtobufNullableQueueIntsBytes = NullableQueueIntsProto.ToByteArray();
         JsonNullableQueueIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableQueueInts, CaseJson.Default.QueueNullableInt32);
         LuminPackNullableQueueIntsBytes = LuminPackBuffers.Bytes(NullableQueueInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableHashSetIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableHashSetIntsProtobuf));
         NinoNullableHashSetIntsBytes = NinoSerializer.Serialize(NullableHashSetInts);
         NinoNullableNullableHashSetIntsBytes = NinoSerializer.Serialize(NullableHashSetIntsAsNinoNullable);
         MemoryPackNullableHashSetIntsBytes = MemoryPackSerializer.Serialize(NullableHashSetIntsAsSafeNullable);
         MemoryPackUnsafeNullableHashSetIntsBytes = MemoryPackSerializer.Serialize(NullableHashSetInts);
         MessagePackNullableHashSetIntsBytes = MessagePackSerializer.Serialize(NullableHashSetInts);
         ProtobufNullableHashSetIntsBytes = ProtobufModel.Serialize(NullableHashSetIntsProtobuf);
+        GoogleProtobufNullableHashSetIntsBytes = NullableHashSetIntsProto.ToByteArray();
         JsonNullableHashSetIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableHashSetInts, CaseJson.Default.HashSetNullableInt32);
         LuminPackNullableHashSetIntsBytes = LuminPackBuffers.Bytes(NullableHashSetInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
@@ -722,30 +786,36 @@ partial class CollectionsTest
         MessagePackNullableGridIntsBytes = MessagePackSerializer.Serialize(NullableGridInts);
         LuminPackNullableGridIntsBytes = LuminPackBuffers.Bytes(NullableGridInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableLinkedListIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableLinkedListIntsProtobuf));
         NinoNullableLinkedListIntsBytes = NinoSerializer.Serialize(NullableLinkedListInts);
         NinoNullableNullableLinkedListIntsBytes = NinoSerializer.Serialize(NullableLinkedListIntsAsNinoNullable);
         MemoryPackNullableLinkedListIntsBytes = MemoryPackSerializer.Serialize(NullableLinkedListIntsAsSafeNullable);
         MemoryPackUnsafeNullableLinkedListIntsBytes = MemoryPackSerializer.Serialize(NullableLinkedListInts);
         MessagePackNullableLinkedListIntsBytes = MessagePackSerializer.Serialize(NullableLinkedListInts);
         ProtobufNullableLinkedListIntsBytes = ProtobufModel.Serialize(NullableLinkedListIntsProtobuf);
+        GoogleProtobufNullableLinkedListIntsBytes = NullableLinkedListIntsProto.ToByteArray();
         JsonNullableLinkedListIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableLinkedListInts, CaseJson.Default.LinkedListNullableInt32);
         LuminPackNullableLinkedListIntsBytes = LuminPackBuffers.Bytes(NullableLinkedListInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableCollectionIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableCollectionIntsProtobuf));
         NinoNullableCollectionIntsBytes = NinoSerializer.Serialize(NullableCollectionInts);
         NinoNullableNullableCollectionIntsBytes = NinoSerializer.Serialize(NullableCollectionIntsAsNinoNullable);
         MemoryPackNullableCollectionIntsBytes = MemoryPackSerializer.Serialize(NullableCollectionIntsAsSafeNullable);
         MemoryPackUnsafeNullableCollectionIntsBytes = MemoryPackSerializer.Serialize(NullableCollectionInts);
         MessagePackNullableCollectionIntsBytes = MessagePackSerializer.Serialize(NullableCollectionInts);
         ProtobufNullableCollectionIntsBytes = ProtobufModel.Serialize(NullableCollectionIntsProtobuf);
+        GoogleProtobufNullableCollectionIntsBytes = NullableCollectionIntsProto.ToByteArray();
         JsonNullableCollectionIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableCollectionInts, CaseJson.Default.CollectionNullableInt32);
         LuminPackNullableCollectionIntsBytes = LuminPackBuffers.Bytes(NullableCollectionInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableConcurrentQueueIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableConcurrentQueueIntsProtobuf));
         NinoNullableConcurrentQueueIntsBytes = NinoSerializer.Serialize(NullableConcurrentQueueInts);
         NinoNullableNullableConcurrentQueueIntsBytes = NinoSerializer.Serialize(NullableConcurrentQueueIntsAsNinoNullable);
         MemoryPackNullableConcurrentQueueIntsBytes = MemoryPackSerializer.Serialize(NullableConcurrentQueueIntsAsSafeNullable);
         MemoryPackUnsafeNullableConcurrentQueueIntsBytes = MemoryPackSerializer.Serialize(NullableConcurrentQueueInts);
         MessagePackNullableConcurrentQueueIntsBytes = MessagePackSerializer.Serialize(NullableConcurrentQueueInts);
         ProtobufNullableConcurrentQueueIntsBytes = ProtobufModel.Serialize(NullableConcurrentQueueIntsProtobuf);
+        GoogleProtobufNullableConcurrentQueueIntsBytes = NullableConcurrentQueueIntsProto.ToByteArray();
         JsonNullableConcurrentQueueIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableConcurrentQueueInts, CaseJson.Default.ConcurrentQueueNullableInt32);
         LuminPackNullableConcurrentQueueIntsBytes = LuminPackBuffers.Bytes(NullableConcurrentQueueInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
@@ -757,12 +827,14 @@ partial class CollectionsTest
         JsonNullableMemoryIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableMemoryInts, CaseJson.Default.MemoryNullableInt32);
         LuminPackNullableMemoryIntsBytes = LuminPackBuffers.Bytes(NullableMemoryInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NullableIListIntsProto = P.NullableIntList.Parser.ParseFrom(ProtobufModel.Serialize(NullableIListIntsProtobuf));
         NinoNullableIListIntsBytes = NinoSerializer.Serialize(NullableIListInts);
         NinoNullableNullableIListIntsBytes = NinoSerializer.Serialize(NullableIListIntsAsNinoNullable);
         MemoryPackNullableIListIntsBytes = MemoryPackSerializer.Serialize(NullableIListIntsAsSafeNullable);
         MemoryPackUnsafeNullableIListIntsBytes = MemoryPackSerializer.Serialize(NullableIListInts);
         MessagePackNullableIListIntsBytes = MessagePackSerializer.Serialize(NullableIListInts);
         ProtobufNullableIListIntsBytes = ProtobufModel.Serialize(NullableIListIntsProtobuf);
+        GoogleProtobufNullableIListIntsBytes = NullableIListIntsProto.ToByteArray();
         JsonNullableIListIntsBytes = JsonSerializer.SerializeToUtf8Bytes(NullableIListInts, CaseJson.Default.IListNullableInt32);
         LuminPackNullableIListIntsBytes = LuminPackBuffers.Bytes(NullableIListInts, (v, w) => LuminPackSerializer.Serialize(v, w));
 
@@ -997,6 +1069,24 @@ partial class CollectionsTest
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableInts), GoogleProtobufNullableIntsBytes);
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableDecimals), GoogleProtobufNullableDecimalsBytes);
         BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableVec3s), GoogleProtobufNullableVec3sBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeTupleList), GoogleProtobufTupleListBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeKeyValuePairs), GoogleProtobufKeyValuePairsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeHashSet), GoogleProtobufHashSetBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeRandomIntSet), GoogleProtobufRandomIntSetBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeStringSet), GoogleProtobufStringSetBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeIntDictionary), GoogleProtobufIntDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeQueue), GoogleProtobufQueueBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeLinkedList), GoogleProtobufLinkedListBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeSortedSet), GoogleProtobufSortedSetBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeSortedDictionary), GoogleProtobufSortedDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeSortedList), GoogleProtobufSortedListBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeConcurrentDictionary), GoogleProtobufConcurrentDictionaryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableQueueInts), GoogleProtobufNullableQueueIntsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableHashSetInts), GoogleProtobufNullableHashSetIntsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableLinkedListInts), GoogleProtobufNullableLinkedListIntsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableCollectionInts), GoogleProtobufNullableCollectionIntsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableConcurrentQueueInts), GoogleProtobufNullableConcurrentQueueIntsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNullableIListInts), GoogleProtobufNullableIListIntsBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializeNullableLongs), JsonNullableLongsBytes);
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializeNullableInts), JsonNullableIntsBytes);
@@ -1753,6 +1843,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("TupleListSerialize")]
+    public int GoogleProtobufSerializeTupleList()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        TupleListProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("TupleListSerialize")]
     public int LuminPackSerializeTupleList()
     {
         _luminPackBuffer.ResetForReuse();
@@ -1782,6 +1880,12 @@ partial class CollectionsTest
     public List<(int, long)> ProtobufDeserializeTupleList()
     {
         return Serializer.Deserialize<List<(int, long)>>(new ReadOnlySpan<byte>(ProtobufTupleListBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("TupleListDeserialize")]
+    public P.IntLongPairList GoogleProtobufDeserializeTupleList()
+    {
+        return P.IntLongPairList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufTupleListBytes));
     }
 
     [Benchmark, BenchmarkCategory("TupleListDeserialize")]
@@ -2001,6 +2105,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("KeyValuePairsSerialize")]
+    public int GoogleProtobufSerializeKeyValuePairs()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        KeyValuePairsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("KeyValuePairsSerialize")]
     public int LuminPackSerializeKeyValuePairs()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2030,6 +2142,12 @@ partial class CollectionsTest
     public KeyValuePair<int, int>[] ProtobufDeserializeKeyValuePairs()
     {
         return Serializer.Deserialize<KeyValuePair<int, int>[]>(new ReadOnlySpan<byte>(ProtobufKeyValuePairsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("KeyValuePairsDeserialize")]
+    public P.IntPairList GoogleProtobufDeserializeKeyValuePairs()
+    {
+        return P.IntPairList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufKeyValuePairsBytes));
     }
 
     [Benchmark, BenchmarkCategory("KeyValuePairsDeserialize")]
@@ -2073,6 +2191,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("HashSetSerialize")]
+    public int GoogleProtobufSerializeHashSet()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        HashSetProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("HashSetSerialize")]
     public int LuminPackSerializeHashSet()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2102,6 +2228,12 @@ partial class CollectionsTest
     public HashSet<int> ProtobufDeserializeHashSet()
     {
         return Serializer.Deserialize<HashSet<int>>(new ReadOnlySpan<byte>(ProtobufHashSetBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("HashSetDeserialize")]
+    public P.IntList GoogleProtobufDeserializeHashSet()
+    {
+        return P.IntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufHashSetBytes));
     }
 
     [Benchmark, BenchmarkCategory("HashSetDeserialize")]
@@ -2145,6 +2277,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("RandomIntSetSerialize")]
+    public int GoogleProtobufSerializeRandomIntSet()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        RandomIntSetProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("RandomIntSetSerialize")]
     public int LuminPackSerializeRandomIntSet()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2174,6 +2314,12 @@ partial class CollectionsTest
     public HashSet<int> ProtobufDeserializeRandomIntSet()
     {
         return Serializer.Deserialize<HashSet<int>>(new ReadOnlySpan<byte>(ProtobufRandomIntSetBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("RandomIntSetDeserialize")]
+    public P.IntList GoogleProtobufDeserializeRandomIntSet()
+    {
+        return P.IntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufRandomIntSetBytes));
     }
 
     [Benchmark, BenchmarkCategory("RandomIntSetDeserialize")]
@@ -2217,6 +2363,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("StringSetSerialize")]
+    public int GoogleProtobufSerializeStringSet()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        StringSetProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("StringSetSerialize")]
     public int LuminPackSerializeStringSet()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2246,6 +2400,12 @@ partial class CollectionsTest
     public HashSet<string> ProtobufDeserializeStringSet()
     {
         return Serializer.Deserialize<HashSet<string>>(new ReadOnlySpan<byte>(ProtobufStringSetBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("StringSetDeserialize")]
+    public P.StringList GoogleProtobufDeserializeStringSet()
+    {
+        return P.StringList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufStringSetBytes));
     }
 
     [Benchmark, BenchmarkCategory("StringSetDeserialize")]
@@ -2289,6 +2449,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("IntDictionarySerialize")]
+    public int GoogleProtobufSerializeIntDictionary()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        IntDictionaryProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("IntDictionarySerialize")]
     public int LuminPackSerializeIntDictionary()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2318,6 +2486,12 @@ partial class CollectionsTest
     public Dictionary<int, int> ProtobufDeserializeIntDictionary()
     {
         return Serializer.Deserialize<Dictionary<int, int>>(new ReadOnlySpan<byte>(ProtobufIntDictionaryBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("IntDictionaryDeserialize")]
+    public P.IntMap GoogleProtobufDeserializeIntDictionary()
+    {
+        return P.IntMap.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufIntDictionaryBytes));
     }
 
     [Benchmark, BenchmarkCategory("IntDictionaryDeserialize")]
@@ -2361,6 +2535,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("QueueSerialize")]
+    public int GoogleProtobufSerializeQueue()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        QueueProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("QueueSerialize")]
     public int LuminPackSerializeQueue()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2390,6 +2572,12 @@ partial class CollectionsTest
     public Queue<int> ProtobufDeserializeQueue()
     {
         return Serializer.Deserialize<Queue<int>>(new ReadOnlySpan<byte>(ProtobufQueueBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("QueueDeserialize")]
+    public P.IntList GoogleProtobufDeserializeQueue()
+    {
+        return P.IntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufQueueBytes));
     }
 
     [Benchmark, BenchmarkCategory("QueueDeserialize")]
@@ -2433,6 +2621,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("LinkedListSerialize")]
+    public int GoogleProtobufSerializeLinkedList()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        LinkedListProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("LinkedListSerialize")]
     public int LuminPackSerializeLinkedList()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2462,6 +2658,12 @@ partial class CollectionsTest
     public LinkedList<int> ProtobufDeserializeLinkedList()
     {
         return Serializer.Deserialize<LinkedList<int>>(new ReadOnlySpan<byte>(ProtobufLinkedListBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("LinkedListDeserialize")]
+    public P.IntList GoogleProtobufDeserializeLinkedList()
+    {
+        return P.IntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufLinkedListBytes));
     }
 
     [Benchmark, BenchmarkCategory("LinkedListDeserialize")]
@@ -2505,6 +2707,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("SortedSetSerialize")]
+    public int GoogleProtobufSerializeSortedSet()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        SortedSetProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SortedSetSerialize")]
     public int LuminPackSerializeSortedSet()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2534,6 +2744,12 @@ partial class CollectionsTest
     public SortedSet<int> ProtobufDeserializeSortedSet()
     {
         return Serializer.Deserialize<SortedSet<int>>(new ReadOnlySpan<byte>(ProtobufSortedSetBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("SortedSetDeserialize")]
+    public P.IntList GoogleProtobufDeserializeSortedSet()
+    {
+        return P.IntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufSortedSetBytes));
     }
 
     [Benchmark, BenchmarkCategory("SortedSetDeserialize")]
@@ -2577,6 +2793,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("SortedDictionarySerialize")]
+    public int GoogleProtobufSerializeSortedDictionary()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        SortedDictionaryProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SortedDictionarySerialize")]
     public int LuminPackSerializeSortedDictionary()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2606,6 +2830,12 @@ partial class CollectionsTest
     public SortedDictionary<int, int> ProtobufDeserializeSortedDictionary()
     {
         return Serializer.Deserialize<SortedDictionary<int, int>>(new ReadOnlySpan<byte>(ProtobufSortedDictionaryBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("SortedDictionaryDeserialize")]
+    public P.IntMap GoogleProtobufDeserializeSortedDictionary()
+    {
+        return P.IntMap.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufSortedDictionaryBytes));
     }
 
     [Benchmark, BenchmarkCategory("SortedDictionaryDeserialize")]
@@ -2649,6 +2879,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("SortedListSerialize")]
+    public int GoogleProtobufSerializeSortedList()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        SortedListProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SortedListSerialize")]
     public int LuminPackSerializeSortedList()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2678,6 +2916,12 @@ partial class CollectionsTest
     public SortedList<int, int> ProtobufDeserializeSortedList()
     {
         return Serializer.Deserialize<SortedList<int, int>>(new ReadOnlySpan<byte>(ProtobufSortedListBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("SortedListDeserialize")]
+    public P.IntMap GoogleProtobufDeserializeSortedList()
+    {
+        return P.IntMap.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufSortedListBytes));
     }
 
     [Benchmark, BenchmarkCategory("SortedListDeserialize")]
@@ -2721,6 +2965,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("ConcurrentDictionarySerialize")]
+    public int GoogleProtobufSerializeConcurrentDictionary()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        ConcurrentDictionaryProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentDictionarySerialize")]
     public int LuminPackSerializeConcurrentDictionary()
     {
         _luminPackBuffer.ResetForReuse();
@@ -2750,6 +3002,12 @@ partial class CollectionsTest
     public ConcurrentDictionary<int, int> ProtobufDeserializeConcurrentDictionary()
     {
         return Serializer.Deserialize<ConcurrentDictionary<int, int>>(new ReadOnlySpan<byte>(ProtobufConcurrentDictionaryBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("ConcurrentDictionaryDeserialize")]
+    public P.IntMap GoogleProtobufDeserializeConcurrentDictionary()
+    {
+        return P.IntMap.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufConcurrentDictionaryBytes));
     }
 
     [Benchmark, BenchmarkCategory("ConcurrentDictionaryDeserialize")]
@@ -4727,6 +4985,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableQueueIntsSerialize")]
+    public int GoogleProtobufSerializeNullableQueueInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableQueueIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableQueueIntsSerialize")]
     public int JsonSerializeNullableQueueInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -4783,6 +5049,12 @@ partial class CollectionsTest
     public Queue<int?> ProtobufDeserializeNullableQueueInts()
     {
         return Serializer.Deserialize<NullableIntsIn<Queue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableQueueIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableQueueIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableQueueInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableQueueIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableQueueIntsDeserialize")]
@@ -4856,6 +5128,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableHashSetIntsSerialize")]
+    public int GoogleProtobufSerializeNullableHashSetInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableHashSetIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableHashSetIntsSerialize")]
     public int JsonSerializeNullableHashSetInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -4912,6 +5192,12 @@ partial class CollectionsTest
     public HashSet<int?> ProtobufDeserializeNullableHashSetInts()
     {
         return Serializer.Deserialize<NullableIntsIn<HashSet<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableHashSetIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableHashSetIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableHashSetInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableHashSetIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableHashSetIntsDeserialize")]
@@ -5085,6 +5371,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableLinkedListIntsSerialize")]
+    public int GoogleProtobufSerializeNullableLinkedListInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableLinkedListIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableLinkedListIntsSerialize")]
     public int JsonSerializeNullableLinkedListInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -5141,6 +5435,12 @@ partial class CollectionsTest
     public LinkedList<int?> ProtobufDeserializeNullableLinkedListInts()
     {
         return Serializer.Deserialize<NullableIntsIn<LinkedList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableLinkedListIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableLinkedListIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableLinkedListInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableLinkedListIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableLinkedListIntsDeserialize")]
@@ -5214,6 +5514,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableCollectionIntsSerialize")]
+    public int GoogleProtobufSerializeNullableCollectionInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableCollectionIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableCollectionIntsSerialize")]
     public int JsonSerializeNullableCollectionInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -5270,6 +5578,12 @@ partial class CollectionsTest
     public Collection<int?> ProtobufDeserializeNullableCollectionInts()
     {
         return Serializer.Deserialize<NullableIntsIn<Collection<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableCollectionIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableCollectionIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableCollectionInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableCollectionIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableCollectionIntsDeserialize")]
@@ -5343,6 +5657,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsSerialize")]
+    public int GoogleProtobufSerializeNullableConcurrentQueueInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableConcurrentQueueIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsSerialize")]
     public int JsonSerializeNullableConcurrentQueueInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -5399,6 +5721,12 @@ partial class CollectionsTest
     public ConcurrentQueue<int?> ProtobufDeserializeNullableConcurrentQueueInts()
     {
         return Serializer.Deserialize<NullableIntsIn<ConcurrentQueue<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableConcurrentQueueIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableConcurrentQueueInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableConcurrentQueueIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableConcurrentQueueIntsDeserialize")]
@@ -5587,6 +5915,14 @@ partial class CollectionsTest
     }
 
     [Benchmark, BenchmarkCategory("NullableIListIntsSerialize")]
+    public int GoogleProtobufSerializeNullableIListInts()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NullableIListIntsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableIListIntsSerialize")]
     public int JsonSerializeNullableIListInts()
     {
         _jsonBuffer.ResetWrittenCount();
@@ -5643,6 +5979,12 @@ partial class CollectionsTest
     public IList<int?> ProtobufDeserializeNullableIListInts()
     {
         return Serializer.Deserialize<NullableIntsIn<IList<int?>>>(new ReadOnlySpan<byte>(ProtobufNullableIListIntsBytes)).Items;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableIListIntsDeserialize")]
+    public P.NullableIntList GoogleProtobufDeserializeNullableIListInts()
+    {
+        return P.NullableIntList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNullableIListIntsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableIListIntsDeserialize")]

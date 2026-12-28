@@ -11,6 +11,7 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
+using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
@@ -18,7 +19,7 @@ using MemoryPack.Formatters;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
-using ProtoBuf.Meta;
+using P = Nino.Benchmark.Proto;
 
 namespace Nino.Benchmark;
 
@@ -28,65 +29,90 @@ partial class GenericPolymorphicTest
     private ArrayBufferWriter<byte> _memoryPackBuffer;
     private ArrayBufferWriter<byte> _messagePackBuffer;
     private MemoryStream _protobufStream;
+    private ArrayBufferWriter<byte> _googleProtobufBuffer;
     private LuminBufferWriter _luminPackBuffer;
 
+    private static readonly P.NonGenericBaseList NonGenericBaseProto;
     private static readonly byte[] NinoNonGenericBaseBytes;
     private static readonly byte[] MemoryPackNonGenericBaseBytes;
     private static readonly byte[] MessagePackNonGenericBaseBytes;
     private static readonly byte[] ProtobufNonGenericBaseBytes;
+    private static readonly byte[] GoogleProtobufNonGenericBaseBytes;
     private static readonly byte[] LuminPackNonGenericBaseBytes;
+    private static readonly P.GenericIntBaseList GenericIntBaseProto;
     private static readonly byte[] NinoGenericIntBaseBytes;
     private static readonly byte[] MemoryPackGenericIntBaseBytes;
     private static readonly byte[] ProtobufGenericIntBaseBytes;
+    private static readonly byte[] GoogleProtobufGenericIntBaseBytes;
     private static readonly byte[] LuminPackGenericIntBaseBytes;
+    private static readonly P.GenericUnmanagedTupleBaseList GenericUnmanagedTupleBaseProto;
     private static readonly byte[] NinoGenericUnmanagedTupleBaseBytes;
     private static readonly byte[] MemoryPackGenericUnmanagedTupleBaseBytes;
     private static readonly byte[] ProtobufGenericUnmanagedTupleBaseBytes;
+    private static readonly byte[] GoogleProtobufGenericUnmanagedTupleBaseBytes;
     private static readonly byte[] LuminPackGenericUnmanagedTupleBaseBytes;
+    private static readonly P.GenericManagedTupleBaseList GenericManagedTupleBaseProto;
     private static readonly byte[] NinoGenericManagedTupleBaseBytes;
     private static readonly byte[] MemoryPackGenericManagedTupleBaseBytes;
     private static readonly byte[] ProtobufGenericManagedTupleBaseBytes;
+    private static readonly byte[] GoogleProtobufGenericManagedTupleBaseBytes;
     private static readonly byte[] LuminPackGenericManagedTupleBaseBytes;
+    private static readonly P.GenericSealedClassTupleBaseList GenericSealedClassTupleBaseProto;
     private static readonly byte[] NinoGenericSealedClassTupleBaseBytes;
     private static readonly byte[] MemoryPackGenericSealedClassTupleBaseBytes;
     private static readonly byte[] ProtobufGenericSealedClassTupleBaseBytes;
+    private static readonly byte[] GoogleProtobufGenericSealedClassTupleBaseBytes;
     private static readonly byte[] LuminPackGenericSealedClassTupleBaseBytes;
+    private static readonly P.GenericOpenClassTupleBaseList GenericOpenClassTupleBaseProto;
     private static readonly byte[] NinoGenericOpenClassTupleBaseBytes;
     private static readonly byte[] MemoryPackGenericOpenClassTupleBaseBytes;
     private static readonly byte[] ProtobufGenericOpenClassTupleBaseBytes;
+    private static readonly byte[] GoogleProtobufGenericOpenClassTupleBaseBytes;
     private static readonly byte[] LuminPackGenericOpenClassTupleBaseBytes;
 
     static GenericPolymorphicTest()
     {
+        NonGenericBaseProto = P.NonGenericBaseList.Parser.ParseFrom(ProtobufModel.Serialize(NonGenericBase));
         NinoNonGenericBaseBytes = NinoSerializer.Serialize(NonGenericBase);
         MemoryPackNonGenericBaseBytes = MemoryPackSerializer.Serialize(NonGenericBase);
         MessagePackNonGenericBaseBytes = MessagePackSerializer.Serialize(NonGenericBase);
         ProtobufNonGenericBaseBytes = ProtobufModel.Serialize(NonGenericBase);
+        GoogleProtobufNonGenericBaseBytes = NonGenericBaseProto.ToByteArray();
         LuminPackNonGenericBaseBytes = LuminPackBuffers.Bytes(NonGenericBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        GenericIntBaseProto = P.GenericIntBaseList.Parser.ParseFrom(ProtobufModel.Serialize(GenericIntBase));
         NinoGenericIntBaseBytes = NinoSerializer.Serialize(GenericIntBase);
         MemoryPackGenericIntBaseBytes = MemoryPackSerializer.Serialize(GenericIntBase);
         ProtobufGenericIntBaseBytes = ProtobufModel.Serialize(GenericIntBase);
+        GoogleProtobufGenericIntBaseBytes = GenericIntBaseProto.ToByteArray();
         LuminPackGenericIntBaseBytes = LuminPackBuffers.Bytes(GenericIntBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        GenericUnmanagedTupleBaseProto = P.GenericUnmanagedTupleBaseList.Parser.ParseFrom(ProtobufModel.Serialize(GenericUnmanagedTupleBase));
         NinoGenericUnmanagedTupleBaseBytes = NinoSerializer.Serialize(GenericUnmanagedTupleBase);
         MemoryPackGenericUnmanagedTupleBaseBytes = MemoryPackSerializer.Serialize(GenericUnmanagedTupleBase);
         ProtobufGenericUnmanagedTupleBaseBytes = ProtobufModel.Serialize(GenericUnmanagedTupleBase);
+        GoogleProtobufGenericUnmanagedTupleBaseBytes = GenericUnmanagedTupleBaseProto.ToByteArray();
         LuminPackGenericUnmanagedTupleBaseBytes = LuminPackBuffers.Bytes(GenericUnmanagedTupleBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        GenericManagedTupleBaseProto = P.GenericManagedTupleBaseList.Parser.ParseFrom(ProtobufModel.Serialize(GenericManagedTupleBase));
         NinoGenericManagedTupleBaseBytes = NinoSerializer.Serialize(GenericManagedTupleBase);
         MemoryPackGenericManagedTupleBaseBytes = MemoryPackSerializer.Serialize(GenericManagedTupleBase);
         ProtobufGenericManagedTupleBaseBytes = ProtobufModel.Serialize(GenericManagedTupleBase);
+        GoogleProtobufGenericManagedTupleBaseBytes = GenericManagedTupleBaseProto.ToByteArray();
         LuminPackGenericManagedTupleBaseBytes = LuminPackBuffers.Bytes(GenericManagedTupleBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        GenericSealedClassTupleBaseProto = P.GenericSealedClassTupleBaseList.Parser.ParseFrom(ProtobufModel.Serialize(GenericSealedClassTupleBase));
         NinoGenericSealedClassTupleBaseBytes = NinoSerializer.Serialize(GenericSealedClassTupleBase);
         MemoryPackGenericSealedClassTupleBaseBytes = MemoryPackSerializer.Serialize(GenericSealedClassTupleBase);
         ProtobufGenericSealedClassTupleBaseBytes = ProtobufModel.Serialize(GenericSealedClassTupleBase);
+        GoogleProtobufGenericSealedClassTupleBaseBytes = GenericSealedClassTupleBaseProto.ToByteArray();
         LuminPackGenericSealedClassTupleBaseBytes = LuminPackBuffers.Bytes(GenericSealedClassTupleBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        GenericOpenClassTupleBaseProto = P.GenericOpenClassTupleBaseList.Parser.ParseFrom(ProtobufModel.Serialize(GenericOpenClassTupleBase));
         NinoGenericOpenClassTupleBaseBytes = NinoSerializer.Serialize(GenericOpenClassTupleBase);
         MemoryPackGenericOpenClassTupleBaseBytes = MemoryPackSerializer.Serialize(GenericOpenClassTupleBase);
         ProtobufGenericOpenClassTupleBaseBytes = ProtobufModel.Serialize(GenericOpenClassTupleBase);
+        GoogleProtobufGenericOpenClassTupleBaseBytes = GenericOpenClassTupleBaseProto.ToByteArray();
         LuminPackGenericOpenClassTupleBaseBytes = LuminPackBuffers.Bytes(GenericOpenClassTupleBase, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonGenericBase), NinoNonGenericBaseBytes);
@@ -112,6 +138,13 @@ partial class GenericPolymorphicTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeGenericSealedClassTupleBase), ProtobufGenericSealedClassTupleBaseBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeGenericOpenClassTupleBase), ProtobufGenericOpenClassTupleBaseBytes);
 
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeNonGenericBase), GoogleProtobufNonGenericBaseBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeGenericIntBase), GoogleProtobufGenericIntBaseBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeGenericUnmanagedTupleBase), GoogleProtobufGenericUnmanagedTupleBaseBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeGenericManagedTupleBase), GoogleProtobufGenericManagedTupleBaseBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeGenericSealedClassTupleBase), GoogleProtobufGenericSealedClassTupleBaseBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeGenericOpenClassTupleBase), GoogleProtobufGenericOpenClassTupleBaseBytes);
+
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonGenericBase), LuminPackNonGenericBaseBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeGenericIntBase), LuminPackGenericIntBaseBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeGenericUnmanagedTupleBase), LuminPackGenericUnmanagedTupleBaseBytes);
@@ -128,6 +161,7 @@ partial class GenericPolymorphicTest
         _memoryPackBuffer = new ArrayBufferWriter<byte>(1 << 16);
         _messagePackBuffer = new ArrayBufferWriter<byte>(1 << 16);
         _protobufStream = new MemoryStream(1 << 16);
+        _googleProtobufBuffer = new ArrayBufferWriter<byte>(1 << 16);
         _luminPackBuffer = LuminPackBuffers.Rent();
     }
 
@@ -167,6 +201,14 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("NonGenericBaseSerialize")]
+    public int GoogleProtobufSerializeNonGenericBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        NonGenericBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonGenericBaseSerialize")]
     public int LuminPackSerializeNonGenericBase()
     {
         _luminPackBuffer.ResetForReuse();
@@ -196,6 +238,14 @@ partial class GenericPolymorphicTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, GenericIntBase);
         return (int)_protobufStream.Length;
+    }
+
+    [Benchmark, BenchmarkCategory("GenericIntBaseSerialize")]
+    public int GoogleProtobufSerializeGenericIntBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        GenericIntBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
     }
 
     [Benchmark, BenchmarkCategory("GenericIntBaseSerialize")]
@@ -231,6 +281,14 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("GenericUnmanagedTupleBaseSerialize")]
+    public int GoogleProtobufSerializeGenericUnmanagedTupleBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        GenericUnmanagedTupleBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("GenericUnmanagedTupleBaseSerialize")]
     public int LuminPackSerializeGenericUnmanagedTupleBase()
     {
         _luminPackBuffer.ResetForReuse();
@@ -260,6 +318,14 @@ partial class GenericPolymorphicTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, GenericManagedTupleBase);
         return (int)_protobufStream.Length;
+    }
+
+    [Benchmark, BenchmarkCategory("GenericManagedTupleBaseSerialize")]
+    public int GoogleProtobufSerializeGenericManagedTupleBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        GenericManagedTupleBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
     }
 
     [Benchmark, BenchmarkCategory("GenericManagedTupleBaseSerialize")]
@@ -295,6 +361,14 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("GenericSealedClassTupleBaseSerialize")]
+    public int GoogleProtobufSerializeGenericSealedClassTupleBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        GenericSealedClassTupleBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("GenericSealedClassTupleBaseSerialize")]
     public int LuminPackSerializeGenericSealedClassTupleBase()
     {
         _luminPackBuffer.ResetForReuse();
@@ -324,6 +398,14 @@ partial class GenericPolymorphicTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, GenericOpenClassTupleBase);
         return (int)_protobufStream.Length;
+    }
+
+    [Benchmark, BenchmarkCategory("GenericOpenClassTupleBaseSerialize")]
+    public int GoogleProtobufSerializeGenericOpenClassTupleBase()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        GenericOpenClassTupleBaseProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
     }
 
     [Benchmark, BenchmarkCategory("GenericOpenClassTupleBaseSerialize")]
@@ -359,6 +441,12 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("NonGenericBaseDeserialize")]
+    public P.NonGenericBaseList GoogleProtobufDeserializeNonGenericBase()
+    {
+        return P.NonGenericBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufNonGenericBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("NonGenericBaseDeserialize")]
     public ProbeBase[] LuminPackDeserializeNonGenericBase()
     {
         ProbeBase[] result = default;
@@ -382,6 +470,12 @@ partial class GenericPolymorphicTest
     public ProbeBox<int>[] ProtobufDeserializeGenericIntBase()
     {
         return Serializer.Deserialize<ProbeBox<int>[]>(new ReadOnlySpan<byte>(ProtobufGenericIntBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("GenericIntBaseDeserialize")]
+    public P.GenericIntBaseList GoogleProtobufDeserializeGenericIntBase()
+    {
+        return P.GenericIntBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufGenericIntBaseBytes));
     }
 
     [Benchmark, BenchmarkCategory("GenericIntBaseDeserialize")]
@@ -411,6 +505,12 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("GenericUnmanagedTupleBaseDeserialize")]
+    public P.GenericUnmanagedTupleBaseList GoogleProtobufDeserializeGenericUnmanagedTupleBase()
+    {
+        return P.GenericUnmanagedTupleBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufGenericUnmanagedTupleBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("GenericUnmanagedTupleBaseDeserialize")]
     public ProbeBox<(int, long)>[] LuminPackDeserializeGenericUnmanagedTupleBase()
     {
         ProbeBox<(int, long)>[] result = default;
@@ -434,6 +534,12 @@ partial class GenericPolymorphicTest
     public ProbeBox<(int, string)>[] ProtobufDeserializeGenericManagedTupleBase()
     {
         return Serializer.Deserialize<ProbeBox<(int, string)>[]>(new ReadOnlySpan<byte>(ProtobufGenericManagedTupleBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("GenericManagedTupleBaseDeserialize")]
+    public P.GenericManagedTupleBaseList GoogleProtobufDeserializeGenericManagedTupleBase()
+    {
+        return P.GenericManagedTupleBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufGenericManagedTupleBaseBytes));
     }
 
     [Benchmark, BenchmarkCategory("GenericManagedTupleBaseDeserialize")]
@@ -463,6 +569,12 @@ partial class GenericPolymorphicTest
     }
 
     [Benchmark, BenchmarkCategory("GenericSealedClassTupleBaseDeserialize")]
+    public P.GenericSealedClassTupleBaseList GoogleProtobufDeserializeGenericSealedClassTupleBase()
+    {
+        return P.GenericSealedClassTupleBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufGenericSealedClassTupleBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("GenericSealedClassTupleBaseDeserialize")]
     public ProbeBox<(ProbeSealedItem, int)>[] LuminPackDeserializeGenericSealedClassTupleBase()
     {
         ProbeBox<(ProbeSealedItem, int)>[] result = default;
@@ -486,6 +598,12 @@ partial class GenericPolymorphicTest
     public ProbeBox<(ProbeOpenItem, int)>[] ProtobufDeserializeGenericOpenClassTupleBase()
     {
         return Serializer.Deserialize<ProbeBox<(ProbeOpenItem, int)>[]>(new ReadOnlySpan<byte>(ProtobufGenericOpenClassTupleBaseBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("GenericOpenClassTupleBaseDeserialize")]
+    public P.GenericOpenClassTupleBaseList GoogleProtobufDeserializeGenericOpenClassTupleBase()
+    {
+        return P.GenericOpenClassTupleBaseList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufGenericOpenClassTupleBaseBytes));
     }
 
     [Benchmark, BenchmarkCategory("GenericOpenClassTupleBaseDeserialize")]

@@ -371,9 +371,19 @@ namespace Shapes
     [NinoType]
     public union Either<T>(T, string);
 
-    /// <summary>A tuple case: its encoding as a case is not published (NINOGEN002 in every language).</summary>
+    /// <summary>
+    /// Cases of types nothing else holds, each written as a payload of its type is: a tuple item by item (a member of
+    /// that type is its memory, padding included), a raw struct and an enum of one name in two namespaces, a grid of
+    /// five dimensions and a pair.
+    /// </summary>
     [NinoType]
-    public union TupleCase((int, int), string);
+    public union Assorted((byte, long), Left.Mark, Right.Mark[,,,,], KeyValuePair<byte, Right.Suit>, string);
+
+    [NinoType]
+    public sealed class AssortedHolder
+    {
+        public Assorted[] Items;
+    }
 
     /// <summary>
     /// Cases TypeScript cannot tell apart by their values (an int and a double are both numbers, two lists both
@@ -400,6 +410,17 @@ namespace Shapes.Left
     {
         public int Left;
     }
+
+    public enum Suit : byte
+    {
+        Clubs = 1,
+    }
+
+    public struct Mark
+    {
+        public byte Row;
+        public Suit Suit;
+    }
 }
 
 namespace Shapes.Right
@@ -408,6 +429,17 @@ namespace Shapes.Right
     public sealed class Item
     {
         public int Right;
+    }
+
+    public enum Suit : short
+    {
+        Hearts = -1,
+    }
+
+    public struct Mark
+    {
+        public Suit Suit;
+        public long At;
     }
 }
 

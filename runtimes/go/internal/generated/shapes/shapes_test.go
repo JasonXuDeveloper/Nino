@@ -410,6 +410,35 @@ func TestNullableGridsAsDotNetWritesThem(t *testing.T) {
 	}
 }
 
+// A union's case is written as its type's own formatter writes it: a tuple and a pair item by item, a raw struct as its
+// memory, an array of five dimensions with its lengths. The bytes .NET writes for the AssortedValue of ModelTests.cs,
+// AssortedHex.
+func TestUnionCasesAsDotNetWritesThem(t *testing.T) {
+	const want = "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff0000000000000400" +
+		"0000000000009cbef46305ffffcbe911fc036100000000"
+	a := "a"
+	value := &AssortedHolder{Items: []Assorted{
+		&AssortedValueTupleByteInt64{Value: NinoTuple2[uint8, int64]{Item1: 1, Item2: 2}},
+		&AssortedMark{Value: ShapesLeftMark{Row: 3, Suit: ShapesLeftSuitClubs}},
+		AssortedMarkArray{Value: &NinoGrid[ShapesRightMark]{
+			Lengths: []int{1, 1, 1, 1, 1}, Items: []ShapesRightMark{{Suit: ShapesRightSuitHearts, At: 4}}}},
+		&AssortedKeyValuePairByteSuit{Value: nino.Entry[uint8, ShapesRightSuit]{Key: 5, Value: ShapesRightSuitHearts}},
+		AssortedString{Value: &a},
+		nil,
+	}}
+	data, err := nino.Serialize(value, WriteAssortedHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(data); got != want {
+		t.Fatalf("wrote\n %s\nwant %s", got, want)
+	}
+	back, err := nino.DeserializeExact(data, ReadAssortedHolder)
+	if err != nil || !reflect.DeepEqual(back, value) {
+		t.Fatalf("read back: %v, %+v", err, back)
+	}
+}
+
 // NinoNullable<T> is its memory wherever it is (a presence and a value of a T each), inside type arguments too: the
 // bytes .NET writes for the NinoNullableArgs of runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs, NinoNullableArgsHex.
 func TestNinoNullableAsDotNetWritesIt(t *testing.T) {

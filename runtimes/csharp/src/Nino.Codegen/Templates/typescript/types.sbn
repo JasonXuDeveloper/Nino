@@ -648,6 +648,12 @@ for c in classes
   end
 end
 
+for $n in named
+  "/** `" + $n.full_name + "`, a collection of itself: no class body counts its nesting, so each level is counted. */\nexport type " + $n.name + " = " + elements_ts($n.value) + ";\n\n"
+  "function read" + $n.name + "(r: NinoReader): " + $n.name + " | null {\n  r.enterStruct();\n  const v = " + read($n.value) + ";\n  r.exitStruct();\n  return v;\n}\n\n"
+  "function write" + $n.name + "(w: NinoWriter, v: " + $n.name + " | null): void {\n  w.enterStruct();\n  " + stmt(write($n.value, "v")) + "\n  w.exitStruct();\n}\n\n"
+end
+
 # Every type that can be written behind a type id, once its class is declared; a tracked one with its reference header
 # after the id (`object` does not track).
 for c in registered

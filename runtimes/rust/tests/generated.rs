@@ -418,6 +418,31 @@ fn nullable_grids_as_dotnet_writes_them() {
     }
 }
 
+/// A union's case is written as its type's own formatter writes it: a tuple and a pair item by item, a raw struct as
+/// its memory, an array of five dimensions with its lengths. The bytes .NET writes for the AssortedValue of
+/// ModelTests.cs, AssortedHex.
+#[test]
+fn union_cases_as_dotnet_writes_them() {
+    use shapes::{Assorted, AssortedHolder, ShapesLeftMark, ShapesLeftSuit, ShapesRightMark, ShapesRightSuit};
+    let marks = nino::Grid::new([1; 5], vec![ShapesRightMark { suit: ShapesRightSuit::Hearts, at: 4 }]);
+    let value = AssortedHolder {
+        items: Some(vec![
+            Assorted::ValueTupleByteInt64((1, 2)),
+            Assorted::Mark(ShapesLeftMark { row: 3, suit: ShapesLeftSuit::Clubs }),
+            Assorted::MarkArray(marks),
+            Assorted::KeyValuePairByteSuit((5, ShapesRightSuit::Hearts)),
+            Assorted::String(Some("a".into())),
+            Assorted::Empty,
+        ]),
+    };
+    let expected = unhex(
+        "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff00000000 \
+         000004000000000000009cbef46305ffffcbe911fc036100000000",
+    );
+    assert_eq!(nino::serialize(&Some(Box::new(value.clone()))).unwrap(), expected);
+    assert_eq!(nino::deserialize_exact::<Option<Box<AssortedHolder>>>(&expected).unwrap(), Some(Box::new(value)));
+}
+
 fn unhex(text: &str) -> Vec<u8> {
     let text: String = text.split_whitespace().collect();
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()

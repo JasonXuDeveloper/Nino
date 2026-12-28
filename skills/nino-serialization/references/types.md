@@ -8,7 +8,7 @@ https://nino.xgamedev.net/en/docs/v4/types.md and https://nino.xgamedev.net/en/d
 ## Supported
 
 - Primitives, enums, `decimal`, `DateTime`, `TimeSpan`, `Guid`, unmanaged structs (Unity and `System.Numerics`
-  vectors, `Vector64<T>` to `Vector512<T>`), `string`, `T?`, `ValueTuple`, `Tuple` (1-8), `KeyValuePair`,
+  vectors, `Vector64<T>` to `Vector512<T>`), `string`, `T?`, `ValueTuple` and `Tuple` of any arity, `KeyValuePair`,
   `DateTimeOffset`, `nint`, `BigInteger`, `Version`, `Uri`, `StringBuilder`, `BitArray`, `CultureInfo`,
   `TimeZoneInfo`, `Lazy<T>`.
 - `T[]`, arrays of rank 2 to 32, `ArraySegment<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ReadOnlySequence<T>`,
@@ -126,5 +126,8 @@ public sealed partial class Particle
 - `int?` as the element of any sequence (`int?[]`, `List<int?>`, `Queue<int?>`, `IList<int?>`: a fixed stride of
   8 bytes) and as a single value (`Dictionary<int, int?>` values, `(int, int?)` items, members: a presence byte,
   then the value).
-- `[NinoUtf8]` and the default string encoding.
+- `[NinoUtf8]` and the default string encoding. The attribute covers every string Nino's built-in
+  formatters write in the member. For only some of them, wrap those: `Dictionary<string, Line>` with
+  `[NinoType] public struct Line { [NinoUtf8] public string Text; }` writes the values as UTF-8 and the keys in the
+  default encoding, with no extra bytes.
 - A raw struct and the same struct made `VersionTolerant`.

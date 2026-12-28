@@ -25,8 +25,8 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   a round trip, which agrees with itself.
 - Teach nino-gen every .NET type that is given an existing encoding, and prove it against bytes .NET writes:
   nino-gen resolves an encoding against the member's .NET type by name (`CodegenModel.Value` for `nullable`,
-  `CodegenModel.Raw` for a nullable in raw memory, `ArgumentEncoding`, `RawArgument` and `NullableSlot` for type
-  arguments, which no layout describes), and so do Rust's `tests/conformance/gen.py` and Go's struct tags
+  `CodegenModel.Raw` for a nullable in raw memory, `ArgumentEncoding` for a type no layout describes: the next
+  bullet), and so do Rust's `tests/conformance/gen.py` and Go's struct tags
   (`ninoNullableName`), so the same encoding under a new type name has no form there, or the wrong one. Why:
   `NinoNullable<T>` was first published as `T?`, and nino-gen left every type holding one out of all three
   languages (NINOGEN002) while `nino-gen inspect` failed with "has no decodable form" (#285). Since #297 it is a raw
@@ -41,12 +41,29 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   where no layout describes the type arguments), the corpus's `ninonullables-*` cases with their `untrusted` ones,
   and a twin for the part that is the same bytes: runs of a narrow `T` declared both ways (`NinoNullableRuns` and
   `NullableTwins`, `ninonullable-runs-from-nullable`).
+- Work out the encoding of a value no layout describes (a whole payload: `--roots`, `inspect --type`; a type argument;
+  a union's case) in one place, by the rules `NinoFormatterResolver` finds a formatter with and in their order
+  (`Model/CodegenModel.Formatters.cs`), never by a case for one type; what a rule leaves open (a formatter with code
+  of its own, a collection Nino.Core cannot create, a SIMD vector) is refused with its reason (NINOGEN002). Why:
+  `Vector4[]`, `T?[,]`, `Memory<T>` and a class derived from `List<T>` were each a gap of the list of types that stood
+  there (#381). Two values are not written as a member of the same type is: a value tuple or `KeyValuePair` of raw
+  items (raw memory as a member, item by item everywhere else) and a collection met among its own items
+  (`type(itself)`). The proof is the text the generator publishes for the members of the test assemblies
+  (`ModelTests.EncodingsWorkedOutAreThoseTheGeneratorPublishes`) and .NET's bytes
+  (`InspectCommandTests.PayloadsNoLayoutDescribesAreReadAsNinoCoreWritesThem`, the integration tests' `RootCases`):
+  add a new kind of value to them first.
+- Ask the IR what a value can hold before a class body opens, never a walk of a target's own:
+  `CodegenModel.Counted` (a struct body that counts toward the depth limit), `OpensBodies` (a value that can hold a
+  class body: Rust's deferral flag) and `Nests` (a body that must check the depth: TypeScript's). Why: three walks
+  answered it differently, and Rust could not read a class held through a plain struct or a collection of itself past
+  128 levels, nor did TypeScript stop where .NET does. Test a shape that nests at the last depth .NET reads and one
+  past it (`GenericSamples.DepthLimits`), measured on .NET, not derived.
 - Give an encoding that depends on where a value sits a form for each place, in the IR and in every runtime, and
   pin each place against bytes .NET writes: a raw `T?` is a slot of a fixed size (`T`'s alignment plus its size) as
   the element of every sequence, grids and nested ones included, and a presence byte with the value when present
   as a single value (a member, a map's key or value, a pair's or a tuple's item: spec §6.2, §6.5). The layout says
   which (`seq(raw(8){hasValue...})`, `grid(2,raw(8){...})` against `nullable(raw(4))`); inside a type argument
-  nino-gen works it out (`CodegenModel.ElementEncoding`, `NullableSlot`), and Rust, whose codecs go by the type,
+  nino-gen works it out (`CodegenModel.ElementEncoding`), and Rust, whose codecs go by the type,
   needs a type for each: `Option<T>` the single value and `nino::NullableSlot<T>` the element of every container (a
   `Vec`, a `VecDeque`, a set, a `Grid`; one form for the slot: the list type `RawNullables<T>` it first had beside
   the element type was removed, the owner's decision). Why: when .NET made every sequence write slots (#295), `T?[]` and
@@ -82,7 +99,10 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
 - Resolve a raw field's type from the layout when the name it publishes is canonical rather than declared:
   `DateTimeOffset` publishes `offsetMinutes` (an int at 0) and `dateTime` (at 8), which no runtime declares (.NET 10
   `_offsetMinutes`, .NET 8 a short), so reflection found nothing and nino-gen left every type holding one out
-  (`CodegenModel.FieldType`). A pointer field is nuint (8 bytes, zero-extended), not an unsupported reference.
+  (`CanonicalLayout.Known`, `FieldType`). A build passes nino-gen the reference assemblies, which lack .NET's private
+  fields: through MSBuild every struct holding a `System.Numerics.Complex` was left out while the command line, given
+  the runtime's assemblies, wrote it. Add a .NET struct to `Known` and hold one in `BuildTests`' `Reading`, which
+  compares the two. A pointer field is nuint (8 bytes, zero-extended), not an unsupported reference.
   TypeScript keeps NINOGEN002 for a `DateTimeOffset` anywhere: its `Date` drops the tick and writes the kind as UTC
   (r104: bcl-raw-offset wrote `dc48` where .NET writes `dc08`). Lock such a mapping in ModelTests against bytes .NET
   writes (`HostDependentLeavesAreWhereNinoCoreWritesThem`) and with a corpus case every runtime reads.
@@ -94,10 +114,17 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
 - Take what a layout does not publish from the .NET type, with the encoding Nino.Core's formatter for it writes, and
   refuse what that leaves open: a C# union publishes only its case types (`union(type(int),...)`), so nino-gen takes
   the cases from its one-argument constructors, their ids from their layouts or names, their values from
-  `CodegenModel.RootValue`, and leaves out a case that is or holds a tuple or `KeyValuePair` (written as raw memory
-  as a member, item by item as a type argument) and a generic union (`CodegenModel.Unions.cs`). Why: before #313 the
-  union encoding had no form (NINOGEN002 for every union and its holders) and `nino-gen inspect` reported valid union
-  data as "unknown type id".
+  `CodegenModel.RootValue` (a tuple or `KeyValuePair` item by item, as its formatter writes it), and leaves out a
+  generic union (`CodegenModel.Unions.cs`). Why: before #313 the union encoding had no form (NINOGEN002 for every
+  union and its holders) and `nino-gen inspect` reported valid union data as "unknown type id"; until #381 a case with
+  a tuple was refused although its bytes are known (`Shapes.Assorted`, pinned in each runtime's shapes test as
+  `AssortedHex`). What only a case holds (an enum, a raw struct, a grid) is declared like a member's.
+- Run Go's struct tags over the types nino-gen writes, not only over the hand-tagged sample, and pin what they refuse
+  with its reason (`TestStructTags` in `internal/generated/conformance_test.go`, after the package's
+  `NinoRegisterTypes()`): a type the tags would read or write differently is refused, never mapped. Why: until #381 the
+  tags ran on the sample's types only, and a generated raw struct holding a `DateTimeOffset` read wrong with no error
+  (`bcl-raw-offset`: nested raw values were compared by size, not by their fields' offsets; `checkRawFields`). A C# union
+  is refused for the same reason: its case keeps its own header behind the case's id, which a slot's id replaces.
 - nino-gen refuses what Nino.Core no longer serializes even in a layout an older build published
   (`System.Numerics.Vector<T>`: `CodegenModel.IsHostSizedVector`, `Shapes.OldVector`).
 - A C# feature users can declare is supported by each runtime and by nino-gen's templates, or reported as NINOGEN002
@@ -159,7 +186,13 @@ nothing.
   reads on a thread with a large stack.
 - A `[NinoType]` added to `runtimes/csharp/tests/Nino.Codegen.Tests` (Shapes.cs, InspectTypes.cs) is in nino-gen's generated Shapes
   files unless every target leaves it out, and a keyed or version-tolerant one is in `LayoutsCommandTests`' baseline
-  list: update that list with it.
+  list: update that list with it. A type without the attribute lands there too once any test names a closed generic
+  `[NinoType]` over it (`ClosedTypeScan` reads the whole assembly).
+- Generate one member at a time when a target fails or a function nothing calls appears, and compile TypeScript with
+  `--noUnusedLocals`: a kind of helper is registered for the shapes that call it (`TypeScriptTarget.Touch` decides as
+  the template does). Why: a "read into" registered for a fixed-size tuple inside a list ended nino-gen with
+  "Cannot get the member s.kind for a null object" on `(byte, long)?[]`, and one registered for a list a map, a set
+  or a tuple holds was never called (`Samples.Ledger`).
 
 ## Proof
 

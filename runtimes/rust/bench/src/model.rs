@@ -735,6 +735,54 @@ impl NinoWrite for Vector3 {
     nino::raw_write!();
 }
 
+/// `System.Numerics.Vector4`: raw, 16 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct Vector4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+impl nino::Raw for Vector4 {
+    const SIZE: usize = 16;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> nino::Result<Self> {
+        let b = b.get(..16).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            x: <f32 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            y: <f32 as nino::Raw>::decode_raw(b.get(4..).unwrap_or_default())?,
+            z: <f32 as nino::Raw>::decode_raw(b.get(8..).unwrap_or_default())?,
+            w: <f32 as nino::Raw>::decode_raw(b.get(12..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.x, o);
+        }
+        if let Some(o) = out.get_mut(4..) {
+            nino::Raw::encode_raw(&self.y, o);
+        }
+        if let Some(o) = out.get_mut(8..) {
+            nino::Raw::encode_raw(&self.z, o);
+        }
+        if let Some(o) = out.get_mut(12..) {
+            nino::Raw::encode_raw(&self.w, o);
+        }
+    }
+}
+
+impl NinoRead for Vector4 {
+    nino::raw_read!();
+}
+
+impl NinoWrite for Vector4 {
+    nino::raw_write!();
+}
+
 /// `Nino.Benchmark.Workloads.Alliance`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -19062,6 +19110,36 @@ impl NinoWrite for ValidationFailedRef {
     }
 }
 
+/// `Nino.Benchmark.SelfTree`: a collection of itself. Nothing but the depth counter bounds its nesting.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct SelfTree(pub Vec<Option<SelfTree>>);
+
+impl NinoRead for SelfTree {
+    const MIN_SIZE: usize = 4;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        Self::read_option(r)?.ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedNull))
+    }
+
+    fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
+        r.enter_struct()?;
+        let v = <Vec<Option<SelfTree>>>::read_option(r);
+        r.exit_struct();
+        Ok(v?.map(Self))
+    }
+}
+
+impl NinoWrite for SelfTree {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        self.0.write(w)
+    }
+
+    fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        <Vec<Option<SelfTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w)
+    }
+}
+
 /// `Nino.Benchmark.AppData.Player[]` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CasePlayers>` and
 /// `nino::serialize`.
 pub type CasePlayers = Option<Vec<Option<Box<Player>>>>;
@@ -19158,6 +19236,10 @@ pub type CaseSortedList = Option<indexmap::IndexMap<i32, i32>>;
 /// `nino::serialize`.
 pub type CaseConcurrentDictionary = Option<indexmap::IndexMap<i32, i32>>;
 
+/// `Nino.Benchmark.SelfTree` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseSelfTree>` and
+/// `nino::serialize`.
+pub type CaseSelfTree = Option<Vec<Option<SelfTree>>>;
+
 /// `System.Collections.Generic.Queue<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableQueueInts>` and
 /// `nino::serialize`.
 pub type CaseNullableQueueInts = Option<Vec<nino::NullableSlot<i32>>>;
@@ -19165,6 +19247,10 @@ pub type CaseNullableQueueInts = Option<Vec<nino::NullableSlot<i32>>>;
 /// `System.Collections.Generic.HashSet<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableHashSetInts>` and
 /// `nino::serialize`.
 pub type CaseNullableHashSetInts = Option<indexmap::IndexSet<nino::NullableSlot<i32>>>;
+
+/// `System.Nullable<System.Int32>[,]` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableGridInts>` and
+/// `nino::serialize`.
+pub type CaseNullableGridInts = Option<nino::Grid<nino::NullableSlot<i32>, 2>>;
 
 /// `System.Collections.Generic.LinkedList<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableLinkedListInts>` and
 /// `nino::serialize`.
@@ -19177,6 +19263,10 @@ pub type CaseNullableCollectionInts = Option<Vec<nino::NullableSlot<i32>>>;
 /// `System.Collections.Concurrent.ConcurrentQueue<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableConcurrentQueueInts>` and
 /// `nino::serialize`.
 pub type CaseNullableConcurrentQueueInts = Option<Vec<nino::NullableSlot<i32>>>;
+
+/// `System.Memory<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableMemoryInts>` and
+/// `nino::serialize`.
+pub type CaseNullableMemoryInts = Option<Vec<nino::NullableSlot<i32>>>;
 
 /// `System.Collections.Generic.IList<System.Nullable<System.Int32>>` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseNullableIListInts>` and
 /// `nino::serialize`.
@@ -19309,6 +19399,10 @@ pub type CaseLongBoxes = Option<Vec<Option<Box<LongBox>>>>;
 /// `Nino.Benchmark.SimpleStruct[]` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseSimpleStructs>` and
 /// `nino::serialize`.
 pub type CaseSimpleStructs = Option<Vec<SimpleStruct>>;
+
+/// `System.Numerics.Vector4[]` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseVectors>` and
+/// `nino::serialize`.
+pub type CaseVectors = Option<Vec<Vector4>>;
 
 /// `System.String` as a whole payload (`--roots`): read and write it with `nino::deserialize::<CaseAsciiString32>` and
 /// `nino::serialize`.
@@ -19557,11 +19651,14 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "System.Collections.Generic.SortedDictionary<System.Int32,System.Int32>" => f.visit::<CaseSortedDictionary>(),
         "System.Collections.Generic.SortedList<System.Int32,System.Int32>" => f.visit::<CaseSortedList>(),
         "System.Collections.Concurrent.ConcurrentDictionary<System.Int32,System.Int32>" => f.visit::<CaseConcurrentDictionary>(),
+        "Nino.Benchmark.SelfTree" => f.visit::<CaseSelfTree>(),
         "System.Collections.Generic.Queue<System.Nullable<System.Int32>>" => f.visit::<CaseNullableQueueInts>(),
         "System.Collections.Generic.HashSet<System.Nullable<System.Int32>>" => f.visit::<CaseNullableHashSetInts>(),
+        "System.Nullable<System.Int32>[,]" => f.visit::<CaseNullableGridInts>(),
         "System.Collections.Generic.LinkedList<System.Nullable<System.Int32>>" => f.visit::<CaseNullableLinkedListInts>(),
         "System.Collections.ObjectModel.Collection<System.Nullable<System.Int32>>" => f.visit::<CaseNullableCollectionInts>(),
         "System.Collections.Concurrent.ConcurrentQueue<System.Nullable<System.Int32>>" => f.visit::<CaseNullableConcurrentQueueInts>(),
+        "System.Memory<System.Nullable<System.Int32>>" => f.visit::<CaseNullableMemoryInts>(),
         "System.Collections.Generic.IList<System.Nullable<System.Int32>>" => f.visit::<CaseNullableIListInts>(),
         "Nino.Benchmark.InventoryItem[]" => f.visit::<CaseInventory>(),
         "Nino.Benchmark.Waypoint[]" => f.visit::<CaseWaypoints>(),
@@ -19595,6 +19692,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Nino.Benchmark.Box<System.Int64>[]" => f.visit::<CaseGenericBoxes>(),
         "Nino.Benchmark.LongBox[]" => f.visit::<CaseLongBoxes>(),
         "Nino.Benchmark.SimpleStruct[]" => f.visit::<CaseSimpleStructs>(),
+        "System.Numerics.Vector4[]" => f.visit::<CaseVectors>(),
         "System.String" => f.visit::<CaseAsciiString32>(),
         "System.Collections.Generic.List<System.String>" => f.visit::<CaseAsciiWords>(),
         "Nino.Benchmark.TolerantClass[]" => f.visit::<CaseTolerantClasses>(),
@@ -19838,11 +19936,14 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "System.Collections.Generic.SortedDictionary<System.Int32,System.Int32>" => f.visit::<CaseSortedDictionary>(),
         "System.Collections.Generic.SortedList<System.Int32,System.Int32>" => f.visit::<CaseSortedList>(),
         "System.Collections.Concurrent.ConcurrentDictionary<System.Int32,System.Int32>" => f.visit::<CaseConcurrentDictionary>(),
+        "Nino.Benchmark.SelfTree" => f.visit::<CaseSelfTree>(),
         "System.Collections.Generic.Queue<System.Nullable<System.Int32>>" => f.visit::<CaseNullableQueueInts>(),
         "System.Collections.Generic.HashSet<System.Nullable<System.Int32>>" => f.visit::<CaseNullableHashSetInts>(),
+        "System.Nullable<System.Int32>[,]" => f.visit::<CaseNullableGridInts>(),
         "System.Collections.Generic.LinkedList<System.Nullable<System.Int32>>" => f.visit::<CaseNullableLinkedListInts>(),
         "System.Collections.ObjectModel.Collection<System.Nullable<System.Int32>>" => f.visit::<CaseNullableCollectionInts>(),
         "System.Collections.Concurrent.ConcurrentQueue<System.Nullable<System.Int32>>" => f.visit::<CaseNullableConcurrentQueueInts>(),
+        "System.Memory<System.Nullable<System.Int32>>" => f.visit::<CaseNullableMemoryInts>(),
         "System.Collections.Generic.IList<System.Nullable<System.Int32>>" => f.visit::<CaseNullableIListInts>(),
         "Nino.Benchmark.InventoryItem[]" => f.visit::<CaseInventory>(),
         "Nino.Benchmark.Waypoint[]" => f.visit::<CaseWaypoints>(),
@@ -19876,6 +19977,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Nino.Benchmark.Box<System.Int64>[]" => f.visit::<CaseGenericBoxes>(),
         "Nino.Benchmark.LongBox[]" => f.visit::<CaseLongBoxes>(),
         "Nino.Benchmark.SimpleStruct[]" => f.visit::<CaseSimpleStructs>(),
+        "System.Numerics.Vector4[]" => f.visit::<CaseVectors>(),
         "System.String" => f.visit::<CaseAsciiString32>(),
         "System.Collections.Generic.List<System.String>" => f.visit::<CaseAsciiWords>(),
         "Nino.Benchmark.TolerantClass[]" => f.visit::<CaseTolerantClasses>(),

@@ -9,8 +9,8 @@ namespace Nino.Codegen.Targets
     /// How a value is written in TypeScript (<see cref="Kind"/>: <c>prim</c>, <c>enum</c>, <c>rawstruct</c>,
     /// <c>rawnullable</c>, <c>fixedtuple</c>, <c>tuple</c>, <c>string</c>, <c>utf8</c>, <c>object</c>,
     /// <c>nullable</c>, <c>bytes</c>, <c>seq</c>, <c>map</c>, <c>grid</c>, <c>type</c>, <c>param</c>: a type parameter,
-    /// <c>generic</c>: a generic type with its arguments in <see cref="Items"/>): the template turns it into a type, a
-    /// default, and code reading and writing it, alone or at an offset.
+    /// <c>generic</c>: a generic type with its arguments in <see cref="Items"/>, <c>named</c>: a collection of
+    /// itself): the template turns it into a type, a default, and code reading and writing it, alone or at an offset.
     /// </summary>
     public sealed class TsShape
     {
@@ -52,6 +52,8 @@ namespace Nino.Codegen.Targets
         public RawStructModel? Struct { get; internal set; }
 
         public TypeModel? Type { get; internal set; }
+
+        public NamedCollection? Named { get; internal set; }
 
         /// <summary>A type's header: <c>none</c>, <c>null</c> (presence byte) or <c>typeid</c>.</summary>
         public string? Header { get; internal set; }
@@ -125,12 +127,6 @@ namespace Nino.Codegen.Targets
         /// </summary>
         public bool SlotElement { get; internal set; }
 
-        /// <summary>Whether the value may hold a class body (a class, <c>object</c> or an interface) itself.</summary>
-        internal bool Opens { get; set; }
-
-        /// <summary>The non-raw structs the value holds directly: their bodies may open more.</summary>
-        internal List<TypeModel> Reaches { get; set; } = new();
-
         /// <summary>Identifies the code of the shape: two shapes with the same key are read and written alike.</summary>
         internal string Identity => _key ??= Kind + "(" + string.Join(",", Parts()) + ")";
 
@@ -146,6 +142,7 @@ namespace Nino.Codegen.Targets
             yield return Enum?.FullName ?? "";
             yield return Struct?.FullName ?? "";
             yield return Type?.FullName ?? "";
+            yield return Named?.FullName ?? "";
             yield return Header ?? "";
             yield return Set ? "set" : Rank == 0 ? "" : Rank.ToString(System.Globalization.CultureInfo.InvariantCulture);
             yield return ArrayType ?? "";

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using Nino.Core.Internal;
 
 namespace Nino.Codegen.Model
@@ -11,16 +13,165 @@ namespace Nino.Codegen.Model
     /// The canonical layout (wire-format spec §5.2) of a type of the loaded assembly, by Nino.Core's own algorithm
     /// (<see cref="NinoLayoutCore"/>, linked source) under <see cref="NinoLayoutModel.Canonical"/>, as Nino.Core's
     /// wire layout: what a layout does not publish (a raw type's alignment, which a <c>T?</c> element's stride
-    /// depends on).
+    /// depends on), and the text it would publish for a raw type no layout describes.
     /// </summary>
     internal static class CanonicalLayout
     {
+        /// <summary>
+        /// An instance field of a struct, by the name a layout publishes, with its <c>[FieldOffset]</c> (or -1) and,
+        /// where its memory cannot be known here, what it is.
+        /// </summary>
+        public readonly record struct Field(string Name, Type Type, int Offset = -1, string? Problem = null);
+
         /// <summary>The canonical alignment of <paramref name="type"/>; 0 when it has no canonical layout.</summary>
-        public static int Align(Type type) =>
+        public static int Align(Type type) => Measure(type, null, out _, out int align) ? align : 0;
+
+        private static bool Measure(Type type, List<int>? offsets, out int size, out int align) =>
             NinoLayoutCore.Measure(default(View), type, NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
-                out _, out int align)
-                ? align
-                : 0;
+                out size, out align, offsets);
+
+        /// <summary>
+        /// The raw encoding of <paramref name="type"/> as the generator publishes it (its <c>RawLayout.Describe</c>):
+        /// its size, and the fields of a struct at their offsets; <c>raw</c> alone when they are not known, or there
+        /// are none (an empty struct is one byte).
+        /// </summary>
+        public static string Describe(Type type)
+        {
+            var text = new StringBuilder();
+            return Unknown(type) == null && Describe(type, text) ? text.ToString() : "raw";
+        }
+
+        private static bool Describe(Type type, StringBuilder text)
+        {
+            var offsets = new List<int>();
+            if (!Measure(type, offsets, out int size, out _))
+                return false;
+            text.Append("raw(").Append(size.ToString(CultureInfo.InvariantCulture)).Append(')');
+            var leaf = default(View).Leaf(type);
+            if (leaf == NinoLeaf.Int128)
+                offsets = new List<int> { 0, 8 };
+            else if (leaf != NinoLeaf.None)
+                return true;
+            var fields = Fields(type);
+            if (fields.Count == 0)
+                return false;
+            for (int i = 0; i < fields.Count; i++)
+            {
+                text.Append(i == 0 ? '{' : ',').Append(fields[i].Name).Append(':');
+                if (i == 0 && CodegenModel.Generic(type) == CodegenModel.NinoNullable)
+                {
+                    // The first byte of the T it is declared as; the others are zero.
+                    text.Append("System.Boolean@0:raw(1)");
+                    continue;
+                }
+
+                text.Append(TypeNames.Runtime(fields[i].Type)).Append('@')
+                    .Append(offsets[i].ToString(CultureInfo.InvariantCulture)).Append(':');
+                if (!Describe(fields[i].Type, text))
+                    return false;
+            }
+
+            text.Append('}');
+            return true;
+        }
+
+        /// <summary>
+        /// What <paramref name="type"/> is when its memory is not that of its fields one after the other, which is all
+        /// a layout publishes, or null: a SIMD vector, an inline array, or a struct holding one of them.
+        /// </summary>
+        public static string? Unknown(Type type)
+        {
+            var leaf = default(View).Leaf(type);
+            if (leaf != NinoLeaf.None)
+                return leaf == NinoLeaf.Vector ? "a SIMD vector" : null;
+            if (Has(type.GetCustomAttributesData(), "System.Runtime.CompilerServices.InlineArrayAttribute"))
+                return "an inline array";
+            foreach (var field in Fields(type))
+            {
+                string? problem = field.Problem ?? Unknown(field.Type) ??
+                                  (default(View).Leaf(field.Type) == NinoLeaf.None && Fields(field.Type).Count == 0
+                                      ? "an empty struct"
+                                      : null);
+                if (problem != null)
+                    return $"a struct holding {field.Name}, {problem}";
+            }
+
+            return null;
+        }
+
+        /// <summary>Whether <paramref name="type"/> is a value without references: C#'s unmanaged types, <c>Vector&lt;T&gt;</c> aside.</summary>
+        public static bool IsUnmanaged(Type type) => !type.IsGenericParameter && default(View).Leaf(type) switch
+        {
+            NinoLeaf.Unsupported => false,
+            NinoLeaf.None => Fields(type).All(f => IsUnmanaged(f.Type)),
+            _ => true,
+        };
+
+        /// <summary>The type of the field a layout publishes as <paramref name="name"/>, or null.</summary>
+        public static Type? FieldType(Type type, string name)
+        {
+            foreach (var field in Fields(type))
+                if (field.Name == name)
+                    return field.Type;
+            return null;
+        }
+
+        /// <summary>The instance fields of a struct, in declaration order, an auto-property's under the property's name.</summary>
+        public static IReadOnlyList<Field> Fields(Type type)
+        {
+            if (Known(type) is { } known)
+                return known;
+            const string backing = ">k__BackingField";
+            var fields = new List<Field>();
+            foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                var attributes = field.GetCustomAttributesData();
+                string name = field.Name;
+                if (name.StartsWith('<') && name.EndsWith(backing, StringComparison.Ordinal))
+                    name = name.Substring(1, name.Length - 1 - backing.Length);
+                var offset = attributes.FirstOrDefault(a =>
+                    a.AttributeType.FullName == "System.Runtime.InteropServices.FieldOffsetAttribute");
+                fields.Add(new Field(name, field.FieldType,
+                    offset == null ? -1 : (int)offset.ConstructorArguments[0].Value!,
+                    Has(attributes, "System.Runtime.CompilerServices.FixedBufferAttribute") ? "a fixed-size buffer"
+                    : name is "_dummy" or "_dummyPrimitive" && Has(type.Assembly.GetCustomAttributesData(),
+                        "System.Runtime.CompilerServices.ReferenceAssemblyAttribute")
+                        ? "what its reference assembly has in place of its private fields"
+                        : null));
+            }
+
+            return fields;
+        }
+
+        /// <summary>
+        /// The fields of the .NET structs a layout publishes by their canonical names, which a runtime declares its own
+        /// way (.NET 8's <c>DateTimeOffset</c> holds a short) and a reference assembly does not have.
+        /// </summary>
+        private static Field[]? Known(Type type)
+        {
+            Type Core(string name) => type.BaseType!.Assembly.GetType(name)!;
+            Type Argument(int index) => type.GetGenericArguments()[index];
+            return (CodegenModel.Generic(type) ?? type.FullName) switch
+            {
+                CodegenModel.Nullable => new Field[] { new("hasValue", Core("System.Boolean")), new("value", Argument(0)) },
+                CodegenModel.NinoNullable => new Field[] { new("hasValue", Argument(0)), new("value", Argument(0)) },
+                CodegenModel.Pair => new Field[] { new("key", Argument(0)), new("value", Argument(1)) },
+                "System.Numerics.Complex" => Two("m_real", "m_imaginary", "System.Double"),
+                "System.Range" => Two("Start", "End", "System.Index"),
+                "System.Int128" or "System.UInt128" => Two("_lower", "_upper", "System.UInt64"),
+                "System.DateTimeOffset" => new Field[]
+                {
+                    new("dateTime", Core("System.DateTime")), new("offsetMinutes", Core("System.Int32")),
+                },
+                _ => null,
+            };
+
+            Field[] Two(string first, string second, string name) =>
+                new Field[] { new(first, Core(name)), new(second, Core(name)) };
+        }
+
+        private static bool Has(IEnumerable<CustomAttributeData> attributes, string name) =>
+            attributes.Any(a => a.AttributeType.FullName == name);
 
         /// <summary><see cref="INinoLayoutView{TType}"/> over the types of a MetadataLoadContext.</summary>
         private struct View : INinoLayoutView<Type>
@@ -50,6 +201,8 @@ namespace Nino.Codegen.Model
                             _ => NinoLeaf.Size8,
                         },
                     };
+                if (type.FullName == "System.Index")
+                    return NinoLeaf.Size4;
                 // Vector<T> and reference types have no canonical layout.
                 return type.IsValueType && !CodegenModel.IsHostSizedVector(type) ? NinoLeaf.None : NinoLeaf.Unsupported;
             }
@@ -57,35 +210,15 @@ namespace Nino.Codegen.Model
             public bool TryGetFields(Type type, List<KeyValuePair<Type, int>> fields, out LayoutKind kind, out int pack,
                 out int minSize)
             {
-                pack = minSize = 0;
-                if (type.FullName == "System.DateTimeOffset")
-                {
-                    // .NET 10's fields, as Nino.Core's canonical layout takes them (.NET 8 has a short for the minutes).
-                    kind = LayoutKind.Auto;
-                    var core = type.Assembly;
-                    fields.Add(new KeyValuePair<Type, int>(core.GetType("System.DateTime")!, -1));
-                    fields.Add(new KeyValuePair<Type, int>(core.GetType("System.Int32")!, -1));
-                    return true;
-                }
-
-                var layout = type.StructLayoutAttribute;
-                kind = layout?.Value ?? LayoutKind.Sequential;
-                if (layout != null)
-                {
-                    pack = layout.Pack > 0 ? layout.Pack : 0;
-                    minSize = layout.Size;
-                }
-
-                foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                {
-                    int offset = -1;
-                    if (kind == LayoutKind.Explicit &&
-                        field.GetCustomAttributesData().FirstOrDefault(a =>
-                            a.AttributeType.FullName == "System.Runtime.InteropServices.FieldOffsetAttribute") is { } at)
-                        offset = (int)at.ConstructorArguments[0].Value!;
-                    fields.Add(new KeyValuePair<Type, int>(field.FieldType, offset));
-                }
-
+                foreach (var field in Fields(type))
+                    fields.Add(new KeyValuePair<Type, int>(field.Type, field.Offset));
+                var layout = Known(type) == null ? type.StructLayoutAttribute : null;
+                // Value tuples and DateTimeOffset are auto; a reference assembly says sequential.
+                kind = CodegenModel.IsValueTuple(type) || type.FullName == "System.DateTimeOffset"
+                    ? LayoutKind.Auto
+                    : layout?.Value ?? LayoutKind.Sequential;
+                pack = layout?.Pack > 0 ? layout.Pack : 0;
+                minSize = layout?.Size ?? 0;
                 return true;
             }
 

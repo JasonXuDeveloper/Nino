@@ -90,7 +90,7 @@ namespace Nino.Codegen.Inspect
         private void RawChild(InspectNode node, string name, ValueModel value, int at)
         {
             var child = node.Add(name, at);
-            child.Type = TypeNames.Runtime(value.Clr);
+            child.Type = value.ClrName;
             child.Length = Math.Max(KnownSize(value) ?? 0, 0);
             Raw(value, at, child);
         }

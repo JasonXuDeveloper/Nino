@@ -135,7 +135,7 @@ func renderValue(v reflect.Value) any {
 	case reflect.String:
 		return renderString(v.String())
 	case reflect.Interface, reflect.Pointer:
-		if t.Kind() == reflect.Interface && isUnion(t) {
+		if t.Kind() == reflect.Interface && t.Implements(tUnionCase) {
 			return renderUnion(v)
 		}
 		if v.IsNil() {
@@ -163,8 +163,7 @@ func renderValue(v reflect.Value) any {
 		}
 		return out
 	case reflect.Struct:
-		if t.Implements(tUnionCase) {
-			// A union's case struct outside the union's interface (a top-level value): its value.
+		if t.Implements(tUnionCase) && !t.Implements(tNamed) {
 			return renderValue(v.FieldByName("Value"))
 		}
 		name := t.Name()
@@ -220,14 +219,12 @@ func renderValue(v reflect.Value) any {
 
 func num(n int64) json.Number { return json.Number(strconv.FormatInt(n, 10)) }
 
-// tUnionCase is what the struct holding a C# union's case implements, in the code nino-gen writes; a case whose value
-// is a generated type is that type (its NinoTypeName names the case).
-var tUnionCase = reflect.TypeOf((*interface{ NinoUnionCase() string })(nil)).Elem()
-
-// isUnion reports whether an interface is a C# union's: its one method marks the union's cases (isChoice for Choice).
-func isUnion(t reflect.Type) bool {
-	return t.NumMethod() == 1 && t.Method(0).Name == "is"+t.Name()
-}
+// tUnionCase is what the interface of a C# union and its cases have in the code nino-gen writes. A case is a struct
+// around its value, or a generated type itself, which has a .NET name of its own (tNamed).
+var (
+	tUnionCase = reflect.TypeFor[interface{ NinoUnionCase() string }]()
+	tNamed     = reflect.TypeFor[interface{ NinoTypeName() string }]()
+)
 
 // renderUnion renders a C# union as {"$type", "$case", "value"}: the .NET names of the union (from its Go interface,
 // "Conformance." and its name) and of the case it holds, and the case's value; the empty union is nil.
@@ -240,10 +237,7 @@ func renderUnion(v reflect.Value) any {
 	if c.Kind() == reflect.Pointer && c.IsNil() {
 		return map[string]any{"$type": name, "$case": nil, "value": nil}
 	}
-	if wrapped, ok := c.Interface().(interface{ NinoUnionCase() string }); ok {
-		return map[string]any{"$type": name, "$case": wrapped.NinoUnionCase(), "value": renderValue(reflect.Indirect(c).FieldByName("Value"))}
-	}
-	return map[string]any{"$type": name, "$case": c.Interface().(interface{ NinoTypeName() string }).NinoTypeName(),
+	return map[string]any{"$type": name, "$case": c.Interface().(interface{ NinoUnionCase() string }).NinoUnionCase(),
 		"value": renderValue(c)}
 }
 

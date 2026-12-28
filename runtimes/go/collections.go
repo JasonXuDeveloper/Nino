@@ -313,10 +313,10 @@ func normalizeRawBools(b []byte, size int, bools []int) {
 	}
 }
 
-// Shape is the lengths of a multi-dimensional array (T[,], T[,,], T[,,,]), whose elements are written in row-major
-// order after them.
+// Shape is the lengths of a multi-dimensional array (T[,] to rank 32), whose elements are written in row-major order
+// after them.
 type Shape struct {
-	Dims  [4]int
+	Dims  []int
 	Rank  int
 	Total int
 }
@@ -325,7 +325,7 @@ type Shape struct {
 // .NET: a negative length, one past .NET's longest array, or more elements than the bytes left (minSize each, at
 // least 1) fail; the first length alone is not checked against the bytes left, as another may be 0.
 func (r *Reader) ReadShape(rank, minSize int) (s Shape, ok bool) {
-	if rank < 2 || rank > 4 {
+	if rank < 2 {
 		r.Fail(CodeInvalidValue, "rank")
 		return s, false
 	}
@@ -334,6 +334,7 @@ func (r *Reader) ReadShape(rank, minSize int) (s Shape, ok bool) {
 	if first < 0 {
 		return s, false
 	}
+	s.Dims = make([]int, rank)
 	s.Dims[0] = first
 	total := uint64(first)
 	for i := 1; i < rank; i++ {

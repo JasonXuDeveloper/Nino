@@ -44,8 +44,8 @@ func (n NinoNullable[T]) Get() (T, bool) {
 // not this type: it is a *T. Nor is a NinoNullable<T>, a [NinoNullable].
 //
 // Value is written only when HasValue is set: an absent value is zeros on the wire whatever Value holds. Reading
-// rejects a presence other than 0 or 1 and leaves Value zero when absent, whatever the data holds there, as .NET
-// does.
+// rejects a presence other than 0 or 1, nonzero padding and an absent value that is not zeros, as .NET does with
+// NinoSettings.Untrusted.
 type NullableSlot[T any] struct {
 	HasValue bool
 	Value    T

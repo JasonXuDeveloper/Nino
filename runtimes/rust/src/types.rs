@@ -8,6 +8,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::reader::Reader;
 use crate::traits::{NinoRead, NinoWrite};
 use crate::writer::Writer;
+use crate::Step;
 
 /// Implements [`NinoRead`]/[`NinoWrite`] for a fixed-size value through `decode`/`encode` on its bytes.
 macro_rules! fixed {
@@ -1047,7 +1048,7 @@ impl<T: Raw> NinoWrite for NullableSlot<T> {
     }
 }
 
-/// A multi-dimensional array `T[,]` (rank `R`, 2 to 4): its lengths, then the elements in row-major order (the
+/// A multi-dimensional array `T[,]` of rank `R`: its lengths, then the elements in row-major order (the
 /// last index varies fastest). Null is a first length of -1 (read it as `Option<Grid<T, R>>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Grid<T, const R: usize> {
@@ -1079,6 +1080,7 @@ impl<T, const R: usize> Grid<T, R> {
 const MAX_ARRAY_LENGTH: i32 = 0x7FFF_FFC7;
 
 impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
+    const MAY_DEFER: bool = T::MAY_DEFER;
     const MIN_SIZE: usize = 4;
 
     fn read(r: &mut Reader<'_>) -> Result<Self> {
@@ -1086,10 +1088,6 @@ impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
     }
 
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        if T::MAY_DEFER {
-            // Elements are read as a Vec, then moved into the grid: bodies deferred in them would be lost.
-            return Err(Error::of(ErrorKind::Unsupported));
-        }
         let mut dims = [0usize; R];
         let mut count = 1u64;
         for (i, dim) in dims.iter_mut().enumerate() {
@@ -1114,7 +1112,11 @@ impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
             return Err(Error::length(i32::try_from(count).unwrap_or(i32::MAX)));
         }
         let count = usize::try_from(count).map_err(|_| Error::too_large())?;
+        let mark = r.defer_mark();
         let data = T::read_many(r, count)?;
+        if T::MAY_DEFER {
+            r.defer_trail(mark, Step::Field(crate::field!(Self, data)));
+        }
         Ok(Some(Self { dims, data }))
     }
 }

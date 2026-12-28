@@ -79,7 +79,9 @@ Read a reference when the task reaches it:
   *reads* through a base and never names in code: `NinoPolymorphic.TryRegister<Box<int>>()` at startup (false when
   it cannot be registered).
 - Strings: one byte per char when every char is at most U+00FF, UTF-16 otherwise. `[NinoUtf8]` on a member writes
-  UTF-8: for mostly-ASCII text with some wider chars, not for mostly-CJK text.
+  UTF-8: for mostly-ASCII text with some wider chars, not for mostly-CJK text. For only part of a member's type (a
+  dictionary's values but not its keys), wrap that part in a `[NinoType]` struct with one `[NinoUtf8] string` member:
+  the wrapper adds no bytes.
 - Structs have no header; an unmanaged struct of raw fields is copied as one block in a layout that is the same on
   every runtime (details, padding, `bool` flags and pointers: [references/types.md](references/types.md)).
 
@@ -152,8 +154,7 @@ record's primary constructor); structs fall back to `new T()`; otherwise NINO004
   and is written with its Nino type id, so case order does not determine its id. An empty union writes id zero.
   nino-gen writes a union as a TypeScript union of the cases' types (`number | string`, or `{ case, value }` tagged
   where values cannot tell the cases apart), a Go interface (a generated type is its own case, others a struct
-  holding `Value`) and a Rust enum; it leaves out (NINOGEN002) a generic union and a union with a tuple or
-  `KeyValuePair` case.
+  holding `Value`) and a Rust enum; it leaves out (NINOGEN002) a generic union.
 - A Unity client (C# 9) cannot compile a union and must not get the server's `net11.0` contract. Put the contract in
   a `netstandard2.1` library built with the .NET 11 SDK (`LangVersion` `preview`) that declares `internal`
   `System.Runtime.CompilerServices.UnionAttribute` and `IUnion { object Value { get; } }`, and give Unity the compiled

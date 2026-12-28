@@ -814,7 +814,7 @@ func writeVec2(w *nino.Writer, v Vec2) {
 }
 
 // DictTree is `Conformance.DictTree`, a collection of itself: no class body counts its nesting, so each
-// level is counted (up to 512, where .NET runs out of stack).
+// level is counted (up to 512, as in .NET).
 type DictTree []nino.Entry[string, DictTree]
 
 func readDictTree(r *nino.Reader) DictTree {
@@ -835,7 +835,7 @@ func writeDictTree(w *nino.Writer, v DictTree) {
 }
 
 // Tree is `Conformance.Tree`, a collection of itself: no class body counts its nesting, so each
-// level is counted (up to 512, where .NET runs out of stack).
+// level is counted (up to 512, as in .NET).
 type Tree []Tree
 
 func readTree(r *nino.Reader) Tree {
@@ -2965,6 +2965,8 @@ func writeChainBody(w *nino.Writer, v *Chain) {
 
 // Choice is the C# union `Conformance.Choice`: *ChoiceInt32, ChoiceString, *Point, *ChoiceAnimal, *ChoiceListInt32, ChoiceNullableInt64, or nil for the empty union.
 type Choice interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isChoice()
 }
 
@@ -2976,7 +2978,6 @@ type ChoiceInt32 struct {
 func (*ChoiceInt32) isChoice() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (ChoiceInt32) NinoUnionCase() string {
 	return "System.Int32"
 }
@@ -2989,7 +2990,6 @@ type ChoiceString struct {
 func (ChoiceString) isChoice() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (ChoiceString) NinoUnionCase() string {
 	return "System.String"
 }
@@ -3005,7 +3005,6 @@ type ChoiceAnimal struct {
 func (*ChoiceAnimal) isChoice() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (ChoiceAnimal) NinoUnionCase() string {
 	return "Conformance.Animal"
 }
@@ -3018,7 +3017,6 @@ type ChoiceListInt32 struct {
 func (*ChoiceListInt32) isChoice() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (ChoiceListInt32) NinoUnionCase() string {
 	return "System.Collections.Generic.List<System.Int32>"
 }
@@ -3031,7 +3029,6 @@ type ChoiceNullableInt64 struct {
 func (ChoiceNullableInt64) isChoice() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (ChoiceNullableInt64) NinoUnionCase() string {
 	return "System.Nullable<System.Int64>"
 }
@@ -7954,6 +7951,10 @@ func (*Point) NinoTypeID() int32 {
 	return -1773443910
 }
 
+func (*Point) NinoUnionCase() string {
+	return "Conformance.Point"
+}
+
 func ReadPoint(r *nino.Reader) *Point {
 	if !r.Present() {
 		return nil
@@ -11362,6 +11363,8 @@ func writeTreeNodeBody(w *nino.Writer, v *TreeNode) {
 
 // UnionTree is the C# union `Conformance.UnionTree`: *UnionTreeUnionTreeArray, *UnionTreeInt64, or nil for the empty union.
 type UnionTree interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isUnionTree()
 }
 
@@ -11373,7 +11376,6 @@ type UnionTreeUnionTreeArray struct {
 func (*UnionTreeUnionTreeArray) isUnionTree() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionTreeUnionTreeArray) NinoUnionCase() string {
 	return "Conformance.UnionTree[]"
 }
@@ -11386,7 +11388,6 @@ type UnionTreeInt64 struct {
 func (*UnionTreeInt64) isUnionTree() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionTreeInt64) NinoUnionCase() string {
 	return "System.Int64"
 }
@@ -15087,7 +15088,7 @@ func readGrid[T any](r *nino.Reader, rank, minSize int) *NinoGrid[T] {
 		return nil
 	}
 	// ReadShape checked the element count against the bytes left.
-	return &NinoGrid[T]{Lengths: append([]int(nil), s.Dims[:rank]...), Items: make([]T, s.Total)}
+	return &NinoGrid[T]{Lengths: s.Dims, Items: make([]T, s.Total)}
 }
 
 // writeGrid writes a grid's shape (null for nil): whether the caller writes its items next.
@@ -15427,4 +15428,135 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		return codecOf(ReadZoo, ReadZooInto, WriteZoo), true
 	}
 	return NinoCodec{}, false
+}
+
+// NinoRegisterTypes registers the types a polymorphic slot here may hold for struct tags (nino.Marshal and
+// nino.Unmarshal); the functions above need no registration. The error names each type struct tags cannot map: the
+// others are registered all the same.
+func NinoRegisterTypes() error {
+	return nino.Register(
+		(*AnimalSlot)(nil),
+		(*Bag)(nil),
+		(*BagHolder)(nil),
+		(*BclRaw)(nil),
+		(*BclRawHost)(nil),
+		(*BclRawNullables)(nil),
+		(*BclRawOffset)(nil),
+		(*BigSlot)(nil),
+		(*BigValues)(nil),
+		(*BlueLink)(nil),
+		(*BoolArray)(nil),
+		(*BoolValue)(nil),
+		(*ByteArray)(nil),
+		(*Bytes)(nil),
+		(*Cat)(nil),
+		(*Chain)(nil),
+		ChoiceObject{},
+		(*Circle)(nil),
+		(*Collections)(nil),
+		(*Dates)(nil),
+		(*Dog)(nil),
+		(*DogSlot)(nil),
+		(*Empties)(nil),
+		(*Empty)(nil),
+		EmptyStruct{},
+		(*Enums)(nil),
+		(*Floats)(nil),
+		(*GenericSlots)(nil),
+		(*Grid)(nil),
+		(*Inner)(nil),
+		(*IntArray)(nil),
+		(*IntMap)(nil),
+		(*IntSet)(nil),
+		(*IntShelf)(nil),
+		(*Integers)(nil),
+		(*KeyedBag)(nil),
+		(*KeyedChain)(nil),
+		(*KeyedHolder)(nil),
+		KeyedStruct{},
+		(*KeyedV1)(nil),
+		(*KeyedV2)(nil),
+		Label{},
+		(*LongList)(nil),
+		(*MaybeInt)(nil),
+		(*MaybeIntArray)(nil),
+		(*MaybeIntGrid)(nil),
+		(*MaybeIntSet)(nil),
+		(*Middle)(nil),
+		Mixed{},
+		Nested{},
+		NinoNullableFieldsType{},
+		(*NinoNullableRunsType)(nil),
+		(*NinoNullablesType)(nil),
+		(*NullableSequences)(nil),
+		(*NullableSlotRuns)(nil),
+		(*NullableTwins)(nil),
+		(*Nullables)(nil),
+		(*ObjectSlot)(nil),
+		(*Outer)(nil),
+		Packed{},
+		Padded{},
+		(*PaddedArray)(nil),
+		(*Plain)(nil),
+		(*Point)(nil),
+		(*PointList)(nil),
+		(*PointSet)(nil),
+		(*Puppy)(nil),
+		RawOptional{},
+		(*RawOptionals)(nil),
+		(*RecordChain)(nil),
+		(*RedLink)(nil),
+		(*Scalars)(nil),
+		(*ShapeSlot)(nil),
+		Sized{},
+		(*SortedMap)(nil),
+		(*Square)(nil),
+		(*StringCollections)(nil),
+		(*StringList)(nil),
+		(*StringMap)(nil),
+		(*StringSet)(nil),
+		(*Strings)(nil),
+		(*Structs)(nil),
+		(*TextValue)(nil),
+		(*TolerantBag)(nil),
+		(*TolerantBase)(nil),
+		(*TolerantChain)(nil),
+		(*TolerantEmpty)(nil),
+		(*TolerantHolder)(nil),
+		(*TolerantLeaf)(nil),
+		(*TolerantRoot)(nil),
+		(*TolerantV1)(nil),
+		(*TolerantV2)(nil),
+		(*Tracked)(nil),
+		(*TrackedHolder)(nil),
+		(*TrackedLeaf)(nil),
+		(*TrackedMix)(nil),
+		(*TrackedNode)(nil),
+		(*TrackedTolerant)(nil),
+		(*TreeHolder)(nil),
+		(*TreeNode)(nil),
+		UnionTreeObject{},
+		(*Unions)(nil),
+		(*Utf8Value)(nil),
+		Vec2{},
+		(*VersionSlot)(nil),
+		(*WrappedArgs)(nil),
+		(*Zoo)(nil),
+		(*Box[Vec2])(nil),
+		(*Box[[]*Point])(nil),
+		(*Box[int32])(nil),
+		(*Box[*string])(nil),
+		(*Crate[int32])(nil),
+		(*Crate[*string])(nil),
+		(*Holder[int64])(nil),
+		(*LabeledCrate[int32])(nil),
+		(*LabeledCrate[*string])(nil),
+		(*ListShelf[int32])(nil),
+		(*ListShelf[*string])(nil),
+		(*Wrap[[]nino.Entry[int32, *float64]])(nil),
+		(*Wrap[[]nino.NullableSlot[int32]])(nil),
+		(*Wrap[[]nino.Entry[*string, *int32]])(nil),
+		(*Wrap[[]nino.Entry[int32, *string]])(nil),
+		(*Wrap[[]nino.NullableSlot[Vec2]])(nil),
+	)
 }

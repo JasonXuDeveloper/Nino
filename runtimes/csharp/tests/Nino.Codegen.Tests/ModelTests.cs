@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Nino.Codegen.Layouts;
 using Nino.Codegen.Model;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -225,7 +226,7 @@ namespace Nino.Codegen.Tests
             foreach (var value in values)
             {
                 Assert.AreNotEqual(ValueKind.Unsupported, value.Kind, value.ToString());
-                bool ninoNullable = value.ClrName.StartsWith("Nino.Core.NinoNullable`1[", StringComparison.Ordinal) &&
+                bool ninoNullable = value.ClrName.StartsWith("Nino.Core.NinoNullable<", StringComparison.Ordinal) &&
                                     !value.ClrName.EndsWith("[]", StringComparison.Ordinal);
                 Assert.AreEqual(ninoNullable, value.Clean, value.ToString());
                 if (!ninoNullable)
@@ -251,6 +252,70 @@ namespace Nino.Codegen.Tests
                 actual.Members.Select(m => m.Name).ToList());
             foreach (var (a, e) in actual.Members.Zip(expected.Members))
                 Assert.AreEqual(Shape(e.Value), Shape(a.Value), a.Name);
+        }
+
+        /// <summary>
+        /// What nino-gen works out for a type no layout describes (a whole payload, a type argument, a union case) is
+        /// what the generator publishes for a member of that type, down to the fields and offsets of its raw structs.
+        /// </summary>
+        [TestMethod]
+        public void EncodingsWorkedOutAreThoseTheGeneratorPublishes()
+        {
+            var compared = new HashSet<string>();
+            var different = new List<string>();
+            foreach (string path in new[] { GeneratedFilesTests.Shapes, GeneratedFilesTests.Conformance })
+            {
+                using var model = Load(path);
+                foreach (var type in model.Types)
+                foreach (var value in type.Members.Select(m => m.Value).Append(type.RawValue))
+                {
+                    // How a member is written may be the member's own choice ([NinoUtf8], [NinoMemberFormatter]).
+                    if (value == null || value.Encoding.Contains("utf8") || value.Encoding.Contains("formatter") ||
+                        value.Walk().Any(v => v.Kind == ValueKind.Unsupported))
+                        continue;
+                    // A tuple of raw items is one block as a member and written item by item anywhere else.
+                    bool raw = value == type.RawValue || value.Kind == ValueKind.RawTuple;
+                    if (!raw && HoldsRawTuples(value))
+                        continue;
+                    string expected = Untyped(model, value.Encoding);
+                    string actual = Untyped(model, raw
+                        ? CanonicalLayout.Describe(value.Clr)
+                        : model.ArgumentEncoding(value.Clr));
+                    compared.Add(value.TypeKey);
+                    if (actual != expected)
+                        different.Add($"{type.FullName}, {value.ClrName}: {actual} for {expected}");
+                }
+            }
+
+            Assert.AreEqual("", string.Join("\n", different));
+            Assert.IsGreaterThan(250, compared.Count);
+        }
+
+        private static bool HoldsRawTuples(ValueModel value) => value.Kind == ValueKind.RawTuple ||
+            value.Kind != ValueKind.RawStruct && value.Children().Any(HoldsRawTuples);
+
+        /// <summary>
+        /// An encoding without the names of its .NET types, which a layout writes in C# and nino-gen as the runtime does:
+        /// a raw <c>[NinoType]</c>, which nino-gen names, is its memory, as a layout writes it.
+        /// </summary>
+        private static string Untyped(CodegenModel model, string text)
+        {
+            var encoding = WireEncoding.Parse(text);
+            string Inner(WireEncoding inner) => Untyped(model, inner.Source);
+            switch (encoding.Kind)
+            {
+                case "raw":
+                    return $"raw({encoding.Size}){{{string.Join(",", encoding.Fields.Select(f => $"{f.Name}@{f.Offset}:{Inner(f.Encoding)}"))}}}";
+                case "type":
+                    return model.Types.FirstOrDefault(t => t.Raw && t.RuntimeName == encoding.Text) is { } raw
+                        ? Untyped(model, raw.RawValue.Encoding)
+                        : "type";
+                case "grid":
+                    int comma = encoding.Text.IndexOf(',');
+                    return $"grid({encoding.Text[..comma]},{Untyped(model, encoding.Text[(comma + 1)..])})";
+                default:
+                    return $"{encoding.Kind}({string.Join(",", encoding.Arguments.Select(Inner))})";
+            }
         }
 
         /// <summary>What a value is on the wire, without the .NET types it was declared with.</summary>
@@ -569,18 +634,25 @@ namespace Nino.Codegen.Tests
             Assert.AreSequenceEqual(new[] { true, true, false, false, false, true }, choice.Cases.Select(c => c.Leaf).ToList());
             Assert.IsTrue(choice.UnionNests);
             Assert.IsTrue(Type(model, "Conformance.UnionTree").UnionNests);
-            Assert.IsTrue(model.HoldsItself(Type(model, "Conformance.UnionTree")));
+            Assert.IsTrue(model.Counted(Type(model, "Conformance.UnionTree")));
             Assert.IsNull(choice.UnionProblem);
         }
 
+        /// <summary>
+        /// A generic union has no form, as its case ids depend on its type arguments. A case is written as its type is
+        /// anywhere no layout describes it: a tuple item by item, 9 bytes for <c>(byte, long)</c>, whose memory is 16.
+        /// </summary>
         [TestMethod]
-        public void GenericUnionsAndTupleCasesHaveNoForm()
+        public void UnionCasesAreWrittenAsTheirTypesFormatterDoes()
         {
             using var model = Load(GeneratedFilesTests.Shapes);
             StringAssert.Contains(Type(model, "Shapes.Either`1").UnionProblem, "a generic C# union is not supported");
-            var tuple = Type(model, "Shapes.TupleCase").Cases[0];
-            Assert.AreEqual(ValueKind.Unsupported, tuple.Value.Kind);
-            StringAssert.Contains(tuple.Value.Problem, "whose encoding in a union case is not published");
+            var assorted = Type(model, "Shapes.Assorted");
+            Assert.IsNull(assorted.UnionProblem);
+            Assert.AreSequenceEqual(new[] { ValueKind.Tuple, ValueKind.RawStruct, ValueKind.Grid, ValueKind.Tuple, ValueKind.String },
+                assorted.Cases.Select(c => c.Value.Kind).ToList());
+            Assert.AreEqual(9, assorted.Cases[0].Value.Size);
+            Assert.AreEqual(AssortedHex, Convert.ToHexString(NinoSerializer.Serialize(AssortedValue())).ToLowerInvariant());
             var pick = Type(model, "Shapes.Pick");
             // .NET counts the depth of any union with a case other than a string or a raw value, a class without
             // members included.
@@ -589,5 +661,28 @@ namespace Nino.Codegen.Tests
             Assert.AreEqual(ValueKind.Type, pick.Cases[1].Value.Kind);
             Assert.IsTrue(pick.Cases[1].Leaf);
         }
+
+        /// <summary>One value of each case of Shapes.Assorted, and a union of none.</summary>
+        internal static Shapes.AssortedHolder AssortedValue()
+        {
+            var marks = new Shapes.Right.Mark[1, 1, 1, 1, 1];
+            marks[0, 0, 0, 0, 0] = new Shapes.Right.Mark { Suit = Shapes.Right.Suit.Hearts, At = 4 };
+            return new Shapes.AssortedHolder
+            {
+                Items = new Shapes.Assorted[]
+                {
+                    ((byte)1, 2L), new Shapes.Left.Mark { Row = 3, Suit = Shapes.Left.Suit.Clubs }, marks,
+                    new KeyValuePair<byte, Shapes.Right.Suit>(5, Shapes.Right.Suit.Hearts), "a", default,
+                },
+            };
+        }
+
+        /// <summary>
+        /// What .NET writes for <see cref="AssortedValue"/>, which runtimes/typescript/test/shapes.test.ts,
+        /// runtimes/go/internal/generated/shapes/shapes_test.go and runtimes/rust/tests/generated.rs hold too.
+        /// </summary>
+        internal const string AssortedHex =
+            "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff0000000000000400" +
+            "0000000000009cbef46305ffffcbe911fc036100000000";
     }
 }

@@ -24,7 +24,6 @@ namespace Nino.Codegen.Targets
         private readonly List<EnumModel> _enums = new();
         private readonly List<RawStructModel> _rawStructs = new();
         private readonly Dictionary<RawStructModel, GoRawBlock?> _rawBlocks = new();
-        private readonly List<GoNamed> _namedCollections = new();
         private readonly Dictionary<string, GoHelper> _helperByKey = new(StringComparer.Ordinal);
         private readonly List<GoHelper> _helpers = new();
         private readonly Dictionary<string, int> _keyChecks = new(StringComparer.Ordinal);
@@ -48,16 +47,8 @@ namespace Nino.Codegen.Targets
             var types = ResolveTypes();
 
             var classes = types.Select(t => new GoType(this, t)).ToList();
-            // Shape every member once more, so every helper, tuple, enum and slot is known before the template asks.
-            foreach (var c in classes)
-            {
-                _ = c.Members;
-                _ = c.ElementsMember;
-                _ = c.Markers;
-            }
-
             // The roots, shaped before the helpers, raw structs, enums and slots they meet are listed.
-            var roots = ShapeRoots(r => Shape(r.Value, false)).Select(r => new GoRoot(r.Root, r.Shape)).ToList();
+            var roots = _roots.Select(r => new GoRoot(r, Shape(r.Value, false))).ToList();
 
             // Those a slot can hold: an object slot any, a typed slot those assignable to its type, a slot of a closed
             // generic type those assignable to it (shaping one may add slots its codec needs: until none is added).
@@ -157,8 +148,6 @@ namespace Nino.Codegen.Targets
 
         protected override IEnumerable<object> Declared => _enums.Cast<object>().Concat(_rawStructs);
 
-        protected override void DeclareRaw(TypeModel type) => Raw(type.RawValue!);
-
         /// <summary>A closed generic type in a slot: the shapes of its arguments, its codec built in <c>init</c>.</summary>
         private GoShape ClosedShape(ClosedTypeModel closed)
         {
@@ -222,6 +211,8 @@ namespace Nino.Codegen.Targets
                     Markers(type, slot);
             }
         }
+
+        protected override object ShapeValue(ValueModel value) => Shape(value, false);
 
         /// <summary>The type id a type is written behind: its published one, or (a closed generic) its name's.</summary>
         internal static int IdOf(TypeModel type) => type.TypeId != 0 ? type.TypeId : NinoHash.Compute(type.RuntimeName);
@@ -346,6 +337,13 @@ namespace Nino.Codegen.Targets
                 return new GoCase(name, c, shapes[i], direct[i]);
             }).ToList();
         }
+
+        /// <summary>Whether a type is a case of a union here itself, with no struct around it (<see cref="GoCase.Direct"/>).</summary>
+        internal bool IsUnionCase(TypeModel type) =>
+            (_unionCases ??= _model.Types.Where(t => t.IsUnion && _supported.Contains(t)).SelectMany(UnionCases)
+                .Where(c => c.Direct).Select(c => c.Shape.Type!).ToHashSet()).Contains(type);
+
+        private HashSet<TypeModel>? _unionCases;
 
         /// <summary>The Go interface of a slot: the type's name, or <c>XType</c> for a class with subtypes.</summary>
         internal string SlotName(TypeModel type) => type.IsConcrete ? Name(type) + "Type" : Name(type);
