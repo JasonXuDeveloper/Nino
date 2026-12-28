@@ -41,21 +41,21 @@ class MilestoneRule(unittest.TestCase):
         ("v4.1.0-alpha.3", "feature", False, "v4.1.0"),
         ("v4.1.0-alpha.3", "perf", False, "v4.1.0"),
         ("v4.1.0-alpha.3", "feature", True, "v4.1.0"),
-        # X.Y.Z-beta.N and -rc.N: bug, perf and docs stay, feature and other to the next minor, breaking to the next
-        # major.
+        # X.Y.Z-beta.N and -rc.N: bug, perf and docs stay, breaking or not; feature and other to the next minor, a breaking
+        # one to the next major.
         ("v4.1.0-beta.2", "bug", False, "v4.1.0"),
         ("v4.1.0-beta.2", "perf", False, "v4.1.0"),
         ("v4.1.0-beta.2", "docs", False, "v4.1.0"),
         ("v4.1.0-beta.2", "feature", False, "v4.2.0"),
         ("v4.1.0-beta.2", "other", False, "v4.2.0"),
         ("v4.1.0-beta.2", "feature", True, "v5.0.0"),
-        ("v4.1.0-beta.2", "perf", True, "v5.0.0"),
+        ("v4.1.0-beta.2", "perf", True, "v4.1.0"),
         ("v4.0.0-rc.10", "bug", False, "v4.0.0"),
         ("v4.0.0-rc.10", "perf", False, "v4.0.0"),
         ("v4.0.0-rc.10", "docs", False, "v4.0.0"),
         ("v4.0.0-rc.10", "feature", False, "v4.1.0"),
         ("v4.0.0-rc.10", "other", False, "v4.1.0"),
-        ("v4.0.0-rc.10", "bug", True, "v5.0.0"),
+        ("v4.0.0-rc.10", "bug", True, "v4.0.0"),
         ("v4.0.0-rc.10", "feature", True, "v5.0.0"),
         # No milestone for a question or an unknown kind.
         ("v4.0.0", "question", False, None),

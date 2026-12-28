@@ -3,6 +3,7 @@ name: platforms
 description: "Every platform Nino runs on and how to test each locally - x64 with AVX-512/AVX2/SSSE3 only, Arm64 and Arm32 under qemu (with the flags that keep qemu from crashing), macOS Arm64, 32-bit and big-endian, no SIMD, WebAssembly, Mono and the net472 build, Unity IL2CPP and Burst, the netstandard2.1 build and interceptors off. Use when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path. Triggers: qemu, Arm32, linux-arm, macOS, osx-arm64, Apple silicon, x86, crossgen2, unaligned, SIGBUS, exit 138, stack size, StructLayout, Pack, FieldOffset, LayoutShapes, Vector<T>, s390x, big-endian, Mono, net472, IL2CPP, Unity, Burst, DOTNET_EnableHWIntrinsic, netstandard2.1, netstandard2.0, .NET Framework, MissingMethodException, NinoRegularCalls, 平台, 跨平台, 32位, 大端, 对齐, 布局."
 metadata:
   internal: true
+  triggers: "cpu型号, CPU 型号, Arm64, AVX-512, 模拟器, SDE, qemu-user"
 ---
 
 # Platforms

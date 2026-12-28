@@ -55,8 +55,8 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
 
 # maple, the repository's self-hosted runner ([self-hosted, Linux, X64, maple]; release.yml says what it has), takes
-# the short jobs of trusted runs: a push to main, a manual run, and a pull request from a branch of this repository
-# that Dependabot did not open. A pull request from a fork or from Dependabot runs them on GitHub's runners (the
+# the short jobs of trusted runs: a push to main, a manual run, and a pull request from a branch of this repository,
+# Dependabot's included. A pull request from a fork runs them on GitHub's runners (the
 # fallback in each runs-on), as does every run while the repository variable NINO_MAPLE is false (maple offline: a job
 # for a runner that is not there waits in the queue for a day). fuzz.yml, runtimes.yml, codeql.yml and agents.yml
 # repeat the condition (runs-on cannot read env). A job on maple keeps its caches in RUNNER_TEMP and
@@ -75,10 +75,9 @@ jobs:
   changes:
     name: Plan
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]')) &&
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
@@ -705,10 +704,9 @@ jobs:
     # not ubuntu-26.04, whose runners the jobs above had just taken: this job waited 45 and 82 s for one in two of four
     # runs, at the end of every run's critical path, while every job before it had started within seconds.
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]')) &&
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-24.04' }}
     needs: [ changes, unit-tests, integrations, runtime-tests ]
     # Not when the run itself was cancelled (a newer push supersedes it): its cancelled jobs are not failures.
@@ -777,9 +775,8 @@ jobs:
     name: Plan the benchmark shards
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'benchmark')
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     outputs:
