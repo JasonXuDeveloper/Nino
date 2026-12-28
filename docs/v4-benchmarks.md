@@ -56,8 +56,8 @@ about linearly.
 ## Runtime
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` (`ShortRun` job with 5 warm-up and 15 measured iterations, each case in 3 processes, server
-GC), every benchmark class, v4 and MemoryPack 1.22.0 side by side, with MessagePack 3.1.12 and protobuf-net
-3.4.40 wherever they can write the same data, Google.Protobuf 3.36.2 in the cases that have a Protocol Buffers message,
+GC), every benchmark class, v4 and MemoryPack 1.22.0 side by side, with MessagePack 3.1.13 and protobuf-net
+3.4.68 wherever they can write the same data, Google.Protobuf 3.37.1 in the cases that have a Protocol Buffers message,
 System.Text.Json (.NET 10) in `SimpleTest`, `PolymorphicTest`, `NullableTest`, `CollectionsTest`'s nullable collections
 and `WorkloadTest`, and in every class that declares its cases LuminPack 2.0.0-rc.3 ([runtimes/csharp/benchmarks/README.md](../runtimes/csharp/benchmarks/README.md#luminpack):
 how it is called and built): the release run spreads the classes over seventeen runners per architecture
