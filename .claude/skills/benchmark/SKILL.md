@@ -249,6 +249,10 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    identical listing, or IL identical to main) is not counted against the branch, whatever its number (the owner's
    rule): show the listings side by side in the report (the gen/dedupe landing, 61747f6, had cases up to 1.2 % past a
    one-job floor with IL identical to main). Pool rounds of the same code before judging; a single round is not n.
+   Print every round before looking for a cause in the code: where the base alone jumps between two times by as much
+   as the gap, the gap is where the data or the code landed until more processes say otherwise (`PolymorphicClass`
+   write on EPYC 7763: the base took 3,280 ns in two rounds and 3,475 in two, the head 3,480 in all four; with four
+   processes a side the medians read as 3 to 7 % slower, and the listings had nothing to explain it, #587).
    Read the rounds of a surprising median: a case can take one of a few times per process on both sides (Xeon
    8370C, `NinoSerializeKeyValuePairs` 105, 151 or 212 ns on identical code), and its median then follows the draw.
    Which time a side draws can follow the filter, so a confirmation line can turn a case it did not touch: with
