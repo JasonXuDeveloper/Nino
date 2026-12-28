@@ -306,6 +306,17 @@ namespace Nino.Core
         internal void UnsafeSetFree(ReadOnlySpan<byte> free) =>
             UnsafeSetCursor(ref MemoryMarshal.GetReference(free), free.Length);
 
+        /// <summary>A writer at the start of <paramref name="free"/>, all that is free in the buffer of
+        /// <paramref name="owner"/>, for bodies that open no class body.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Writer At(ReadOnlySpan<byte> free, NinoArrayBufferWriter owner)
+        {
+            Writer writer = default;
+            writer._owner = owner;
+            writer.UnsafeSetFree(free);
+            return writer;
+        }
+
         /// <summary>No writer: the argument of an item that calls no formatter.</summary>
         internal static unsafe ref Writer None
         {

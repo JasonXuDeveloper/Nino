@@ -212,14 +212,33 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes <paramref name="count"/> elements of <paramref name="shape"/> (free entries skipped), preceded by
         /// <paramref name="length"/> when the caller has not already written it. Bodies that write at the cursor and
-        /// nothing else (<see cref="INinoCursorBody"/>) through a writer of this method's own, whose position stays in
-        /// registers: through the caller's, each member waited for the store of the one before it (records of an int
-        /// and a string in 1.6 times the cycles, Apple M4). Where bodies are deferred the caller's writer counts the
-        /// depth, out of line (<see cref="NinoRun.WriteEach{T,TFormatter}"/>).
+        /// nothing else (<see cref="INinoCursorBody"/>) in a loop with a position of its own (<see cref="WriteBodies"/>).
+        /// Where bodies are deferred the caller's writer counts the depth, out of line
+        /// (<see cref="NinoRun.WriteEach{T,TFormatter}"/>).
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteEach<T, TFormatter, TShape>(TShape shape, scoped ref byte first, int count, int length,
             ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TShape : struct, INinoRunShape
+        {
+            if (typeof(INinoCursorBody).IsAssignableFrom(typeof(TFormatter)) && writer.Depth < NinoDepth.Inline &&
+                (typeof(T).IsValueType || count <= NinoKind<TFormatter>.PrefetchThreshold))
+            {
+                var free = writer.UnsafeFree;
+                if (length != NoLength)
+                    free = NinoItemRuns.WriteLength(length, free, writer.UnsafeBuffer);
+                writer.UnsafeSetFree(WriteBodies<T, TFormatter, TShape>(shape, ref first, count, free, writer.UnsafeBuffer));
+            }
+            else
+            {
+                WriteEachApart<T, TFormatter, TShape>(shape, ref first, count, length, ref writer);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteEachApart<T, TFormatter, TShape>(TShape shape, scoped ref byte first, int count,
+            int length, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TShape : struct, INinoRunShape
         {
@@ -230,21 +249,33 @@ namespace Nino.Core.Internal
                     NinoRun.NoKey, shape.InUse)), ref writer))
                 return;
             if (!typeof(INinoCursorBody).IsAssignableFrom(typeof(TFormatter)))
-            {
                 WriteLoop<T, TFormatter>(ref first, count, (int)shape.Stride, NinoRun.NoKey, shape.InUse, ref writer);
-            }
             else if (writer.Depth < NinoDepth.Inline)
-            {
-                Writer local = default;
-                writer.CopyCursorTo(ref local);
-                WriteLoop<T, TFormatter>(ref first, count, (int)shape.Stride, NinoRun.NoKey, shape.InUse, ref local);
-                local.CopyCursorTo(ref writer);
-            }
+                writer.UnsafeSetFree(WriteBodies<T, TFormatter, TShape>(shape, ref first, count, writer.UnsafeFree,
+                    writer.UnsafeBuffer));
             else
-            {
                 NinoRun.WriteEach<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, (int)shape.Stride,
                     NinoRun.NoKey, shape.InUse)), ref writer);
-            }
+        }
+
+        /// <summary>
+        /// Writes <paramref name="count"/> bodies into <paramref name="free"/>, all that is free in the buffer of
+        /// <paramref name="owner"/>, and returns what is left, as <see cref="NinoItemRuns"/>' loop does. Through a
+        /// writer of this method's own, whose position stays in registers: through the caller's, each member waited for
+        /// the store of the one before it (records of an int and a string in 1.6 times the cycles, Apple M4). Nor does
+        /// it know the caller's: x64 keeps five registers across a call, and the owner, the element, the count, the
+        /// position and the room take them. With a sixth value the last two were stored and loaded for every element
+        /// (<c>Events</c>, 1.03 to 1.15 times as long on two EPYCs).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Span<byte> WriteBodies<T, TFormatter, TShape>(TShape shape, scoped ref byte first, int count,
+            ReadOnlySpan<byte> free, NinoArrayBufferWriter owner)
+            where TFormatter : struct, INinoFormatter<T>
+            where TShape : struct, INinoRunShape
+        {
+            var writer = Writer.At(free, owner);
+            WriteLoop<T, TFormatter>(ref first, count, (int)shape.Stride, NinoRun.NoKey, shape.InUse, ref writer);
+            return writer.UnsafeFree;
         }
 
         /// <summary>Writes the entries of <paramref name="run"/>, of any stride, through that loop.</summary>

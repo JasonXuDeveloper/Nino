@@ -259,6 +259,9 @@ internal sealed partial class BodyEmitter
         {
             _w.Line($"ref byte {end} = ref {CompilerServices}Unsafe.Add(ref {start}, (nint){size});");
             _w.Line($"writer.UnsafeSetCursor(ref {end}, {available} - (int){size});");
+            // The start from the end, which is what a loop keeps: kept itself, both lived across the copy's call and the
+            // position went through the stack for every element on x64 (#587).
+            _w.Line($"{start} = ref {CompilerServices}Unsafe.Subtract(ref {end}, (nint){size});");
         }
         if (headed)
             EmitHeader(start);
