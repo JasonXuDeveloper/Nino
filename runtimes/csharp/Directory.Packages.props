@@ -58,8 +58,8 @@
     <ItemGroup>
         <PackageVersion Include="BenchmarkDotNet" Version="0.15.8"/>
         <PackageVersion Include="MemoryPack" Version="1.22.0"/>
-        <PackageVersion Include="MessagePack" Version="3.1.13"/>
-        <PackageVersion Include="MessagePackAnalyzer" Version="3.1.13"/>
+        <PackageVersion Include="MessagePack" Version="3.2.0"/>
+        <PackageVersion Include="MessagePackAnalyzer" Version="3.2.0"/>
         <!-- MessagePack's formatters for System.Collections.Immutable (ImmutableCollectionResolver). -->
         <PackageVersion Include="MessagePack.ImmutableCollection" Version="3.1.13"/>
         <PackageVersion Include="protobuf-net" Version="3.4.68"/>
