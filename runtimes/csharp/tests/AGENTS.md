@@ -102,14 +102,17 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              sorted collections and lists, OrderedDictionary, the immutable builders;
                              CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
-Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
-                             (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset), block structs
-                             (BlockStructTests: their kernels too, runs of every length between inaccessible pages),
-                             composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
-                             pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
-                             composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
-                             tuple objects of fixed items), the unmanaged constraint, top-level fast paths, NinoUnsafe's
-                             block copies at every 4 KB distance (BlockCopyTests)
+Layout/                      raw structs, padding, the vector copies that clear it and absent values at every width
+                             against a loop over the bytes (MaskPassTests), the portable (canonical) layout, BCL structs
+                             inside raw structs (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset),
+                             block structs (BlockStructTests: their kernels too, runs of every length between
+                             inaccessible pages; LanePlanTests: every plan of the lane solver, for this CPU or not,
+                             against one value at a time), composites that compose their kind from raw and block items
+                             (CompositeBlockTests: tuples, pairs, generic structs, with Subset's GenericBlock types),
+                             fixed-size types and the composites written at their exact size (FixedSizeTests: tuples,
+                             pairs, generic structs and tuple objects of fixed items), the unmanaged constraint,
+                             top-level fast paths, NinoUnsafe's block copies of every short size, over their own source
+                             and at every 4 KB distance (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
                              every byte), the registry, generic polymorphic bases, cross-assembly subtypes,
@@ -121,7 +124,8 @@ Reuse/                       reuse deserialization (ref overloads), [NinoFactory
 Registration/                [NinoFormatter] registrations and lazy registration by type id
 Security/                    hostile input: StrictReadTests, HashFloodingTests, UntrustedModeTests, UntrustedInputTests,
                              ValueCheckLayoutTests (Untrusted mode's value checks over random struct layouts, scalar and
-                             vector, against the types' own constructors), SettingsTests (limits frozen on first use,
+                             vector, against the types' own constructors), CheckPassTests (every flag at every stride
+                             and place, checked and copied by the passes), SettingsTests (limits frozen on first use,
                              each case in its own load context)
   Nesting/                   DeepNesting, BoundedNesting, SelfNestingCollection, WriteDepth
 Generator/                   the generator, the analyzer and the code fixes: incremental caching

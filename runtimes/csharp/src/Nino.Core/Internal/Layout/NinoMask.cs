@@ -4,11 +4,10 @@ using System.Collections.Generic;
 using System.Numerics;
 #endif
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
 #endif
 
 namespace Nino.Core.Internal
@@ -20,11 +19,9 @@ namespace Nino.Core.Internal
     internal sealed partial class NinoMask
     {
         private readonly byte[] _mask;
-        private readonly ulong[] _words; // the mask repeated over lcm(length, 8) bytes
-        // The bytes of a round at the widest vectors (Round), and the mask repeated over one and a vector more, which
-        // the narrower vectors of a shorter run read too.
-        private readonly int _round;
-        private readonly byte[] _vectorMask;
+        private readonly ulong[] _words; // the mask repeated over lcm(length, 8) bytes, two words at least
+        private readonly NinoVectorPass _padding; // null without vectors
+        private readonly byte[] _row; // its tables: the mask repeated over five vectors or more
         private readonly int[] _gaps; // (offset, length) of each run of cleared bytes in one element
         private readonly int[] _absent; // NinoLayout.Info.Absent: values cleared when their flag is 0
 #if NET8_0_OR_GREATER
@@ -32,19 +29,7 @@ namespace Nino.Core.Internal
         private readonly bool _clears;
         private ClearedRows _rows;
 
-        // CopyLanes: the distance from each absent value to its flag, which is also the value's size and alignment
-        // (1, 2, 4 or 8: a Nullable of a primitive), 0 where the values differ or CopyCleared takes them; the mask and
-        // the values' bytes repeated over their period at the lane width (32 bytes with AVX2, 16 else) and a vector more.
-        private readonly int _laneDistance;
-        private readonly byte[] _laneMask, _laneValues;
-        private readonly int _lanePeriod;
-
-        // For a mask of whole bytes, the tables of the shorter kernels: x64 (SSSE3) the pshufb indices that give
-        // each value byte its flag from the vector loaded d bytes earlier (a row per phase of the vectors within a
-        // 16-byte lane: the run's offset of the vectors modulo 16, over d) and 1 in every other byte kept; Arm64 the
-        // flag byte of each value lane (cmtst) and the mask of the bytes outside the values.
-        private readonly byte[][] _laneIndex;
-        private readonly byte[] _laneOnes, _laneFlags, _laneOthers;
+        private readonly NinoVectorPass _flagged;
 #endif
 #if !NET8_0_OR_GREATER
         // For the registered kernels (NinoKernels.Permute): each byte from itself, padding cleared (0xFF). Zero for
@@ -52,15 +37,21 @@ namespace Nino.Core.Internal
         private readonly IntPtr _kernelTable;
 #endif
 
+        /// <summary>The mask of one element.</summary>
+        public byte[] Bytes => _mask;
+
         /// <summary>(offset, length) of each run of cleared bytes in one element.</summary>
         public int[] Gaps => _gaps;
 
 #if NET8_0_OR_GREATER
         /// <summary>
-        /// Whether <see cref="Copy"/> clears those values in the copy's one pass, a vector at a time
-        /// (<see cref="CopyCleared"/>: AVX-512 VBMI, with GFNI on .NET 10); elsewhere it clears them element by element after.
+        /// Whether <see cref="CopyCleared"/> clears those values, a vector of any elements at a time (AVX-512 VBMI, with
+        /// GFNI on .NET 10).
         /// </summary>
         public bool ClearsByVector => _clears;
+
+        /// <summary>The pass that clears them elsewhere; null where they are cleared one by one after the copy.</summary>
+        public NinoVectorPass Flagged => _flagged;
 #endif
 
         /// <summary>
@@ -107,103 +98,21 @@ namespace Nino.Core.Internal
                 }
             }
 #endif
+            _words = new ulong[Math.Max(2, NinoRound.Period(mask.Length, sizeof(ulong)) / sizeof(ulong))];
+            var bytes = MemoryMarshal.AsBytes(_words.AsSpan());
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = mask[i % mask.Length];
+            int widest = NinoVectorPass.Widest;
 #if NET8_0_OR_GREATER
-            _clears = ClearedRows.Plan(mask, absent, out _, out _, out _);
-            _laneDistance = _clears || !Vector128.IsHardwareAccelerated ? 0 : LaneDistance(absent, mask.Length);
-            if (_laneDistance != 0)
-            {
-                int laneWidth = Vector256.IsHardwareAccelerated ? 32 : 16;
-                var values = new byte[mask.Length];
-                for (int i = 0; i < absent.Length; i += 3)
-                    values.AsSpan(absent[i + 1], absent[i + 2]).Fill(0xFF);
-                _laneMask = Repeat(mask, laneWidth, laneWidth, out _lanePeriod);
-                _laneValues = Repeat(values, laneWidth, laneWidth, out _);
-                bool whole = Array.TrueForAll(mask, b => b == 0 || b == 0xFF);
-                if (whole && Ssse3.IsSupported)
-                {
-                    int d = _laneDistance;
-                    _laneIndex = new byte[16 / d][];
-                    for (int row = 0; row < _laneIndex.Length; row++)
-                    {
-                        var index = _laneIndex[row] = new byte[_laneValues.Length];
-                        for (int s = 0; s < index.Length; s++)
-                            index[s] = _laneValues[s] != 0 ? (byte)((s - s % d - row * d) & 15) : (byte)0x80;
-                    }
-
-                    _laneOnes = new byte[_laneValues.Length];
-                    for (int s = 0; s < _laneOnes.Length; s++)
-                        _laneOnes[s] = _laneMask[s] != 0 && _laneValues[s] == 0 ? (byte)1 : (byte)0;
-                }
-                else if (whole && AdvSimd.Arm64.IsSupported)
-                {
-                    _laneFlags = new byte[_laneValues.Length];
-                    _laneOthers = new byte[_laneValues.Length];
-                    for (int s = 0; s < _laneFlags.Length; s++)
-                    {
-                        _laneFlags[s] = _laneValues[s] != 0 && s % _laneDistance == 0 ? (byte)0xFF : (byte)0;
-                        _laneOthers[s] = _laneValues[s] != 0 ? (byte)0 : _laneMask[s];
-                    }
-                }
-            }
+            _flagged = NinoMaskPass.ForAbsent(mask, absent, widest);
+            // 24-byte elements, and those that tile a vector, take fewer steps than CopyCleared: 1,000 of 24 bytes 482 to
+            // 532 ns against 584 to 715 (local, AVX-512 Xeon).
+            _clears = _flagged is not { TakesOneTable: true } &&
+                      !(_flagged != null && mask.Length == FlagsPermuted.Length) &&
+                      ClearedRows.Plan(mask, absent, out _, out _, out _);
 #endif
-            var words = Repeat(mask, 8, 0, out _);
-            _words = new ulong[words.Length / 8];
-            for (int i = 0; i < _words.Length; i++)
-                _words[i] = Unsafe.ReadUnaligned<ulong>(ref words[i * 8]);
-#if NET8_0_OR_GREATER
-            // Not on Ice Lake (NinoSimd.Prefer512): GitHub's Xeon Platinum 8370C wrote 1,000 8-byte structs with a
-            // padding byte in 116 ns with 64-byte vectors, 83 with 32-byte ones (MemoryPack's copy 88).
-            if (Vector128.IsHardwareAccelerated)
-            {
-                int width = NinoSimd.Prefer512 ? 64 : Vector256.IsHardwareAccelerated ? 32 : 16;
-#else
-            if (NinoUnsafe.VectorMasks)
-            {
-                int width = Vector<byte>.Count;
-#endif
-                _round = Round(mask.Length, width);
-                _vectorMask = Repeat(mask, _round, width, out _);
-            }
-        }
-
-        /// <summary>
-        /// The bytes of a round of <see cref="CopyRounds{TVector, TOps, TRound}"/>: whole elements in whole vectors,
-        /// four of these at least.
-        /// </summary>
-        private static int Round(int length, int width)
-        {
-            int period = Period(length, width), round = period;
-            while (round < 4 * width)
-                round += period;
-            return round;
-        }
-
-        /// <summary>
-        /// <paramref name="mask"/> repeated over its <paramref name="period"/>, the least multiple of its length that
-        /// is a multiple of <paramref name="multiple"/>, and <paramref name="extra"/> bytes more.
-        /// </summary>
-        private static byte[] Repeat(byte[] mask, int multiple, int extra, out int period)
-        {
-            period = Period(mask.Length, multiple);
-            var bytes = new byte[period + extra];
-            mask.AsSpan().CopyTo(bytes);
-            // Double the filled prefix until only a partial copy remains.
-            for (int filled = mask.Length; filled < bytes.Length;)
-            {
-                int count = Math.Min(filled, bytes.Length - filled);
-                bytes.AsSpan(0, count).CopyTo(bytes.AsSpan(filled));
-                filled += count;
-            }
-            return bytes;
-        }
-
-        /// <summary>The first byte offset at which the element and vector phases both return to zero.</summary>
-        internal static int Period(int length, int multiple)
-        {
-            int period = length;
-            while (period % multiple != 0)
-                period += length;
-            return period;
+            _padding = NinoMaskPass.ForPadding(mask, widest);
+            _row = _padding?.Tables;
         }
 
         /// <summary>Copies <paramref name="count"/> masked elements (the mask's length each).</summary>
@@ -235,27 +144,9 @@ namespace Nino.Core.Internal
                 source = ref Unsafe.Add(ref source, done * _mask.Length);
             }
 
-            if (_laneDistance != 0 && count * _mask.Length >= 3 * Vector256<byte>.Count)
+            if (_flagged != null && count * _mask.Length >= _flagged.Least)
             {
-                int total = count * _mask.Length;
-                switch (_laneDistance)
-                {
-                    case 8:
-                        CopyLanes<Lanes64>(ref destination, ref source, total);
-                        break;
-                    case 4:
-                        CopyLanes<Lanes32>(ref destination, ref source, total);
-                        break;
-                    case 2:
-                        CopyLanes<Lanes16>(ref destination, ref source, total);
-                        break;
-                    default:
-                        CopyLanes<Lanes8>(ref destination, ref source, total);
-                        break;
-                }
-                // The first vector, stored without its flags (they may lie before the run), cleared after.
-                int first = Math.Min(count, (Unsafe.SizeOf<Vector256<byte>>() + _mask.Length - 1) / _mask.Length);
-                ClearAbsent(ref destination, first);
+                _flagged.Copy(ref destination, ref source, (nuint)(count * _mask.Length));
                 return;
             }
 #endif

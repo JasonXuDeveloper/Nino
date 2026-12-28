@@ -33,7 +33,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// What a vector adds to the 16-bit lanes of the eight bytes <paramref name="at"/> of a value, and the most
-        /// each of their 32-bit lanes may then hold (see <see cref="NinoSignedLanePlan"/>).
+        /// each of their 32-bit lanes may then hold (see <see cref="NinoSignedMasks{TVector}"/>).
         /// </summary>
         public static void Check(IReadOnlyList<NinoSignedField> fields, int at, out ulong bias, out ulong limit)
         {
@@ -89,7 +89,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Whether a byte shuffle leaves each signed short alone in its eight bytes, zeros after it, for
-        /// <see cref="NinoSignedLanePlan"/> to check and widen there.
+        /// <see cref="NinoSignedStore{TMode, TVector, TOps}"/> to check and widen there.
         /// </summary>
         internal bool HoldsSigned(IReadOnlyList<NinoSignedField> fields)
         {
@@ -129,22 +129,17 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// For each byte <paramref name="toWire"/> writes (blocks: <see cref="MemoryAt"/>; memory:
-        /// <see cref="WireAt"/>) of the first <paramref name="values"/> values, the byte it comes from, as an index of
-        /// a byte shuffle or permute (0x80: none, a zero), in <paramref name="length"/> bytes.
+        /// For each byte of the memory of the first <paramref name="values"/> values, the byte of their blocks it comes
+        /// from (<see cref="WireAt"/>), as an index of a byte shuffle or permute (0x80: none, a zero), in
+        /// <paramref name="length"/> bytes.
         /// </summary>
-        public byte[] Indices(bool toWire, int values, int length)
+        public byte[] Indices(int values, int length)
         {
             var indices = new byte[length];
             indices.AsSpan().Fill(0x80);
-            int bytes = values * (toWire ? Size : MemorySize);
-            for (int at = 0; at < bytes; at++)
-            {
-                int from = toWire ? MemoryAt(at) : WireAt(at);
-                if (from >= 0)
+            for (int at = 0; at < values * MemorySize; at++)
+                if (WireAt(at) is >= 0 and var from)
                     indices[at] = (byte)from;
-            }
-
             return indices;
         }
     }

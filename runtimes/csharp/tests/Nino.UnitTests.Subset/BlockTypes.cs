@@ -44,6 +44,14 @@ namespace Nino.UnitTests.Subset.Blocks
         public (short, bool) P { get; set; }
     }
 
+    // Two padded tuples behind auto-properties, found by the marks a value of each leaves: 5 + 5 = 10 bytes, 16 in memory.
+    [NinoType]
+    public struct BlockTwoProps
+    {
+        public (int, byte) First { get; set; }
+        public (int, byte) Second { get; set; }
+    }
+
     // The benchmarks' Waypoint: 4 + 4 + 6 + 1 = 15 bytes, 24 in memory (9 of padding, two runs of it): AVX-512's read
     // groups of eight (three memory vectors), VBMI's pairs of vectors for writes and Arm64's partial lane groups.
     [NinoType]

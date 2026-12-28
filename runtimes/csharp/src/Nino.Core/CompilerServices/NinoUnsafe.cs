@@ -4,9 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.Internal;
 #if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
-#endif
-#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -22,26 +21,24 @@ namespace Nino.Core.CompilerServices
         /// <summary>The most elements an array (of bytes, or a dimension of any array) can have.</summary>
         internal const int MaxArrayLength = 0x7FFFFFC7;
 
-#if NET8_0_OR_GREATER
         /// <summary>
-        /// Smallest array (in bytes) allocated uninitialized. GC.AllocateUninitializedArray zeroes below 2 KB anyway,
-        /// and from there takes a slower allocation path than new T[], which only zeroing a larger array pays for.
-        /// Measured on GitHub's runners (.NET 10, quick BenchmarkDotNet runs), a new int[] filled by one copy, against
-        /// new int[]: 1.42x (x64) and 2.18x (Arm64) the time at 2 KB, 1.09x and 1.11x at 4 KB, 0.66x and 0.73x at
-        /// 64 KB, the same at 256 KB (the large object heap). At 8,000 bytes uninitialized already wins: zeroed,
-        /// arrays of 1,000 KeyValuePair&lt;int, int&gt; and of 1,000 8-byte structs deserialized 14 to 28% more
+        /// Smallest array (in bytes) allocated uninitialized, on .NET 8 and later. GC.AllocateUninitializedArray zeroes
+        /// below 2 KB anyway, and from there takes a slower allocation path than new T[], which only zeroing a larger
+        /// array pays for. Measured on GitHub's runners (.NET 10, quick BenchmarkDotNet runs), a new int[] filled by one
+        /// copy, against new int[]: 1.42x (x64) and 2.18x (Arm64) the time at 2 KB, 1.09x and 1.11x at 4 KB, 0.66x and
+        /// 0.73x at 64 KB, the same at 256 KB (the large object heap). At 8,000 bytes uninitialized already wins:
+        /// zeroed, arrays of 1,000 KeyValuePair&lt;int, int&gt; and of 1,000 8-byte structs deserialized 14 to 28% more
         /// slowly. Between that and 4 KB, 6 KB.
         /// </summary>
         internal const int MinUninitializedArrayBytes = 6 * 1024;
-#endif
 
         /// <summary>
         /// Whether the process is 64-bit. Constant-folded by the JIT.
         /// </summary>
         // Unsafe.SizeOf, an intrinsic the JIT replaces while it imports the getter, not IntPtr.Size, a property: one
-        // inlining level fewer for every Read and Write, with the same IL size. Deep in a top-level write the JIT
-        // gave up IntPtr.get_Size ("too deep") and left a call before each 4-byte store (FullOpts interceptors
-        // Serialize1/Serialize2, Tier1 NinoSerializeUnionArray; #434).
+        // inlining level fewer for every Read, with the same IL size. Deep in a top-level write the JIT gave up
+        // IntPtr.get_Size ("too deep") and left a call before each 4-byte store (FullOpts interceptors
+        // Serialize1/Serialize2, Tier1 NinoSerializeUnionArray; #434); Write has the test in place (see there).
         public static bool Is64Bit
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -54,10 +51,10 @@ namespace Nino.Core.CompilerServices
         /// <see cref="Read{T}(ref byte)"/>, <see cref="Write{T}(ref byte, T)"/> and the sizes up to 64 of
         /// <see cref="Copy"/>: x86 (<see cref="IsX86"/>, a constant) and the processes <see cref="WideAccess"/> names.
         /// Elsewhere such values are copied byte by byte, and <see cref="Copy"/> calls Memmove. Each test is written
-        /// <c>Is64Bit || IsX86 || ... || UnalignedWide32</c>: a 64-bit process folds the first and an x86 one the
-        /// second before the rest is imported, so their code stays as it was (a property holding the whole test, with
-        /// a branch, was inlined through a temporary and changed how x64 copied structs); the probe folds once its
-        /// class is initialized (Tier1).
+        /// <c>Is64Bit || IsX86 || ... || UnalignedWide32</c> (in Write with <see cref="Is64Bit"/>'s expression): a
+        /// 64-bit process folds the first and an x86 one the second before the rest runs, so their code stays as it was
+        /// (a property holding the whole test, with a branch, was inlined through a temporary and changed how x64
+        /// copied structs); the probe folds once its class is initialized (Tier1).
         /// </summary>
         private static bool UnalignedWide32
         {
@@ -188,14 +185,17 @@ namespace Nino.Core.CompilerServices
             // unaligned stores of 8+ byte values (UnalignedWide32). A byte-wise block copy is always safe there. It
             // takes the value's address, so it is in another method: an address taken here, even on a branch the JIT
             // folds away, would make every inlined caller pass the value through a stack temporary.
-            if (Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
+            // Is64Bit is written out: the JIT folds this test while it imports the method, so that a 64-bit process
+            // never considers the other branch. Behind the property it inlined WriteBytes and WriteIn at every write of
+            // 8 bytes or more, and dropped them afterwards: 74 bytes of IL off the caller's inlining budget each time.
+            if (Unsafe.SizeOf<IntPtr>() == 8 || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
                 Unsafe.WriteUnaligned(ref destination, value);
             else
                 WriteBytes(ref destination, value);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteBytes<T>(ref byte destination, T value) => WriteIn(ref destination, in value);
+        private static void WriteBytes<T>(ref byte destination, T value) => WriteBytesIn(ref destination, in value);
 
         /// <summary>
         /// Stores <paramref name="value"/> at <paramref name="destination"/> + <paramref name="offset"/>.
@@ -207,7 +207,7 @@ namespace Nino.Core.CompilerServices
             // a computed reference handed to another inlined method becomes a temporary when the offset is not an
             // IL constant (offset + NinoUnsafe.SizeOf<S>()), and the store then no longer folds the offset into its
             // address (an extra lea/add per member). Same in WriteIn, WriteValue(In) and Read below.
-            if (Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
+            if (Unsafe.SizeOf<IntPtr>() == 8 || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset), value);
             else
                 WriteBytes(ref Unsafe.Add(ref destination, offset), value);
@@ -233,23 +233,36 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteIn<T>(ref byte destination, in T value)
         {
-            if (Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
+            if (Unsafe.SizeOf<IntPtr>() == 8 || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
                 Unsafe.WriteUnaligned(ref destination, value);
             else
-                Unsafe.CopyBlockUnaligned(ref destination, ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)),
-                    (uint)Unsafe.SizeOf<T>());
+                WriteBytesIn(ref destination, in value);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteBytesIn<T>(ref byte destination, in T value) =>
+            Unsafe.CopyBlockUnaligned(ref destination, ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)),
+                (uint)Unsafe.SizeOf<T>());
 
         /// <summary><see cref="WriteIn{T}(ref byte, in T)"/> at <paramref name="destination"/> +
         /// <paramref name="offset"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteIn<T>(ref byte destination, int offset, in T value)
         {
-            if (Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
+#if NET8_0_OR_GREATER
+            // The Arm64 JIT splits a struct's copy where the offset, not the address, is a multiple of 16: 32 bytes at an
+            // offset of 59 became stores of 8, 16 and 16 bytes, 27 cycles for an object with two such members instead of 19.
+            if (AdvSimd.IsSupported && Unsafe.SizeOf<T>() is > 16 and <= 32)
+            {
+                CopyTwo<Vector128<byte>>(ref Unsafe.Add(ref destination, offset),
+                    ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)), (uint)Unsafe.SizeOf<T>());
+                return;
+            }
+#endif
+            if (Unsafe.SizeOf<IntPtr>() == 8 || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32)
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, offset), value);
             else
-                Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref destination, offset),
-                    ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)), (uint)Unsafe.SizeOf<T>());
+                WriteBytesIn(ref Unsafe.Add(ref destination, offset), in value);
         }
 
         /// <summary><see cref="WriteValue{T}"/> from a reference (see

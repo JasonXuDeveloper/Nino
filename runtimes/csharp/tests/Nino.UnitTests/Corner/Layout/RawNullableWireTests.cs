@@ -1,12 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics;
-#endif
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -227,21 +223,17 @@ namespace RawWire
         [DataRow(512)]
         public void NullableBoolVectorWidthsPreserveUnalignedTails(int width)
         {
-            var vector = width switch
+            // The host's own paths, with runs around each width: MaskPassTests and CheckPassTests run the passes behind them
+            // at every width.
+            BoolSlotsKernel write = (ref ushort from, ref ushort to, int slotCount) => NinoNullables<bool>.WriteSlots(
+                ref Unsafe.As<ushort, byte>(ref to),
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<ushort, bool?>(ref from), slotCount));
+            BoolSlotsKernel read = (ref ushort from, ref ushort to, int slotCount) =>
             {
-                64 => typeof(Vector64<ushort>),
-                128 => typeof(Vector128<ushort>),
-                256 => typeof(Vector256<ushort>),
-                _ => typeof(Vector512<ushort>),
+                var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<ushort, byte>(ref from), slotCount * 2));
+                NinoNullables<bool>.ReadPrechecked(ref Unsafe.As<ushort, bool?>(ref to), slotCount, ref reader,
+                    NinoNullables<bool>.Storage.Reused);
             };
-            var owner = typeof(NinoNullables<bool>);
-            var slots = owner.GetNestedType("BoolSlots" + width, BindingFlags.NonPublic);
-            if (slots.ContainsGenericParameters)
-                slots = slots.MakeGenericType(typeof(bool));
-            var write = owner.GetMethod("WriteBoolSlots", BindingFlags.Static | BindingFlags.NonPublic)
-                .MakeGenericMethod(vector, slots).CreateDelegate<BoolSlotsKernel>();
-            var read = owner.GetMethod("ReadBoolSlots", BindingFlags.Static | BindingFlags.NonPublic)
-                .MakeGenericMethod(vector, slots).CreateDelegate<BoolSlotsKernel>();
             int lanes = width / 16;
             for (int count = lanes; count <= lanes * 3 + 1; count++)
             foreach (int offset in new[] { 0, 1, 7 })

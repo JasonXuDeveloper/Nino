@@ -35,6 +35,8 @@ public class BlockStructTests
 
     private static BlockProps Props(int i) => new() { X = i ^ 0x5A5A, Flag = i % 5 == 0, P = ((short)(i * 3), i % 2 == 0) };
 
+    private static BlockTwoProps TwoProps(int i) => new() { First = (i * 7, (byte)i), Second = (~i, (byte)(i * 3)) };
+
     private static BlockWaypoint Waypoint(int i) =>
         new()
         { X = i * 1.5f, Y = -i, Stamp = (i * 7, (short)(i % 300)), Visited = i % 3 == 1 };
@@ -90,7 +92,51 @@ public class BlockStructTests
     public void PairMember() => RoundTrips(Pair, 10);
 
     [TestMethod]
-    public void AutoProperties() => RoundTrips(Props, 8);
+    public void AutoProperties()
+    {
+        RoundTrips(Props, 8);
+        RoundTrips(TwoProps, 10);
+    }
+
+    /// <summary>
+    /// An auto-property's place in a struct, told by the bytes of a marked value: without those a copy leaves out
+    /// (padding), and with others around it only where the value is whole. Two places are none.
+    /// </summary>
+    [TestMethod]
+    public void MarkedValuesAreFoundWithoutTheirPadding()
+    {
+        ulong mark = NinoBlocks.Marked<ulong>();
+        Found(8, 0, mark);
+        Found(0, mark, 0);
+        Found(8, 0, mark & 0x00FF_FFFF_00FF_FFFF);
+        Found(0, mark & 0xFF00_0000_0000_0000, 0);
+        Found(8, 0x0101_0101_0101_0101, mark);
+        Found(-1, 0x0101_0101_0101_0101, mark & 0x00FF_FFFF_FFFF_FFFF);
+        Found(-1, mark & 0xFF, mark & 0xFF00);
+        Found(-1, 0, 0);
+        // Marks repeat after 255 bytes.
+        Assert.AreEqual(4, NinoBlocks.Find(Unsafe.SizeOf<Bytes300>(),
+            () => new AfterAnInt { Before = 0, Item = NinoBlocks.Marked<Bytes300>() }));
+
+        static void Found(int expected, ulong first, ulong second) => Assert.AreEqual(expected,
+            NinoBlocks.Find(sizeof(ulong), () => new TwoWords { First = first, Second = second }), $"{first:X}, {second:X}");
+    }
+
+    private struct TwoWords
+    {
+        public ulong First, Second;
+    }
+
+    private unsafe struct Bytes300
+    {
+        public fixed byte Data[300];
+    }
+
+    private struct AfterAnInt
+    {
+        public int Before;
+        public Bytes300 Item;
+    }
 
     [TestMethod]
     public void NestedBlockStruct() => RoundTrips(Nested, 18);
@@ -261,6 +307,7 @@ public class BlockStructTests
         Resolved(test, Auto);
         Resolved(test, Pair);
         Resolved(test, Props);
+        Resolved(test, TwoProps);
         Resolved(test, Waypoint);
         Resolved(test, Nested);
         Resolved(test, Dated);
@@ -287,13 +334,10 @@ public class BlockStructTests
     {
         int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>();
         bool mapped = Core.Internal.NinoBlockPlan<T, TFormatter>.Mapped, dates = HoldsDate(typeof(T));
-        // NinoBlocks.Find finds an auto-property by the bytes of a marked value, and optimized code
-        // (DOTNET_TieredCompilation=0) leaves out the padding of a tuple: BlockProps then moves a value at a time.
-        if (typeof(T) != typeof(BlockProps))
 #if NINO_CORE_NETSTANDARD
-            Assert.AreEqual(!dates, mapped, typeof(T).ToString()); // That build has no map of a date.
+        Assert.AreEqual(!dates, mapped, typeof(T).ToString()); // That build has no map of a date.
 #else
-            Assert.IsTrue(mapped, typeof(T).ToString());
+        Assert.IsTrue(mapped, typeof(T).ToString());
 #endif
         var all = Padding.Zeroed(Enumerable.Range(0, 1000).Select(create).ToArray());
         var allBlocks = new byte[all.Length * size];
@@ -422,13 +466,11 @@ public class BlockStructTests
 
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
     /// <summary>
-    /// Exercise the ordinary group writer with each source placement and check the exact wire bounds.
+    /// Runs written from each placement in memory, to their exact end: with AVX-512 the long ones by 64-byte vectors.
     /// </summary>
     [TestMethod]
     public void WriteGroupsAtEveryAlignment()
     {
-        if (!System.Runtime.Intrinsics.X86.Avx512F.IsSupported)
-            return;
         WriteGroups<(int, long), Nino.Core.ValueTupleFormatter<int, long, UnmanagedFormatter<int>,
             UnmanagedFormatter<long>>>(i => (i * 7 - 3, (long)i << 36 | (uint)i));
         WriteGroups<(long, int), Nino.Core.ValueTupleFormatter<long, int, UnmanagedFormatter<long>,
@@ -440,7 +482,8 @@ public class BlockStructTests
     {
         int size = Core.Internal.NinoBlockCollections.FixedSize<T, TFormatter>();
         Assert.AreEqual(12, size, typeof(T).Name);
-        Assert.IsTrue(Core.Internal.NinoBlockPlan<T, TFormatter>.GroupWords, typeof(T).Name);
+        Assert.AreEqual(System.Runtime.Intrinsics.X86.Avx512F.IsSupported,
+            Core.Internal.NinoBlockPlan<T, TFormatter>.LanePlan<Core.Internal.NinoWrites>.HasWide, typeof(T).Name);
         foreach (int count in new[] { 0, 1, 16, 20, 21, 40, 100, 1000 })
         {
             var values = Enumerable.Range(0, count).Select(create).ToArray();

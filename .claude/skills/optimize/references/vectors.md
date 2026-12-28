@@ -7,12 +7,13 @@ touch, with the ISA decisions and runner measurements and the kernels measured a
 
 - [vectors-checks.md](vectors-checks.md): checks of values in a block: bools, strided bytes, value ranges (Untrusted
   mode), the bool prepass of block reads.
-- [vectors-nullable.md](vectors-nullable.md): nullable slots: presence-flag scans, the fused fresh read, nullable bool
-  reads and writes.
+- [vectors-nullable.md](vectors-nullable.md): nullable slots: which step clears absent values at each slot length, the
+  read that checks while it copies, `bool?` runs, one object of a few members.
 - [vectors-blocks.md](vectors-blocks.md): blocks of padded structs: permutes and lane groups, the per-CPU gates (Ice
   Lake), uninitialized allocation, reservations, the scalar block reads and writes (`BlockWaypoint`).
-- [vectors-copies.md](vectors-copies.md): copies: the Arm64 fixed head and tail for 65-128 bytes, width-selected long
-  copies, `BitArray`, sequences, byte writers, the masked copy (`NinoMask`).
+- [vectors-copies.md](vectors-copies.md): copies: the one ladder of every copy (`NinoUnsafe.Copy`), short copies and
+  what a call of it costs, long copies by width and destination, `BitArray`, sequences, byte writers, the masked copy
+  (`NinoMask`).
 - [vectors-strings.md](vectors-strings.md): strings: Latin-1 comparison, widening and narrowing, UTF-8 and UTF-16
   payloads.
 - [vectors-collections.md](vectors-collections.md): `SortedList` ordered keys and split, pair interleave,
@@ -31,15 +32,22 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
 
 - Keep SIMD capabilities and CPU policy in `NinoSimd`; dispatch 512, then 256, then 128, then scalar with foldable
   checks; audit the dispatch with every loop it reaches before calling a width covered.
-- Write a byte-vector kernel once over `INinoVectors<TVector>` (`NinoVectors128/256/512`, `NinoVectors` for
-  `Vector<byte>` in the netstandard builds) and add an operation there only when it is the same per width for every
-  kernel; a kernel whose per-width work is its own (Latin-1 widening compares, bool slots on 16-bit lanes and their
-  `Vector64` / word shapes) keeps its own structs. Why: the masked copy and the flag checks each declared the same
-  load, store, and/or per width. Evidence: merged, with `default(TOps)` instance calls in place of the flag checks'
-  static abstract ones, every one of 1,453 (AVX-512) and 1,442 (`DOTNET_EnableAVX512=0`) Tier1 methods of an `asm.py`
-  dump was identical after normalization, and `NinoMask.Copy`, `CopyVectors`, `CopyFlags` and `ValidFlagBlocks`
-  (which no benchmark case reaches) matched at 512, 256 and 128 bits on x64 and at 128 on the Arm64 cross JIT, `CopyPairs`
-  included (FullOpts, `DOTNET_EnableAVX2=0` for the 128-bit instantiations; Emerald Rapids, round of the core dedupe).
+- Write a kernel over whole vectors as a policy of one of the two drivers, never as a loop of its own: a run whose
+  bytes stay in place (copied, masked, cleared by a flag, checked) is a step and a mode of `NinoVectorPass`
+  (`Internal/Simd`; vectors-copies.md), values whose bytes move are groups of `NinoGroupPass` (`Internal/Blocks`;
+  vectors-blocks.md). The driver owns the end by a count, the short runs, the last vector, the aligned side and the
+  tables in registers. The width is a type parameter (`INinoVectors<TVector>`: `NinoVectors128/256/512`,
+  `NinoVectors` for `Vector<byte>` in the netstandard builds); add an operation there only when it is the same per
+  width for every kernel, and keep a kernel whose per-width work is its own (Latin-1 widening compares) in structs of
+  its own. Why: the loop over a run in place was written out about fourteen times and the one over groups about nine
+  times, each with its own ends, and a fix or a gain reached one of them. Evidence (#587, M4, .NET 11): with policies
+  the writes stayed level, 1,000 `Guid?` read into storage in use took 0.91, 1,000 `long?` 0.93 and 100 `bool?` 0.58
+  of the time before, and `Nino.Core` lost about 2,850 lines.
+- Fold what a policy does not need out of the loop with constants the JIT knows while it reads the IL (the size of an
+  empty traits struct, `typeof(TMode) == typeof(...)`, `X.IsSupported`; never a property of the policy,
+  [jit.md](jit.md), "Startup"), and read the listing of each instance: a mode that costs the plain copy an instruction
+  a round is not free. The driver's rounds are 12 to 13 instructions for four masked vectors on x64 AVX2 where the loop
+  written out had 12.
 - Index through a ref to the first element and `Unsafe.Add` behind the one length check that makes it safe; validate a
   pooled array's exact element type through a span before storing through a byref.
 - Reuse a length proof already made (fixed-stride arrays, lists opened at the exact count, the nullable reader,
@@ -65,11 +73,11 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   establish the width of the whole operation. Conversely, `System.Numerics.Vector<T>` does not establish an explicit
   512-bit path. The November 11 audit after `ed6b9311` found managed 512/256/128 paths for nullable bool slots, flag
   validation, long Latin-1 text and packed pair interleaving. Short Latin-1 reuse now has dedicated 512/256-bit
-  adapters (the short-text entry in [vectors-strings.md](vectors-strings.md)); outstanding width work remains in
-  ordered-key validation (`NinoTreeInput<T>.CheckVectors`, Arm64-only `SplitOrderedPairs`), `NinoValueChecks`, and
-  Burst's text loops.
-  Keep those findings open until their actual entry points, exact ISA guards and tails have been implemented and
-  checked; never report all SIMD covered from one widened kernel.
+  adapters (the short-text entry in [vectors-strings.md](vectors-strings.md)), and the value checks run at every width
+  through `NinoCheckPass`, and pairs of one size zip and unzip at every width (`NinoSimd.MoveGroups`); outstanding width
+  work remains in ordered-key validation (`NinoTreeInput<T>.CheckVectors`, Arm64-only `SplitOrderedPairs`) and Burst's
+  text loops. Keep those findings open until their actual entry points, exact ISA guards and tails have been implemented
+  and checked; never report all SIMD covered from one widened kernel.
 
 ## Bounds checks
 
@@ -146,6 +154,13 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   per iteration; take everything that does not change per iteration (masks, indices) out of the loop into locals.
   Scalar tails too: `NinoBlockCollections.WriteEach`'s per-value loop with an index scaled twice per value wrote 1,000
   dictionary entries in 658 ns without hardware intrinsics, with cursors 393 (main's per-entry loop: 399).
+- End a run with the vectors that have the rest, not with a whole round (the last two of a round for a rest of up to
+  two; a run of up to four vectors from both ends without a loop), and judge short runs with lengths no predictor
+  learns. Evidence (M4, .NET 11, cycles of eight masked writes, main → a whole last round → now): 5 structs of 20 bytes
+  349 → 349 → 270, 3 and 5 of 40 bytes 422 → 356 → 259 and 508 → 424 → 330; 1 to 8 structs of 20 bytes at random 468 →
+  301 → 256. What did not gain: the last round through the loop again (100 `bool?` 160 → 169), a virtual call instead
+  of two inlined vectors (padded runs of 17 to 32 bytes 3 cycles more a write), tables loaded per vector (2.5 to 3
+  cycles more a write of 33 to 64 bytes), and fewer instructions bought with one more overlapping store (#587).
 - On Arm64 (and anywhere without AVX-512) `Vector512<T>` and `Vector256<T>` are structs of 16-byte vectors: passed
   into an inlined loop body they are copied through the stack every iteration. Take their `Vector128` parts out once,
   before the loop, and pass those.
@@ -153,13 +168,24 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   there, and 64-bit constants and addresses take several instructions. Keep hot state in registers.
 - Arm64 `tbl` with two to four table registers needs consecutive registers: build the tuples from loads made once per
   iteration, before any lookup (`(w0, w1)`, `(w1, w2)`), never from per-lookup loads, or the JIT adds `mov`s. Each
-  table register is a micro-op on Neoverse cores: give each lookup only the registers its bytes come from, and store
-  only the bytes the values fill (`NinoBlockCollections.WireTables64`); check each shape, as types that compile to the
+  table register is a micro-op on Neoverse cores: give each lookup only the registers its bytes come from (the plan's
+  `Cost`, `NinoLanes`), and store only the bytes the values fill; check each shape, as types that compile to the
   same code can differ by the data (`(byte, int)` took twice as long as `(short, int)`).
+- Give an operation whose two results share their work both results at once (`out low, out high`): as two methods that
+  each did both AVX2 unpacks, a pair zip relied on the JIT to join them and kept two register copies a round (14
+  instructions against 12, `INinoVectors.Zip`, #587).
+- Write a 32-byte constant as four numbers. `Vector256.Create(half, half)` over two 16-byte constants was put together
+  again every round, with two `vinsertf128` and a stack reload for each shuffle (22 instructions and 4 stack accesses a
+  round against 14 and 0, #587).
+- Join two 32-byte loads with `low.ToVector512Unsafe().WithUpper(high)`, never `Vector512.Create(low, high)`: in the
+  x64 CoreLib of .NET 10 (and 12 alpha) that writes both halves into an uninitialized local, which the JIT keeps on the
+  stack over a loop: a load, two inserts and a store a round, each round waiting for the one before. The 64-byte
+  `DateTimeOffset` read had it: 28 instructions and four stack accesses for eight values, now 20 and none (crossgen2
+  against the linux-x64 CoreLib, not yet timed on AVX-512; #587). `Vector256.Create(low, high)` is one `vinserti128`.
 - Load and store a `Vector<T>` in the netstandard builds with `Unsafe.As<byte, Vector<T>>(ref at)` (plain `ldobj` /
   `stobj`), never `Unsafe.ReadUnaligned` / `WriteUnaligned`: classic Mono compiles the `unaligned.` prefix on a struct
   wider than its inline-copy limit to a call to memcpy through a stack slot (`mini_emit_memory_load` in
   mono/mini/memory-access.c), and plain ones to `movups`. RyuJIT never assumes a vector aligned, so its code is the
-  same. Evidence: `NinoMask.CopyVectors` on Mono 6.8 serialized 1,000 padded structs in 36 to 40 µs with
+  same. Evidence: the masked copy on Mono 6.8 serialized 1,000 padded structs in 36 to 40 µs with
   `ReadUnaligned`, 8.4 to 9.2 with `Unsafe.As` (11.8 to 13.4 with ulongs); its .NET 10 listings (netstandard2.0 and
   net10.0 builds) were identical. Which `Vector<T>` operations Mono accelerates at all is `platforms`.

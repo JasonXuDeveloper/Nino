@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.Wasm;
 
 namespace Nino.Core.Internal
 {
@@ -16,20 +17,6 @@ namespace Nino.Core.Internal
             get => !Sse2.IsSupported && AdvSimd.Arm64.IsSupported;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static Vector512<ulong> Broadcast128To512(Vector128<ulong> value)
-        {
-            if (Avx512F.IsSupported)
-            {
-                var low = value.ToVector256Unsafe().ToVector512Unsafe();
-                // The shuffle reads only the initialized low lane.
-                return Avx512F.Shuffle4x128(low, low, 0);
-            }
-
-            var half = Vector256.Create(value, value);
-            return Vector512.Create(half, half);
-        }
-
         // Width and instruction availability are the only hardware inputs to these choices.
         internal static bool Prefer512
         {
@@ -37,7 +24,28 @@ namespace Nino.Core.Internal
             get => Vector512.IsHardwareAccelerated && X86Base.IsSupported;
         }
 
-        internal static readonly bool PairPermutes = Avx512Vbmi.IsSupported;
+        /// <summary>
+        /// Whether to have code for 32-byte vectors at all: native AOT leaves out the widths its target lacks, and the
+        /// tests run each on every host.
+        /// </summary>
+        internal static bool Compiles256
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Vector256.IsHardwareAccelerated || RuntimeFeature.IsDynamicCodeCompiled;
+        }
+
+        internal static bool Compiles512
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Vector512.IsHardwareAccelerated || RuntimeFeature.IsDynamicCodeCompiled;
+        }
+
+        /// <summary>Whether bytes are shuffled by a table in one instruction (pshufb, tbl, i8x16.swizzle).</summary>
+        internal static bool Shuffles
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported || PackedSimd.IsSupported;
+        }
     }
 }
 #endif

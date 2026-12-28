@@ -222,6 +222,31 @@ namespace PackProbe
 #pragma warning restore CS0649
         }
 
+        // Two ints in 9 bytes: a T? of them is 16 bytes with the value at 4 and 3 bytes behind it.
+        [StructLayout(LayoutKind.Sequential, Size = 9)]
+        private struct NineBytes
+        {
+            public int X, Y;
+        }
+
+        private struct HoldsNineByteNullable
+        {
+#pragma warning disable CS0649
+            public byte A;
+            public NineBytes? B;
+            public long C;
+#pragma warning restore CS0649
+        }
+
+        // Its offsets in memory are measured, never modeled: the long, the byte, then the Nullable.
+        [StructLayout(LayoutKind.Auto)]
+        private struct AutoHoldsNineByteNullable
+        {
+            public byte A;
+            public NineBytes? B;
+            public long C;
+        }
+
         [TestMethod]
         public void MeasuredOffsetsMatchTheModelWhereItHolds()
         {
@@ -235,8 +260,54 @@ namespace PackProbe
             AssertSameLayout<Overlapping>();
             AssertSameLayout<WideAfterByteOrLong>();
             // A Nullable field is boxed as null or as its value: its flag's offset from which, its value's from the
-            // sizes of T? and T.
+            // place T has in a T?.
             AssertSameLayout<HoldsNullable>();
+            AssertSameLayout<HoldsNineByteNullable>();
+        }
+
+        [TestMethod]
+        public void MeasuredNullableKeepsAValueOfOddSize()
+        {
+            var expected = new byte[32];
+            System.Array.Fill(expected, (byte)0xFF, 0, 8);
+            expected[8] = 9;
+            CheckNineByteNullable(null, expected);
+            new byte[] { 1, 0, 0, 0, 4, 3, 2, 1, 8, 7, 6, 5 }.CopyTo(expected, 12);
+            CheckNineByteNullable(new NineBytes { X = 0x01020304, Y = 0x05060708 }, expected);
+        }
+
+        private static void CheckNineByteNullable(NineBytes? odd, byte[] expected)
+        {
+            CollectionAssert.AreEqual(expected,
+                NinoSerializer.Serialize(new AutoHoldsNineByteNullable { A = 9, B = odd, C = -1 }));
+            var read = NinoDeserializer.Deserialize<AutoHoldsNineByteNullable>(expected);
+            Assert.AreEqual(9, read.A);
+            Assert.AreEqual(odd?.X, read.B?.X);
+            Assert.AreEqual(odd?.Y, read.B?.Y);
+            Assert.AreEqual(-1L, read.C);
+        }
+
+        [TestMethod]
+        public void NullableValuesLieAtTheirOffset()
+        {
+            AssertValueOffset((byte)1);
+            AssertValueOffset((short)0x0102);
+            AssertValueOffset(0x01020304);
+            AssertValueOffset(0x0102030405060708L);
+            AssertValueOffset(1.25m);
+            AssertValueOffset(System.Guid.NewGuid());
+            AssertValueOffset(System.DateTimeOffset.UnixEpoch);
+            AssertValueOffset(new NineBytes { X = 0x01020304, Y = 0x05060708 });
+            AssertValueOffset(((byte)1, (short)0x0203));
+            AssertValueOffset((0x01020304, (byte)5, 0x0102030405060708L));
+            AssertValueOffset(new System.Numerics.Vector3(1, 2, 3));
+        }
+
+        private static void AssertValueOffset<T>(T expected) where T : struct
+        {
+            T? value = default(T);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref Unsafe.As<T?, byte>(ref value), NullableLayout<T>.ValueOffset), expected);
+            Assert.AreEqual(expected, value.Value);
         }
 
         [TestMethod]

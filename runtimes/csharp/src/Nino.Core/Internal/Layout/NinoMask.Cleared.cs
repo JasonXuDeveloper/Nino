@@ -93,7 +93,7 @@ namespace Nino.Core.Internal
                 Length = (nuint)length;
                 RowSize = (nuint)row;
                 Step = (nuint)(64 % length * row);
-                Period = NinoMask.Period(length, 64) / 64;
+                Period = NinoRound.Period(length, 64) / 64;
                 _pinned = GC.AllocateArray<byte>(length * row + 63, pinned: true);
                 First = (byte*)(((nuint)Unsafe.AsPointer(ref _pinned[0]) + 63) & ~(nuint)63);
                 for (int phase = 0; phase < length; phase++)

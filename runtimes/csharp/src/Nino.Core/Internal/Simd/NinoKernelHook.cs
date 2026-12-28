@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Nino.Core.CompilerServices;
 
 namespace Nino.Core
 {
@@ -58,9 +59,7 @@ namespace Nino.Core
             var kernel = NullableSlots;
             if (kernel == null)
                 return -1;
-            int bytes = count * stride;
-            nint distance = Unsafe.ByteOffset(ref source, ref destination);
-            if (distance > -bytes && distance < bytes)
+            if (NinoUnsafe.Overlap(ref source, ref destination, (uint)(count * stride)))
                 return -1;
 
             fixed (byte* from = &source, to = &destination, mask = keep)

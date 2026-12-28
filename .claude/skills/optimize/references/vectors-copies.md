@@ -13,26 +13,29 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 
 ## Rules
 
-- On Arm64 copy 65-128 bytes as a fixed head and tail of two constant 64-byte `CopyBlockUnaligned` calls
-  (`NinoUnsafe.CopyArm64Short`), tested with the one predicate `NinoUnsafe.IsArm64Short(size)` (its range constants
-  are the only place the band is written) at the specific caller (raw array reads and fresh writes, one-byte lists,
-  byte `Memory<T>`, `BitArray`, long Latin-1 strings), never in a shared dispatcher (M4 only). The reads started at
-  81 bytes until the review round that unified the six call sites (each had its own range and gate); 65-80-byte
-  reads on Arm64 are unmeasured since.
-- Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
-  loop up to 16 KB. Test `Overlaps` first where source and destination could overlap and use the BCL move for
-  that case. Keep the measured BCL moves for BCL types that hide their storage (`StringBuilder.CopyTo` before .NET 8,
-  `BitArray.CopyTo` before .NET 10).
+- Copy payloads of data-dependent size through `NinoUnsafe.Copy`, or `CopyToNew` into new storage, and leave the size
+  bands, the vector width and runs that share bytes to it: no size, ISA or `Overlaps` test at a call site. The inline
+  copy of a short list below is the one exception. Up to 64 bytes are two chunks of 32, 16, 8, 4 or 2 bytes that may
+  overlap, 65 to 128 two 32-byte chunks from each end, more a counted loop of four vectors a round, then `cpblk`. Why
+  not `cpblk` or the span move at once: on GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
+  loop up to 16 KB. Keep the measured BCL moves for BCL types that hide their storage (`StringBuilder.CopyTo` before
+  .NET 8, `BitArray.CopyTo` before .NET 10).
 - Copy a raw list of up to 64 bytes inline whatever its size, and call for a longer one ("Short copies" below; M4).
-- Keep the existing copies for raw arrays of zero to two elements, the overlap-safe span copy where a caller-owned
-  buffer overlaps the source (skip ClearPadding without padding) and the raw list writer (M4).
+- Keep the existing copies for raw arrays of zero to two elements and the raw list writer; where a caller-owned buffer
+  overlaps the source only padded elements need the span copy (then ClearPadding), the plain copy takes such runs itself
+  (M4).
 - Choose long copies by vector width, size and destination. Measure across source and destination phases.
 - Skip the copy of an empty growing writer; copy byte writer results up to 64 bytes inline (M4).
 - Keep per-segment reservations and the per-segment Writer for `ReadOnlySequence` writes (M4).
-- In the masked copy: full words in the scalar tail with the indexed loop and the predictable wrap branch; paired
-  loads for one-, two- and three-word periods; 512/256/128-bit adapters; head and tail for one to two vectors; above
-  that rounds of whole elements with every mask in a register and an overlapping last round; mask tables built by
-  doubling with the modulo loop (M4 timings; x64 listings).
+- Run every loop that makes something of whole vectors in place through `NinoVectorPass` (`Internal/Simd`), with a step
+  (`IVectorStep`: what a vector becomes) and a mode (stored, kept, gathered for a check), never through a loop of
+  its own: the masked copy, the nullable slots' reads and writes, the checks of flags and values are policies of that
+  one loop. It owns the short runs, the rounds of whole elements with every table in a register, the aligned side, the
+  count that ends the loop and the last vector, which overlaps. A mask or slot kernel builds its tables
+  (`NinoMaskPass`) and names a step.
+- Without vectors the masked copy takes full words with the indexed loop and the predictable wrap branch, and paired
+  loads for periods of two and three words (`NinoMask.CopyWords`); 8 to 16 bytes are two words that may overlap. Build
+  mask tables by doubling with the modulo loop (M4 timings; x64 listings).
 
 - On x64 copy a run element's raw body (presence byte, then 8 to 64 bytes, so the body lands at every alignment) as
   address-ordered 8-byte words only for the block a closed generic sealed class gets (`NinoBlockAt<,>.Ordered`);
@@ -43,22 +46,20 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   8-byte item stores with the block copy, measured 0.82 (7763) and 0.69 (8573C) with 8 + 8 + 16 and 1.00-1.61 with
   words (#504, run 46851965107). Try aligning the destination before another copy shape for LongBox on Zen 3.
 
-- Do not retry immediate-offset addressing in `NinoMask.CopyPeriods`' five-vector period on Arm64 for the plain `T?`
-  gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was 5.7% faster on a
-  local M4 but 1.02 on N2 (#505, run 46890469991), where RawNullables still write 2.51x MemoryPack's time while M4
-  is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first. A runtime word plan built from
-  NinoMask's layout (a scalar `and` per 8-byte word, tiled 64 elements, a call per word) measured 0.92 on N2 (run
-  47081600852); only scalar element-major passes that hard-coded the benchmark's 40-byte layout won (1.13-1.47, run
-  47065748728, rejected: kernels stay general). The next form to try is that pass emitted by the generator per raw
-  struct with `T?` members, which knows the layout at compile time (#305).
-- Start a long Arm64 nullable mask period at a row with no value lanes when one exists. Write that row
-  with its ordinary byte mask and specialize the period so it skips the second source load and presence
-  test on every repetition. Correct the phase through the leading rows before writing whole periods.
-  RawNullables has an ordinary int and two 64-bit nullable members. Nino writes the canonical 40-byte
-  record and LuminPack writes a 22-byte fixed record. Four isolated Arm64 rounds measured 521–535 ns
-  against 572–584 ns for the same 1,000 Nino records. Element-major loops, static scalar word copies,
-  and carrying flags between vectors failed to give a repeatable win. The five-vector Tier 1 loop went
-  from five presence tests to four. The Neoverse-N2 gain is unmeasured.
+- Do not retry immediate-offset addressing in the five-vector round of the masked copy (`Round5`; `CopyPeriods` then) on
+  Arm64 for the plain `T?` gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was
+  5.7% faster on a local M4 but 1.02 on N2 (#505, run 46890469991), where RawNullables still write 2.51x MemoryPack's
+  time while M4 is already ahead of it. The N2 gap is not instruction count; profile on an N2 runner first. A runtime
+  word plan built from NinoMask's layout (a scalar `and` per 8-byte word, tiled 64 elements, a call per word) measured
+  0.92 on N2 (run 47081600852); only scalar element-major passes that hard-coded the benchmark's 40-byte layout won
+  (1.13-1.47, run 47065748728, rejected: kernels stay general). The next form to try is that pass emitted by the
+  generator per raw struct with `T?` members, which knows the layout at compile time (#305).
+- Do not start a long run at a row of the mask that holds no value. Before #587 the Arm64 loop did (RawNullables, 40
+  bytes with an `int` and two `long?`: one of five presence tests and its second load less a period, 521 to 535 ns
+  against 572 to 584 for 1,000 records). The driver's rounds test every vector with all tables in registers and take
+  1.00 of the cycles for 1.02 of the instructions, without the walk to that row and its second loop. Element-major
+  loops, static scalar word copies and flags carried between vectors had given no repeatable win (M4; Neoverse-N2
+  untimed).
 
 ## Short copies
 
@@ -80,47 +81,47 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 
   It is 40 x64 instructions more per list member, with no stack access and no call; x64 is listed, not timed. Inline
   only these sizes: with `Copy`'s vector loops inlined into every read as well, the runners read `LeavesInPlace` 26 %
-  slower on x64 and 41 % on Arm64 (6af50fa, undone in e02d23c96). Go through `Copy`, never its parts (`Copy16To32`,
-  `Copy33To64`): they load all before they store any, so storage that aliases the input stays right, but only `Copy`
+  slower on x64 and 41 % on Arm64 (6af50fa, undone in e02d23c96). Go through `Copy`, never its parts (`CopyUpTo64`,
+  `CopyTwo`): they load all before they store any, so storage that aliases the input stays right, but only `Copy`
   asks whether a 32-bit process may move 16 bytes unaligned (`UnalignedWide32`), and the wire does not align a list.
 - Separate the fixed-class body copy from the raw-list copy when investigating CPU-specific changes.
   In 9V45 job 145960925660, FixedClass went from 5.51 to 5.35 ns, from 4.74 to 5.49 ns, and from 4.73
   to 5.35 ns across the three rounds. Its generated read copies a constant 40-byte body with `cpblk`;
   it reaches neither the raw-list width choice nor the UTF-8 or hash-entry decoders. Use same-CPU
   ISA comparisons before attributing this pattern to a vector-width policy.
-- Keep the 81–128-byte Arm64 shortcut at the checked raw array reader. An inline branch and a separate helper in the
-  shared copy dispatcher both slowed the 1 KiB direct control. Extracting the existing loop's vector group still
-  affected that control, even after moving the branch. Leave the shared loop intact and express the short head and
-  tail as two constant 64-byte `CopyBlockUnaligned` calls. The Arm64 JIT emitted paired 128-bit loads and stores in 64
-  B. Four M4 rounds reduced reuse time by 39–45% and fresh reads by 27–41% at the covered sizes. Both offsets,
-  surrounding sizes, wire bytes, sentinels and allocations were checked. Array deserialize IL grew from 102 to 133 B
-  and its Arm64 caller from 564 to 608 B. The x64 cross caller stayed 195 B and shared copy listings stayed 580/1,096
-  B on Arm64/x64. Both .NET suites, the no-intrinsics case and the netstandard builds passed (`894d6936`).
-- Reuse the same short kernel for one-byte raw lists. Keep the array helper and guard unchanged. Loading both blocks
-  before the stores or sharing an inline guard changed the array control. For a list with overlapping backing storage,
-  use span copy in the outlined list entry. The final M4 byte-list probe improved reuse by 24–32% and fresh reads by
-  12–18%, with matched bytes and allocations at offsets zero and one. Int32 timing varied even in A/A and its Arm64
-  caller kept 564 B. List deserialize IL moved from 162 to 205 B. The byte-list caller moved from 948 to 992 B on
-  Arm64 and stayed 205 B on x64 cross-JIT MinOpts. The list helper was 92 Arm64 bytes. Boundary, overlapping-buffer
-  and no-intrinsics cases passed (`9ce599ed`).
-- Select the short Arm64 copy inside the existing raw span branch for byte-sized `Memory<T>`. Checking it in the
-  formatter duplicated raw dispatch and moved even the `int` control. The final M4 default-JIT probe reduced 81–128
-  byte reuse medians by 23–27% across the tested sizes and buffer offsets. A separate per-size A/B with repeated
-  same-binary controls put the 129-byte overhead below 5%; near a 64 KiB input-plus-output footprint, the controls
-  were noisy. Reuse allocated 0 B, fresh allocations and wire hashes matched, and an overlapping slice kept the next
-  field readable. The formatter and shared span reader moved from 119/255 to 120/296 IL bytes. Arm64 FullOpts moved
-  from 1,296 to 1,340 bytes for `byte` and stayed at 1,256 bytes for `int`. x64 cross-JIT printed MinOpts, where the
-  byte formatter moved from 475 to 480 bytes and emitted no short-copy call. Keep that listing separate from x64
-  throughput (`7f4103cf`).
-- Use the fixed Arm64 head and tail for fresh one-byte raw array writes at 65–128 bytes. The new output is distinct
-  and the four-byte header deliberately offsets the destination. Starting at 81 bytes left an 80-byte slowdown.
-  Putting the range check in the shared length-prefixed method also slowed the 64-byte Int32 control. Dispatch in the
-  explicit allocating array formatter instead. Four M4 default-JIT A/B rounds with repeated-binary controls lowered
-  65, 80, 96 and 128 byte medians by 28–37%; the 32, 64 and 1,024 byte controls and both sides of the 64 KiB
-  input-plus-output footprint showed no meaningful regression. Byte output and allocation matched. Formatter IL grew
-  from 46 to 110 B; Arm64 FullOpts went from 532 to 588 B and uses the existing 64 B helper. The public caller stayed
-  at 660 B on Arm64, and x64 cross-JIT caller/formatter stayed at 501/419 B. The boundary wire checks and both
-  frameworks passed (`7939e974`).
+- Copy 65 to 128 bytes as two 32-byte chunks from each end in the shared method (`NinoUnsafe.CopyFour`), on every CPU,
+  all four loaded before any is stored. Six callers (raw array reads and fresh writes, one-byte lists, `Memory<byte>`,
+  `BitArray`, long Latin-1 strings) used to choose two constant 64-byte `cpblk`s for themselves, on Arm64 only, each
+  with its own size test: 12 to 45 % faster there than the loop, but in the shared method, the list writer or behind an
+  overlap test that form had slowed 32, 64 or 1,024 bytes by 7 to 22 % (`894d6936`, `9ce599ed`, `7f4103cf`, `7939e974`,
+  `85c0f052`). With one chunk type for all sizes and one counted loop the shared method has room for it: 9 x64
+  instructions instead of 14 for these sizes, 12 instead of 15 a round of the loop, no stack access. Evidence (#587, M4,
+  .NET 11, cycles against that form): copies of 65 to 128 bytes 0.81 to 0.96, up to 64 bytes 0.76 to 1.03, larger ones
+  0.98 to 1.03; arrays and lists of 100 and 128 bytes written in 0.95 to 0.97, read into new ones in 1.00 to 1.01 and
+  into existing ones in 0.89 to 1.04 of the cycles. x64 is listed, not timed.
+- Write such a ladder with one chunk type and let its two halves overlap. `Vector256<byte>` is `ldp` and `stp` of two
+  registers on Arm64 and two `movups` on x64 without AVX, never the stack; a struct of two `Vector256` went over the
+  stack on Arm64. Form the second address of a pair as `(start + last) + width`, which Arm64 folds into `[x, #32]`:
+  `start + (last + width)` took three `add`s a copy, `ref` locals two a round of the loop. Test `> 32` before `>= 16`:
+  over sizes up to 64 bytes the other order took 1.01 of the former cycles instead of 0.88. Count the whole vectors
+  before the last byte rather than compare offsets (#587).
+- From 129 bytes on the time follows the bytes stored, not the instructions: two overlapping halves of 128 bytes took
+  1.15 to 1.79 times the cycles of the loop (M4, about 17 bytes a cycle with unaligned stores) (#587).
+- Leave runs that share bytes to the copy. It loads all of up to 128 bytes before it stores any, and sends longer runs
+  that overlap to the span move after one test (six x64 instructions; 1.5 cycles for 200 bytes read into existing
+  storage on the M4). Why: the loops store before they have loaded everything. Before #587 only 65 to 128 bytes on Arm64
+  were safe, for callers that passed `mayOverlap`, and `Memory<byte>` or a reused `List<byte>` whose storage held the
+  input read wrong values from 129 bytes on at nearly every distance
+  (`BlockCopyTests.ReadsIntoStorageThatHoldsTheirInput`).
+- Time a change of the shared copy four ways: over a mix of sizes, with `DOTNET_TieredPGO=0`, with each size alone in
+  its process, and with constant sizes, whose branches fold (exactly 16 bytes keep a test for that,
+  [jit-io.md](jit-io.md#ninoarraybufferwriter-and-short-copies)). The method behind it is laid out for the sizes its
+  process saw first: 129 to 255 bytes took 1.20 times the former cycles in the mixed probe and 0.98 to 1.00 alone.
+  Average raw reads and writes over the eight places in a cache line an array can start at: with one array per case
+  equal code moved by 20 to 50 % between processes (#587).
+- Put the test of a limit that arrives as a constant into the condition itself (`most > MaxVectorCopy && size >
+  MaxVectorCopy`): the JIT does not see from `size <= 6143` that a loop for more than 32 KB is dead once sizes are
+  `nuint` (`CopyToNew` on AVX-512 189 instructions instead of 141) (#587).
 - Keep the existing allocating raw-array copy for zero to two elements. A fixed-size singleton copy improved that case
   but slowed empty byte arrays in the mixed-size replay. Extending the branch to zero through two fixed-size copies
   improved isolated short cases. It also made eight-element Int32 writes consistently slower in the randomized mixed
@@ -131,71 +132,61 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   The outlined entry and helper were 137 plus 86 IL bytes and 471 plus 71 x64 bytes. All 19 serialized outputs and
   allocation counts matched. First-use differences were comparable to the randomized baseline controls. Withdraw all
   three branches.
-- Keep the overlap-safe span copy for raw arrays written to a caller-owned buffer that overlaps them (since e7f15a27 a
-  disjoint one takes `CopyToWire`, [jit-arrays.md](jit-arrays.md#writing-into-an-external-buffer-writer); the M4
-  result below is why `ExternalBufferTest` needs Arm64 runner lines). Adding the fixed Arm64 head and
-  tail behind an overlap test slowed 65–128-byte writes by 7–21%. Replacing the checked destination slice with a
-  prefix check plus byref span construction also slowed 64–1,024 bytes. Instead skip the Tier 0 ClearPadding call when
-  the layout has no padding. Outlining the remaining padded path slowed a single padded item by about 4%, so keep that
-  path inline. Four default-JIT M4 pairs with mixed offsets showed a 3–7% drop at 64, 65 and 80 bytes and a 5% drop
-  for 16 ints. A longer cache-boundary retest varied in both directions, including repeated-binary controls. Wire
-  bytes matched at 0 B steady allocation. IL grew from 156 to 167 B, Arm64 Tier 0 grew from 696 to 732 B and stopped
-  executing the 296 B padding helper on byte arrays, Arm64 FullOpts stayed at 240 B, and x64 cross-JIT MinOpts grew
-  from 706 to 748 B. Both modern frameworks and both netstandard builds passed (`85c0f052`).
-- Keep the current raw list writer dispatch. Reusing the overlap-aware Arm64 short copy improved 65–128-byte byte-list
-  writes, but the first inline dispatch slowed the 32- and 64-byte controls by about 22%. Moving the long path out of
-  line, reserving once, and sharing the existing small-copy split still slowed 32 bytes. The last writer variant also
-  slowed 16 Int32 items by about 7%. Trying only the allocating sized path improved 80–128 bytes by about 12–14%, but
-  the 32- and 64-byte controls slowed by 19% and 16%. Sized writer IL grew from 55 to 128 bytes, Arm64 FullOpts
-  SerializeSized from 764 to 812, and emulated x64 from 592 to 590. Output and allocation matched in all probes. Do
-  not move the short array copy into the list writer without a dispatch that preserves the small-list controls.
+- Keep the overlap-safe span copy for padded arrays written to a caller-owned buffer that overlaps them; without padding
+  the shared copy takes such runs itself since #587, no test at the caller (since e7f15a27 a disjoint one takes
+  `CopyToWire`, [jit-arrays.md](jit-arrays.md#writing-into-an-external-buffer-writer); the M4 result below is why
+  `ExternalBufferTest` needs Arm64 runner lines). Adding the fixed Arm64 head and tail behind an overlap test slowed
+  65–128-byte writes by 7–21%. Replacing the checked destination slice with a prefix check plus byref span construction
+  also slowed 64–1,024 bytes. Instead skip the Tier 0 ClearPadding call when the layout has no padding. Outlining the
+  remaining padded path slowed a single padded item by about 4%, so keep that path inline. Four default-JIT M4 pairs
+  with mixed offsets showed a 3–7% drop at 64, 65 and 80 bytes and a 5% drop for 16 ints. A longer cache-boundary retest
+  varied in both directions, including repeated-binary controls. Wire bytes matched at 0 B steady allocation. IL grew
+  from 156 to 167 B, Arm64 Tier 0 grew from 696 to 732 B and stopped executing the 296 B padding helper on byte arrays,
+  Arm64 FullOpts stayed at 240 B, and x64 cross-JIT MinOpts grew from 706 to 748 B. Both modern frameworks and both
+  netstandard builds passed (`85c0f052`).
+- Give the raw list writer no size test of its own. The Arm64 short copy chosen there improved byte lists of 65 to 128
+  bytes and slowed the 32- and 64-byte controls by 16 to 22 % in every form tried (inline, the long path out of line,
+  the allocating path alone), 16 Int32 items by 7 %. The shared copy brings the gain without the loss: 100 bytes from a
+  `List<byte>` in 0.95 of the cycles, 25 ints from a `List<int>` in 0.96 (#587, M4).
 - Refill a matching-length `BitArray` through its public byte span after validating the payload (cb6e950e). Setting
-  its length to the same value clears the unused bits and invalidates existing enumerators. A single copy body for
-  fresh and reused instances avoided duplicating the Arm64 copy code.
-  - Reuse the fixed Arm64 head and tail for a disjoint 65–128-byte refill, behind the existing overlap check. Four
-    default-JIT M4 pairs gave 15–26% lower medians at the tested sizes and offsets. The fresh and 64 KiB controls had
-    no stable change. Fresh allocation matched and reuse allocated 0 B. All ten wire comparisons matched; the
-    overlapping-buffer tests covered both endpoints. ReadBits grew from 189 to 234 IL bytes and 616 to 660 Arm64
-    FullOpts bytes. Linux x64 offline ReadyToRun stayed at 440 B; it was not timed (`6defca8c`).
-  - Fill a new BitArray of more than 64 bytes with the same copy (9eec0589): its zeroed storage cannot overlap the
-    input, and the span move it took is Memmove (rep movsb on AMD runners). Not timed yet; `BitArrays` round-trips
-    200,005 bits through the vector loop.
-  - Use the same kernel on writes after the 64-byte split, and mask the final byte as before. Adding a separate
-    unsigned range check before the shared copy slowed the 129-byte control. Dispatching larger Arm64 writes directly
-    to CopyOver64 removed the repeatable regression. Four M4 pairs gave 21–37% lower medians for 65–128 bytes with
-    mixed offsets and tail masks; the 96-byte follow-up also improved in all four pairs. Small and cache-boundary
-    controls varied. All 12 wire cases matched with 0 B allocation. Serialize grew from 161 to 210 IL bytes and 828 to
-    872 Arm64 FullOpts bytes; its caller stayed 196 B and offline x64 stayed 694 B. Dirty-tail and unaligned writer
-    tests passed (`054e6900`).
-  - Share the ReadyToRun-friendly Arm64 gate between the two BitArray copy paths. The getter adds 15 IL bytes and each
-    caller saves 7. Arm64 FullOpts retained 872/660 bytes and offline x64 retained 694/440 bytes. Four M4 pairs showed
-    no slowdown in the 96- and 129-byte writes, with zero allocation and identical wire bytes. Applying the gate to
-    string and raw-array callers preserved sampled FullOpts sizes but moved default-JIT controls: 23-character Latin-1
-    reuse slowed until both string call sites were restored, and fresh 96-byte array writes slowed by about 5%. Leave
-    those gates local (`78f93168`).
-- Look for a struct of 17 to 32 bytes stored at a constant offset (`NinoUnsafe.WriteIn`, a raw member inside a body)
-  when an Arm64 write takes more cycles at the same instruction count. The JIT splits that copy where the *offset*, not
-  the address, is a multiple of 16: 32 bytes at offset 59 become 8 + 16 + 16 bytes that overlap, seven instructions.
-  Alone that costs about a cycle. With the writer's count stored and read back in the same call it costs 6 to 8, so
-  time the whole call, not only its stores. Two whole `Vector128` loads and stores took
-  `NinoNullableSerializeNullableFields` from 76 to 68 instructions and from 27.1 to 18.8 cycles on the M4 (0.78 to 1.13
-  of main), the array of 100 objects to 1.12, with the same x64 code in every caller. Not in the tree: Neoverse N2 and
-  V3 have not timed it.
+  its length to the same value clears the unused bits and invalidates existing enumerators. Refills, new arrays of more
+  than 64 bytes (9eec0589: their zeroed storage cannot overlap the input, and the span move they took is Memmove, rep
+  movsb on AMD runners) and writes after the 64-byte split all call `CopyOver64`; writes mask the final byte behind it.
+  Do not put a range check of its own before that call: it slowed the 129-byte write (`054e6900`). The Arm64 choice in
+  front of it is a forward to the same copy since #587 (100 bytes read in 1.01 and written in 1.03 of the cycles) and
+  can go. `BitArrays` round-trips 200,005 bits through the vector loop.
+- Store a struct of 17 to 32 bytes at a constant offset as two whole vectors on Arm64 (`NinoUnsafe.WriteIn`, a raw
+  member inside a body), and look for such a store when an Arm64 write takes more cycles at the same instruction count.
+  The JIT splits that copy where the *offset*, not the address, is a multiple of 16: 32 bytes at offset 59 become 8 +
+  16 + 16 bytes that overlap, seven instructions. Alone that costs about a cycle, but with the writer's count stored
+  and read back in the same call it costs 6 to 8, so time the whole call, not only its stores.
+  `NinoNullableSerializeNullableFields` went from 75 to 67 instructions and the array of 100 such objects from 880 to
+  787 cycles, 0.90 of main's (M4, #587); x64 keeps its code, since the test folds when the call is imported. Neoverse
+  N2 and V3 are owed a runner A/B.
 
 ## Long copies and writers
 
-- Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from
-  512 bytes to 64 KiB (first vector as it lies, then both cursors moved to the next 16-byte destination
-  boundary) won on Apple M4 at payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98,
-  Guids 247 to 207. Under default tiering ints were on par, and on Neoverse-N2 `SerializeInts10000` lost 17%
-  (runner A/B 49472782373: base/head 0.83; x64 on par). This is the same split as the aligned nullable-slot
-  prologue, which also lost on N2. Apple tolerates the extra loop control; N2 does not. The x64 raw copy already
-  aligns the destination to 32 or 64 bytes. On the M4 this is the whole gap of writing 1,000 `NinoNullable<T>`
-  behind MemoryPack's `SafeNullable<T>` (one copy of 8,000 to 32,000 bytes, seven element types, equal instruction
-  counts): 1.37 to 1.48 times its cycles, but 0.93 to 1.11 with aligned stores and 0.95 to 1.04 with `Memmove` from
-  1 KB on. The masked copy splits the same way and keeps its aligned loads until an N2 runner says otherwise: with
-  aligned stores `PaddedRaws1000` wrote in 663 cycles against 890 on the M4 and `RawNullables` in 1,712 against
-  2,176, but `PaddedRaws32` in 42 against 37.
+- Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from 512 bytes to 64
+  KiB (first vector as it lies, then both cursors moved to the next 16-byte destination boundary) won on Apple M4 at
+  payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98, Guids 247 to 207. Under default tiering
+  ints were on par, and on Neoverse-N2 `SerializeInts10000` lost 17% (runner A/B 49472782373: base/head 0.83; x64 on
+  par). This is the same split as the aligned nullable-slot prologue, which also lost on N2. Apple tolerates the extra
+  loop control; N2 does not. The x64 raw copy already aligns the destination to 32 or 64 bytes. On the M4 this is the
+  whole gap of writing 1,000 `NinoNullable<T>` behind MemoryPack's `SafeNullable<T>` (one copy of 8,000 to 32,000
+  bytes, seven element types, equal instruction counts): 1.37 to 1.48 times its cycles, but 0.93 to 1.11 with aligned
+  stores and 0.95 to 1.04 with `Memmove` from 1 KB on. A 16-byte boundary still leaves every second `stp` of 32 bytes
+  across a cache line. Aligned to 64 bytes, as `Memmove` does, `SerializeMeshes` wrote in 34,225 cycles against 35,868
+  with 16 bytes and 36,395 with none, but copies of 129 to 1,000 bytes took 1.06 to 1.33 times the 16-byte form's, and
+  loads aligned to 32 or 64 bytes gained nothing (#587). The masked copy splits the same way and keeps its aligned
+  loads until an N2 runner says otherwise: with aligned stores `PaddedRaws1000` wrote in 663 cycles against 890 on the
+  M4 and `RawNullables` in 1,712 against 2,176, but `PaddedRaws32` in 42 against 37.
+- Align one side of a pass over whole vectors once it is a round and 1,024 bytes long on Arm64, 256 on x64
+  (`NinoVectorPass.Aligned`): on x64 the stores, on Arm64 the array's side, which is the loads of a write and the
+  stores of a checking read. Why: an array of 8-byte elements starts at 0 or 8 modulo 16, so half of the vectors of
+  the unaligned side cross a cache line. Evidence (#587, M4, .NET 11, cycles of a checking read into storage in use,
+  loads → stores aligned): 150 `long?` 1,050 → 792, `decimal?` 1,825 → 1,275, `Guid?` 1,311 → 927; 512 bytes instead of
+  1,024 gained nothing clear, and which side is aligned changed no nullable write. Aligned stores also took 18 to 25 %
+  from writes of padded structs there; the N2 results above keep them out until an N2 runner times them.
 
 - Leave a case that is one copy alone, and prove such a limit by timing the case and a bare copy of the same bytes
   between the same arrays in turns in one process. Evidence (M4, .NET 11): writing 40,000 and 80,000 bytes
@@ -337,13 +328,16 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   bytes while its Arm64 listing fell from 460 to 412 bytes. The loop stayed at 761 IL and 456 Arm64 bytes. The x64 audit
   emitted 325/318/366-byte kernels at the corresponding 128/256/512-bit ceilings. Native x64 throughput remains
   unmeasured.
-- Copy a masked run in rounds of whole elements, every mask of a round in a register and one pointer compare a round
-  (`NinoMask.CopyRounds`), the last round ending where the run does. A round is the elements' period in vectors,
-  repeated to at least four of them, so its vectors have the same masks each time: four to seven stay in registers
-  (`Round4` to `Round7`), a longer round loads each where it is used, and a run shorter than a round goes in pairs
-  (`CopyPartRound`). Why: the loop before loaded a mask, wrapped its offset and tested its index for every vector, ten
-  x64 instructions each; five vectors now take 14, without a stack access or a call. Evidence (M4, .NET 11, the copy
-  alone, that loop → this one, median cycles; x64 listed for SSSE3, AVX2 and AVX-512, not timed):
+- Copy a masked run in rounds of whole elements, every mask of a round in a register and one compare a round
+  (`NinoRoundPass`; `NinoMask.CopyRounds` when it was timed), the last vector ending where the run does. A round is the
+  elements' period in vectors, repeated to at least four of them, so its vectors have the same masks each time: up to
+  seven stay in registers (`Round3` to `Round7`), a longer round loads each where it is used (`NinoPairPass`), and what
+  the rounds leave is one more round or its last two vectors. Count the bytes left, never compare with the address
+  behind the run (`audit-core`): the subtraction costs one x64 instruction a round (`PaddingCleared`, `Round4`: 13
+  instead of 12) and no time that could be measured (`PaddedRaws100000` 1.00 of the cycles). Why rounds: the loop
+  before loaded a mask, wrapped its offset and tested its index for every vector, ten x64 instructions each; five
+  vectors now take 14, without a stack access or a call. Evidence (M4, .NET 11, the copy alone, that loop → this one,
+  median cycles; x64 listed for SSSE3, AVX2 and AVX-512, not timed):
 
   | Elements | Instructions | 8 pairs of buffers in turn | 512 pairs |
   |---|---|---|---|

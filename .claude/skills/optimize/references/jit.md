@@ -29,7 +29,7 @@ where that is so, and its x64 sizes are listings, not throughput.
 
   | reason | limit | fix |
   |---|---|---|
-  | `inline exceeds budget` | the root's time budget, about `(60 + 3 × root IL bytes) × 10`, spent by each inlinee's estimate from its IL size (dead branches included) | move work out of line, or start a new root (a `NoInlining` entry with a local cursor); take IL out of inlinees |
+  | `inline exceeds budget` | `60 + 3 × root IL bytes`, times 10 on .NET 8 and times 22 on .NET 10 and 11, the root's own estimate taken off first. An inline costs `2 × IL bytes - 14`: its whole IL on .NET 8, only the IL the JIT read on .NET 10 and 11 (what stands behind an intrinsic that folds is free there), and nothing where every caller up to the root is `AggressiveInlining` | move work out of line, or start a new root (a `NoInlining` entry with a local cursor); take IL out of inlinees |
   | `too many locals` | the root's local count, inlinee temporaries included (`MAX_LV_NUM_COUNT_FOR_INLINING`, 512 in the JIT sources, unverified) | fewer temporaries per inlinee (struct arguments, `ref` locals), or split the root; a larger root or smaller IL does not help; a branch the importer cannot fold (a test inside a `bool` helper such as `NinoCursor.Own`) imports both arms' inlines and spends their locals: test `typeof` in the method itself |
   | `too deep` | inline depth | flatten forwarders (`default(F).X` → `X`), use an intrinsic instead of a property around one |
   | `too many il bytes` | a callee without `AggressiveInlining` over the size limit | mostly throw helpers and BCL: fine |
@@ -72,42 +72,70 @@ where that is so, and its x64 sizes are listings, not throughput.
   shrank the Arm64 Tier 1 SIMD entry from 1,268 to 100 bytes, but moved singleton writes across a call boundary and
   slowed them in all four local runs; keeping the two unaligned singleton stores in the entry took 128 bytes (Arm64
   only; x64 unmeasured).
-  This holds for a test that folds away too: callers' budgets count an inlinee's whole IL, so a branch for one platform
-  goes in the out-of-line part, never in the inline one. Evidence: `Is64Bit || IsX86 || UnalignedWide32` written in
-  `NinoUnsafe.Copy` changed the x64 code of an ImmutableSortedDictionary write (`NinoBlockCollections.WriteAll` inlined,
-  `Copy` left a call) in an `asm.py` dump with `DOTNET_TieredCompilation=0`; moved into `CopyOver64`, all 990 methods
-  were identical to main (`CopyBlock` keeps Arm64's branch out of `Copy` for the same reason). The root's own IL counts
-  the other way: the JIT sizes a method's whole inlining budget from its IL size (estimate 60 + 3 per IL byte, times
-  10), dead branches included, so a folded test in a root that is otherwise one call (an interceptor) raises the budget
-  and changes what is inlined under it. Never add an option to the default path as a run-time branch, not even a `static
-  readonly` one: decide it at generation time (from the source, or from an MSBuild property as
-  `NinoPrefetchLargeCollections`, now without effect, once did). Evidence: an interceptor `NinoPrefetched.Enabled ? SerializePrefetched(...) :
-  Serialize(...)`, folded at Tier1, made PolymorphicClassArray's `Serialize(in PolymorphicClassBase[], IBufferWriter)`
-  1,060 bytes instead of main's 770 (single-block inlinees 142 to 155; `DOTNET_TieredPGO=0` dumps), while
-  NonGenericBase's 1,112 methods stayed identical.
+  This holds for a test that folds away too: callers' budgets count an inlinee's whole IL (on .NET 10 and 11 all the JIT
+  reads), so a branch for one platform goes in the out-of-line part, never in the inline one. Evidence: `Is64Bit ||
+  IsX86 || UnalignedWide32` written in `NinoUnsafe.Copy` changed the x64 code of an ImmutableSortedDictionary write
+  (`NinoBlockCollections.WriteAll` inlined, `Copy` left a call) in an `asm.py` dump with `DOTNET_TieredCompilation=0`;
+  moved into `CopyOver64`, all 990 methods were identical to main (every size band above 64 bytes stays out of `Copy`
+  for the same reason). The root's own IL counts the other way: the JIT sizes a method's whole inlining budget from its
+  IL size (the table above), dead branches included, so a folded test in a root that is otherwise one call (an
+  interceptor) raises the budget and changes what is inlined under it. Never add an option to the default path as a
+  run-time branch, not even a `static readonly` one: decide it at generation time (from the source, or from an MSBuild
+  property as `NinoPrefetchLargeCollections`, now without effect, once did). Evidence: an interceptor
+  `NinoPrefetched.Enabled ? SerializePrefetched(...) : Serialize(...)`, folded at Tier1, made PolymorphicClassArray's
+  `Serialize(in PolymorphicClassBase[], IBufferWriter)` 1,060 bytes instead of main's 770 (single-block inlinees 142 to
+  155; `DOTNET_TieredPGO=0` dumps), while NonGenericBase's 1,112 methods stayed identical.
 - Add nothing to a method whose inlinee sits at the edge of the JIT's inlining budget, not even code that is dead for
-  the instantiation at hand: the budget is spent by IL size, before branches fold. A wrapper counts: in `NinoRuns.Write`
-  (inlined into every collection's write) call `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` itself, not
-  `NinoUnsafe`'s wrapper or a helper of Nino's around it. Evidence: the pairs-are-elements refactor first tested the run
-  loop through a helper `RunLoop<T, TFormatter>()`; behind the folded block test it was one inlinee more (36 against
-  35 without PGO data) and the top-level write of every block array kept its writer in memory (`ByteIntPairs32` 443 to
-  579 bytes, 10 to 38 stack accesses, `NinoWriteContext.Return` a call; 149 methods worse across the suite), all back to
-  main's code with the intrinsic in place. `NinoBlockCollections.Lanes16` (three
-  inlined copies in `Lanes`) became a call per group on Arm64 when `Lanes` gained a fused bool check (accumulators by
-  reference, two groups a step, or groups returned by value), every lane path 1.4 to 5 times as slow on Neoverse-N2
-  (TupleList and `HashSet<int>` writes included, run 41035440735), while x64 inlined everything. Put the new path in a
-  method of its own and pick it by a `static readonly` (`LanesChecked`, AVX2 only), and check the Tier1 Arm64 listing
-  under qemu (`platforms`, with tiering on: `DOTNET_TieredCompilation=0` listings inlined what Tier1 did not) for `blr`
-  in such a loop. Two groups a step (a smaller loop share for one-vector groups) measured nothing on AVX2 Zen and lost 3
-  to 8 % on `HashSet<int>` writes (run 41052335826): not landed.
-  The same holds for a literal `bool` option on a large parser: keep the default parser's signature and IL unchanged
-  and pass such knowledge through its caller's existing local instead, because the option changes inlining for every
-  other caller. Adding a `compareShortLatin1` bool to `NinoStrings.Read` removed the repeated short miss comparison
-  after folding, but changed fresh generated formatter inlining: `PooledSimpleClass.__ReadBodyFresh` stack accesses
-  rose from 18 to 81, and its new-object caller from 43 to 107 in the FullOpts pooled comparison. The complete
-  string-miss variants and validation are in [vectors-strings.md](vectors-strings.md) (the failed short Latin-1
-  comparison carried through the caller's local, `6723d580`).
+  the instantiation at hand: the budget is spent before branches fold, unless an intrinsic folds them (below). A wrapper
+  counts: in `NinoRuns.Write` (inlined into every collection's write) call
+  `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` itself, not `NinoUnsafe`'s wrapper or a helper of Nino's around
+  it. Evidence: the pairs-are-elements refactor first tested the run loop through a helper `RunLoop<T, TFormatter>()`;
+  behind the folded block test it was one inlinee more (36 against 35 without PGO data) and the top-level write of every
+  block array kept its writer in memory (`ByteIntPairs32` 443 to 579 bytes, 10 to 38 stack accesses,
+  `NinoWriteContext.Return` a call; 149 methods worse across the suite), all back to main's code with the intrinsic in
+  place. `NinoBlockCollections.Lanes16` (then three inlined copies in `Lanes`, now one loop, `NinoGroupPass.Run`) became
+  a call per group on Arm64 when `Lanes` gained a fused bool check (accumulators by reference, two groups a step, or
+  groups returned by value), every lane path 1.4 to 5 times as slow on Neoverse-N2 (TupleList and `HashSet<int>` writes
+  included, run 41035440735), while x64 inlined everything. Put a new path in a method of its own and pick it by a
+  `static readonly` (the 64-byte groups, `WideLanes`), and check the Tier1 Arm64 listing under qemu (`platforms`, with
+  tiering on: `DOTNET_TieredCompilation=0` listings inlined what Tier1 did not) for `blr` in such a loop. Two groups a
+  step (a smaller loop share for one-vector groups) measured nothing on AVX2 Zen and lost 3 to 8 % on `HashSet<int>`
+  writes (run 41052335826): not landed. The same holds for a literal `bool` option on a large parser: keep the default
+  parser's signature and IL unchanged and pass such knowledge through its caller's existing local instead, because the
+  option changes inlining for every other caller. Adding a `compareShortLatin1` bool to `NinoStrings.Read` removed the
+  repeated short miss comparison after folding, but changed fresh generated formatter inlining:
+  `PooledSimpleClass.__ReadBodyFresh` stack accesses rose from 18 to 81, and its new-object caller from 43 to 107 in the
+  FullOpts pooled comparison. The complete string-miss variants and validation are in
+  [vectors-strings.md](vectors-strings.md) (the failed short Latin-1 comparison carried through the caller's local,
+  `6723d580`).
 
+- Fold what is dead for a type before the JIT looks at the calls behind it; only then do they cost no budget (which
+  tests fold that early: "Put the test that removes a branch in the `if` itself", below). An inline whose callers up to
+  the root are all `AggressiveInlining` costs nothing, one below an inline the JIT chose itself (`WriteFixed`,
+  `WriteRun`, `StructFormatterBase.Write`, `NinoRun.KeyAt`, a generated `NestingFormatter`) is charged as the table
+  says, and most collection roots run at the limit: what dead branches use up, `Writer.Flush`, `NinoWriteContext.Return`
+  and `Writer.Pos` at the end of the write are refused for. Five ways, each seen to work (#587, refused inlines of ten
+  probe roots 34 → 25 in all, .NET 11):
+  - Test the instruction set at the call (`Avx512F.IsSupported && WideLanes(...)`), never first thing in the helper.
+  - Test a `static readonly` in the condition itself, not through a local: with `SingleWriteLastByte` in a local
+    `WriteAll` brought eleven dead helpers in (374 inlines in the root instead of 348). A comparison of a count with a
+    constant that means "never" (`int.MaxValue`) does not fold: keep a `bool` beside the threshold
+    (`LanePlan.HasWide`).
+  - Write a test on every element's path out of intrinsics (`Unsafe.SizeOf<IntPtr>() == 8`), which fold while the
+    method is read; behind a property (`Is64Bit`) both branches are read first. `NinoUnsafe.Write` gained by it;
+    `NinoUnsafe.Read` lost (above), so count the refusals before and after.
+  - Split a large helper that has nothing to do for most types into its test and its body (`NinoLayout.ClearPadding`,
+    15 bytes of IL, and `ClearGaps`, 245).
+  - Return first for values that hold references from a helper that only copies values
+    (`RuntimeHelpers.IsReferenceOrContainsReferences<T>()` in `NinoLayout.CopyToWire` and
+    `NinoBlockCollections.WriteAll`): every list of objects inlines both and never copies. A tree whose nodes hold lists
+    of nodes then had its second level inlined whole: SerializeSelfTree 0.82 of the time, 0.80 of the instructions (M4,
+    .NET 11).
+
+  Evidence for the table (#587): roots of 11, 99 and 160 bytes of IL over a tree of `AggressiveInlining` methods below
+  one the JIT chose inlined 836, 3,204 and 4,856 units on .NET 8.0.18 (9 estimates each) and 1,946, 7,492 and 11,336 on
+  .NET 10.0.0 and 11.0.0 (21); leaves of 130 bytes with about 100 behind the intrinsic were inlined 29, 44 and 52 times
+  on .NET 8, 91, 330 and 482 times on .NET 10 and 11.
 - Give an out-of-line kernel one out-of-line entry with its loops inlined into it, and keep that entry at Tier1:
   a size dispatch (`NinoUnsafe.CopyOver64`) that called the vector loop (`CopyVectors`) out of line made two calls per
   copy of 129 bytes to 32 KB, three through `CopyToNew`, where rc.7's inlined `Copy` made one: 100 12-byte structs
@@ -157,7 +185,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   its constructor, and compute those locals first. Why: the JIT always inlines a callee of at most 16 bytes of IL; a
   two-field `ValueTuple` constructor has 15, one of three fields 22, of four 29: a call with its registers in memory
   where the caller's budget or profile says so, and .NET 10 sends a tuple whose fields are assigned from ternaries
-  through the stack every round. Evidence (M4, `NinoBlockCollections.Table64`): 100 `(byte, int)` written took 246
+  through the stack every round. Evidence (M4, the permute of `NinoVectors`): 100 `(byte, int)` written took 246
   instructions in a process that wrote only such arrays and 308 to 314 in one that wrote others too, main's code the
   same; the ternaries 61 to 63 cycles against 32 on .NET 10. So time a kernel for several types and both directions in
   one process as well as alone.
@@ -288,13 +316,28 @@ where that is so, and its x64 sizes are listings, not throughput.
   3.3-3.4 µs too, and with a quarter of the elements (all of the data in L1) the gap stayed at 26 %: it is the larger
   hot code (instruction cache, predictors), so shrink the code each element runs. Cumulative types (one member more
   each) charge that cost to whichever member comes last, in either order.
-- Mark every small helper a read or write path calls `AggressiveInlining`, even one whose arguments are constants
-  and that looks certain to fold: in a large method the JIT's inliner gives up on it. `NinoLanes.Paired`, called
-  with constants in the AVX2 group loop, stayed a call per load and spilled the vectors around it: AVX2 writes took
-  twice as long as SSSE3's. Look for such calls in the Tier1 listing of every ISA a path takes (`--asm`, with
-  `DOTNET_EnableAVX512=0` and `DOTNET_EnableAVX2=0` too). A constructor counts: `NinoRun`'s five-field
-  constructor stayed a call in 11 methods of the benchmark suite (`SimpleTest`, ProfileV2's members) until marked
-  (#355 PR 3, `asm.py compare`).
+- Mark every small helper a read or write path calls `AggressiveInlining`, even one whose arguments are constants and
+  that looks certain to fold: in a large method the JIT's inliner gives up on it. `NinoLanes.Paired`, called with
+  constants in the AVX2 group loop, stayed a call per load and spilled the vectors around it: AVX2 writes took twice as
+  long as SSSE3's. Look for such calls in the Tier1 listing of every ISA a path takes (`--asm`, with
+  `DOTNET_EnableAVX512=0` and `DOTNET_EnableAVX2=0` too). A constructor counts: `NinoRun`'s five-field constructor
+  stayed a call in 11 methods of the benchmark suite (`SimpleTest`, ProfileV2's members) until marked (#355 PR 3,
+  `asm.py compare`). So does a getter: `LanePlan.Phase`, one `typeof` test, stayed a call where the profile had not
+  seen it (#587).
+- Pass a constant distance to an inlined kernel as an integer it adds to the offset of every load and store, never as
+  `ref Unsafe.Add(ref source, distance)`: the JIT keeps the moved `ref` in a register of its own and computes it again
+  every round (a `lea` on x64), where an offset disappears in the addressing mode. Evidence: two groups a round of the
+  lane loop (`INinoGroup.Move(..., int skip, ...)`, x64 listings, #587): AVX2 reads of `(int, long)` 11 → 10
+  instructions a round, of `(long, int, bool)` 14 → 12, writes of `(byte, int)` 18 → 16; AVX-512 14 → 12 and 12 → 10;
+  Arm64's loops the same.
+- Keep a kernel's masks as `static readonly` vector fields, not as elements of a `static readonly` array: a field is a
+  constant, an element two loads that wait for each other (4 to 7 instructions a run; eight reads of one 29-byte block
+  83 → 77 cycles, M4, #587). Then list and time the loop after runs of one or two elements as well: trained by those,
+  the JIT leaves a mask it uses once inside the loop (loaded every round on Arm64, part of the instruction on x64); a
+  second use, the group that ends the run beside the loop, keeps it in a register (200 29-byte blocks 11,049 → 9,465
+  instructions and 2,954 → 2,673 cycles for eight reads).
+- Ask again behind a loop what was known before it, if it is one compare: a `bool` kept over the loop costs a `cset`
+  and its tests (6 to 7 instructions a run), the compare 2 (M4, the group pass, #587).
 
 - Reuse dictionary values by looking up the key between the cursor reads of the two items.
   `NinoDictionary.RefillEntries` shares that lookup and its collision checks between the cursor and reader paths.
@@ -307,8 +350,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   139-162 ns against main's 183-213 and rc.7's 178-198; and store a value read over the current one back only when it
   differs (no write barrier per unchanged string): 123-156 ns. On runners `NinoDeserializePooled` took 0.83-0.92 of
   main's time on every CPU (.NET A/B run 41576130603, 12 rounds a job) and 0.96-1.00 of rc.7's on x64, 1.04 on
-  Neoverse-N2, where neither the string compare below nor `CopyPairs` out of line moved it (1.005, 1.007 against a
-  1.000 floor, run 41593418245; `CopyPairs` out of line made `NinoNodePooled` 1.033). How the refill
+  Neoverse-N2, where neither the string compare below nor the copy of 65 bytes and more out of line moved it (1.005,
+  1.007 against a 1.000 floor, run 41593418245; that copy out of line made `NinoNodePooled` 1.033). How the refill
   copies its `Reader` and the refill probes that were withdrawn: [jit-collections.md](jit-collections.md),
   "Dictionary refill".
 - Compare an unchanged short string read into an existing object inside the out-of-line `ReadStringOver`, never in
@@ -435,7 +478,13 @@ where that is so, and its x64 sizes are listings, not throughput.
   73 → 66 (14.9 → 11.6), a class of eight `T?` members 642 → 486 (91 → 69). What is left is that field, still read in
   the present arm only: a trial that read it on every path of `Reader.ReadNullableRaw` took the `DateTime?` in 39 (not
   landed), one that ruled out the 8-byte `T?` by size first the class in 413 (56), but slowed .NET 8 (the bullet
-  above). Time a nullable or optional member this way as well as present from the start.
+  above). Time a nullable or optional member this way as well as present from the start. An early exit for short runs
+  is such an arm too: with single values taken before `NinoBlockCollections.TryLanes` asked for its plans, a program
+  that first wrote single values kept four `GET_NONGCSTATIC_BASE` calls in the caller, and two 12-byte blocks went from
+  128 to 196 cycles for eight writes (M4, #587).
+- Never let two generic classes read each other's `static readonly` fields while they initialize: the one that starts
+  second sees 0 or null, without an error and depending on who came first. `LanePlan<TDirection>` reads `LanePlan<...,
+  NinoMany>`, so that one asks `LanePlan<..., NinoFew>` directly (#587).
 - List and time a kernel on .NET 8 and 10 too: the benchmarks run on .NET 11 only, and none of these showed there (M4,
   the block kernels):
   - .NET 8: `bool write = typeof(TDirection) == typeof(NinoWrites)` in a local is no constant (43 → 189 cycles for a
@@ -448,18 +497,20 @@ where that is so, and its x64 sizes are listings, not throughput.
   - .NET 10: an empty constant loop with a call in it kept its saved registers. Write `if (Start > 0)` around it (12
     instructions, 26.4 → 21.1 cycles). .NET 8 did the same for a loop of one round with a cold call.
 - Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
-  only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
-  `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
+  only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (the call of
+  `NinoWireVectors.Write` in `NinoBlockCollections.Lanes`: `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors &&
+  RuntimeFeature.IsDynamicCodeSupported`).
 - Put the test that removes a branch in the `if` itself and make it ask about a type: `typeof(TFormatter) ==
   typeof(X)`, `typeof(T).IsValueType`, `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()`, in front of any test that
   is a property, a `static readonly` field or a local. Why: only these fold while the branch is imported, in shared
-  code too. Behind the others the dead branch's calls are inlined first and take the budget, the locals and the depth
-  (20 levels: the write of a tuple in a list held by a class starts at 15) of the path that runs. Evidence (#348, local
-  Arm64 cycles over main 94bbf9f15): with only `FixedSize<T, TFormatter>() >= 0` in front of `NinoSized.Serialize`'s
-  block branch, `NinoScratch.ToArray` became a call in the regular write of an `(int, string)`, 1.08 on .NET 10 and
-  1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof` instead of
-  `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par, and an array
-  of 32 of them on .NET 8 from 403 to 265 cycles.
+  code too. Behind the others the dead branch's calls are inlined first and take the budget (what each costs, and five
+  ways to avoid it: "Fold what is dead for a type before the JIT looks at the calls behind it", above), the locals and
+  the depth (20 levels: the write of a tuple in a list held by a class starts at 15) of the path that runs. Evidence
+  (#348, local Arm64 cycles over main 94bbf9f15): with only `FixedSize<T, TFormatter>() >= 0` in front of
+  `NinoSized.Serialize`'s block branch, `NinoScratch.ToArray` became a call in the regular write of an `(int, string)`,
+  1.08 on .NET 10 and 1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof`
+  instead of `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par,
+  and an array of 32 of them on .NET 8 from 403 to 265 cycles.
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program
@@ -527,6 +578,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   prolog of every call, so keep it in the paths that need it and out of an entry other paths share (the AVX-512
   string writer: a masked helper inside the shared out-of-line entry made 32-63-char writes 1.15 times as long;
   [vectors-strings.md](vectors-strings.md#narrowing-writes)).
+- Expect garbage in the padding of a value that came through a copy: optimized code copies a small struct field by field
+  and, with `SkipLocalsInit`, leaves what the stack held in between. Code that looks at such bytes starts from a cleared
+  local and does not count on the padding: `NinoBlocks.Find` lost a field with padding in 176 of 6,720 probes over a
+  dirtied stack, in none once the local was cleared ([vectors-blocks.md](vectors-blocks.md); #587). Run such a test with
+  `DOTNET_TieredCompilation=0`: Debug code and Tier 0 copy whole structs and never show it.
 - A smaller listing is not a faster one: measure. Reading TimeZoneInfo's two strings through one out-of-line helper
   with two `out` strings cut the listing but put both on the stack: 7.5 to 12.8 % slower on runners. A constant
   parameter at each call site (`share: false`) let the inliner drop the dead branch per caller instead, with the
@@ -570,3 +626,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   `NinoFormatterCache<T>.TryRegister(NinoFormatterBase<T>)` took 34.3 ms against 37.4 ms, 2,277 methods jitted against
   2,396. Count with `DOTNET_JitStdOutFile=f DOTNET_JitDisasmSummary=1` (one line per compiled method, with its code
   size); time `NinoPolymorphic.TryRegister(typeof(X))` over many types, which registers without compiling formatters.
+- **Give a kernel's policy its traits as constants the JIT folds while it reads the IL, and each length class of runs a
+  method of its own.** Why: the first call of an optimized kernel waits for its compilation, and every call inlined
+  into it, those of dead branches included, costs that call about 110,000 instructions or 7 to 16 µs.
+  `Unsafe.SizeOf<TTraits>()`, `X.IsSupported`, `typeof` and constant arguments fold at once; a property of a policy
+  folds only after it was inlined, when both sides of the branch behind it were read and expanded too. So a trait is a
+  bit of an empty struct's size (`StepTraits`, `PassMode`, `PassRound`), a vector is loaded with `Unsafe.As` (no call),
+  and `CopyShort`, `CopyFew` and `CopyMany` of a `NinoVectorPass` compile when a run first takes them. Evidence (#587,
+  M4, .NET 11, first read of 100 bools in a fresh process whose JIT had run): 3.3 ms with properties and one kernel,
+  1.7 ms so (the scan it replaced: 1.1 ms); the first write of 100 `long?` 4.8 ms against 6.7 before, when it compiled
+  several kernels; a process that does one each is level. Count the inlined calls, not the bytes of the listing, where
+  dead calls leave no trace: the `inlinees` line at the head of each `DOTNET_JitDisasm` listing has their number, and
+  the runtime's event pipe lists them (`DOTNET_EventPipeConfig=Microsoft-Windows-DotNETRuntime:0x1000:5`,
+  `MethodJitInliningSucceeded`).

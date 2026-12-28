@@ -17,9 +17,9 @@ namespace Nino.Core.Internal
         /// to its leaves: each with its type and its offset in memory, read from an instance. One bit of each byte's
         /// own offset at a time, every byte of the instance is set to that bit (0 or 1, which a <c>bool</c> keeps), and
         /// the first byte of each value, copied out by reflection, gives that bit of its offset. A <c>Nullable</c>
-        /// (boxed as null or as its value) gives the bit of its flag, which comes first, and its value lies where
-        /// <c>T?</c> and <c>T</c> differ in size, laid out as a <c>T</c> on its own. Null where a field cannot be read
-        /// so (a pointer is read as a <c>Pointer</c>).
+        /// (boxed as null or as its value) gives the bit of its flag, which comes first, and its value lies at its
+        /// place in a <c>T?</c> (<see cref="NullableValueOffset"/>), laid out as a <c>T</c> on its own. Null where a
+        /// field cannot be read so (a pointer is read as a <c>Pointer</c>).
         /// </summary>
         [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "A struct's default instance needs no constructor.")]
         private static List<KeyValuePair<Type, int>> MeasureMemory(Type type, int size)
@@ -318,8 +318,21 @@ namespace Nino.Core.Internal
             if (fields.Length != 2 || fields[0].FieldType != typeof(bool))
                 return null;
             int size = RuntimeSizeOf(underlying);
-            valueOffset = RuntimeSizeOf(nullable) - size;
-            return valueOffset > 0 ? MeasureMemory(underlying, size) : null;
+            valueOffset = NullableValueOffset(RuntimeSizeOf(nullable), size);
+            return MeasureMemory(underlying, size);
+        }
+
+        /// <summary>
+        /// Where a <c>T?</c> of <paramref name="nullableSize"/> bytes whose flag comes first keeps its T of
+        /// <paramref name="size"/> bytes: at T's alignment. The whole is rounded up to that alignment, so the two sizes
+        /// differ by at least one and by less than two of it: by 7 for two ints in 9 bytes, which lie at 4.
+        /// </summary>
+        internal static int NullableValueOffset(int nullableSize, int size)
+        {
+            int offset = 1;
+            while (2 * offset <= nullableSize - size)
+                offset *= 2;
+            return offset;
         }
 
         /// <summary><c>Unsafe.SizeOf</c> of a type known at run time.</summary>

@@ -113,6 +113,7 @@ public class EntryBlockTests
 
     private static void CheckTripletWords<TWord>(int word) where TWord : unmanaged
     {
+        Assert.IsTrue(NinoBlockPlan<(uint, uint, uint), TripletFormatter<TWord>>.Mapped);
         foreach (int count in new[] { 23, 24, 25, 31, 32, 33, 1000, 1001 })
         {
             var source = new (uint, uint, uint)[count];
@@ -140,9 +141,9 @@ public class EntryBlockTests
         private static readonly int Word = Unsafe.SizeOf<TWord>() == 1 ? 0 : Unsafe.SizeOf<TWord>() == 2 ? 1 : 2;
         private static readonly int Offset = NinoBlocks.Find(sizeof(uint), () => Word switch
         {
-            0 => (uint.MaxValue, 0u, 0u),
-            1 => (0u, uint.MaxValue, 0u),
-            _ => (0u, 0u, uint.MaxValue),
+            0 => (NinoBlocks.Marked<uint>(), 0u, 0u),
+            1 => (0u, NinoBlocks.Marked<uint>(), 0u),
+            _ => (0u, 0u, NinoBlocks.Marked<uint>()),
         });
 
         public int FixedSize => sizeof(uint);

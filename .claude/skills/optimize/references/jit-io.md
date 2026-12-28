@@ -12,7 +12,8 @@ Rules in short:
   start; keep `ReadSlice`'s cursor update; build raw spans from `ReadBlock` on byref targets only.
 - In `NinoArrayBufferWriter` copy the prefix in `Grow` with `CopyToNew`, return the rented array from it, keep the
   shared capacity check, the array-backed `WrittenSpan` and the current empty `ToArray`.
-- Short copies: one move for one byte, two overlapping words for two or three, the shared head move for exactly 16.
+- Short copies: two chunks of 8, 4 or 2 bytes that may overlap, one move for one byte, and no test for a size of its own
+  but the one for 16 bytes, which a constant size folds.
 - Streams: delay the prefix copy, keep the growth read one call, measure immediate and suspended completions apart.
 - Sequences: copy what spans segments once, out of line, to the stack up to 1,024 bytes; keep the explicit `TryGet`
   loops, per-segment reservations, `NinoUnsafe.Copy` per segment (the span move where one overlaps), and local
@@ -144,22 +145,16 @@ Rules in short:
   that pattern but gave no stable empty-case gain. Evidence: the early return grew from 63 to 72 IL bytes and from 548
   to 556 Arm64 Tier 1 bytes; the short-branch form used 66 IL bytes and the same Arm64 and x64 sizes as the baseline.
   Exported bytes and allocations matched for zero through 32 KiB.
-- Use one byte move for a one-byte copy and two overlapping short-word moves for two or three bytes, and keep that
-  shared overlapping path rather than exact-width moves. Evidence: `CopyUpTo15` shrank from 172 to 171 IL bytes, the
-  dynamic Arm64 caller grew from 380 to 384 bytes and the x64 cross listing for `ToArray` from 508 to 512; four public
-  export rounds improved by 6–9% at 1–3 bytes with unchanged allocation, direct-copy samples varied, all 80 export
-  patterns and the 0–64 byte offset checks matched, and both targeted suites and netstandard builds passed
-  (`15a5281d`). One word for exactly two bytes and a word plus a byte for exactly three grew `CopyUpTo15` by one IL
-  byte and the dynamic Arm64 and x64 callers by 12 bytes each, and did not improve either size against the
-  identical-binary control in four public export rounds (the 0–64 byte and patterned export probes matched, both
-  targeted suites and netstandard builds passed); the exact-width patch is kept as a probe. Arm64 only; x64
-  unmeasured.
-- Copy exactly 16 bytes with the shared head move and run the tail only above that size, sharing the store rather than
-  returning early. Why: an early return duplicated the head store and grew the dynamic Arm64 caller by 32 bytes.
-  Evidence: sharing the store grew it by 12 bytes and `Copy16To32` by two IL bytes, with unchanged x64 cross listings;
-  the 16-byte public export took 4–7% less time in four rounds at the same 40 B allocation; neighboring sizes and
-  direct timings varied. Alignment, export patterns, targeted tests and netstandard builds passed (`57ca2ebb`). Arm64
-  only; x64 unmeasured.
+- Copy up to 15 bytes as two chunks of 8, 4 or 2 bytes that may overlap, or one byte (`NinoUnsafe.CopyUpTo64`), and add
+  no test for a size of its own there. Evidence: for two and three bytes four public export rounds improved by 6 to 9 %
+  over exact-width moves (`15a5281d`); a word for exactly two bytes and a word plus a byte for exactly three improved
+  neither size and grew every caller. Arm64 only; x64 unmeasured.
+- Keep the test for exactly 16 bytes, and judge every branch of an inlined copy with constant sizes too: a constant
+  folds the test, and only the test tells the JIT that one move is enough. With 16 to 32 bytes always as two overlapping
+  chunks a copy of 16 bytes whose size the program computes took 1.00 of the cycles, so the test looked needless; but
+  generated code copies members of a constant 16 bytes through the same method, and each was then moved twice
+  (SerializePrimitivesArray32 3,352 → 3,620 instructions, 1.06 to 1.09 of the cycles; with the test 3,271 and 0.99)
+  (#587, M4; the test itself 4 to 7 % off the 16-byte export, `57ca2ebb`).
 
 ## Streams
 

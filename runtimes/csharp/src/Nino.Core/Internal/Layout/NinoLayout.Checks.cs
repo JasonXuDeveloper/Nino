@@ -24,13 +24,13 @@ namespace Nino.Core.Internal
             {
                 var checks = new List<int>();
                 if (KeepsDeclarationOrder && !HoldsTabled(type) && AddChecks(type, 0, checks))
-                    return WithSlots(checks, absent);
+                    return WithSlots(checks, size, absent);
                 // Offsets read from an instance, as Compute reads them where the model does not describe the type
                 // (.NET Framework, auto-layout structs inside).
                 checks.Clear();
                 var values = MeasureMemory(type, size);
                 if (values == null)
-                    return WithSlots(checks, absent);
+                    return WithSlots(checks, size, absent);
                 for (int i = 0; i < values.Count; i++)
                 {
                     var value = values[i];
@@ -55,15 +55,15 @@ namespace Nino.Core.Internal
                     checks.Add(kind);
                 }
 
-                return WithSlots(checks, absent);
+                return WithSlots(checks, size, absent);
             }
             catch
             {
-                return WithSlots(new List<int>(), absent);
+                return WithSlots(new List<int>(), size, absent);
             }
         }
 
-        internal static NinoValueChecks WithSlots(List<int> checks, int[] absent)
+        internal static NinoValueChecks WithSlots(List<int> checks, int size, int[] absent)
         {
             if (absent != null)
             {
@@ -85,7 +85,7 @@ namespace Nino.Core.Internal
                 }
             }
 
-            return checks.Count != 0 ? new NinoValueChecks(checks.ToArray(), absent) : null;
+            return checks.Count != 0 ? new NinoValueChecks(checks.ToArray(), size, absent) : null;
         }
 
         private static bool AddChecks(Type type, int offset, List<int> checks)

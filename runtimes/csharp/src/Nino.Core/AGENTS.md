@@ -148,8 +148,9 @@ NinoTreeInput.cs             NinoTreeInput<T>: the sorted items a tree is built 
                              unaligned), for Nino's own packages (Nino.Immutable)
 NinoUnsafe.cs                unaligned little-endian memory access, ReadBool, array allocation, type queries; used by
                              Reader, Writer and generated code
-NinoUnsafe.Copy.cs           NinoUnsafe.Copy and its parts: block copies by size (overlapping moves, vector loops, Arm64
-                             paired loads, Memmove beyond); CopyElements, the one copy of raw values into their storage
+NinoUnsafe.Copy.cs           NinoUnsafe.Copy and its parts, the one ladder of block copies by size: two or four moves
+                             that overlap, one loop of vectors for every width, Memmove beyond; runs that share bytes
+                             are copied right; CopyElements, the one copy of raw values into their storage
 Registration/                what a generated registry calls at startup:
   NinoGeneratedAttribute.cs  [NinoGenerated]: marks an assembly with generated code, names its registry
   INinoRegistry.cs           INinoRegistry: an assembly's generated registry (lazy registration by type id)
@@ -391,17 +392,16 @@ NinoDictionary.Cursor.cs     raw and string cursor reads into new and emptied ma
 NinoDictionary.cs            the dictionary's top layer: reaches the entries, fills and links fresh maps, or merges
                              existing values by key. NinoEntries handles blocks and value runs, NinoItems reads
                              pairs at the entry's field offsets, and ReadNewGuardedPairs handles string-key cursors
-NinoNullables.Spread.cs      flag shuffles, word copies and Arm64 paired slots
-NinoNullables.Pieces.cs      masked wide slots, overlapping pieces and grouped payloads
-NinoNullables.Lanes.cs       vector-width kernels and alignment for tiled slots
-NinoNullables.Write.cs       length, slot payload and conversion writes
-NinoNullables.BoolSlots.cs   bool slot operations and netstandard native hooks
-NinoNullables.Read.cs        validation, private and reused storage, checked bool reads
-NinoNullables.cs             fixed-stride nullable encoding, the slot payload read and the host layout probe
+NinoNullables.cs             fixed-stride nullable encoding: the slot's shape, the host layout probe, and the passes
+                             over slots this CPU has (Internal/Layout/NinoMaskPass, Internal/Validation/NinoCheckPass)
+NinoNullables.Write.cs       length, slot payload (which kernel takes a run), short runs in words, conversion writes
+NinoNullables.Read.cs        the slot payload read: checked while it is copied, or before; bools; rejected runs
+NinoNullables.Pieces.cs      slots a pass does not take (the flag too far from its value, slots of whole vectors, runs
+                             too short to repay it), one by one in overlapping pieces
 BclCollections.cs            runtime-owned collections using their checked views, gathered: SortedSet's tree, LinkedList's
                              ring (Ring) and its nodes linked as read (Links)
 BclDictionaries.cs           runtime-owned concurrent and sorted dictionaries, gathered; SortedList written by one zip
-                             (Zip, the interleave kernels as its layer) and read by one split into its two arrays (Split;
+                             (Zip, the pair kernels as its layer) and read by one split into its two arrays (Split;
                              pairs whose memory is their wire form straight out of the data, SplitInPlace) and
                              published once in order
 ```
@@ -411,18 +411,23 @@ BclDictionaries.cs           runtime-owned concurrent and sorted dictionaries, g
 ```
 NinoBlockBytes.cs            a value's bytes matched to its block's, built once per type for the plans
 NinoBlockCollections.cs      collections of block values (INinoFormatter.BlockMap): whole-block reads and writes, value
-                             by value or through a kernel; prefixes of values as whole vectors (Arm64), where a long
-                             run's groups start (AlignedRun); the other vector paths (.NET 8+) in the files below
-NinoBlockCollections.Groups.cs     AVX-512: groups by two-source permutes, pairs (PerPair)
-NinoBlockCollections.Lanes.cs      groups moved as 16-byte lanes (AVX2, SSSE3, Arm64, Wasm), as LanePlan describes
-NinoBlockCollections.Permute64.cs  values moved by one 64-byte permute each step (AVX-512 VBMI, Arm64 table lookups), a
-                             short run by one 16-byte lookup a store (Arm64)
+                             by value or through a kernel
+NinoBlockCollections.Lanes.cs      which groups a run takes (64-, 32- or 16-byte vectors, a short run by the smallest),
+                             and the values before and after its groups, for plain, bool and signed fields
+NinoGroupPass.cs             the one loop over groups of a few values, for any group and store: rounds, the start on a
+                             vector's boundary, the last group (which always moves and ends with the run, unless the
+                             caller takes the values left); stores that keep what a check needs (NinoSeen)
+NinoSignedLanes.cs           signed fields widened and checked in a vector (DateTimeOffset's minutes): their constants,
+                             the store, and a value alone in 16 bytes
 NinoBlockPlan.cs             NinoBlockPlan<T, TFormatter>: the per-type block plan (the formatter's FixedSize and
                              BlockMap read once), its flags and tables as static
                              fields in initialization order (KernelTables in the netstandard2.1 build)
-NinoBlockPlan.Groups.cs      its AVX-512 group tables (ReadPlan, GroupReads)
-NinoBlockPlan.Lanes.cs       its lane plan (LanePlan)
-NinoLanes.cs                 how LanePlan moves a group: shuffles within 16-byte lanes (SSSE3, AVX2, Arm64, Wasm)
+NinoBlockPlan.Lanes.cs       its lane plans per direction and vector width (LanePlan), as constants, and the group each
+                             one moves (Mover)
+NinoWireVectors.cs           a group of sixteen 32-byte values whose blocks are their first bytes, written as whole packed
+                             vectors (Arm64, .NET 10 and later)
+NinoLanes.cs                 the solver behind them: the windows a group loads, the shuffles within 16-byte lanes or of
+                             whole 64-byte vectors (AVX-512), and the stores, tried by their cost
 ```
 
 ### Internal/Layout/
@@ -430,14 +435,20 @@ NinoLanes.cs                 how LanePlan moves a group: shuffles within 16-byte
 ```
 NinoLayout.cs                canonical (64-bit CoreCLR) layout of raw structs, BCL structs inside them included (tuples,
                              DateTimeOffset, nint): the runtime's probes, Info, padding masks; NinoLayout<T>
+NinoLayout.Values.cs         its values between memory and the wire: blocks copied with their padding cleared, one
+                             value, and the way through the conversion where the runtime lays the type out differently
 NinoLayout.Checks.cs         the fields of a raw type Untrusted mode checks (ValueChecks)
 NinoLayout.Convert.cs        conversion field by field where the runtime differs (x86, Mono, IL2CPP)
 NinoLayout.Measure.cs        offsets read from an instance (MeasureMemory)
 NinoLayoutCore.cs            the struct layout algorithm shared with the generator (RawLayout): NinoLeaf, NinoLayoutModel
                              (one runtime's rules; Canonical), Measure, CoreCLR's auto layout (PlaceAuto)
 NinoMask.Cleared.cs          AVX-512 cleared copies and their tables
-NinoMask.Lanes.cs            lane masks, periods and vector operations
-NinoMask.Copy.cs             masked copy in rounds of whole elements, scalar word loops and absent values
+NinoMask.Copy.cs             which kernel takes a masked copy, the scalar word loops and absent values
+NinoMaskPass.cs              NinoMaskPass: one layout's way through NinoVectorPass, for padding (ForPadding), for the
+                             values of absent nullables (ForAbsent) and for checking both in what was read (ForSlots,
+                             ForBoolSlots): its step, round and tables, and the width it runs in
+NinoMaskSteps.cs             its steps: padding cleared, and where a vector finds the flags of its bytes (FlagsWithin,
+                             FlagsPermuted, FlagsBefore, FlagsAcross, FlagLines)
 NinoMask.cs                  NinoMask: padding, and Nullable values without one, cleared while copying values to the wire
                              (vector masks, 8-byte words; CopyCleared: both in one pass with AVX-512 VBMI and GFNI)
 ObjectFields.cs              an object's fields at byte offsets
@@ -453,9 +464,21 @@ NinoSimd.cs                  managed SIMD CPU policy (HasArm64, Prefer512, AVX-5
 NinoSimd.Text.cs             the managed text kernels: chars narrowed and bytes widened for both encodings (NarrowLong,
                              WidenText), UTF-8 encoded and decoded (three-byte, mixed), Latin-1 compared
 NinoSimd.Text.Legacy.cs      netstandard2.1 numeric-vector text kernels
-NinoSimd.Pairs.cs            packed pair interleave, deinterleave and ordering checks, including the Burst hook
-NinoVectors.cs               INinoVectors: the byte-vector operations of each width (128, 256, 512; Vector<byte> in the
-                             netstandard2.1 build) that the masked copy (NinoMask) and the flag checks (NinoChecks) share
+NinoSimd.Pairs.cs            keys and values between their two arrays and packed pairs (MovePairs): groups of vectors
+                             (zips, or Arm64's lookup in three registers), else a scalar loop; the Burst hook
+NinoSimd.KeyOrder.cs         whether keys ascend: while pairs are split (Arm64), over an array of numbers, over 128-bit
+                             integers
+NinoVectors.cs               INinoVectors: the operations of each width (128, 256, 512; Vector<byte> in the
+                             netstandard2.1 build) that the vector pass, the flag checks (NinoChecks) and the pair
+                             groups share: loads, lookups, tests, zips
+NinoVectorPass.cs            the one way over whole vectors that changes or checks bytes, for every width: its entries,
+                             which of its three methods takes a run, and what creates a pass for a shape
+NinoPairPass.cs              its short runs: up to four vectors from both ends without a loop; longer ones in pairs that
+                             load their tables, the first vector on a boundary and the last pair overlapping
+NinoRoundPass.cs             its long runs: rounds with their tables in registers, the last round or its last two vectors
+                             ending with the run
+NinoVectorPolicies.cs        what a pass is made of: the step (IVectorStep: what becomes of a vector), what the loops load
+                             and keep for it (StepTraits), the mode (PassMode: stored, kept, checked) and the round
 NinoKernelHook.cs            registered native function pointers and call thresholds for Burst and WebGL
 ```
 
@@ -464,6 +487,8 @@ NinoKernelHook.cs            registered native function pointers and call thresh
 ```
 NinoChecks.cs                checks of values Nino never writes (bools other than 0 or 1) where each costs least, and
                              CopyValues, the raw-run kernel of values Nino checks (fused into the copy for new storage)
+NinoCheckPass.cs             the pass that checks fields at a stride by the bits a valid value leaves 0, copying or not:
+                             flags (ForFlags), values with a bound (ForFields)
 NinoLimits.cs                the settings read paths check, frozen as static readonly fields
 NinoSeededHash.cs            SipHash-1-3 comparers for the tables Nino creates in Untrusted mode
 NinoThrow.cs                 throw helpers, out of line (NinoDataException for the data, InvalidOperationException else)
@@ -473,7 +498,7 @@ NinoElementLayouts.cs        NinoElementLayouts<T>: on IL2CPP, arrays Nino creat
                              elements and their length set back, so compiled code never writes past them
 NinoValueChecks.cs           the fields of a raw type Untrusted mode checks (bool, DateTime, decimal, DateOnly, TimeOnly,
                              DateTimeOffset, a NinoNullable<T>'s presence and absent value), checked a field at a time
-                             over a run of values, as vectors with periodic masks on .NET 8+
+                             over a run of values, or all at once by a pass (Plan, .NET 8+)
 ```
 
 ### Internal/Buffers/

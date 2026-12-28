@@ -574,8 +574,8 @@ says which CPUs and cases moved.
   word-at-a-time scalar loop there was slower than the transcoder at Tier1 (a 32-char read 1.36x, a write 1.21x). Suspect this whenever a TC=0 case is several times its Tier1
   time and the order of members changes it.
 - **CPU policy in one place.** Choose by instruction support and vector width. The shared ISA predicates live in
-  `NinoSimd`'s properties (`HasArm64`, `Prefer512`), and a size band shared by several call sites is
-  one named predicate with its constants and its evidence (`NinoUnsafe.IsArm64Short`); only an intrinsic call checks
+  `NinoSimd`'s properties (`HasArm64`, `Prefer512`), and a size band lives in the shared kernel it was measured for,
+  with its constants and its evidence (`NinoUnsafe.CopyOver64`), never at the call sites; only an intrinsic call checks
   its own ISA's `IsSupported` (`AdvSimd.Arm64.IsSupported ? AdvSimd.Arm64.ZipLow(a, b) : Sse2.UnpackLow(a, b)`). Why:
   the codex/nino-audit series wrote the Arm64 short-copy band six times with four ranges and three gates, and spelled
   `!Sse2.IsSupported && AdvSimd.Arm64.IsSupported` by hand beside `HasArm64`.
@@ -642,8 +642,8 @@ says which CPUs and cases moved.
   [blocks](references/vectors-blocks.md): strided runtime entries through the block path, ISA and vector-width gates
   (Ice Lake), Arm64 lane groups on the 16-byte grid, allocate uninitialized only when every byte is written, nothing
   added to `ArrayFormatter` / `ListFormatter.Deserialize`, research the microarchitecture before probing a gap on one
-  CPU, and the Ice Lake attempts not to retry; [copies](references/vectors-copies.md): long copies by width and destination, the
-  Arm64 65-128-byte head and tail, the masked copy; [strings](references/vectors-strings.md);
+  CPU, and the Ice Lake attempts not to retry; [copies](references/vectors-copies.md): the one ladder of every copy,
+  long copies by width and destination, the masked copy; [strings](references/vectors-strings.md);
   [collections](references/vectors-collections.md) (`SortedList`, pair interleave, `PriorityQueue`);
   [multidimensional arrays](references/vectors-multidim.md).
 - **Unity, Burst and IL2CPP** ([references/unity.md](references/unity.md)): a generic formatter takes its type
@@ -674,8 +674,17 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   Linux listings (#587: none of eleven cases' Tier1 methods fell back). The Windows x64 JIT has no such gap, but eight
   callee-saved registers to Linux's five, so its stack accesses read too low for a runner. Compare two dumps only when
   both hold all their Tier1 methods.
-
-
+- **Check a stack access or a call the cross JIT shows inside a CoreLib method before you fix it.** The program under
+  the cross JIT is the Mac's: `X.IsSupported` answers for x64, but the CoreLib it compiles is the Arm64 build, whose
+  methods with `if (Avx.IsSupported)` inside have only the fallback left (`Vector256.Create(low, high)` through the
+  stack), and a `static readonly` has the value the Mac computed (16-byte plans). For the first, compile the assembly
+  with crossgen2 from the NuGet cache against `microsoft.netcore.app.runtime.linux-x64` (`--targetos linux --targetarch
+  x64 --composite --inputbubble`, an `--instruction-set` for each width, `--codegenopt:JitDisasm=...`,
+  `--codegenopt:JitStdOutFile=...`, with a colon): the instruction sequence is the real one, the counts are not, as its
+  `static readonly` fields are loads and it leaves `AggressiveOptimization` methods out. For the second, call the
+  kernel with the wider plan from a scratch project whose assembly name is in Nino.Core's `InternalsVisibleTo`.
+  Evidence (#587): the 32-byte `DateTimeOffset` read showed four stack accesses a round that x64 does not have, the
+  64-byte one had four that it does.
 - x64: `--asm` of `runtimes/csharp/benchmarks/asm/asm.py`, once per ISA (`DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`).
 - Arm64 listings of any case on an x64 machine: `Nino.Benchmark.dll` run directly with `DOTNET_STARTUP_HOOKS` set to
   `asm/jitwarm`'s build, `NINO_JIT_FILTER` to the case, `DOTNET_AltJit='*'`, `DOTNET_AltJitName` the name

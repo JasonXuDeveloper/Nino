@@ -1,0 +1,283 @@
+using System;
+using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
+#endif
+
+namespace Nino.Core.Internal
+{
+    /// <summary>
+    /// The <see cref="NinoVectorPass"/> elements of a layout are copied or checked with: its step, the tables and the round
+    /// these repeat in. <see cref="ForPadding"/> clears the padding. The others give each byte the flag that keeps it (1 or
+    /// 0 in every <c>Nullable</c> the runtime makes) and multiply it by that: <see cref="ForAbsent"/> to clear the values
+    /// without one, <see cref="ForSlots"/> and <see cref="ForBoolSlots"/> to check what was read. Their steps differ in
+    /// where a vector finds the flags. The tables index 16-byte lanes, as every shuffle of bytes does, so one set serves
+    /// the vectors of each width.
+    /// </summary>
+    internal static class NinoMaskPass
+    {
+        /// <summary>
+        /// The pass that clears <paramref name="mask"/>'s zero bytes, in vectors of <paramref name="widest"/> bytes.
+        /// </summary>
+        public static NinoVectorPass ForPadding(byte[] mask, int widest) =>
+            NinoVectorPass.Create(new Padding(mask), widest);
+
+        private readonly struct Padding(byte[] mask) : IPassShape
+        {
+            public NinoVectorPass Create<TVector, TOps>()
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+            {
+                var round = new NinoRound(mask.Length, Unsafe.SizeOf<TVector>());
+                return NinoVectorPass.Create<PaddingCleared<TVector, TOps>, OneTable, Changed, TVector, TOps>(default,
+                    round.Repeat(mask), null, round);
+            }
+        }
+#if NET8_0_OR_GREATER
+
+        /// <summary>A byte no flag keeps: padding.</summary>
+        private const int Never = -1;
+
+        /// <summary>A byte kept whatever the data.</summary>
+        private const int Always = -2;
+
+        /// <summary>
+        /// The pass that clears the padding and the <paramref name="absent"/> values (<see cref="NinoLayout.Info.Absent"/>),
+        /// or null where only a scan of the flags after the copy does: no shuffle of bytes, a <c>Nullable</c> inside
+        /// another's value, flags too far from their values, elements that do not repeat soon enough.
+        /// </summary>
+        public static NinoVectorPass ForAbsent(byte[] mask, int[] absent, int widest)
+        {
+            int[] flags = absent == null || !NinoSimd.Shuffles ? null : FlagOfEach(mask, absent);
+            return flags == null ? null : NinoVectorPass.Create(new Flagged<Changed>(flags, null), widest);
+        }
+
+        /// <summary>
+        /// The pass that checks elements for what every writer leaves: each flag of <paramref name="absent"/> 0 or 1, zeros
+        /// from it to its value, and all of the value where it is 0. <paramref name="tests"/>: the bits of an element's
+        /// other fields that are 0 whatever it holds. Null as for <see cref="ForAbsent"/>, and with such a field in a value.
+        /// </summary>
+        public static NinoVectorPass ForSlots<TMode>(byte[] tests, int[] absent, int widest) where TMode : struct, IPassMode
+        {
+            if (!NinoSimd.Shuffles)
+                return null;
+            // Nothing is kept but by a flag, so what differs from the data is the flags, all other fields, which the tests
+            // tell from each other, and the values without a flag.
+            var flags = new int[tests.Length];
+            Array.Fill(flags, Never);
+            tests = (byte[])tests.Clone();
+            for (int i = 0; i < absent.Length; i += 3)
+            {
+                int flag = absent[i], value = absent[i + 1], end = value + absent[i + 2];
+                if (value <= flag || flags[flag] != Never || tests[flag] is not (0 or 0xFE))
+                    return null;
+                tests[flag] = 0xFE;
+                for (int at = flag + 1; at < end; at++)
+                {
+                    if (tests[at] != 0)
+                        return null;
+                    tests[at] = 0xFF;
+                    if (at >= value)
+                        flags[at] = flag;
+                }
+            }
+
+            return NinoVectorPass.Create(new Flagged<TMode>(flags, tests), widest);
+        }
+
+        /// <summary>
+        /// The pass that checks <c>bool?</c> slots: a flag as it is, a value as its flag leaves it, 0 or 1 both. Null without
+        /// a shuffle of bytes.
+        /// </summary>
+        public static NinoVectorPass ForBoolSlots<TMode>(int widest) where TMode : struct, IPassMode =>
+            NinoSimd.Shuffles
+                ? NinoVectorPass.Create(new Flagged<TMode>(new[] { Always, 0 }, new byte[] { 0xFE, 0xFE }), widest)
+                : null;
+
+        /// <summary>
+        /// For each byte of an element the place of the flag that keeps it (a flag keeps itself), <see cref="Always"/> or
+        /// <see cref="Never"/>. Null where one flag does not tell: a <c>Nullable</c> inside another's value, or a mask
+        /// that keeps some bits of a byte.
+        /// </summary>
+        private static int[] FlagOfEach(byte[] mask, int[] absent)
+        {
+            var flags = new int[mask.Length];
+            for (int i = 0; i < flags.Length; i++)
+            {
+                if (mask[i] is not (0 or 0xFF))
+                    return null;
+                flags[i] = mask[i] == 0 ? Never : Always;
+            }
+
+            for (int i = 0; i < absent.Length; i += 3)
+            {
+                int flag = absent[i];
+                if (flags[flag] != Always && flags[flag] != flag)
+                    return null;
+                flags[flag] = flag;
+                for (int at = absent[i + 1]; at < absent[i + 1] + absent[i + 2]; at++)
+                {
+                    if (flags[at] == Never)
+                        continue;
+                    if (flags[at] != Always)
+                        return null;
+                    flags[at] = flag;
+                }
+            }
+
+            return flags;
+        }
+
+        /// <summary>Elements whose bytes each have a flag that keeps them, and the bits a pass that checks tests.</summary>
+        private readonly struct Flagged<TMode>(int[] flags, byte[] tests) : IPassShape where TMode : struct, IPassMode
+        {
+            /// <summary>An index a shuffle answers with 0.</summary>
+            private const byte Nothing = 0x80;
+
+            public NinoVectorPass Create<TVector, TOps>()
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+            {
+                int length = flags.Length, width = Unsafe.SizeOf<TVector>();
+                var round = new NinoRound(length, width);
+                if (!round.IsShort)
+                    return null;
+                // Whether flags keep every byte (nothing is kept whatever the data), and whether the first byte alone does.
+                bool all = Array.IndexOf(flags, Always) < 0, first = all && Array.TrueForAll(flags, flag => flag <= 0);
+                // A store across two 64-byte lines costs about as much as the operations that find the flags at any phase.
+                var lines = tests == null && first && width == NinoVectorPass.Line && length is 8 or 16 or 24
+                    ? Lines() : null;
+                if (all && Vector128<byte>.Count % length == 0)
+                    return Within<TVector, TOps>(round, lines);
+                if (first && length == FlagsPermuted.Length && width == Vector256<byte>.Count && !Avx512F.IsSupported)
+                    return Permuted(round);
+                // A value that lies its own size behind its flag: found there from every place in a lane that size leads
+                // to. Else a flag in its values' lane, for elements of whole lanes.
+                foreach (int size in new[] { 1, 2, 4, 8, 0 })
+                    if (Before<TVector, TOps>(round, size) is { } before)
+                        return before;
+                return all ? Across<TVector, TOps>(round, lines) : null;
+            }
+
+            /// <summary>
+            /// Where the flag of the byte <paramref name="at"/> bytes into a run is in that byte's 16-byte lane, below 0 in
+            /// one before it. Lanes start <paramref name="phase"/> bytes into the run.
+            /// </summary>
+            private int Place(int at, int phase) =>
+                flags[at % flags.Length] - at % flags.Length + (at - phase) % 16;
+
+            private NinoVectorPass Within<TVector, TOps>(NinoRound round, NinoVectorPass lines)
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+            {
+                var index = new byte[Vector128<byte>.Count]; // every lane's
+                for (int at = 0; at < index.Length; at++)
+                    index[at] = flags[at % flags.Length] < 0 ? Nothing : (byte)Place(at, 0);
+                return NinoVectorPass.Create<FlagsWithin<TVector, TOps>, OneTable, TMode, TVector, TOps>(
+                    new FlagsWithin<TVector, TOps>(flags.Length), round.Repeat(index), round.Repeat(tests), round,
+                    onBoundary: lines);
+            }
+
+            private NinoVectorPass Permuted(NinoRound round)
+            {
+                var index = new byte[round.Row];
+                for (int at = 0; at < index.Length; at++)
+                {
+                    // A vector's flags are looked up in the 32 bytes from its first element on: two elements' flags.
+                    int vector = at - at % round.Width, next = vector - vector % flags.Length + flags.Length;
+                    index[at] = flags[at % flags.Length] < 0 ? Nothing : at < next ? (byte)0 : (byte)8;
+                }
+
+                return NinoVectorPass.Create<FlagsPermuted, OneTableBehind, TMode, Vector256<byte>, NinoVectors256>(default,
+                    index, round.Repeat(tests), round, 2 * FlagsPermuted.Length);
+            }
+
+            /// <summary>
+            /// The pass whose vectors look back <paramref name="size"/> bytes, with two rows of tables for each place in a
+            /// lane they can start at (the multiples of it; the run's start alone for 0): the indices, then 1 for each byte
+            /// kept whatever the data, the flags too. Null where some flag is not there.
+            /// </summary>
+            private NinoVectorPass Before<TVector, TOps>(NinoRound round, int size)
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+            {
+                int row = round.Row, places = size == 0 ? 1 : 16 / size;
+                var tables = new byte[places * 2 * row];
+                for (int k = 0; k < places; k++)
+                    for (int at = k * size; at < row; at++)
+                    {
+                        int own = at % flags.Length, to = k * 2 * row + at, place = Place(at, k * size) + size;
+                        bool kept = flags[own] == Always || flags[own] == own;
+                        if (!kept && flags[own] >= 0 && place is < 0 or > 15)
+                            return null;
+                        tables[to] = kept || flags[own] < 0 ? Nothing : (byte)place;
+                        tables[to + row] = kept ? (byte)1 : (byte)0;
+                    }
+
+                return NinoVectorPass.Create<FlagsBefore<TVector, TOps>, TwoTablesBehind, TMode, TVector, TOps>(
+                    new FlagsBefore<TVector, TOps>(size, 2 * row), tables, round.Repeat(tests), round);
+            }
+
+            /// <summary>
+            /// The pass whose tables are the indices of the flags in a vector's own lanes and, behind them, of those in the
+            /// 16 bytes before each; null where some flag is further. Arm64 looks both up at once: its first indices count
+            /// from the 16 bytes before.
+            /// </summary>
+            private NinoVectorPass Across<TVector, TOps>(NinoRound round, NinoVectorPass lines)
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+            {
+                int row = round.Row;
+                bool carries = round.Width == Vector128<byte>.Count, atOnce = carries && AdvSimd.Arm64.IsSupported;
+                var tables = new byte[2 * row];
+                for (int at = 0; at < row; at++)
+                {
+                    bool kept = flags[at % flags.Length] >= 0;
+                    int place = Place(at, 0), before = place + 16;
+                    if (kept && before < 0)
+                        return null;
+                    tables[at] = kept && atOnce ? (byte)before : kept && place >= 0 ? (byte)place : Nothing;
+                    tables[row + at] = kept && place < 0 ? (byte)before : Nothing;
+                }
+
+                return atOnce ? Across<TVector, TOps, OneTableCarried>(tables, round, lines)
+                    : carries ? Across<TVector, TOps, TwoTablesCarried>(tables, round, lines)
+                    : Across<TVector, TOps, TwoTablesBehind>(tables, round, lines);
+            }
+
+            private NinoVectorPass Across<TVector, TOps, TTraits>(byte[] tables, NinoRound round, NinoVectorPass lines)
+                where TVector : struct
+                where TOps : struct, INinoVectors<TVector>
+                where TTraits : struct, IStepTraits =>
+                NinoVectorPass.Create<FlagsAcross<TVector, TOps, TTraits>, TTraits, TMode, TVector, TOps>(default, tables,
+                    round.Repeat(tests), round, onBoundary: lines);
+
+            /// <summary>
+            /// The pass of <see cref="FlagLines"/>, two rows of tables for each 4-byte place in an element a line can start
+            /// at: the indices of the 32-bit lanes that hold each lane's flag (0 to 15 in the line before, 16 to 31 in its
+            /// own), then the bytes kept.
+            /// </summary>
+            private NinoVectorPass Lines()
+            {
+                int length = flags.Length;
+                var round = new NinoRound(length, NinoVectorPass.Line);
+                int row = round.Row;
+                var tables = new byte[length / 4 * 2 * row];
+                for (int phase = 0, to = 0; phase < length; phase += 4, to += 2 * row)
+                    for (int at = 0; at < row; at++)
+                    {
+                        if (at % 4 == 0)
+                            BitConverter.TryWriteBytes(tables.AsSpan(to + at),
+                                16 + at % round.Width / 4 - (phase + at) % length / 4);
+                        tables[to + row + at] = flags[(phase + at) % length] < 0 ? (byte)0 : (byte)0xFF;
+                    }
+
+                return NinoVectorPass.Create<FlagLines, TwoTablesCarried, Changed, Vector512<byte>, NinoVectors512>(
+                    new FlagLines(length, 2 * row), tables, null, round, round.Bytes + NinoVectorPass.Aligned);
+            }
+        }
+#endif
+    }
+}

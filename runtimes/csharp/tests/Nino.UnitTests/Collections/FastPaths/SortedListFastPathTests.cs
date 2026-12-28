@@ -320,7 +320,7 @@ public class SortedListFastPathTests
 
         static void Check<TKey, TValue>() where TKey : unmanaged where TValue : unmanaged
         {
-            foreach (int count in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65 })
+            foreach (int count in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257 })
             {
                 int a = System.Runtime.CompilerServices.Unsafe.SizeOf<TKey>();
                 int b = System.Runtime.CompilerServices.Unsafe.SizeOf<TValue>();

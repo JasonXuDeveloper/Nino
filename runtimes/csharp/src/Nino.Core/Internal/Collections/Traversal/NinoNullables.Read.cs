@@ -1,14 +1,11 @@
 using System;
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
-#endif
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+#endif
 
 namespace Nino.Core
 {
@@ -22,7 +19,7 @@ namespace Nino.Core
             ReadPrechecked(ref MemoryMarshal.GetReference(destination), destination.Length, ref reader, storage);
 
         /// <summary>
-        /// <see cref="ReadPrechecked(Span{T?}, ref Reader)"/> of <paramref name="count"/> elements from
+        /// <see cref="ReadPrechecked(Span{T?}, ref Reader, Storage)"/> of <paramref name="count"/> elements from
         /// <paramref name="item"/>.
         /// </summary>
         internal static void ReadPrechecked(ref T? item, int count, ref Reader reader, Storage storage)
@@ -31,71 +28,22 @@ namespace Nino.Core
             ref byte src = ref reader.UnsafeAdvance(bytes);
             if (count == 0)
                 return;
-            if (NinoLimits.Untrusted)
-            {
-                ReadUntrusted(ref item, ref src, count, bytes, fresh: storage == Storage.Fresh);
-                return;
-            }
-            if (typeof(T) == typeof(bool) && count == 1)
-            {
-                ReadSingleBool(ref src, ref Unsafe.As<T?, bool?>(ref item));
-                return;
-            }
-
-            if (Raw)
-            {
-                ref byte destination = ref Unsafe.As<T?, byte>(ref item);
-                if (!TryReadRawSlots(ref destination, ref src, count, bytes, storage))
-                    RejectRawSlots(ref destination, ref src, count, bytes);
-                return;
-            }
-
-            NinoChecks.Flags(ref src, count, Stride);
-
+            bool fresh = storage == Storage.Fresh;
             if (typeof(T) == typeof(bool))
             {
-                                ref bool? booleans = ref Unsafe.As<T?, bool?>(ref item);
-#if NET8_0_OR_GREATER
-                if (count < Vector128<ushort>.Count)
-                {
-                    if (count >= Vector64<ushort>.Count && TryReadShortBoolSlots(ref src, ref booleans, count, bytes))
-                        return;
-                    ReadBoolValues(ref src, ref booleans, count);
-                    return;
-                }
-
-                if (NativeBoolSlots)
-                {
-                    ref byte target = ref Unsafe.As<bool?, byte>(ref booleans);
-                    nint distance = Unsafe.ByteOffset(ref src, ref target);
-                    if (distance <= -bytes || distance >= bytes)
-                    {
-                        ref ushort source = ref Unsafe.As<byte, ushort>(ref src);
-                        ref ushort destinationSlots = ref Unsafe.As<byte, ushort>(ref target);
-                        if (NinoSimd.Prefer512 && count >= Vector512<ushort>.Count)
-                            ReadBoolSlots<Vector512<ushort>, BoolSlots512>(ref source, ref destinationSlots, count);
-                        else if (Vector256.IsHardwareAccelerated && count >= Vector256<ushort>.Count)
-                            ReadBoolSlots<Vector256<ushort>, BoolSlots256>(ref source, ref destinationSlots, count);
-                        else if (Vector128.IsHardwareAccelerated)
-                            ReadBoolSlots<Vector128<ushort>, BoolSlots128>(ref source, ref destinationSlots, count);
-                        else
-                            ReadBoolSlots<ulong, BoolSlotsWord>(ref source, ref destinationSlots, count);
-                        return;
-                    }
-                }
-#else
-                if (count >= NinoKernelHook.MinBoolSlots &&
-                    TryReadNativeBoolSlots(ref src, ref booleans, count, bytes))
-                    return;
-#endif
-                // Keep the original conversion loop for long reads outside the vector path.
-                if (count <= 1024)
-                {
-                    ReadBoolValues(ref src, ref booleans, count);
-                    return;
-                }
+                ReadBools(ref Unsafe.As<T?, bool?>(ref item), ref src, count, fresh);
+                return;
             }
 
+            if (LiesAsWire)
+            {
+                ref byte destination = ref Unsafe.As<T?, byte>(ref item);
+                if (!TryReadSlots(ref destination, ref src, count, bytes, fresh))
+                    RejectSlots(ref destination, ref src, count, bytes);
+                return;
+            }
+
+            CheckSlots(ref src, count);
             for (int i = 0; i < count; i++)
             {
                 ref byte slot = ref Unsafe.Add(ref src, i * Stride);
@@ -104,198 +52,207 @@ namespace Nino.Core
                     : default(T?);
             }
         }
+#if NET8_0_OR_GREATER
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void CheckUntrustedSlots(ref byte slots, int count) =>
-            NinoChecks.Slots(ref slots, count, Stride, Offset);
+        /// <summary>The passes of reads, apart from those of writes: a type that is only written builds none.</summary>
+        private static class Reads
+        {
+            /// <summary>
+            /// The pass that copies slots and checks all this mode asks of them; null where a check comes first (no vectors,
+            /// a T with fields to check, slots laid out otherwise).
+            /// </summary>
+            public static readonly NinoVectorPass Slots =
+                NativeBoolSlots ? NinoMaskPass.ForBoolSlots<CheckedChange>(NinoVectorPass.Widest)
+                : !Raw ? null
+                : NinoLimits.Untrusted ? ForStrict<ComparedCopy>()
+                : NinoCheckPass.ForFlags<CheckedCopy>(Stride, NinoVectorPass.Widest);
 
+            /// <summary>The fewest bytes <see cref="Slots"/> takes.</summary>
+            public static readonly int From = Slots?.Least ?? int.MaxValue;
+
+            /// <summary>Whether the flags are all it checks, and lie alike in every 16 bytes: where these are.</summary>
+            public static readonly bool Tile = Raw && !NinoLimits.Untrusted && Slots != null && 16 % Stride == 0;
+
+            public static readonly Vector128<byte> Flags = Tile ? NinoCheckPass.FlagsOf(Stride) : default;
+
+            /// <summary><see cref="Slots"/> of bools without the copy, for storage in use.</summary>
+            public static readonly NinoVectorPass Bools =
+                NativeBoolSlots ? NinoMaskPass.ForBoolSlots<Checked>(NinoVectorPass.Widest) : null;
+
+            /// <summary>The check Untrusted mode asks for, alone (<see cref="NinoChecks.ValidSlots"/>).</summary>
+            public static readonly NinoVectorPass Strict = NinoLimits.Untrusted ? ForStrict<Compared>() : null;
+
+            private static NinoVectorPass ForStrict<TMode>() where TMode : struct, IPassMode =>
+                NinoMaskPass.ForSlots<TMode>(new byte[Stride], new[] { 0, Offset, Stride - Offset }, NinoVectorPass.Widest);
+        }
+#endif
+
+        /// <summary>
+        /// Reads slots that are their elements' memory. False for an invalid one, after some may have been stored
+        /// (<see cref="RejectSlots"/>).
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryReadRawSlots(ref byte destination, ref byte src, int count, int bytes, Storage storage)
+        private static bool TryReadSlots(ref byte destination, ref byte src, int count, int bytes, bool fresh)
         {
 #if NET8_0_OR_GREATER
-            if (Vector128.IsHardwareAccelerated && (uint)(bytes - 16) <= 48 &&
-                NinoChecks.TryFlagMask(Stride, out var shortMask) &&
-                (bytes <= 32 || Vector256.IsHardwareAccelerated))
-                return bytes > 32
-                    ? NinoChecks.CopyFlagWindow<Vector256<byte>, NinoVectors256>(ref destination, ref src, bytes, shortMask)
-                    : NinoChecks.CopyFlagWindow<Vector128<byte>, NinoVectors128>(ref destination, ref src, bytes, shortMask);
-
-            if (storage == Storage.Fresh && count <= 4 && VectorPayload)
-                return NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: false);
-
-            // One pass checks and copies, into fresh storage too; x64 lines its stores up with the target.
-            if (Vector128.IsHardwareAccelerated && count >= 128 &&
-                NinoChecks.TryFlagMask(Stride, out var mask))
-                return !AdvSimd.Arm64.IsSupported
-                    ? NinoChecks.CopyFlagsLinedBest(ref destination, ref src, bytes, mask)
-                    : NinoChecks.CopyFlagsBest(ref destination, ref src, bytes, mask);
-
-            // Aliased calls and failed checks fall through to the shared flag check and diagnostic.
-            if (Stride == 24 && storage == Storage.Reused && count >= 128 && BitConverter.IsLittleEndian &&
-                Vector128.IsHardwareAccelerated &&
-                NinoChecks.CopyFlagsLined24Best(ref destination, ref src, bytes))
-                return true;
+            if (Reads.Tile && (uint)(bytes - 16) <= 16)
+                return NinoChecks.CopyWindow<Vector128<byte>, NinoVectors128>(ref destination, ref src, bytes, Reads.Flags);
+            if (bytes >= Reads.From && (fresh || !NinoUnsafe.Overlap(ref src, ref destination, (uint)bytes)))
+                return Reads.Slots.TryCopy(ref destination, ref src, (uint)bytes);
 #else
-            if (count >= NinoKernelHook.MinNullableSlots && NativeSlots &&
-                TryReadNativeSlots(ref src, ref destination, count, bytes, strict: false))
-                return true;
+            if (Raw && NativeSlots && count >= NinoKernelHook.MinNullableSlots)
+            {
+                int copied = NinoKernelHook.TryNullableSlots(ref src, ref destination, null, Stride,
+                    NinoLimits.Untrusted ? Offset : 0, count);
+                if (copied >= 0)
+                    return copied != 0;
+            }
 #endif
-            if (!NinoChecks.ValidFlags(ref src, count, Stride))
+            if (!ValidSlots(ref src, count))
                 return false;
-
+            if (NinoLayout<T>.Checks is { } checks)
+                NinoLayout.Check(checks, ref Unsafe.Add(ref src, Offset), count, Stride, typeof(T));
             NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);
             return true;
         }
 
+        /// <summary>
+        /// Whether each slot's flag is 0 or 1 and, in Untrusted mode, all bytes up to its value 0, and the value's too where
+        /// it has none.
+        /// </summary>
+        private static bool ValidSlots(ref byte src, int count)
+        {
+            if (!NinoLimits.Untrusted)
+                return NinoChecks.ValidFlags(ref src, count, Stride);
+#if NET8_0_OR_GREATER
+            nuint bytes = (uint)(count * Stride);
+            if (Reads.Strict is { } pass && bytes >= (uint)pass.Least)
+                return pass.Valid(ref src, bytes);
+#endif
+            return NinoChecks.ValidSlots(ref src, count, Stride, Offset, Stride - Offset);
+        }
+
+        /// <summary>Throws where <see cref="ValidSlots"/> is false.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void CheckSlots(ref byte src, int count)
+        {
+            if (!ValidSlots(ref src, count))
+                InvalidSlots(ref src, count);
+        }
+
+        internal static void CheckUntrustedSlots(ref byte slots, int count) => CheckSlots(ref slots, count);
+
         // A reused array cannot retain invalid slots, and an uninitialized array cannot expose old bytes.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RejectRawSlots(ref byte destination, ref byte src, int count, int bytes)
+        private static void RejectSlots(ref byte destination, ref byte src, int count, int bytes)
         {
             Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
+            InvalidSlots(ref src, count);
+        }
+
+        private static void InvalidSlots(ref byte src, int count)
+        {
             NinoChecks.Flags(ref src, count, Stride);
+            // Every flag is valid (or no longer what was checked, in memory its owner changes).
+            if (NinoLimits.Untrusted)
+                NinoThrow.InvalidSlot();
             NinoThrow.InvalidPresence(2);
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadUntrusted(ref T? item, ref byte src, int count, int bytes, bool fresh)
+        /// <summary>
+        /// Reads <c>bool?</c> slots, every flag checked before a value is stored and every value before those after it: a
+        /// rejected read leaves storage in use with the slots in front of the first invalid value.
+        /// </summary>
+        private static void ReadBools(ref bool? item, ref byte src, int count, bool fresh)
         {
-            if (typeof(T) != typeof(bool) && NinoLayout<T>.IsCanonical &&
-                NullableLayout<T>.HasValueOffset == 0 && NullableLayout<T>.ValueOffset == Offset &&
-                Unsafe.SizeOf<T?>() == Stride)
-            {
-                ref byte destination = ref Unsafe.As<T?, byte>(ref item);
-#if NET8_0_OR_GREATER
-                if (fresh && count <= 4 && VectorPayload && NinoLayout<T>.Checks == null)
-                {
-                    if (NinoChecks.CopyVectorSlots(ref src, ref destination, count, Offset, strict: true))
-                        return;
-                    Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
-                    NinoChecks.InvalidSlot(ref src, count, Stride);
-                }
-
-                if (Raw && Stride == 16 && Offset is 1 or 2 or 4 or 8 && BitConverter.IsLittleEndian &&
-                    (AdvSimd.Arm64.IsSupported || Sse2.IsSupported))
-                {
-                    nint distance = Unsafe.ByteOffset(ref src, ref destination);
-                    if (distance <= -bytes || distance >= bytes)
-                    {
-                        if (NinoChecks.CopySlots16(ref src, ref destination, count, Offset))
-                            return;
-                        Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
-                        NinoChecks.InvalidSlot(ref src, count, Stride);
-                    }
-                }
-#else
-                if (count >= NinoKernelHook.MinNullableSlots && NativeSlots && Raw &&
-                    TryReadNativeSlots(ref src, ref destination, count, bytes, strict: true))
-                    return;
+            // TryReadBools checks the flags as well, but not the bytes of an absent value.
+            bool flagsFirst = NinoLimits.Untrusted;
+            int read = 0;
+#if !NET8_0_OR_GREATER
+            flagsFirst |= count >= NinoKernelHook.MinBoolSlots; // a kernel checks the values alone
 #endif
-                if (!NinoChecks.ValidSlots(ref src, count, Stride, Offset, Stride - Offset))
-                {
-                    Unsafe.InitBlockUnaligned(ref destination, 0, (uint)bytes);
-                    NinoChecks.InvalidSlot(ref src, count, Stride);
-                }
-                if (NinoLayout<T>.Checks is { } checks)
-                    NinoLayout.Check(checks, ref Unsafe.Add(ref src, Offset), count, Stride, typeof(T));
-                NinoUnsafe.CopyToNew(ref destination, ref src, (uint)bytes);
+            if (flagsFirst)
+                CheckSlots(ref src, count);
+#if !NET8_0_OR_GREATER
+            if (NativeBoolSlots && count >= NinoKernelHook.MinBoolSlots)
+                read = CopyKernelBools(ref Unsafe.As<bool?, byte>(ref item), ref src, count);
+#endif
+            item = ref Unsafe.Add(ref item, read);
+            ref byte rest = ref Unsafe.Add(ref src, read * Stride);
+            if (TryReadBools(ref Unsafe.As<bool?, byte>(ref item), ref rest, (uint)((count - read) * Stride), fresh))
                 return;
-            }
+            if (!flagsFirst)
+                CheckSlots(ref src, count);
+            ReadBoolValues(ref item, ref rest, count - read);
+        }
 
-            NinoChecks.Slots(ref src, count, Stride, Offset);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadBoolValues(ref bool? item, ref byte src, int count)
+        {
             for (int i = 0; i < count; i++)
             {
                 ref byte slot = ref Unsafe.Add(ref src, i * Stride);
-                Unsafe.Add(ref item, i) = slot != NinoWire.Null
-                    ? NinoLayout<T>.Read(ref Unsafe.Add(ref slot, Offset))
-                    : default(T?);
-            }
-        }
-
-#if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryReadShortBoolSlots(ref byte source, ref bool? destination, int count, int bytes)
-        {
-            if (!NativeBoolSlots)
-                return false;
-
-            ref byte target = ref Unsafe.As<bool?, byte>(ref destination);
-            nint distance = Unsafe.ByteOffset(ref source, ref target);
-            if (distance > -bytes && distance < bytes)
-                return false;
-
-            ref ushort from = ref Unsafe.As<byte, ushort>(ref source);
-            ref ushort to = ref Unsafe.As<byte, ushort>(ref target);
-            if (NinoSimd.HasArm64)
-                ReadShortBoolSlots<Vector64<ushort>, BoolSlots64>(ref from, ref to, count);
-            else
-                ReadShortBoolSlots<ulong, BoolSlotsWord>(ref from, ref to, count);
-            return true;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        private static void ReadShortBoolSlots<TVector, TSlots>(ref ushort source, ref ushort target, int count)
-            where TVector : struct
-            where TSlots : struct, IBoolSlots<TVector>
-        {
-            // Four slots, then the last four (overlapping): 4 to 7 slots.
-            ReadBoolGroup<TVector, TSlots>(ref source, ref target, 0);
-            if (count > 4)
-                ReadBoolGroup<TVector, TSlots>(ref source, ref target, (uint)(count - 4));
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
-        internal static void ReadBoolSlots<TVector, TSlots>(ref ushort source, ref ushort target, int count)
-            where TVector : struct
-            where TSlots : struct, IBoolSlots<TVector>
-        {
-            nuint lanes = (uint)(Unsafe.SizeOf<TVector>() / sizeof(ushort));
-            nuint last = (uint)count - lanes;
-            for (nuint i = 0; i < last; i += lanes)
-                ReadBoolGroup<TVector, TSlots>(ref source, ref target, i);
-            ReadBoolGroup<TVector, TSlots>(ref source, ref target, last);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadBoolGroup<TVector, TSlots>(ref ushort source, ref ushort target, nuint offset)
-            where TVector : struct
-            where TSlots : struct, IBoolSlots<TVector>
-        {
-            var pairs = TSlots.Normalize(Unsafe.ReadUnaligned<TVector>(
-                ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref source, offset))));
-            if (TSlots.HasInvalidValues(pairs))
-            {
-                // Use the scalar order for the first invalid value and any preceding stores.
-                ReadBoolValues(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref source, offset)),
-                    ref Unsafe.As<ushort, bool?>(ref Unsafe.Add(ref target, offset)), Unsafe.SizeOf<TVector>() / sizeof(ushort));
-                return;
-            }
-
-            Unsafe.WriteUnaligned(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref target, offset)), pairs);
-        }
-#endif
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadSingleBool(ref byte source, ref bool? destination)
-        {
-            byte flag = source;
-            if (flag > 1)
-                NinoThrow.InvalidPresence(flag);
-
-            destination = flag != NinoWire.Null
-                ? NinoUnsafe.CheckedBool(Unsafe.Add(ref source, Offset))
-                : default(bool?);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadBoolValues(ref byte source, ref bool? item, int count)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                ref byte slot = ref Unsafe.Add(ref source, i * Stride);
                 Unsafe.Add(ref item, i) = slot != NinoWire.Null
                     ? NinoUnsafe.CheckedBool(Unsafe.Add(ref slot, Offset))
                     : default(bool?);
             }
         }
+
+        /// <summary>
+        /// Reads <c>bool?</c> slots where all are valid. False for the others, storage in use as it was.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryReadBools(ref byte destination, ref byte src, nuint bytes, bool fresh)
+        {
+            if (!NativeBoolSlots)
+                return false;
+            if (bytes < sizeof(ulong))
+            {
+                // Read before anything is stored, so the storage may lie over the slots.
+                ulong slots = bytes < sizeof(uint)
+                    ? NinoUnsafe.Read<ushort>(ref src)
+                    : NinoUnsafe.Read<uint>(ref src) |
+                        (ulong)NinoUnsafe.Read<uint>(ref Unsafe.Add(ref src, bytes - sizeof(uint))) << 32;
+                if (InvalidBools(slots) != 0)
+                    return false;
+                slots = Kept(slots);
+                if (bytes < sizeof(uint))
+                {
+                    NinoUnsafe.Write(ref destination, (ushort)slots);
+                    return true;
+                }
+
+                NinoUnsafe.Write(ref destination, (uint)slots);
+                NinoUnsafe.Write(ref Unsafe.Add(ref destination, bytes - sizeof(uint)), (uint)(slots >> 32));
+                return true;
+            }
+
+            if (!fresh && NinoUnsafe.Overlap(ref src, ref destination, bytes))
+                return false;
+#if NET8_0_OR_GREATER
+            if (bytes >= (uint)Reads.From)
+            {
+                if (fresh)
+                    return Reads.Slots.TryCopy(ref destination, ref src, bytes);
+                if (!Reads.Bools.Valid(ref src, bytes))
+                    return false;
+                Flagged.Copy(ref destination, ref src, bytes);
+                return true;
+            }
+#endif
+            nuint last = bytes - sizeof(ulong);
+            ulong invalid = InvalidBools(NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref src, last)));
+            for (nuint at = 0; at < last; at += sizeof(ulong))
+                invalid |= InvalidBools(NinoUnsafe.Read<ulong>(ref Unsafe.Add(ref src, at)));
+            if (invalid != 0)
+                return false;
+            CopySlotWords(ref destination, ref src, bytes);
+            return true;
+        }
+
+        /// <summary>The bits of four <c>bool?</c> slots that are 0 in valid ones: a value without a flag is anything.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong InvalidBools(ulong word) =>
+            word & 0x00FE_00FE_00FE_00FE | Kept(word) & 0xFE00_FE00_FE00_FE00;
     }
 }

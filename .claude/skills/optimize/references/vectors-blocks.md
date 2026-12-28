@@ -17,7 +17,9 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 - Write a runtime's strided entries through the block path (runners).
 - On Arm64 move values over 8 bytes in partial lane groups on the 16-byte grid; read values over 16 bytes in groups
-  that fill whole memory vectors and check their bools in those loads (runners).
+  that fill whole memory vectors and check their bools as those are stored (runners).
+- Describe a new shape to the one solver as windows, lookups and stores; it gives the one loop over groups a plan at
+  every width. Never write a loop for a shape (M4; the 64-byte plans rebuilt in #587 owe their runner numbers).
 - Select the width by hardware acceleration and the permute by VBMI support. Compare the same cases
   across runners and source placements, especially the 8370C.
 - Allocate uninitialized only where every byte, padding included, is written; add nothing to `ArrayFormatter` or
@@ -29,8 +31,9 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   code-generation results: none gained repeatably with SIMD on (M4).
 - Specialize the one-item block write only through an 8- to 16-byte prefix of two word stores plus one mapped byte;
   keep the write countdown (M4 timings; offline x64 listings).
-- Start the groups of a run on a boundary only from 1,024 bytes on, search for the step to it, and keep every whole
-  group in the loop (M4; x64 unmeasured).
+- Start the groups of a run on a boundary only from 1,024 bytes on and search for the step to it (M4; x64 unmeasured).
+- End a run of groups with one that always moves; in a run of 6 KB and more it too goes by the loop's own instructions
+  (M4; x64 unmeasured).
 - Move a short run whole in one method, the values after its last group included, and test a checked read's
   accumulators before anything that may call (M4 timings; x64 listings).
 - On Arm64 write 128 or more 32-byte values with a 17- to 31-byte prefix as whole wire vectors on the 16-byte grid (M4;
@@ -38,31 +41,37 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 
 ## Permutes and lane groups
 
-- Send short 32-byte identity-prefix values through the AVX2 pair loop from eight elements on. Cache its
-  padding mask in the block plan and keep the last value's two bounded loads and shuffle in the same method.
-  At 32 values the loop takes 15 full pairs, one full-width load backed by the final value, and one bounded
-  tail. The warmed AVX2 and AVX-512 x64 cross-JIT listings were optimized Tier 1, 104 bytes with no
-  stack memory operands or calls. Each pair takes nine instructions, including two memory-source `vpand`
-  instructions and two stores. The older mixed-ISA `CopyPrefix` fell back to MinOpts in the cross-JIT.
-  The optimized x64-v3 ReadyToRun listing confirmed the caller's cutoff change from 64 to 8 and the
-  original SSSE3 loop's ten instructions per value. Use that listing for the baseline instruction shape.
-  Local Arm64 medians against 881f24a88 were 37.92–38.28 ns versus 38.14–40.52 ns for `FiveTuples32`;
-  the production Arm64 read still uses the two-item short prefix loop. Measure throughput on native x64.
+- Give values whose block is their first bytes vectors of their own, none of them shuffled, where packed vectors would
+  be no fewer (`NinoLanes.Apart`, a plan like the others): four 25- to 31-byte blocks of 32-byte values are four
+  32-byte vectors on AVX2, two are four 16-byte ones on Arm64 and SSSE3; a read clears the bytes past the block with an
+  AND. What a vector stores past its value the next value's vectors store again: groups go in ascending order, and at
+  least one value is left to the plan of one value, whose second vector ends with the block (`LanePlan.MovesOne`). Why:
+  one store more costs less than the lookups or the lane blend of a packed vector. On a tie take the closed group on
+  Arm64, where a one-register lookup costs what the AND does and no value is left alone (eight reads of eight 15-byte
+  blocks 106 cycles against 123, M4), and the values apart on x64, where shuffles wait for one port (not timed).
+  Evidence: one rule in place of three loops for this shape (#587). M4 cycles before → after: `FiveTuples1000` read
+  2,656 → 2,439, 200 29-byte blocks read 2,934 → 2,748 (eight reads) with 0.85 of the instructions, 100 written level
+  with 0.76 of them, 39-byte blocks of 40-byte values, which had no plan, 5,754 → 3,647. x64 listings: 12 instructions
+  for four values both ways, no stack access. On Haswell eight loads before eight overlapping stores wrote
+  `FiveTuples1000` in 1.41 µs against 1.51-1.57 by packed lane groups (`eba6fe25f`), and two 128-bit stores a value
+  lost on `FiveTuples32`: the runners owe the number for four loads and four stores.
 
-- Check the actual short read loop before adding an array fast path. Arm64 Tier 1 for `FiveTuples32` has one
-  payload-length check, the normal small-array allocation, then `CopyPrefix`'s 128-bit loop. A separate
-  block-array entry regressed; passing the checked count in place of recovering the array length gave mixed
-  results. Within the Arm64 prefix loop, mask two full trailing loads at a time when a further value keeps
-  both loads in bounds. The last one or two values use the bounded shuffle and still zero all padding.
-  `FiveTuples32` read 34–36 ns against 35–40 ns over four alternating local pairs. `FiveTuples1000` still
-  takes its longer block path. The LuminPack format copies 32-byte values while Nino expands 29-byte records.
-  During the merge of 8422ee43d, the two-value and precomputed-mask one-value loops took 38.50–38.93 ns and
-  38.71–39.03 ns, respectively, over three alternating Arm64 processes. The 1,000-value case took
-  737–748 ns and 731–746 ns through the same long-block path. Keep the two-value loop. The earlier one-value
-  trial emitted `ldp` and `and` and took 37.10–37.60 ns against 40.45–41.05 ns at 30e65ac55. Inlining that
-  baseline prefix loop removed a call but had no repeatable gain.
+- Check the actual short read loop before adding an array fast path. For `FiveTuples32` on Arm64 a separate block-array
+  entry regressed, passing the checked count in place of recovering the array's length gave mixed results, and inlining
+  the loop removed a call without a repeatable gain (M4, alternating processes). The LuminPack format copies 32-byte
+  values there while Nino expands 29-byte records.
 
-- Do not align a run of lane groups below 1,024 bytes (`NinoBlockCollections.AlignedRun`); from there on search for the
+- Move every block map through one plan and one loop: `NinoLanes` gives for a group of values the windows to load, the
+  lookups of each vector and the places to store (1 to 4 vectors of 16, 32 or 64 bytes), `LanePlan` makes JIT-time
+  constants of them, and `NinoBlockCollections.Lanes` with `NinoGroupPass.Run` is the loop; what a type needs beside it
+  is a policy of the store (its bools' check, a signed field: vectors-checks.md). Why: the AVX-512 groups, the
+  three-window word plans, the pair permutes, the lane groups, the short runs and the blocks that are their values'
+  first bytes had twelve loops and three kinds of plan, and each new shape added one. A plan with 64-byte vectors is
+  made of whole words where it can (`vpermd`, `vpermt2d`), of any bytes with VBMI. Evidence: `Internal/Blocks` 1,200
+  lines shorter; the solver and the 64-byte rules it replaced give the same group and vector count for 583 layouts, and
+  24-byte values with 12- or 20-byte blocks newly get a word plan without VBMI; on the M4 runs of 1,000 written and
+  read in 0.54 to 1.01 of the cycles; the 64-byte plans have run in software only (#587).
+- Do not align a run of lane groups below 1,024 bytes (`NinoGroupPass.AlignedRun`); from there on search for the
   step to the boundary (`PastBoundary`), never compute it from the address. Why: a store across two cache lines costs about
   a cycle, the way to the boundary 10 to 20: every load and store after a computed step waits for the writer's position
   (a modular inverse in #355 slowed the 32 int/long pairs the same way), a searched one mispredicts a branch where
@@ -71,62 +80,62 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   102.6 / 99.8 / 106.8, 400 268 / 253 / 262; at one address 200 values took 137-141 unaligned and 107 aligned. x64 is
   unmeasured: check 32 to 100 pairs there first. Time such a choice through the public entry that computes the address:
   a probe that knew its addresses early showed 1.3 times the speed where `Serialize` took up to 1.8 times as long.
-- Keep every whole group of a long run in the loop: the first pass through the loop's own instructions, then back to the
-  boundary, and a group of its own at the end only for values left over. Why (not understood, only measured): on the M4
-  one 16-byte store to the destination by another instruction before the loop made the loop 40 % slower into memory
-  outside L1 (718 → 1,004-1,031 cycles per 16 KB over 512 buffers); loads before it and the way it ends cost nothing.
-  Evidence (1,000 values through the public entry, a group before and after the loop → in it): `(int, long)` reads
-  1,114 → 1,005 cycles over 512 arrays and 905 → 817 over 64, writes of 1,001 767 → 715, `(byte, int)` reads of 1,001
-  1.21 times as fast; `DeserializeIntLongPairs1000` had lost 6 % with fewer instructions. Into one array all forms are
-  level: time a loop also into memory outside L1, every build writing the same buffers (with a set of buffers each, two
-  copies of one build differed by 3 to 27 %).
-- For the remaining x64 HashSet gap, check the plan's source-vector count before changing the caller.
-  `GroupMasks` accepts two source vectors per output, while LuminPack 2.0.0-rc.3 compacts a 12-byte stride into
-  four-byte values using three source vectors and two cascaded dword permutes on AVX-512.
-- For a block map that selects one aligned word from a 12-byte stride, use three whole loads and two two-source
-  dword permutes where `Avx512F.IsSupported` and `NinoSimd.Prefer512`. Keep the shared lane writer on AVX2.
-  The rejected eight-word AVX2 loop used three full-width `vpermd` and two blends. The Haswell Tier 1 baseline
-  at `f8d554873` uses one `vperm2i128` with two lane-local `vpshufb` in its 13-instruction steady loop per eight
-  values, including four source reads. Count 64 instructions through the call to `WriteRaw`, 25 more through its
-  call to `Lanes`, then `50 + 9k` to the first payload store for a nonzero alignment skip of `k` entries.
-  The candidate's vector loop only loads from the source, so an internal
-  store-to-load forwarding stall is unlikely. In run 48845041860, the AVX2-only EPYC 7763 had base/head ratios
-  of 0.58 and 0.59 for HashSet and RandomIntSet, while AVX-512 runners ranged from 1.25 to 1.82. Keep the
-  existing Arm64 lane kernel. The `ld3` and four-way scalar trials both lost to it in alternating Arm64 runs.
+- Move every group of a run of 6 KB and more by the loop's own instructions, the first one before the boundary and the
+  last one, which ends with the run, included (`NinoGroupPass.Run`; `NinoUnsafe.MinUninitializedArrayBytes`: a new
+  array of that size is memory nobody has written). Why (not understood, only measured): on the M4 one 16-byte store to
+  the destination by another instruction made the loop 40 % slower into memory outside L1 (718 → 1,004-1,031 cycles per
+  16 KB over 512 buffers); loads there cost nothing. Evidence, the first group (1,000 values through the public entry,
+  beside the loop → in it): `(int, long)` reads 1,114 → 1,005 cycles over 512 arrays and 905 → 817 over 64, writes of
+  1,001 767 → 715, `(byte, int)` reads of 1,001 1.21 times as fast; the last group (eight reads into new arrays): 200
+  29-byte blocks 7,168 → 5,941, 1,000 15-byte ones 13,888 → 12,426, 1,000 `(int, long)` 13,620 → 12,209, nothing where
+  it overlaps the group before it. Under 6 KB a last group in the loop is 3 % slower, a group beside it reuses the
+  masks the loop keeps in registers. Into one array all forms are level: time a loop also into memory outside L1 and
+  into new arrays, every build writing the same buffers (with a set of buffers each, two copies of one build differed
+  by 3 to 27 %).
+- End a run with a group that always moves, never behind a test whether the groups before it reached the end. Why: runs
+  of changing lengths mispredict that test, a value moved twice costs 1 to 1.6 cycles. Evidence (M4, eight reads of one
+  to eight 29-byte blocks): 354 cycles with the test, 301 without. A plan that leaves values to be moved alone anyway
+  leaves the rest to them (`LanePlan.LeavesRest`). Dropped (M4, eight writes or reads): values apart in groups that
+  step back for the last ones, four 25-byte blocks 157 → 170 cycles; two values always alone, one of them stored twice,
+  three 29-byte blocks 150 → 158; the odd value of a closed group alone, 199 to 203 blocks 6,231/5,987/6,145 →
+  6,622/6,517/6,567.
+- For a block map that selects one aligned word from a 12-byte stride (a `HashSet<int>`'s entries), use three whole
+  loads and two two-source dword permutes (a plan's third window, `Avx512F.IsSupported`), as LuminPack 2.0.0-rc.3 does;
+  two loads cannot fill 64 bytes. Keep the shared lane writer on AVX2: the rejected eight-word AVX2 loop used three
+  full-width `vpermd` and two blends against one `vperm2i128` with two lane-local `vpshufb` in the 13-instruction steady
+  loop per eight values. In run 48845041860, the AVX2-only EPYC 7763 had base/head ratios of 0.58 and 0.59 for HashSet
+  and RandomIntSet, while AVX-512 runners ranged from 1.25 to 1.82. Keep the existing Arm64 lane kernel: the `ld3` and
+  four-way scalar trials both lost to it in alternating Arm64 runs.
 - Keep the existing top-level writer for fixed-width arrays. The #355 trial reserved the final buffer slice with
   the sized formatter and advanced the buffer after writing. On local Arm64 the 1,000 byte/int pairs were mixed
   and the 1,000 int/long pairs slowed in both rounds, with identical wire bytes.
   Skipping the alignment search for writes up to 512 bytes helped the 32 int/long pairs locally, but the byte/int
   control lost ground against LuminPack in both Arm64 rounds. The bytes matched. Since then every run under 1,024
-  bytes skips it (`AlignedRun`, above), and short runs of small values take one lookup per store (below).
+  bytes skips it (`AlignedRun`, above).
 - Compare record widths before comparing the array kernels. LuminPack's generated byte/int and int/long writers
   select a native storage tag on local Arm64 and copy 8 and 16 bytes per item respectively. Its five-tuple writer
   selects the unmanaged array path and copies 32. Nino's corresponding strides on the wire are 5, 12 and 29.
   On local Arm64, squeezing the final compact byte/int lookup store to eight bytes lost to the existing loop.
-- For short 32-byte values with a contiguous wire prefix longer than 16 bytes, copy two complete values per Arm64
-  loop using paired stores. The full stores overlap only within the reservation and the final value gets bounded
-  stores. This took the 32 five-tuples from 37–42 ns to 25–26 ns on local Arm64 with identical bytes. Extending the
-  loop to longer arrays did not give a repeatable gain (from 128 values on: whole wire vectors, the next bullet). On
-  AVX-512, two exactly bounded write groups can also run without an alignment search. This candidate covers the 32
-  int/long pairs and still needs native x64 measurement.
 - On Arm64 write a run of 128 or more 32-byte values whose blocks are their first 17 to 31 bytes as whole wire vectors
-  on the 16-byte grid (`NinoBlockCollections.WritePrefixVectors`, .NET 10+ on CoreCLR). Sixteen blocks are as many
-  16-byte vectors as a block has bytes, each a load inside one value or an `ext` of one value's end and the next one's
-  start: a store per vector, none overlapping, in `stp` pairs. Why: the gain is the grid, not the instructions (29-byte
-  values, 1,000 of them, cycles a value: 1.15-1.35 on the grid, 1.45-1.54 off it, lane groups 1.50-1.55, memmove of
-  the same bytes 1.25-1.30). Evidence (M4, .NET 11, 8 placements): `FiveTuples1000` writes 1,625 → 1,199 cycles (1.36
-  times main's speed), `FiveTuples100000` 278,200 → 250,735 (1.11); 65 to 96 values lose or break even, 128 gain 3 to
-  11 %. llvm-mca, cycles a value: Neoverse-N2 2.03 → 1.50, V2 and V3 2.02 → 1.25, N1 3.02 → 3.19; the runners owe the
-  numbers. Address a round from its middle: an unaligned vector access more than 255 bytes ahead costs a `mov`.
+  on the 16-byte grid (`NinoWireVectors`, a group of sixteen values under the shared loop; .NET 10+ on CoreCLR).
+  Sixteen blocks are as many 16-byte vectors as a block has bytes, each a load inside one value or an `ext` of one
+  value's end and the next one's start: a store per vector, none overlapping, in `stp` pairs. Why: the gain is the
+  grid, not the instructions (29-byte values, 1,000 of them, cycles a value: 1.15-1.35 on the grid, 1.45-1.54 off it,
+  lane groups 1.50-1.55, memmove of the same bytes 1.25-1.30). Evidence (M4, .NET 11, 8 placements): `FiveTuples1000`
+  writes 1,625 → 1,199 cycles (1.36 times main's speed), `FiveTuples100000` 278,200 → 250,735 (1.11); 65 to 96 values
+  lose or break even, 128 gain 3 to 11 %. llvm-mca, cycles a value: Neoverse-N2 2.03 → 1.50, V2 and V3 2.02 → 1.25, N1
+  3.02 → 3.19; the runners owe the numbers. Address a round from its middle: an unaligned vector access more than 255
+  bytes ahead costs a `mov`.
 - Do not write `(int, long)` runs through one two-register lookup per store or as five whole vectors on Arm64 before an
   N2 runner says so: llvm-mca gives 8.65 / 4.39 / 6.52 / 4.39 and 7.22 / 4.02 / 5.22 / 4.02 cycles per 64 bytes on
   N1 / N2 / V1 / V2 against the lane groups' 8.05 / 5.64 / 6.44 / 5.64, but on the M4 1,000 pairs were level with main
   and 100,000 are bound by memory (the bytes read and written, copied alone, take the same time). Not built.
 - Give a short run one method that moves all of it with the plan's constants, the values after the last group included,
-  instead of a driver, a shuffle per value and a scalar rest with a test and a call each. On Arm64 up to 64 small values
-  take one table lookup per store (`ShortPlan`, `PermuteShort`), and the lane drivers move the whole run
-  (`NinoBlockCollections.Lanes.cs`, `MoveEach`). Evidence (M4, .NET 11, public entry, geometric mean of the speed
-  against the branch before it, runs of 1-3 / 4-8 / 9-24 / 25-64 values; 0.98 to 1.07 from 200 values on):
+  instead of a driver, a shuffle per value and a scalar rest with a test and a call each. Close the group for that: its
+  last window ends with its last value and its last store with the last target, so any run from one group on is whole
+  groups, the last one ending with the run. Evidence (M4, .NET 11, public entry, geometric mean of the speed against the
+  branch before it, runs of 1-3 / 4-8 / 9-24 / 25-64 values; 0.98 to 1.07 from 200 values on), first with a plan of its
+  own for up to 64 small values:
 
   | Values | Reads | Writes |
   |---|---|---|
@@ -137,20 +146,20 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   | (long, bool, long) | 1.29 / 1.31 / 1.19 / 1.08 | 1.20 / 1.17 / 1.16 / 1.05 |
 
   On x64 (listings only) the AVX2 `(int, long)` driver went from 162 to 94 instructions for writes and from 113 to 67
-  for reads, `WriteEach` from 65 to 48.
+  for reads, `WriteEach` from 65 to 48. One closed plan for every length then replaced the two (#587; cycles against
+  them, 8 / 16 / 32 / 100 values): `(byte, int)` written 0.98 / 0.97 / 0.97 / 0.95 and read 0.94 / 0.96 / 0.98 / 0.96,
+  `(int, long)` written 0.85 / 0.94 / 0.95 / 0.98 and read 0.87 / 0.96 / 0.99 / 1.00, `(long, bool, long)` written
+  0.83 / 0.91 / 0.87 / 0.94 and read 0.72 / 0.77 / 0.80 / 0.85; only `(byte, short)` writes lose, 1.5 cycles a call at
+  8. Dropped there: groups of eight `(byte, short)` instead of six, which cost no store more: eight took 0.91 of the
+  cycles, six and seven 1.3 to 1.4 times, as they no longer filled a group and moved one at a time.
+- Let a run too short for the plan of 32-byte vectors take the one of 16-byte ones, and only a run below that one's
+  group go value by value (`TryLanes` asks for 64-byte groups, 32- or 16-byte ones, one 64-byte vector of few values,
+  16-byte ones). Each question is a constant or one compare in the condition itself, or the paths a type never takes
+  cost its collections their inlining budget (`jit.md`, "Fold what is dead for a type") (#587).
 - Test a checked read's vector accumulators right after its last group, before anything that may call. Why: no vector
   register survives a call on x64, so one test at the end of the method keeps them on the stack around every cold
   call. Evidence (x64 listings of the `(int, bool)` read driver): AVX2 129 instructions with 2 stack accesses → 93 with
   none, AVX-512 87 with 8 → 70 with none.
-- Copy long 32-byte identity-prefix runs on AVX2 with batches of eight loads before the overlapping stores.
-  Start a batch only when another item follows it, then use the bounded prefix tail. Keep the short writer and
-  applicable AVX-512 groups and pairs. FiveTuples has a contiguous 29-byte wire prefix, so it needs no shuffle.
-  canada's Tier 1 baseline called the general lane kernel on the long array. The four-value overlap trial was
-  near parity. Using two 128-bit stores per item lost on FiveTuples32. The outlined eight-value writer brought
-  the 1,000-item write to about 1.41 µs on Haswell, against 1.51–1.57 µs for feat. This is about 1.4 ns per item.
-  The isolated Arm64 short run had identical CopyPrefix instructions and only relocated addresses in the caller.
-  The AVX-512 VBMI pair plan requires at least three values, so a 29-byte wire stride cannot take it. A new
-  two-value VBMI path still needs native throughput evidence.
 
 - Write a runtime's strided entries (a `HashSet<T>`'s or `Dictionary<K, V>`'s entry array) through the block path
   (the storage elements, `NinoSetEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value, at their offsets in the
@@ -169,13 +178,11 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   cost `HashSet<int>` writes before), a scalar pair of 8-byte loads with the bool put in by `bfi` 1.34, a 16-byte load
   with the bool loaded into lane 14 (`ld1` lane) 1.20.
 - Read values over 16 bytes whose blocks never fill whole vectors in four of memory in groups that fill whole memory
-  vectors (`ReadPlan.Group`: 8 24-byte values in three vectors, each one `vpermt2b` of two 64-byte loads, aligned
-  stores), and check their bools in those loads (`ReadPlan.Checks`: OR `load & 0xFE-at-bools` into one accumulator,
-  test once, the strided pass only to name the bad one). Evidence (GitHub runners, run 40935400095, n=12): 1,000
-  `Waypoint`s deserialize in 0.77-0.85 times the time on EPYC 7763 and 9V74, Xeon 8370C and Neoverse-N2. Rejected: one
-  64-byte load permuted into 128 bytes of memory per four values (`vpermb` twice, overlapping stores), 1.3 to 1.4
-  times the time of lane groups on a local AVX-512 Xeon. Not built: the same fused check in Arm64's lane groups, whose
-  windows overlap per output vector (an AND and ORR per window against the strided pass's one load per bool).
+  vectors (8 24-byte values in three vectors, each one `vpermt2b` of two 64-byte loads, aligned stores), and check their
+  bools in the same pass (vectors-checks.md, "Bools"; the strided scan only names the bad one). Evidence (GitHub
+  runners, run 40935400095, n=12): 1,000 `Waypoint`s deserialize in 0.77-0.85 times the time on EPYC 7763 and 9V74, Xeon
+  8370C and Neoverse-N2. Rejected: one 64-byte load permuted into 128 bytes of memory per four values (`vpermb` twice,
+  overlapping stores), 1.3 to 1.4 times the time of lane groups on a local AVX-512 Xeon.
 - Rust's fixed-size blocks: `optimize-runtimes`, references/blocks.md.
 
 ## Per-CPU gates and Ice Lake
@@ -194,15 +201,15 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   145 ns, a zero-masking load `Avx512BW.MaskLoad` instead of the `vpand` 147, unaligned 167-287) ran no faster than
   32-byte ones (144) and slower than Memmove (122) (`MaskKernelProbe`, run 40935400095): a zero-masking load buys
   nothing there, nor locally on Emerald Rapids (1.06 against 1.07 of Memmove). Keep the 64-byte write groups
-  (`Permute64x2`, vpermt2d) on Ice Lake: 32-byte ones (vpermt2d ymm, AVX-512VL) took 0.76-0.79 of their time in a
-  native-buffer probe there (`TuplePackProbe`, run 41159851472: 167-173 ns against 220-226), yet in the benchmark
-  1,000 `(int, long)` serialized 4.5 % slower on the 8370C (234 to 245 ns, n=12, every round above 1.0; run
+  (`NinoVectors512.PermuteTwo`, vpermt2d) on Ice Lake: 32-byte ones (vpermt2d ymm, AVX-512VL) took 0.76-0.79 of their
+  time in a native-buffer probe there (`TuplePackProbe`, run 41159851472: 167-173 ns against 220-226), yet in the
+  benchmark 1,000 `(int, long)` serialized 4.5 % slower on the 8370C (234 to 245 ns, n=12, every round above 1.0; run
   41164356389). Ice Lake's VM there pays heavily for loads across cache lines (a 32-byte copy loop of 16,000 bytes
   from 8 bytes past a line: 430 ns, aligned 222, Memmove 160; 64-byte: 377 and 190): a probe kernel with fixed
   alignments does not predict the case, whose list and buffer land where the process puts them. MemoryPack's copy
   there is bimodal by alignment (117 or 250 ns in the probe, 112 in the case).
 - Judge a group-write case that is bimodal across processes by the source array's alignment before suspecting the
-  code: `WriteGroups` aligns the destination and loads the source wherever the array lies, so a 1,000-entry
+  code: 64-byte write groups align the destination and load the source wherever the array lies, so a 1,000-entry
   `HashSet<NinoNullable<int>>` or `Dictionary<int, int>` (16-byte entries, 8-byte blocks) took 85-93 ns with the
   entries' data on a 64-byte boundary and 106-121 ns elsewhere, the same in base and head (the 1.2 times of #426 and
   #429; local, Emerald Rapids, pinned arrays bucketed by `address % 64`). Aligning the source first where it can be
@@ -258,22 +265,24 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   (`NinoElements.CopiedWhole`), or it hands stale heap memory to `MemoryMarshal.AsBytes` or a raw re-serializer: block
   reads write a padded value's padding as zero (`NinoBlockCollections.ReadOne` clears a value before `ReadBlock`;
   AVX-512's `vpermb`/`vpermt2b` read only an index's low bits, so their padding bytes are masked with a `vpand` per
-  vector, `ReadPlan.Keeps`, `KeepMemory64`; pshufb, tbl and Arm64's lookups write 0 for index 0x80 by themselves), and
-  the tests read into 0xFF-filled and recycled 0xCC memory and compare every byte
-  (`BlockStructTests.ReadsWriteEveryByte`; without the masks they fail on AVX-512). Values read a field at a time
-  (Untrusted mode, `ReadSize` -1) keep a zeroed array. Evidence: rejected first with the padding unwritten (Waypoints
-  0.68-0.76 times main's time); landed with it written, together with the read groups above (run 40935400095). Where
-  the read can still reject the data after the allocation (a bool of a block: `NinoBlockPlan<T, TFormatter>.Rejects`),
-  `NinoBlockCollections.ReadAll` reads them out of line under a try/finally that clears the values when it throws
-  (`ReadRejecting`; `audit-security`). Never allocate those arrays zeroed instead: 1,000 Waypoints read into a new
-  array took 1.15 to 1.27 times as long (A/B run 41110873514, every CPU). Add nothing to `ArrayFormatter` or
-  `ListFormatter.Deserialize`, not even a test that folds in Release: they recurse through collections nested in
-  themselves, and Debug builds (CI's Windows unit tests, 1 MB stacks) compile every branch and keep a temp per call. A
-  test of a static field and an out-of-line call there grew the two frames from 672 + 448 to 768 + 576 bytes
-  (`DOTNET_JitDisasm` under Debug, `sub rsp`) and 400 nested `List<SelfArrays[]>` ran out of stack on Windows
-  (`SelfNestingCollectionTests`, main e2e28fe7). In Release the same test through an inlined method returning a
-  constant, though it folded, made `ArrayFormatter<int, ...>` stop inlining `NinoElements.Read` into the
-  ImmutableHashSet, ImmutableDictionary, ReadOnlyCollection and Memory<int> reads (1 stack access to 15, `asm.py`).
+  vector, `NinoLanes.Pads`; pshufb, tbl and Arm64's lookups write 0 for index 0x80 by themselves), and the tests read
+  into 0xFF-filled and recycled 0xCC memory and compare every byte (`BlockStructTests.ReadsWriteEveryByte`, and
+  `LanePlanTests` for every plan at every width on any host; without the masks they fail). A software form of such a
+  permute must drop the index's high bits too, or the tests pass without a mask that AVX-512 needs (a 64-byte read of
+  `DateTimeOffset`s missed one for a while, #587). Values read a field at a time (Untrusted mode, `ReadSize` -1) keep a
+  zeroed array. Evidence: rejected first with the padding unwritten (Waypoints 0.68-0.76 times main's time);
+  landed with it written, together with the read groups above (run 40935400095). Where the read can still reject the
+  data after the allocation (a bool of a block: `NinoBlockPlan<T, TFormatter>.Rejects`), `NinoBlockCollections.ReadAll`
+  reads them out of line under a try/finally that clears the values when it throws (`ReadRejecting`; `audit-security`).
+  Never allocate those arrays zeroed instead: 1,000 Waypoints read into a new array took 1.15 to 1.27 times as long (A/B
+  run 41110873514, every CPU). Add nothing to `ArrayFormatter` or `ListFormatter.Deserialize`, not even a test that
+  folds in Release: they recurse through collections nested in themselves, and Debug builds (CI's Windows unit tests, 1
+  MB stacks) compile every branch and keep a temp per call. A test of a static field and an out-of-line call there grew
+  the two frames from 672 + 448 to 768 + 576 bytes (`DOTNET_JitDisasm` under Debug, `sub rsp`) and 400 nested
+  `List<SelfArrays[]>` ran out of stack on Windows (`SelfNestingCollectionTests`, main e2e28fe7). In Release the same
+  test through an inlined method returning a constant, though it folded, made `ArrayFormatter<int, ...>` stop inlining
+  `NinoElements.Read` into the ImmutableHashSet, ImmutableDictionary, ReadOnlyCollection and Memory<int> reads (1 stack
+  access to 15, `asm.py`).
 - Skip the initial clear for large canonical raw serialization results (ad425fcc). The layout write fills the entire
   array and clears padding. Keep the small direct allocation and use the shared 6 KiB cutoff.
 - Keep empty fixed-stride writes on the shared counted reservation. The Arm64 caller already combines the element-byte
@@ -442,10 +451,9 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
     from 440 to 434 bytes in `WriteAll`, and from 2,257 to 2,245 in the array formatter, but introduced a
     `CORINFO_HELP_MEMCPY` call in the single-item path. Four local rounds for each shape had no stable timing gain, 0
     B allocations, and byte-identical writes at offsets 0, 1 and 7.
-  - Express those stores through the existing `NinoUnsafe` unaligned helpers. `WriteAll` shrank from 121 to 112 IL
-    bytes without changing the measured Arm64 Tier 1 or offline x64 machine-code sizes or introducing a copy helper
-    call. Four rounds for each shape had variable timings and 0 B allocation. Wire bytes matched at offsets 0, 1 and
-    7, and targeted .NET 8/10 tests passed with hardware intrinsics on and off (`fe927629`).
+  - Write those stores as `Unsafe.ReadUnaligned<ulong>` and `WriteUnaligned`. The `NinoUnsafe` helpers saved 9 IL bytes
+    and gave the same machine code (`fe927629`), but every collection that inlines `WriteAll` pays for each helper out
+    of its inlining budget, also where the path is dead (#587; `jit.md`, "Inlining budget").
 - Keep the write countdown when Tier 1 already emits a single cursor loop. On `BlockWaypoint[]`, a pretested index
   with the same byrefs reduced `WriteEach` from 424 to 414 IL bytes and reduced Arm64 Tier 0 by 60 bytes. Scalar Tier
   1 stayed at 92 bytes and SIMD Tier 1 grew from 196 to 200. The sampled x64 FullOpts cross listings went from 244 to
@@ -454,8 +462,17 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   Wire bytes matched at offsets 0, 1 and 7, writes allocated 0 B, and 22 targeted tests passed on each of .NET 8 and
   .NET 10.
 
-- Probe the actual address of a KeyValuePair field if the whole-field marker is lost across a by-value copy. A marker that includes padding can disappear even when the fields themselves are copied correctly. On .NET with dynamic code, measure the private field in a boxed pair relative to its unboxed payload. Keep the existing item-by-item fallback where the field cannot be verified. For the 1,000-element KeyValuePairsOfBlocks array, the value offset changed from unknown to 8, restoring the 9-byte block map for a 16-byte value and its bool check. Local Arm64 reads went from 1,337 to 485 ns and writes from 879 to 146 ns. The Haswell listings now take the existing AVX2 lanes in both directions. The matching ordinary dictionary's entry map already worked, so its dense write reservation and scatter-then-link path needed no duplicate kernel.
+- Find a field that generated code cannot name (a `KeyValuePair`'s, an auto-property's) by marks that each tell their
+  own place, from a cleared local (`NinoBlocks.Find`, #587), never by an unbroken run of one marker byte: a copy of a
+  value can leave its padding out, then a field with padding is not found and its type moves value by value. Whether it
+  does depends on the tier that runs the search, not on the OS: optimized code from startup lost the value of a
+  `KeyValuePair` of blocks and an auto-property of type `(int, byte)`, normal tiering kept both. A field whose bytes are
+  not all there counts only where one place alone has any of them, so the answer is the right place or none. Before
+  #587 a second search measured the private field in a boxed pair (`CollectionFields.cs`). What the lost offset costs:
+  with it the 1,000-element KeyValuePairsOfBlocks array has the 9-byte block map for a 16-byte value and its bool check;
+  Arm64 reads went from 1,337 to 485 ns and writes from 879 to 146 ns, and the Haswell listings take the AVX2 lanes in
+  both directions. The matching ordinary dictionary's entry map already worked, so its dense write reservation and
+  scatter-then-link path needed no duplicate kernel.
   A separate local probe of 1,000 items confirmed the shared plan for the list of those pairs (1,311/884 ns read/write to 562/146), and for concurrent dictionaries of block keys and values (20.2/3.4 to 17.8/2.1 µs). The ordinary block dictionary's scatter and second-pass linking were unchanged. SortedDictionary reads gained from its rented block decode (9.9 to 7.8 µs), while writes continue through the one-reservation tree walk and stayed at 2.13 µs in a same-process alternating check. A scratch LuminPack adapter that reads the same nested pairs back measured about 323/149 ns; the checked-in benchmark intentionally exposes only Nino for this case.
 
-- Check the tier that initializes the pair layout before attributing a missing byte marker to an OS. On Linux Haswell, the original KeyValuePairsOfBlocks plan has both offsets under normal tiering. Forcing FullOpts from startup loses the value offset. The fallback probe keeps both offsets in either mode.
 - For a checked AVX2 read of a 9–15-byte block into a 16-byte value, unpack two lanes at once and accumulate their bool bytes while shuffling. Validate the accumulated bits once, check the final scalar values through the formatter, and leave rejection cleanup with ReadRejecting. The separate packed-bool scan is part of the gap against a raw padded copy. Keep the existing grouped writes. The overlapping two-lane write experiment was slower on Haswell. In the final same-process FullOpts comparison, the 1,000-pair read took 1,755 ns on f3416783, 1,479 ns with paired validation, and 1,539 ns with the padded prototype.

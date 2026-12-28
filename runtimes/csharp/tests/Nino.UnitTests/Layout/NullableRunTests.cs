@@ -4,9 +4,6 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
-using System.Runtime.Intrinsics;
-#endif
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -385,7 +382,7 @@ namespace Nino.UnitTests
 
         private static void ReusedRuns<T>(Func<int, T> make) where T : struct
         {
-            foreach (int length in new[] { 127, 128, 129, 200, 257, 1000 })
+            foreach (int length in new[] { 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 65, 127, 128, 129, 200, 257, 1000 })
             {
                 var values = Enumerable.Range(0, length).Select(i => i % 5 == 0 ? (T?)null : make(i)).ToArray();
                 byte[] bytes = NinoSerializer.Serialize(values);
@@ -408,6 +405,9 @@ namespace Nino.UnitTests
             ReusedRuns(i => (long)i * 3);
             ReusedRuns(i => (short)i);
             ReusedRuns(i => i * 0.5);
+            ReusedRuns(i => (byte)i);
+            ReusedRuns(i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+            ReusedRuns(i => new Aligned<long, Aligned<long, long>> { A = i, B = new Aligned<long, long> { A = 1, B = -i } });
         }
 
         [TestMethod]
@@ -420,7 +420,7 @@ namespace Nino.UnitTests
         private static void Reused24ByteRuns<T>(Func<int, T> make) where T : unmanaged
         {
             Assert.AreEqual(24, NinoNullables<T>.Stride);
-            foreach (int length in new[] { 127, 128, 129, 257 })
+            foreach (int length in new[] { 1, 2, 3, 4, 5, 8, 11, 127, 128, 129, 257 })
             {
                 // A three-vector group has up to eight flags. Repeat every eight-bit presence pattern.
                 var values = new T?[length];
@@ -445,6 +445,9 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
+        [DataRow(1)]
+        [DataRow(3)]
+        [DataRow(8)]
         [DataRow(127)]
         [DataRow(128)]
         [DataRow(129)]
@@ -544,16 +547,15 @@ namespace Nino.UnitTests
         [DoNotParallelize]
         public void Lined24ByteKernelCoversEveryPhaseWithinThePayload()
         {
-            CheckLined24<Vector128<byte>, NinoVectors128>();
-            CheckLined24<Vector256<byte>, NinoVectors256>();
-            CheckLined24<Vector512<byte>, NinoVectors512>();
+            CheckLined24(16);
+            CheckLined24(32);
+            CheckLined24(64);
         }
 
-        private static void CheckLined24<TVector, TOps>()
-            where TVector : struct
-            where TOps : struct, INinoVectors<TVector>
+        private static void CheckLined24(int width)
         {
             const int stride = 24;
+            var pass = NinoCheckPass.ForFlags<CheckedCopy>(stride, width);
             const int length = 17;
             Span<byte> payload = stackalloc byte[length * stride];
             Span<byte> buffer = stackalloc byte[payload.Length + 65];
@@ -564,12 +566,12 @@ namespace Nino.UnitTests
             Span<byte> source = guarded.IsEmpty ? payload : guarded;
             ref byte first = ref MemoryMarshal.GetReference(source);
 
-            for (int offset = 1; offset <= Unsafe.SizeOf<TVector>(); offset++)
+            for (int offset = 1; offset <= width; offset++)
             {
                 var target = buffer.Slice(offset, payload.Length);
                 ref byte destination = ref MemoryMarshal.GetReference(target);
                 buffer.Fill(0xCD);
-                Assert.IsTrue(NinoChecks.CopyFlagsLined24<TVector, TOps>(ref destination, ref first, source.Length));
+                Assert.IsTrue(pass.TryCopy(ref destination, ref first, (nuint)source.Length));
                 Assert.IsTrue(source.SequenceEqual(target));
                 Assert.AreEqual((byte)0xCD, buffer[offset - 1]);
                 Assert.AreEqual((byte)0xCD, buffer[offset + target.Length]);
@@ -577,8 +579,8 @@ namespace Nino.UnitTests
                 for (int i = 0; i < length; i++)
                 {
                     source[i * stride] = 0x80;
-                    Assert.IsFalse(NinoChecks.CopyFlagsLined24<TVector, TOps>(ref destination, ref first, source.Length),
-                        $"width {Unsafe.SizeOf<TVector>()}, offset {offset}, flag {i}");
+                    Assert.IsFalse(pass.TryCopy(ref destination, ref first, (nuint)source.Length),
+                        $"width {width}, offset {offset}, flag {i}");
                     source[i * stride] = (byte)(i % 2);
                 }
             }

@@ -76,32 +76,45 @@ namespace Nino.Core.CompilerServices
             (int)Unsafe.ByteOffset(ref Unsafe.As<T, byte>(ref value), ref Unsafe.As<TField, byte>(ref field));
 
         /// <summary>
-        /// Where the bytes of an item that <paramref name="fill"/> stores into a value land in its memory: the offset of
-        /// the first byte of the run of <paramref name="size"/> marked bytes, or -1. For values whose fields generated
-        /// code cannot name (<c>KeyValuePair</c>'s, an auto-property's).
+        /// Where an item of <paramref name="size"/> bytes that <paramref name="fill"/> stores into a default value lies
+        /// in its memory, or -1: <paramref name="fill"/> stores a marked one (<see cref="Marked{TItem}"/>), whose bytes
+        /// tell their place in it. Optimized code leaves an item's padding out of a copy, so without all its bytes it
+        /// lies where some of them are, if that is one place only. For values whose fields generated code cannot name
+        /// (<c>KeyValuePair</c>'s, an auto-property's).
         /// </summary>
         public static int Find<T>(int size, Func<T> fill) where T : struct
         {
-            T value = fill();
+            T value = default; // Cleared: the call may leave its padding as it was.
+            value = fill();
             ref byte bytes = ref Unsafe.As<T, byte>(ref value);
+            int found = -1, places = 0;
             for (int start = 0; start + size <= Unsafe.SizeOf<T>(); start++)
             {
-                int i = 0;
-                while (i < size && Unsafe.Add(ref bytes, start + i) == 0xA5)
-                    i++;
-                if (i == size)
+                int marks = 0;
+                for (int i = 0; i < size; i++)
+                    if (Unsafe.Add(ref bytes, start + i) == Mark(i))
+                        marks++;
+                if (marks == size)
                     return start;
+                if (marks == 0)
+                    continue;
+                found = start;
+                places++;
             }
 
-            return -1;
+            return places == 1 ? found : -1;
         }
 
-        /// <summary>An item marked for <see cref="Find{T}"/>: every byte 0xA5 (raw items only).</summary>
+        /// <summary>An item without references marked for <see cref="Find{T}"/>.</summary>
         public static TItem Marked<TItem>()
         {
             TItem item = default!;
-            Unsafe.InitBlockUnaligned(ref Unsafe.As<TItem, byte>(ref item), 0xA5, (uint)Unsafe.SizeOf<TItem>());
+            for (int i = 0; i < Unsafe.SizeOf<TItem>(); i++)
+                Unsafe.Add(ref Unsafe.As<TItem, byte>(ref item), i) = Mark(i);
             return item;
         }
+
+        // The mark of an item's byte i: never 0, as the bytes around the item are.
+        private static byte Mark(int i) => (byte)(1 + i % byte.MaxValue);
     }
 }

@@ -14,34 +14,48 @@ ranges](#value-ranges).
 
 ## Rules
 
-- Check a block read's bools in the pass that moves the values on x64; Neoverse-N2 keeps the strided pass (runners).
-- Check bytes at a fixed stride eight at a time into four accumulators (runners).
+- Check a block read's bools in the pass that moves the values, at every width (runners).
+- Check bytes at a fixed stride eight at a time into four accumulators (runners), and from 64 of them on in a pass
+  where a vector holds several and their places repeat within seven vectors (M4).
 - Check a contiguous bool run with its copy into fresh storage. For a two-vector window, read and check both
   ends before storing, so the same form can reuse an existing array. Use the separate validator only for
   longer reused runs and scalar lengths without a fused store.
 - Skip the bool prepass when the read plan only calls `ReadBlock`; reuse the validated bool byte; share the canonical
   validation with `Reader.ReadBool` (M4).
-- Check value ranges on x64 with subtract-and-OR under the cost rule, folding bools into a wider pass's lane
-  (runners). Keep the periodic scan with its period in a local, its tables taken by `GetArrayDataReference` and the
-  Arm64 accumulator reduced straight to zero (M4; x64 listings).
-- Fuse a single range pass with the copy into a fresh canonical array under the shared 4 KiB gate, and fold a
-  sign-only pass into a preceding pass of the same lane width (M4; x64 listings).
+- Check value ranges with subtract-and-OR on 8-byte numbers, all fields of a value in one pass, under the cost rule
+  (runners; the one pass for all M4).
+- Check while copying wherever the storage is fresh, from one vector on (#462: a local Xeon; the lower limit M4).
 
 ## Bools
 
-- Check a block read's bools in the pass that moves the values, not in a strided pass before it: OR the stored vectors
-  (read back from the store buffer) into one accumulator per vector and mask them once after the last group
-  (`NinoBlockCollections.LanesChecked`, AVX2 lane groups; AVX-512 groups OR their loads, `ReadPlan.Checks`). 1,000
+- Check a block read's bools in the pass that moves the values, not in a strided pass before it: OR each vector as it
+  is stored into the accumulator of its place in the group and mask them once after the last group (the store policy
+  `Copied` of the one lane loop, `LanePlan.Checks`; `NinoSeen`), at every width and on every CPU. Evidence: 1,000
   `Waypoint`s deserialized in 0.922 times the time on EPYC 7763 (1,360 to 1,240 ns, floor 1.000) and 0.965 on 9V74 VMs
-  without AVX-512, writes unchanged (.NET A/B run 41079230729). On Arm64 the same check in `Lanes` cost the inlining
-  of `Lanes16` (`jit.md`, "Inlining budget"), so Neoverse-N2 keeps the strided pass (0.967 measured with the check,
-  run 41052335826).
-- Check bytes spread at a fixed stride (the bools of a block, `NinoChecks.Strided`) eight at a time into four
-  accumulators, OR-ed once at the end: one accumulator is a chain of dependent ORs, one cycle per byte. Evidence:
-  1,000 bytes 15 apart in 155 ns instead of 535 on a 2.1 GHz AVX-512 Xeon (four a step: 195); on GitHub's runners
-  1,000 `Waypoint`s (a bool at offset 14 of 15) deserialized in 0.81 to 0.93 times the time on every CPU (EPYC 7763,
-  9V45, 9V74, Xeon 8573C and 8370C, Neoverse-N2). Rejected: a vector check with a periodic mask of the bool positions,
-  211 ns with 64-byte vectors and 325 with 32-byte ones against the scalar 155.
+  without AVX-512, writes unchanged (.NET A/B run 41079230729), 0.967 on Neoverse-N2 (run 41052335826). Arm64 kept the
+  strided pass for a while because the check cost the inlining of its loop (`jit.md`, "Inlining budget"); as a policy
+  that folds away for other types it does not. Reads of 1,000 there against the strided pass (M4, .NET 11, cycles):
+  `(int, bool)` 0.54, `(long, bool)` 0.69, `(long, bool, long)` 0.81, `Waypoint` 0.85, `(int, long)`, which has no
+  bool, 1.00 (#587).
+- Check bytes spread at a fixed stride (`NinoChecks.Together`: nullable flags, the bools of blocks copied whole) eight
+  at a time into four accumulators, OR-ed once at the end: one accumulator is a chain of dependent ORs, one cycle per
+  byte. Evidence: 1,000 bytes 15 apart in 155 ns instead of 535 on a 2.1 GHz AVX-512 Xeon (four a step: 195); on
+  GitHub's runners 1,000 `Waypoint`s (a bool at offset 14 of 15) deserialized in 0.81 to 0.93 times the time on every
+  CPU (EPYC 7763, 9V45, 9V74, Xeon 8573C and 8370C, Neoverse-N2).
+  - From 64 flags on take a `NinoCheckPass` where a vector holds at least two of them and their places repeat within
+    seven vectors: strides to 8, with 32-byte vectors the even ones to 16 too. Why: a round that short ORs each vector
+    into the register of its place and applies the masks once after the loop, so a vector costs a load and an OR; a
+    longer one loads a mask with every vector, which lost (1,000 bytes 15 apart: 211 ns with 64-byte vectors and 325
+    with 32-byte ones against the 155 above). Evidence (M4, `(int, bool)` reads while they checked their bools first,
+    cycles): 0.976 at 48 and at 64, 0.932 at 100, 0.814 at 1,000. x64 is unmeasured (#587).
+  - Keep the scan inlined in each of its entries (`Flags`, `ValidFlags`, `Bools`): one more method between the caller
+    and the loop cost 40 instructions and 4 to 5 cycles a read (M4) (#587).
+- Check one to three flags first and without a branch on how many there are (the first, the one at `count >> 1`, the
+  last), and compute a loop's offsets only where the loop runs (`NinoChecks.Together`). Why: a pass asked for first,
+  seven offsets and one more saved register pair are most of what a read of two slots does. Evidence (M4, instructions
+  of eight reads, main → asking for a pass first → now): one `byte?` 1,641 → 1,666 → 1,456, two into storage in use
+  1,157 → 1,157 → 1,125, four 1,725 → 1,780 → 1,628; cycles against main .92 for one, .94 to .96 for four to seven into
+  a new array, 1.03 to 1.06 for four to seven into storage in use (#587).
 - Check a one-byte contiguous bool block directly. Its first byte is also its first possible invalid byte, so it can
   skip the runtime's search without changing the diagnostic. Keep the runtime search for every other length. Eight
   randomized first-read runs per binary, with two identical baseline controls, found a repeatable singleton gain on
@@ -49,23 +63,32 @@ ranges](#value-ranges).
   regression in the unpinned fixture did not reproduce with fixed cache-line positions and randomized A/A/B. The
   checker grew from 33 to 51 IL bytes, 96 to 144 Arm64 FullOpts bytes, and 54 to 77 x64 ReadyToRun bytes across
   SSE4.2, AVX2, and AVX-512 listings. All 24 serialized outputs matched and reuse allocated 0 B.
-- Do not reuse the strided flag kernel for contiguous bools without checking first use. A stride-one mask and a
-  256-byte gate improved warm 1,025-element reads at all three offsets but added about 0.8 ms to first reads of 1,025
-  and 32,752 elements. The shared validator grew from 217 to 244 IL bytes. The x64 audit added 24 bytes at each vector
-  width, with `AggressiveOptimization` omitted for cross compilation. Withdraw the long scan.
+- Check a run of bools from 33 bytes on with the pass every other flag takes (`BoolCopy.Pass` into new storage,
+  `FlagPasses.Valid` before a copy into storage in use), and time the first read of a process before giving another
+  class of runs to a pass. An earlier long scan was withdrawn for the 0.8 ms it added to the first read, and this one
+  costs as much (M4, 100 bools: 1.09 → 1.72 ms into a new array, 1.04 → 2.14 ms into storage in use); it is taken now
+  because the pass is the one flag kernel and most of its first use could be cut (`jit.md`, "Startup"). Evidence (M4,
+  .NET 11, cycles of eight reads against the kernel of its own before): 100 bools into a new array 240 → 276 to 295,
+  1,000 1,104 → 1,196; into storage in use 100 318 → 291, 1,000 1,201 → 807 (#587).
 - Use the checked raw-array entry for fresh bool arrays. Read the length and bound the payload before allocating,
   and publish the new storage only after the checked copy returns. The plain list similarly fills private storage
   before publication. For a reused list, check first so a rejected byte cannot change its contents or count.
-  Keep the general checked-layout gate at 4 KiB. Fresh bools can use the existing 128/256/512-bit mask copy from
-  16 bytes, with the width capped by the available bytes. A 16–32-byte window validates captured registers before
-  either store. For 32 bytes on AVX2, the window is one vector. Counts of one and four use scalar stores from a
-  validated load. The guarded-page tests exercise all three widths in software where hardware is unavailable.
-  On native Arm64, LuminPack rc.3's actual benchmark calls `LuminPackInputPolicy.CopyBooleans`, which also fuses
-  an OR reduction with the copy. The generic generated bool formatter's direct copy is a different entry point.
-  In three local Arm64 A/B rounds, the 1,000-element direct array read went from 58.62 to 38.30 ns, against
-  37.70 ns for allocation and copy alone. The benchmark entry went from 59.38 to 47.61 ns against LuminPack's
-  43.57 ns. At 32 elements the benchmark entry went from 12.05 to 5.78 ns against 6.51 ns. Allocation counts
-  stayed equal. Native x64 throughput was not measured in this round.
+  Fresh bools take the checking copy at every width (`BoolCopy.Pass`) from 33 bytes on. A 16–32-byte window
+  (`CopyWindow`) validates captured registers before either store, so it fills storage in use as well. For 32 bytes on
+  AVX2, the window is one vector. Counts of one and four use scalar stores from a validated load. The guarded-page tests
+  exercise all three widths in software where hardware is unavailable. On native Arm64, LuminPack rc.3's actual
+  benchmark calls `LuminPackInputPolicy.CopyBooleans`, which also fuses an OR reduction with the copy. The generic
+  generated bool formatter's direct copy is a different entry point. In three local Arm64 A/B rounds, the 1,000-element
+  direct array read went from 58.62 to 38.30 ns, against 37.70 ns for allocation and copy alone. The benchmark entry
+  went from 59.38 to 47.61 ns against LuminPack's 43.57 ns. At 32 elements the benchmark entry went from 12.05 to 5.78
+  ns against 6.51 ns. Allocation counts stayed equal. Native x64 throughput was not measured in this round.
+- Give a run of 16 to 32 bytes an inline window of its two ends, not the call of a pass, for every checked element
+  whose stride divides 16 (`NinoChecks.CopyWindow`: bools, nullable slots). Why: the call and the pass's set-up cost a
+  run of one or two vectors 4 cycles, the window's test costs longer runs 0.7. Evidence (M4, eight reads of a list of
+  one `long?` into storage in use, cycles): 76 before, 108 through a pass, 77 through the window. Tried and dropped for
+  short runs of bools: the tests that are alike in every vector made once behind the run (5 of 22 instructions fewer,
+  150 bools 319 → 316 and 8 bools 277 → 273 cycles for eight reads: noise), and the pass behind a method of its own to
+  keep the short runs' tail calls (3 bools 246 → 266, 8 bools 278 → 289) (#587).
 
 ## Bools in block reads
 
@@ -150,7 +173,7 @@ ranges](#value-ranges).
     boundary. Bare loops of 1,000 on local Arm64, cycles with the allocation: the lane loop 2,591, its strides without
     the masks 2,549, those with the stores on 16-byte boundaries 2,148 and 8 bytes past them 2,579, memmove 2,019. The
     masks are free; the split stores are 17 %. Not built: lane groups that start inside a value, as the AVX-512 reads
-    do (`GroupReads`' phase) (#587).
+    do (`NinoPhase8`) (#587).
   - Keep the proven private read separate from the refill overlap check. On local Arm64, allocating an
     uninitialized 1,000-element array took about 138 ns, versus 349 ns for a zeroed array. The old code already
     used the uninitialized allocation. At 32 elements, both allocation APIs took about 15 ns.
@@ -192,79 +215,53 @@ ranges](#value-ranges).
     These are local Arm64 kernel timings. Confirm the full allocation path separately.
   - Inline the whole-lane window constructors and cache the readable array stride once. With AVX2
     under emulation the 32-value read wrapper went from 340 to 368 bytes after the fold, then back
-    to 340. The outlined Pair256 constructor cleared a 192-byte frame and reloaded five vectors.
-    Move256 went from 415 to 496 to 411 bytes, with no constructor call or stack frame in the last
+    to 340. The outlined constructor of the window pair cleared a 192-byte frame and reloaded five vectors.
+    The AVX2 loop went from 415 to 496 to 411 bytes, with no constructor call or stack frame in the last
     listing. Recheck 32 and 1,000 values at each placement on native x64.
 
-- On x64, check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
-  `NinoValueChecks`) with subtraction and OR. Per stride, tables of masks and bounds repeat over lcm(stride, vector
-  width), each vector ORs `bound - (v & mask)` into an accumulator (bytes: `v & 0xFE`) and only its sign bits are
-  tested at the end. Use the vectors only when they cost less than the branch-free scalar loop (`2 * passes * stride
-  <= fields * width`). Evidence (local Xeon, AVX-512, 1,000 values): unsigned `GreaterThan` compares were slower than
-  scalar (a bool/DateTime/int/double struct 1,616 ns against 1,526; a 48-byte struct of every kind 9,849 against
-  5,658); subtract and OR with the cost rule took 1,535 and 5,644 against main's 3,806 and 12,040 (main branched per
-  field), DateTime[] 382 against 1,914; on runners the Untrusted list case (1,000 structs with a DateTime and a bool)
-  took 0.47-0.69 times main's time on every CPU. Put a bool in a wider pass's lane where that lane tests only against
-  a bound of zero and the bool is not its top byte (`Pass.Joins`: `0 - (v & mask)` has its sign set exactly when a
-  masked bit below bit 63 is set), so passes, not fields, set the cost: the Untrusted list's struct (a bool at offset
-  20, in the DateTime pass's 8-byte lanes) went from two scalar loops to one vector pass: the Untrusted list case
-  11-20 % faster on x64 runners with the over-read fix included (round 129, dotnet-ab runs 42341861781 and
-  42365821207). Arm64's 16-byte vectors keep it scalar by the cost rule (48 > 32), on par there. Tried and not kept:
-  the loop over whole periods with the tables' offsets from an inner loop instead of the phase wrap, 5-10 % on the
-  check alone, inside the noise of the case.
-- Keep the existing periodic scan. For strides that divide the vector width, the mask and bound can be loaded once,
-  and the overlapping final vector has the same mask phase. An inline version regressed nonuniform layouts. An
-  outlined scan with a 256-byte gate preserved the periodic loop, but its 496-byte instrumented Arm64 Tier 0 loop was
-  slow before reaching the 156-byte Tier 1 body. Compiling the loop optimized from entry improved warm DateOnly reads,
-  while the independent 1,025-item first-read repeat was about 9–11% slower than both identical baseline controls.
-  Withdraw the four variants. All 63 wire outputs matched at zero steady read allocation. The x64 Crossgen2 audit
-  rooted the same algorithm at 128/256/512 bits. The existing `Vector<T>` scan emitted XMM/YMM/ZMM operations with
-  code sizes of 188/190/212 bytes for ulong lanes. The separate fixed-mask loop emitted 116/113/141 bytes. The 512-bit
-  listing required the wider vector-width setting. These listings provide width and code-size evidence, with
-  throughput measured on Arm64 only.
-- Keep the period in a local and reuse the next vector's phase for the overlapping tail. Back up by less than one
-  vector and wrap a negative phase once. This removes the period load inside the Arm64 loop and the signed divide in
-  the tail. The loop went from 255 to 280 IL bytes and from 272 to 224 Arm64 FullOpts bytes. The offline x64 ulong
-  full-range loops went from 215/216/247 to 230/231/263 B at 128/256/512 bits, without `idiv`. Eight DateOnly values
-  at offset seven improved in all four isolated M4 comparisons; short mixed and near-64-KiB controls varied alongside
-  identical binaries. All 96 wire samples matched and warmed reads allocated 0 B. The guarded-page suite and
-  1,500-input fuzz runs passed with SIMD on and off (`fa18a12c`).
-- Take the validation table bases with `GetArrayDataReference`. Each pass allocates period plus vector width for both
-  tables. The indexed bases retained two length checks in the Arm64 listing. Removing them shrank the scan from 280 to
-  278 IL bytes and from 224 to 200 Arm64 bytes. The x64 ulong full-range listings shrank from 230/231/263 to
-  207/208/240 B at 128/256/512 bits. Four default-JIT short and large comparisons varied alongside two identical
-  baselines, with no repeatable throughput change. All 96 wire samples matched at 0 B steady allocation, and all three
-  targeted test runs passed (`44016216`).
-- Reduce the Arm64 accumulator directly to zero. The unsigned comparisons already fill the entire failing lane, so a
-  separate sign mask repeats work. The scan grew from 278 to 285 IL bytes and shrank from 200 to 192 Arm64 bytes,
-  without the 16-byte mask constant. Offline x64 instructions matched at 128/256/512 bits. Four default-JIT
-  comparisons and isolated reruns showed no repeatable throughput change on either side of 64 KiB. All 120 wire
-  samples matched at 0 B steady allocation. The guarded tests and two 1,500-input fuzz runs passed (`de631c97`).
-- Fuse a single vector range pass with the copy into a fresh canonical unmanaged array. Keep the scalar diagnostic
-  path on rejection and publish only after success. Keep the general range checks under the 4 KiB byte gate. The vector
-  loop's copy mode folds away for check-only calls, retaining the 192 B Arm64 and 207/208/240 B x64 ulong FullOpts
-  loops. The copy loop is 204 B on Arm64 and 222/225/262 B offline x64 at 128/256/512 bits. Four focused M4 pairs
-  improved fresh DateTime, DateOnly and a 12-byte mixed record at equal allocation. DateTime near 64 KiB took 9–29%
-  less time across offsets zero and seven. Reuse varied. All 120 wire samples and three generated files matched; the
-  guarded and stale-memory probes passed (`a5812f25`). Give every collection that kernel, never one formatter: it
-  is `NinoChecks.CopyValues` (bools through `TryCopyBools`, the rest through `NinoValueChecks.TryCopy`), reached from
-  `NinoRuns.Read`'s raw branch, `Reader.ReadUnmanagedRaw` and the raw array and list formatters, with `fresh` passed
-  by the caller that knows its storage is unpublished (a new array or list, an empty Queue's or Stack's slots past
-  its count, rented and gathered chunks); existing values keep the check-then-copy, so a rejected read leaves them
-  as they were. Why: only `T[]` had it, and `List<T>` paid two passes. Evidence (#462): UntrustedTest's
-  `List<CheckedSample>` of 1,000 (24 bytes, one pass) read in 2,244-2,795 ns (median 2,423) against the base's
-  2,847-3,328 (median 3,014), MemoryPack 2,410-2,886 in the same processes: 1.20 times MemoryPack's time before,
-  0.97 after (local Xeon Emerald Rapids, six alternated processes a side, server GC, in-process loop). It gained on
-  this Intel CPU too, where Memmove's line writes beat vector stores into a new array for a plain copy
-  (`NinoUnsafe.CopyToNew`): the second pass over the data cost more than the stores' line reads.
-- Fold a sign-only pass into a preceding pass of the same lane width after the original density check. Reopening
-  vector eligibility for formerly scalar TimeOnly layouts regressed first use. On x64, bound the low bits and OR the
-  masked value to preserve its sign test. On Arm64, use the native unsigned `cmhi` for every wider lane and keep a run
-  of exactly one vector scalar. The latter avoids building a plan on the first short read. In four M4 pairs at offsets
-  0/1/7, 1,025 DateOnly items and the mixed 12-byte record improved by 34% and 37% at the median. Isolated
-  two-baseline controls reproduced the long wins. The three-DateTime first read fell from about 3.0 to 1.9 ms, while
-  the longer cold controls varied. All 72 wire outputs matched with 0 B steady allocation. The Arm64 dispatch and loop
-  stayed at 240 and 272 bytes. x64 fused uint loops were 215/216/247 bytes at 128/256/512-bit ceilings.
+- Check ranges of values in a run (Untrusted mode's bool, DateTime, decimal, DateOnly and TimeOnly fields,
+  `NinoValueChecks`) with subtraction and OR, all fields of a value in one pass (`NinoCheckPass.ForFields`). Per stride,
+  tables of masks and bounds repeat over lcm(stride, vector width), each vector ORs `(bound - (v & mask)) | (v & mask)`,
+  taken as 8-byte numbers, into the accumulator of its place in a round, and the bits a valid value leaves 0 are tested
+  once at the end. Several fields can share 8 bytes: one at most its bound takes nothing from those above it, one past
+  it sets its own top bit. Use the vectors only when they cost less than the branch-free scalar loop per field: at least
+  half a field to 32 bytes of vector (`2 * stride <= fields * min(width, 32)`). Evidence (local Xeon, AVX-512, 1,000
+  values): unsigned `GreaterThan` compares were slower than scalar (a bool/DateTime/int/double struct 1,616 ns against
+  1,526; a 48-byte struct of every kind 9,849 against 5,658); subtract and OR with the cost rule took 1,535 and 5,644
+  against main's 3,806 and 12,040 (main branched per field), DateTime[] 382 against 1,914; on runners the Untrusted list
+  case (1,000 structs with a DateTime and a bool) took 0.47-0.69 times main's time on every CPU. Passes, not fields, set
+  the cost: when that struct's bool joined the DateTime's 8-byte lanes, the case took 11-20 % less time on x64 runners
+  with the over-read fix included (round 129, dotnet-ab runs 42341861781 and 42365821207); since #587 there is only the
+  one pass (M4, arrays of 1 to 1,000: `DateTime` read in 0.61 to 0.97 of the cycles, `TimeOnly` in 0.37 to 0.99,
+  `DateTime?` in 0.5 to 0.86 up to five values and 0.95 to 1.03 from eight on; x64 unmeasured). Arm64's 16-byte vectors
+  keep the struct scalar by the cost rule (48 > 32), on par there.
+- Let a plan of check passes say what it leaves to the scalar loops (`Plan.Left`), and give the passes every value
+  where values lie end to end; only with a larger stride is the last value checked field by field, since its stride may
+  end in another object. Why: after its passes the check walked every pair of fields again and sent the last value
+  through all scalar loops, which cost eight `TimeOnly` 53 instructions a read more than the loops alone; without it
+  the read takes 0.81 of the old instructions and 0.88 of the cycles (M4, #587).
+- Compile a scan optimized from its first call (`AggressiveOptimization`), and keep its tables in registers for a whole
+  round (`NinoCheckPass`, rounds of up to seven vectors, #587). Why: the scan before #587 behind a gate of 256 bytes ran
+  its 496-byte instrumented Tier 0 loop on Arm64 until it reached the 156-byte Tier 1 body; compiled optimized from
+  entry warm `DateOnly` reads improved, while a process's first read of 1,025 items stayed 9 to 11 % slower than two
+  identical baselines. The code at 128, 256 and 512 bits was 188 to 212 bytes with the period's tables loaded for every
+  vector, 113 to 141 with one mask and bound in registers (x64 listings; timed on Arm64 only).
+- Take the bases of tables with `NinoUnsafe.GetArrayDataReference`, not through an index: the indexed bases of two
+  tables kept two length checks before the loop (224 → 200 Arm64 bytes, x64 230/231/263 → 207/208/240 at 128/256/512
+  bits, no repeatable change of the time; `44016216`).
+- Check while copying into fresh storage, from one vector on: the check costs an operation or three per vector the copy
+  loads anyway, a pass of its own loads them again. Fused, fresh reads of DateTime, DateOnly and a 12-byte mixed record
+  gained at equal allocation, DateTime near 64 KiB 9 to 29 % (M4, `a5812f25`); a limit of 4 KiB before it was dropped
+  (#587). Give every collection that kernel, never one formatter: it is `NinoChecks.CopyValues` (bools through `CopyBools`, the
+  rest through `NinoValueChecks.TryCopy`), reached from `NinoRuns.Read`'s raw branch, `Reader.ReadUnmanagedRaw` and the
+  raw array and list formatters, with `fresh` passed by the caller that knows its storage is unpublished (a new array or
+  list, an empty Queue's or Stack's slots past its count, rented and gathered chunks); existing values keep the
+  check-then-copy, so a rejected read leaves them as they were. Why: only `T[]` had it, and `List<T>` paid two passes.
+  Evidence (#462): UntrustedTest's `List<CheckedSample>` of 1,000 (24 bytes, one pass) read in 2,244-2,795 ns (median
+  2,423) against the base's 2,847-3,328 (median 3,014), MemoryPack 2,410-2,886 in the same processes: 1.20 times
+  MemoryPack's time before, 0.97 after (local Xeon Emerald Rapids, six alternated processes a side, server GC,
+  in-process loop). It gained on this Intel CPU too, where Memmove's line writes beat vector stores into a new array for
+  a plain copy (`NinoUnsafe.CopyToNew`): the second pass over the data cost more than the stores' line reads.
 
 - Trace `DateOnly[]` writes through the padding policy in `NinoLayout<T>.CopyToWire`. The range check is on the
   Untrusted read. On M4, the 1,000-element `DateOnly[]` and int-backed enum wrappers both compiled to 568 bytes
@@ -282,5 +279,6 @@ ranges](#value-ranges).
   return the accumulating struct of vectors by value. Why: `peaks = Max(peaks, Max(a, b))` over a struct of four
   vectors held two groups at once and copied the field a three-vector group never uses, which the JIT stored to the
   stack and loaded back every round: with fewer instructions than the old loop, `DateTimeOffsetTupleArray` read in
-  2,972 ns against 2,047; folded at once (`NinoSignedLanePlan.Raise`) the loop touches no stack and takes 1,850 (local
-  x64 Haswell). Arm64, with 32 registers, showed a gain for both: read the x64 listing of a kernel tuned on Arm64.
+  2,972 ns against 2,047; folded at once (now `NinoSeen`, one field per vector of a group) the loop touches no stack and
+  takes 1,850 (local x64 Haswell). Arm64, with 32 registers, showed a gain for both: read the x64 listing of a kernel
+  tuned on Arm64.

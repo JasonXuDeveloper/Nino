@@ -49,8 +49,8 @@ build of Nino.Core, Mono).
   dead branches of another architecture show too. `runtimes/csharp/tests/Nino.AotTests` checks the shuffle is `pshufb`. Arm64 is not
   affected (AdvSimd is in its baseline); an Arm64 object can be built on x64 (`dotnet publish -r linux-arm64` stops
   at the link, `obj/.../native/*.o` is there for `llvm-objdump`). What is left: under NativeAOT a `static readonly`
-  field a static constructor computes is a load, not a constant, so the plans' offsets are loaded per group and
-  `Lanes16` stays a call; the lane paths ran about twice as long as the JIT's with the same instruction sets.
+  field a static constructor computes is a load, not a constant, so the plans' offsets are loaded per group:
+  the lane paths ran about twice as long as the JIT's with the same instruction sets (before #587 made them one loop).
 
 ## Running each locally
 

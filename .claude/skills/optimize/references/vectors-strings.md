@@ -209,8 +209,8 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   All 584 generated files and five targeted test configurations matched (`def92685`).
 - Do not look for time in string reads beyond the stores' alignment (#587, M4): 1,000 ASCII chars are the allocation
   (176 of 272 cycles) plus one widening (a bare loop with aligned stores 261 in all, unaligned 292, CoreLib 296),
-  1,000 CJK chars the allocation plus one copy (298 against 268 with an aligned loop: `NinoUnsafe.CopyPairs` does not
-  align its stores on Arm64, `CopyVectors` does on x64). In runs of short strings allocation is 72 to 85 % of the
+  1,000 CJK chars the allocation plus one copy (298 against 268 with an aligned loop: `NinoUnsafe.CopyVectors`
+  aligns its loads on Arm64, its stores on x64). In runs of short strings allocation is 72 to 85 % of the
   read.
 - In a loop over an allocation (x64: five callee-saved registers) return the rest in a register instead of an `out`,
   take the chars' address after the allocation, and allocate text that needs a call inside that call (#587):

@@ -1,8 +1,8 @@
 # Sorted lists, pairs and priority queues (.NET)
 
 Part of the `optimize` skill ([vectors.md](vectors.md) holds the general loop rules): the vector loops of
-`SortedList<TKey, TValue>` (ordered-key validation, the split into keys and values), the pair interleave
-(`NinoSimd.Interleave`, `NinoSimd.Pairs.cs`) and `PriorityQueue` heap checks.
+`SortedList<TKey, TValue>` (ordered-key validation, `NinoSimd.KeyOrder.cs`, the split into keys and values), the pair
+interleave (`NinoSimd.MovePairs`, `NinoSimd.Pairs.cs`) and `PriorityQueue` heap checks.
 
 Platform scope: a bullet that names a GitHub runner run (or "runners") was measured on every runner CPU. The others
 were timed on a local Apple M4 (Arm64, default JIT) or, where they say so, on an emulated x64 AVX2 guest; their x64
@@ -20,9 +20,8 @@ queues](#priority-queues).
 - Split checked ordered raw input straight into the two arrays (AVX2/AVX-512 for wide batches; Arm64 fuses the order
   check and unzip when both arrays fit); keep the two-pass check when they grow, zeroed arrays, and the paired loads
   on Apple Arm64 (M4 and AVX2 guest).
-- Zip keys and values straight into the reservation through `NinoSimd.Interleave` with static lane policies, wide
-  dispatch at the caller, an overlapping final vector and a single element offset (M4 and AVX2 guest; AVX-512 listings
-  only).
+- Move pairs of every size through one loop of groups, the group a static policy; choose the width once before the loop,
+  end with one more group that overlaps, keep one offset (M4 and AVX2 guest; #587's x64 groups listings only).
 - Validate four priority-queue children against their parent per vector compare and store the groups straight into the
   backing array; keep the 128-bit check on x64 (M4 and AVX2 guest).
 
@@ -94,7 +93,7 @@ queues](#priority-queues).
   dispatcher was inspected offline only. Repeat the offset sweep on native x64 before changing the two-pass path.
 - Keep custom unmanaged keys in their typed comparer. A four-byte `ReverseIndex` sorted in reverse integer order with
   the default comparer and matched the baseline bytes in 1,376 round trips. Split the staged array after typed
-  validation, since comparison can run user code and the input is no longer the snapshot. Reuse `DeinterleaveInt32`
+  validation, since comparison can run user code and the input is no longer the snapshot. Reuse the unzip of `MovePairs`
   when the shared block plan proves identity layout for two four-byte fields. An unrestricted dispatch slowed the
   4,097-pair aligned probe. Limit it to 64–2,048 pairs, where the wire, pool bucket and exact-size destination are at
   most 48 KiB plus the header. The 64-, 65- and 2,048-pair reuse probes improved in all four M4 rounds at both offsets
@@ -130,81 +129,74 @@ queues](#priority-queues).
 
 - Zip raw `SortedList<int, int>` key and value vectors straight into the counted reservation (since #350 a layer of the
   one SortedList write, `BclDictionaries.Zip` under `NinoGather.Write`, whose in-place fill hands it the writer's
-  buffer where the pairs' memory is their wire form; other pairs zip into chunks for the run loops). Use Arm64 `zip1/zip2` or
-  SSE2 unpack on x64 and x86, and keep the scalar tail. The one-source permute kernel cannot take the two arrays
-  directly. The local Arm64 2,047- and 8,193-pair probes cut elapsed time by 56–70%. Keep the dual-source loop in
-  `NinoSimd.Interleave` and call it only for at least one vector. Extracting it cut seven-pair write time by about 30%
-  locally while the larger cases remained broadly on par. On netstandard, register the same four-byte lane operation
-  through `NinoKernels.Interleave32`. Gate on raw layout and no padding, call once for full vectors, and leave the
-  remaining pairs to the existing scalar loop. Check unaligned output and the untouched bytes beyond the vector prefix
-  in the Burst kernel tests.
-- For a generic 16/32/64-bit interleave, fold the lane-width gate before calling a generic helper and precompute the
-  pair stride: `i * size * 2` became two shifts for 32-bit lanes. Skipping Tier 0 in the generic helper recovered
-  short 32-bit throughput locally, but the 2,047-pair control slowed by 4–9%. Keep the candidate isolated while tuning
-  dispatch; the 16- and 64-bit large cases improved consistently.
-- Resolve zip operations with static lane policies so the shared loop carries no width switch. This reduced its IL
-  from 440 to 193 bytes and kept the 32-bit Arm64 and Windows x64 FullOpts sizes at 128 and 109 bytes. The local
-  seven-pair 32-bit case still took 3–6% longer; 8,193 short pairs and 2,049 long pairs improved by roughly 79–81% and
-  29–34%, respectively.
-- Dispatch wider batches at the caller boundary and leave the narrow loop out of line. Putting the AVX2 dispatch and
-  cursor updates in the narrow method grew the x64 int listing from 109 to 216 B. Moving the dispatch back to the
-  caller kept the narrow method at 109 B and the Arm64 caller and loop at 236 B and 128 B. Require two full vectors
-  before entering the wide path. On AVX2, unpack per lane then merge the 128-bit lanes. With AVX-512, use two-source
-  permutations and the shared 512-bit CPU policy. The x64 guest verified AVX2 and its fallback, including unaligned
-  writes, while the AVX-512 listing showed `vpermt2w/d/q`. The guest lacks AVX-512 and no native x64 throughput was
-  measured. Four M4 A/B pairs gave mixed results with zero allocations and identical output around 64 KiB
-  (`3c871bab`).
-- Keep pair interleave, deinterleave, ordering and the Burst bridge together in `NinoSimd.Pairs.cs`. Moving the guard
-  with its kernel preserved the sampled IL, Arm64 Tier 1 sizes, and x64 v3/v4 sizes. Pin both buffers to control their
-  actual addresses around 64 KiB. Uncontrolled timings showed large outliers, while the fixed-alignment A/B medians
-  stayed within 4%. Bytes matched with SIMD on and off, and the real project's 582 generated files were identical
-  (`c0025a12`).
-- Prefer typed staging and shared block packing for mixed-width writes unless the Arm64 group fits a three-vector
-  table. On runner A/B 48868841939, mixed 4+8 and 8+4 writes with the generic shuffle were 0.39–0.48x on x64 and
-  2.47–2.49x with the three-vector table on Neoverse-N2. A mixed 2+8 write was 0.72x on Neoverse-N2: its group
-  needs five output vectors and takes the generic mask walk. Select the write path from field widths and hardware
-  before reserving the output. Keep the measured read paths separate.
-- Use a fixed-size scalar split on x86 after the dedicated 4+4 vector path. #531 let `ReadSortedList` split packed
-  4+8 and 8+4 pairs directly and sent eligible gathered chunks through the same `MovePairs` kernel. On x64 the generic
-  mask plan loads source windows and masks per output lane, runs `pshufb` per part, and ORs the parts. A/B
-  48924007546 showed the two mixed-width reads losing on AMD while Arm64 gained with the three-vector table.
-  Unroll four scalar pairs so the JIT can emit fixed-offset copies without a per-vector plan walk. Use the same
-  loop with intrinsics disabled so the scalar test run exercises it. Keep the Arm64 table and the separate key-order
+  buffer where the pairs' memory is their wire form; other pairs zip into chunks for the run loops). The one-source
+  permute kernel cannot take the two arrays directly. The local Arm64 2,047- and 8,193-pair probes cut elapsed time by
+  56–70%; a loop of its own instead of one inside the writer cut seven-pair write time by about 30%. On netstandard,
+  register the same four-byte lane operation through `NinoKernels.Interleave32`. Gate on raw layout and no padding, call
+  once for full vectors, and leave the remaining pairs to the scalar loop. Check unaligned output and the untouched
+  bytes beyond the vector prefix in the Burst kernel tests.
+- Move pairs of every size, both ways, through one loop (`NinoSimd.MoveGroups`) whose group is a static policy
+  (`IPairGroup`: how many pairs, how to pack and to split them): `PairZip` for keys and values of one size at any vector
+  width, `PairTable` for Arm64's three registers. The zip itself is an operation of the vector policies
+  (`INinoVectors.Zip`, `Unzip`), and one builder (`PairMap`) makes every byte map. It took the place of six width
+  structs, a wide and a narrow loop each way and a shuffle walk (#587, 320 lines fewer) in the same or fewer
+  instructions a round: AVX2 packs of 8-byte sides 14 to 12, splits of 4-byte ones 14 to 12, AVX-512 13 to 11 for both,
+  Arm64 11 to 10 and, for sides of 1:2, 19 to 16. On the M4 32 pairs took 0.97 of the cycles for sides of 4 bytes and
+  0.59 to 0.79 for 4+8, 8+4 and 16+8; 1,000 pairs 0.95 to 1.07 (2+4 up to 1.12 in a process whose profile came from runs
+  of one group: the loop is then cold and the JIT leaves the tables' loads in it). Splits of 1, 2 and 8 bytes a side and
+  packs of 1 byte had no vectors on x64 before; they are not timed there yet. An earlier step of the same kind (static
+  lane policies in place of a width switch in the shared loop) had cut its IL from 440 to 193 bytes and 8,193 short
+  pairs by about 80%.
+- Count a group's place once, in bytes of the smaller side, and pass `ref Unsafe.Add(ref keys, at * key)` straight as
+  arguments, every vector of the group computed before the first store. With the refs in locals and a store after each
+  vector the M4's JIT emitted `add`, `str` and `str` and reloaded a pack's tables every round (14 instructions a round,
+  1.14 to 1.26 of the cycles at 3 to 100 pairs); now 10 with one `stp` (#587). Leave the loop to tiered compilation:
+  skipping Tier 0 recovered short 32-bit throughput but slowed the 2,047-pair control by 4–9%.
+- Choose the width once, before the loop, and give each width an instantiation of its own. AVX2 dispatch and cursor
+  updates inside the narrow method grew its x64 listing from 109 to 216 B. Require two full vectors before the 32- and
+  64-byte groups. On AVX2, unpack per lane then merge the 128-bit lanes. With AVX-512, use two-source permutations and
+  the shared 512-bit CPU policy; bytes need VBMI. The x64 guest verified AVX2 and its fallback, including unaligned
+  writes, for the form before #587, whose zips and unzips are the same instructions. The guest lacks AVX-512 and no
+  native x64 throughput was measured. Four M4 A/B pairs gave mixed results with zero allocations and identical output
+  around 64 KiB (`3c871bab`).
+- Keep the pairs and the Burst bridge in `NinoSimd.Pairs.cs` and the order checks in `NinoSimd.KeyOrder.cs`. Pin both
+  buffers to control their actual addresses around 64 KiB. Uncontrolled timings showed large outliers, while the
+  fixed-alignment A/B medians stayed within 4% (`c0025a12`). A sorted list's write moves 4 to 10 % between builds whose
+  pair code is the same (`SerializeSortedListIntLong`, #587): list the kernel before believing it.
+- Move pairs of two sizes one by one, four a step so that the JIT emits copies at fixed offsets, unless Arm64's
+  three-register table holds a group (one side twice the other; 1, 2, 4 or 8 bytes the smaller). A shuffle for any two
+  sizes loses nearly everywhere. A/B 48868841939: mixed 4+8 and 8+4 writes with it were 0.39–0.48x on x64 and 2.47–2.49x
+  with the table on Neoverse-N2, and a 2+8 write 0.72x there, whose group needs five output vectors. A/B 48924007546:
+  the two mixed-width reads lost on AMD, where the plan loads source windows and masks per output lane, runs `pshufb`
+  per part and ORs the parts. #587 took it out on Arm64 too. On the M4 the loop of four then ran splits of 100 and 1,000
+  pairs in 0.34 to 0.54 of the shuffle's cycles (1+4 and 4+1 in 0.85 to 0.92), packs in 0.90 to 1.02 (8 pairs up to
+  1.15, 1.7 cycles a call), 12+12 in 0.28 to 0.47 and 16+16 in 0.15 to 0.26. Only pairs of one odd size lost, 3+3 (1.17
+  packed, 1.76 split at 1,000 pairs) and 5+5 (1.14 split), which no primitive has. Keep the separate key-order
   validation. Dump `ReadSortedList`, `SplitInPlace`, `Split.Add` and `MovePairs` to see the direct and gathered paths.
-  Confirm throughput on x64 runners.
-- Finish a 16- or 32-bit remainder with the last whole 128-bit vector, overlapping a prefix already written by the
-  narrow or wide loop. End the vector at the last pair. Write a 64-bit remainder directly because it contains only one
-  pair. The scalar cursor experiment was flat. Sharing a helper with the main loop left a Tier 0 call per vector and
-  slowed larger cases by 9–24%; keep the main loop in place. The final mixed-offset M4 probe improved 15 short, 7 int
-  and 3 long pairs by median 16%, 7% and 5%. Input-plus-output cases around 64 KiB were broadly flat. Wire hashes
-  matched; 155 of 156 final samples allocated 0 B and one large sample had a transient allocation. The kernel moved
-  from 193 to 190 IL bytes plus a 64 B helper. Arm64 FullOpts fell from 128 to 112 B for 16/32-bit lanes and to 88 B
-  for 64-bit lanes. x64 cross-JIT MinOpts grew by 30 B per lane width; no native x64 timing was measured. Both .NET
-  suites, scalar fallback and the unaligned destination sentinels passed (`281f03fd`).
-- On the AVX2 path, cover the remainder with one or two 128-bit zips instead of calling the general narrow loop. The
-  x64 emulated guest supported AVX2 and ran four default-JIT pairs. Medians for 17 and 21 int pairs improved 4% and
-  8%, while exact-vector and 64 KiB controls were noisy. Wire bytes, destination sentinels and zero allocations
-  matched. AVX2-disabled execution and the Arm64 112 B narrow listing matched. The shared dispatcher IL grew from 138
-  to 219 B, x64 guest FullOpts from 112 to 177 B, and the AVX2 main loop stayed at 79 B. The separate 512-to-256
-  half-vector trial grew x64 cross-JIT MinOpts from 361 to 455 B per width. Retain the existing AVX-512 tail until
-  that variant can be timed on supporting hardware (`85789f51`).
-- Use a single element offset in the narrow zip loop and keep the overlapping tail. Unrolling to two 128-bit groups
-  slowed seven- and 33-pair offset-one writes in all four M4 pairs. The indexed loop improved 33 pairs at both offsets
-  and 3,967 pairs at offset one across all four pairs. The latter took 17–29% less time, while same-binary repeats
-  varied from 7% faster to 5% slower. Seven-pair and above-64-KiB timings were mixed. Bytes matched and steady
-  allocation was zero. The shared IL was 190 B before, 224 B with unrolling and 214 B indexed. Arm64 FullOpts was 112,
-  192 and 136 B; emulated x64 with AVX2 disabled was 107, 107 and 121 B. Keep the existing wide dispatch and use
-  native x64 timing to assess throughput there (`0b90f504`).
+- Keep the three-register table for the packs of Arm64's 1:2 pairs. The first and the last vector of a group need only
+  two registers, but with the smaller side between the halves of the larger, .NET 11's JIT pairs the two loads of the
+  larger side and moves seven registers a round to line them up again: 0.97 to 1.14 of the cycles at 8 to 100 pairs. For
+  splits the two-register lookups need no moves and took the same time on the M4 (#587); Neoverse-N2 is not measured.
+- End every width with one more whole group that ends with the last pair and overlaps what is written. #587 made this
+  the rule for 16-, 32- and 64-byte groups in place of one or two narrower zips behind the wide loop. For 128-bit
+  vectors the final mixed-offset M4 probe improved 15 short, 7 int and 3 long pairs by median 16%, 7% and 5% against a
+  scalar rest (`281f03fd`), and for AVX2 a vector rest 17 and 21 int pairs by 4% and 8% in the guest (`85789f51`). A
+  helper shared by the loop and its end must be `AggressiveInlining`: a plain one left a Tier 0 call per vector and
+  slowed larger cases by 9–24%.
+- Do not unroll the zip loop. Two 128-bit groups a round slowed seven- and 33-pair offset-one writes in all four M4
+  pairs. A single offset instead of three cursors improved 33 pairs at both offsets and 3,967 pairs at offset one across
+  all four pairs. The latter took 17–29% less time, while same-binary repeats varied from 7% faster to 5% slower.
+  Seven-pair and above-64-KiB timings were mixed. Bytes matched and steady allocation was zero (`0b90f504`).
 
 ## Contiguous block expansion
 
 - For 32-byte values whose wire layout is a contiguous prefix and needs no validation, load and mask two
   values per AVX2 iteration. Leave one or two values for the bounded overlapping tail. A remaining value
-  covers both overreads even for a 17-byte prefix, and the mask clears memory padding. On AVX-512 VBMI,
-  use a single-source byte shuffle when a group's last source vector already holds all live bytes for
-  the output. Two 29-byte prefixes fit in one 64-byte source for the zero-phase read. Keep the two-source
-  shuffle when the output crosses a source boundary. Extending the short Arm64 prefix loop to long
-  prefixes gave no repeatable gain. Check x64 throughput on a native runner.
+  covers both overreads even for a 17-byte prefix, and the mask clears memory padding. On AVX-512 VBMI the solver
+  (`NinoLanes.Wide`, #587) loads one window for a vector whose live bytes it holds, and then takes a single-source byte
+  shuffle (two 29-byte prefixes in the zero-phase read), and two windows where the output crosses a source boundary.
+  Extending the short Arm64 prefix loop to long prefixes gave no repeatable gain. Check x64 throughput on a native
+  runner.
 
 ## Priority queues
 

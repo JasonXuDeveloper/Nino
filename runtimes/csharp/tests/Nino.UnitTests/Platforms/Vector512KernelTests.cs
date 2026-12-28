@@ -20,8 +20,8 @@ namespace Nino.UnitTests;
 /// around its vector widths, its source placed against a guard page (<see cref="GuardedMemory"/>) so a read past it
 /// crashes, its destination followed by bytes that must stay untouched; kernels that reject data get one invalid
 /// element at the first, a middle and the last position. Hosts without the instructions report inconclusive.
-/// The narrowing and the widening of text are one kernel for every width, so the narrower ones are checked here too, on
-/// any host.
+/// The narrowing and the widening of text and the zips of pairs are one kernel for every width, so the narrower ones are
+/// checked here too, on any host.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -74,117 +74,69 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoSimd.Pairs.cs: Interleave512 (whole 512-bit vectors) and InterleaveBest, which takes it on Prefer512 hosts.
+    // NinoSimd.Pairs.cs: keys and values of one size zipped into pairs and unzipped, a group of vectors at a time, at
+    // every width. The 64-byte groups run in software where the host has no AVX-512.
 
     [TestMethod]
-    public void Interleave512WritesPairsInOrder()
+    public void PairsOfOneSizeZipAndUnzipAtEveryWidth()
     {
-        Require(Avx512F.IsSupported && Avx512BW.IsSupported, "AVX-512F and AVX-512BW");
-        CheckInterleave<short, NinoSimd.Zip16>(wide: true);
-        CheckInterleave<int, NinoSimd.Zip32>(wide: true);
-        CheckInterleave<long, NinoSimd.Zip64>(wide: true);
+        CheckZips<byte>();
+        CheckZips<short>();
+        CheckZips<int>();
+        CheckZips<long>();
     }
 
-    [TestMethod]
-    public void InterleaveBestWritesPairsAtEveryWidth()
+    private static void CheckZips<T>() where T : unmanaged
     {
-        Require(Sse2.IsSupported || System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported, "SSE2 or AdvSimd");
-        CheckInterleave<short, NinoSimd.Zip16>(wide: false);
-        CheckInterleave<int, NinoSimd.Zip32>(wide: false);
-        CheckInterleave<long, NinoSimd.Zip64>(wide: false);
+        if (NinoSimd.HasArm64 || Ssse3.IsSupported)
+            CheckZips<T, NinoSimd.PairZip<T, Vector128<byte>, NinoVectors128>>();
+        if (Avx2.IsSupported)
+            CheckZips<T, NinoSimd.PairZip<T, Vector256<byte>, NinoVectors256>>();
+        CheckZips<T, NinoSimd.PairZip<T, Vector512<byte>, NinoVectors512>>();
     }
 
-    private static void CheckInterleave<T, TZip>(bool wide) where T : unmanaged where TZip : struct, NinoSimd.IZip<T>
+    private static void CheckZips<T, TGroup>() where T : unmanaged where TGroup : struct, NinoSimd.IPairGroup
     {
         int size = Unsafe.SizeOf<T>();
-        int lanes = Vector512<T>.Count;
-        // Interleave512 takes whole 512-bit vectors only; InterleaveBest at least one 128-bit vector.
-        int[] lengths = wide
-            ? new[] { lanes, 2 * lanes, 3 * lanes, Long & -lanes }
-            : Lengths(Vector128<T>.Count, Vector128<T>.Count, Vector256<T>.Count, lanes);
-        var random = new Random(size);
-        foreach (int count in lengths)
+        foreach (int count in Lengths(TGroup.Count, TGroup.Count))
         {
+            string what = $"{size}+{size}, groups of {TGroup.Count}, x {count}";
             int bytes = count * size;
-            var first = new byte[bytes];
-            var second = new byte[bytes];
-            random.NextBytes(first);
-            random.NextBytes(second);
-            var expected = new byte[2 * bytes];
+            byte[] keys = new byte[bytes], values = new byte[bytes], pairs = new byte[2 * bytes];
+            var random = new Random(count);
+            random.NextBytes(keys);
+            random.NextBytes(values);
             for (int i = 0; i < count; i++)
             {
-                first.AsSpan(i * size, size).CopyTo(expected.AsSpan(2 * i * size));
-                second.AsSpan(i * size, size).CopyTo(expected.AsSpan((2 * i + 1) * size));
+                keys.AsSpan(i * size, size).CopyTo(pairs.AsSpan(2 * i * size));
+                values.AsSpan(i * size, size).CopyTo(pairs.AsSpan((2 * i + 1) * size));
             }
 
             // Either source against the guard page in turn.
-            foreach (bool secondLast in new[] { true, false })
+            foreach (bool keysLast in new[] { false, true })
             {
-                var both = new byte[2 * bytes];
-                (secondLast ? first : second).CopyTo(both, 0);
-                (secondLast ? second : first).CopyTo(both, bytes);
-                var guarded = Guard(both);
-                ref byte low = ref MemoryMarshal.GetReference(guarded);
-                ref byte high = ref Unsafe.Add(ref low, bytes);
-                ref T a = ref Unsafe.As<byte, T>(ref (secondLast ? ref low : ref high));
-                ref T b = ref Unsafe.As<byte, T>(ref (secondLast ? ref high : ref low));
-
-                var target = new byte[2 * bytes + 64];
-                target.AsSpan().Fill(Sentinel);
-                if (wide)
-                    NinoSimd.Interleave512<T, TZip>(ref a, ref b, ref target[0], count);
-                else
-                    NinoSimd.InterleaveBest<T, TZip>(ref a, ref b, ref target[0], count);
-                string what = $"{typeof(T).Name} x {count}, second last {secondLast}";
-                AssertBytes(expected, target.AsSpan(0, 2 * bytes), what);
-                AssertUntouched(target.AsSpan(2 * bytes), what);
+                var both = Guard((keysLast ? values.Concat(keys) : keys.Concat(values)).ToArray());
+                var packed = Room(2 * bytes);
+                NinoSimd.MoveGroups<T, T, TGroup, NinoSimd.PackPairs>(ref both[keysLast ? bytes : 0],
+                    ref both[keysLast ? 0 : bytes], ref packed[0], count);
+                AssertBytes(pairs, packed.AsSpan(0, 2 * bytes), what);
+                AssertUntouched(packed.AsSpan(2 * bytes), what);
             }
-        }
-    }
 
-    // NinoSimd.Pairs.cs: DeinterleaveInt32_512 (whole 512-bit vectors) and DeinterleaveInt32, which takes it on
-    // Prefer512 hosts.
-
-    [TestMethod]
-    public void DeinterleaveInt32_512SplitsPairs()
-    {
-        Require(Avx512F.IsSupported, "AVX-512F");
-        foreach (int count in new[] { 16, 32, 48, Long & -16 })
-            CheckDeinterleave(count, wide: true);
-    }
-
-    [TestMethod]
-    public void DeinterleaveInt32SplitsPairsAtEveryWidth()
-    {
-        foreach (int count in Lengths(0, 4, 8, 16))
-            CheckDeinterleave(count, wide: false);
-    }
-
-    private static void CheckDeinterleave(int count, bool wide)
-    {
-        const int padding = 16, marker = 0x5A5A5A5A;
-        var random = new Random(count);
-        var source = new byte[count * 8];
-        random.NextBytes(source);
-        var guarded = Guard(source);
-        var first = new int[count + padding];
-        var second = new int[count + padding];
-        first.AsSpan().Fill(marker);
-        second.AsSpan().Fill(marker);
-        if (wide)
-            NinoSimd.DeinterleaveInt32_512(ref MemoryMarshal.GetReference(guarded), ref first[0], ref second[0], count);
-        else
-            NinoSimd.DeinterleaveInt32(ref MemoryMarshal.GetReference(guarded), ref first[0], ref second[0], count);
-        for (int i = 0; i < count; i++)
-        {
-            Assert.AreEqual(BitConverter.ToInt32(source, 8 * i), first[i], $"{count}: key {i}");
-            Assert.AreEqual(BitConverter.ToInt32(source, 8 * i + 4), second[i], $"{count}: value {i}");
+            byte[] first = Room(bytes), second = Room(bytes);
+            NinoSimd.MoveGroups<T, T, TGroup, NinoSimd.UnpackPairs>(ref first[0], ref second[0],
+                ref MemoryMarshal.GetReference(Guard(pairs)), count);
+            AssertBytes(keys, first.AsSpan(0, bytes), $"keys of {what}");
+            AssertBytes(values, second.AsSpan(0, bytes), $"values of {what}");
+            AssertUntouched(first.AsSpan(bytes), $"keys of {what}");
+            AssertUntouched(second.AsSpan(bytes), $"values of {what}");
         }
 
-        for (int i = count; i < count + padding; i++)
+        static byte[] Room(int bytes)
         {
-            Assert.AreEqual(marker, first[i], $"{count}: key {i} past the end was written");
-            Assert.AreEqual(marker, second[i], $"{count}: value {i} past the end was written");
+            var room = new byte[bytes + 64];
+            room.AsSpan().Fill(Sentinel);
+            return room;
         }
     }
 
@@ -354,16 +306,17 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoChecks.cs: NinoVectors512 through ValidFlagBlocks (presence bytes or bools stride bytes apart, any length)
-    // and CopyFlags (a copy checked in the same pass; at least one vector, a whole number of strides).
+    // NinoCheckPass.ForFlags over 64-byte vectors: presence bytes or bools stride bytes apart, checked alone (as
+    // NinoChecks.ValidFlags does, whose runs may end with their last flag) or in the pass that copies them.
 
     [TestMethod]
-    public void ValidFlagBlocks512FindsEveryInvalidFlag()
+    public void ValidFlags512FindsEveryInvalidFlag()
     {
         Require(Vector512.IsHardwareAccelerated, "Vector512");
         foreach (int stride in new[] { 2, 4, 8, 16 })
-        foreach (int bytes in Lengths(0, 16, 32, 64, 128))
+        foreach (int bytes in Lengths(0, 16, 32, 64, 128).Append(130 * stride - 1))
         {
+            var pass = NinoCheckPass.ForFlags<Checked>(stride, Vector512<byte>.Count);
             var random = new Random(stride * 4096 + bytes);
             var data = new byte[bytes];
             // Every byte between the flags may hold anything.
@@ -373,22 +326,27 @@ public class Vector512KernelTests
             var guarded = Guard(data);
             ref byte first = ref MemoryMarshal.GetReference(guarded);
             string what = $"stride {stride}, {bytes} bytes";
-            Assert.IsTrue(NinoChecks.ValidFlagBlocks<Vector512<byte>, NinoVectors512>(ref first, bytes, stride),
-                what);
+            int flags = (bytes + stride - 1) / stride;
+            Assert.IsTrue(Valid(ref first), what);
             if (bytes == 0)
                 continue;
 
-            int flags = (bytes - 1) / stride + 1;
             foreach (int index in new[] { 0, flags / 2, flags - 1 })
             foreach (byte invalid in new byte[] { 2, 0x80, 0xFF })
             {
                 ref byte flag = ref guarded[index * stride];
                 byte original = flag;
                 flag = invalid;
-                Assert.IsFalse(
-                    NinoChecks.ValidFlagBlocks<Vector512<byte>, NinoVectors512>(ref first, bytes, stride),
-                    $"{what}: {invalid} at flag {index}");
+                Assert.IsFalse(Valid(ref first), $"{what}: {invalid} at flag {index}");
                 flag = original;
+            }
+
+            bool Valid(ref byte run)
+            {
+                bool valid = NinoChecks.ValidFlags(ref run, flags, stride);
+                if (bytes % stride == 0 && bytes >= pass.Least)
+                    Assert.AreEqual(valid, pass.Valid(ref run, (nuint)bytes), what);
+                return valid;
             }
         }
     }
@@ -399,12 +357,7 @@ public class Vector512KernelTests
         Require(Vector512.IsHardwareAccelerated, "Vector512");
         foreach (int stride in new[] { 1, 2, 4, 8, 16 })
         {
-            Vector128<ulong> mask;
-            if (stride == 1)
-                mask = Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL); // As TryCopyBools.
-            else
-                Assert.IsTrue(NinoChecks.TryFlagMask(stride, out mask), $"stride {stride}");
-
+            var pass = NinoCheckPass.ForFlags<CheckedCopy>(stride, Vector512<byte>.Count);
             var lengths = new SortedSet<int>(Lengths(64, 16, 32, 64, 128).Select(n => (n + stride - 1) / stride * stride));
             foreach (int bytes in lengths)
             {
@@ -419,7 +372,7 @@ public class Vector512KernelTests
                 string what = $"stride {stride}, {bytes} bytes";
 
                 target.AsSpan().Fill(Sentinel);
-                Assert.IsTrue(CopyFlags512(ref target[0], ref source, bytes, mask), what);
+                Assert.IsTrue(pass.TryCopy(ref target[0], ref source, (nuint)bytes), what);
                 AssertBytes(data, target.AsSpan(0, bytes), what);
                 AssertUntouched(target.AsSpan(bytes), what);
 
@@ -432,7 +385,7 @@ public class Vector512KernelTests
                     flag = invalid;
                     target.AsSpan().Fill(Sentinel);
                     // The destination is fresh and discarded on failure: only the result and its bounds count.
-                    Assert.IsFalse(CopyFlags512(ref target[0], ref source, bytes, mask), $"{what}: {invalid} at flag {index}");
+                    Assert.IsFalse(pass.TryCopy(ref target[0], ref source, (nuint)bytes), $"{what}: {invalid} at flag {index}");
                     AssertUntouched(target.AsSpan(bytes), what);
                     flag = original;
                 }
@@ -440,12 +393,9 @@ public class Vector512KernelTests
         }
     }
 
-    private static bool CopyFlags512(ref byte target, ref byte source, int bytes, Vector128<ulong> mask) =>
-        NinoChecks.CopyFlags<Vector512<byte>, NinoVectors512>(ref target, ref source, bytes, mask);
-
-    // NinoNullables.cs: BoolSlots512 through WriteBoolSlots and ReadBoolSlots (bool? slots, at least 32 of them):
-    // a slot is its presence byte and its bool, zero when null; reads throw on a bool other than 0 or 1 after storing
-    // the slots before it.
+    // bool? slots, at least 32 of them, written and read by the passes that clear absent values (NinoMaskPass): a slot is
+    // its presence byte and its bool, zero when null. A read throws on a bool other than 0 or 1 after storing the slots
+    // before it.
 
     private static ushort[] BoolSlots(int count, Random random, out ushort[] expected)
     {
@@ -468,14 +418,15 @@ public class Vector512KernelTests
     {
         Require(Vector512.IsHardwareAccelerated, "Vector512");
         const ushort marker = 0xCCCC;
+        var pass = NinoMaskPass.ForAbsent(new byte[] { 0xFF, 0xFF }, new[] { 0, 1, 1 }, Vector512<byte>.Count);
         foreach (int count in Lengths(Vector512<ushort>.Count, 16, 32, 64))
         {
             var slots = BoolSlots(count, new Random(count), out var expected);
             var guarded = MemoryMarshal.Cast<byte, ushort>(Guard(MemoryMarshal.AsBytes(slots.AsSpan())));
             var target = new ushort[count + 32];
             target.AsSpan().Fill(marker);
-            NinoNullables<bool>.WriteBoolSlots<Vector512<ushort>, NinoNullables<bool>.BoolSlots512>(
-                ref MemoryMarshal.GetReference(guarded), ref target[0], count);
+            pass.Copy(ref MemoryMarshal.AsBytes(target.AsSpan())[0], ref MemoryMarshal.AsBytes(guarded)[0],
+                (nuint)count * sizeof(ushort));
             for (int i = 0; i < count; i++)
                 Assert.AreEqual(expected[i], target[i], $"{count}: slot {i}");
             for (int i = count; i < target.Length; i++)
@@ -488,15 +439,14 @@ public class Vector512KernelTests
     {
         Require(Vector512.IsHardwareAccelerated, "Vector512");
         const ushort marker = 0xCCCC;
+        var pass = NinoMaskPass.ForBoolSlots<CheckedChange>(Vector512<byte>.Count);
         foreach (int count in Lengths(Vector512<ushort>.Count, 16, 32, 64))
         {
             var slots = BoolSlots(count, new Random(count), out var expected);
             var guarded = MemoryMarshal.Cast<byte, ushort>(Guard(MemoryMarshal.AsBytes(slots.AsSpan())));
-            ref ushort source = ref MemoryMarshal.GetReference(guarded);
             var target = new ushort[count + 32];
             target.AsSpan().Fill(marker);
-            NinoNullables<bool>.ReadBoolSlots<Vector512<ushort>, NinoNullables<bool>.BoolSlots512>(
-                ref source, ref target[0], count);
+            Assert.IsTrue(TryCopy(guarded, target), $"{count}");
             for (int i = 0; i < count; i++)
                 Assert.AreEqual(expected[i], target[i], $"{count}: slot {i}");
             for (int i = count; i < target.Length; i++)
@@ -506,12 +456,14 @@ public class Vector512KernelTests
             foreach (int invalid in new[] { 2, 0xFF })
             {
                 guarded[bad] = (ushort)(1 | invalid << 8);
+                Assert.IsFalse(TryCopy(guarded, new ushort[count]), $"{count}: bool {invalid} at slot {bad}");
                 target.AsSpan().Fill(marker);
                 bool threw = false;
                 try
                 {
-                    NinoNullables<bool>.ReadBoolSlots<Vector512<ushort>, NinoNullables<bool>.BoolSlots512>(
-                        ref source, ref target[0], count);
+                    var reader = new Reader(MemoryMarshal.AsBytes(guarded));
+                    NinoNullables<bool>.ReadPrechecked(ref Unsafe.As<ushort, bool?>(ref target[0]), count, ref reader,
+                        NinoNullables<bool>.Storage.Reused);
                 }
                 catch (NinoDataException)
                 {
@@ -529,6 +481,9 @@ public class Vector512KernelTests
                 guarded[bad] = slots[bad];
             }
         }
+
+        bool TryCopy(Span<ushort> source, Span<ushort> target) => pass.TryCopy(ref MemoryMarshal.AsBytes(target)[0],
+            ref MemoryMarshal.AsBytes(source)[0], (nuint)source.Length * sizeof(ushort));
     }
 }
 #endif

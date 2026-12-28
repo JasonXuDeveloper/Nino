@@ -71,6 +71,10 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
   `HashSet<double>` of 1,000 at 1.14 and at 0.80 of main's speed, and 32 events in place at 1.16 and at 0.81 (#587).
+- Time a kernel for short runs at random lengths beside the fixed ones, from a table no predictor learns (2^20
+  lengths): with a few thousand the M4 learned them, runs of 4 took 100 cycles instead of 230 to 275 and the variants
+  ranked the other way round. A branch on how many elements are left won at every fixed length and lost 20 to 30 % of a
+  short read at random ones (#587).
 - On a Mac that other work shares, count instead of timing: `proc_pid_rusage(getpid(), 4, buffer)` from
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both

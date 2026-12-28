@@ -455,38 +455,57 @@ public class ValueCheckLayoutTests
     [TestMethod, DoNotParallelize]
     public void VectorPayloadRejectsFlagsPaddingAndAbsentBytesInEverySlot()
     {
+        int passes = 0;
         foreach (int offset in new[] { 1, 2, 4, 8, 16 })
-        foreach (int count in new[] { 1, 2, 3, 4 })
+        foreach (int width in new[] { 16, 32, 64 })
         {
             int stride = offset + 16;
-            var encoded = new byte[stride * count];
-            var target = new byte[encoded.Length + 1];
-            target[^1] = 0xA5;
-            var guarded = GuardedMemory.AtEnd(encoded);
-            if (guarded.IsEmpty)
-                Assert.Inconclusive("Guard pages are unavailable.");
-
-            Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
-            for (int i = 0; i < count; i++)
+            var strict = NinoMaskPass.ForSlots<ComparedCopy>(new byte[stride], new[] { 0, offset, 16 }, width);
+            var lenient = NinoCheckPass.ForFlags<CheckedCopy>(stride, width);
+            Assert.AreEqual(NinoSimd.Shuffles, strict != null, $"offset {offset}, width {width}");
+            if (strict == null)
+                continue;
+            int least = (Math.Max(strict.Least, lenient.Least) + stride - 1) / stride;
+            for (int count = least; count < least + 4; count++)
             {
-                var slot = guarded.Slice(i * stride, stride);
-                slot[0] = 0x80;
-                Assert.IsFalse(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: false));
-                slot[0] = 0;
-                for (int b = 1; b < stride; b++)
-                {
-                    slot[b] = 0x80;
-                    Assert.IsFalse(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
-                    Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: false));
-                    slot[b] = 0;
-                }
-                slot[0] = 1;
-                slot[^1] = 0xA5;
-                Assert.IsTrue(NinoChecks.CopyVectorSlots(ref guarded[0], ref target[0], count, offset, strict: true));
-                Assert.IsTrue(guarded.SequenceEqual(target.AsSpan(0, encoded.Length)));
+                CheckSlots(strict, lenient, offset, count);
+                passes++;
             }
-            Assert.AreEqual((byte)0xA5, target[^1]);
         }
+        Assert.AreEqual(NinoSimd.Shuffles ? 60 : 0, passes);
+    }
+
+    private static void CheckSlots(NinoVectorPass strict, NinoVectorPass lenient, int offset, int count)
+    {
+        int stride = offset + 16;
+        var encoded = new byte[stride * count];
+        nuint total = (nuint)encoded.Length;
+        var target = new byte[encoded.Length + 1];
+        target[^1] = 0xA5;
+        var guarded = GuardedMemory.AtEnd(encoded);
+        if (guarded.IsEmpty)
+            Assert.Inconclusive("Guard pages are unavailable.");
+
+        Assert.IsTrue(strict.TryCopy(ref target[0], ref guarded[0], total));
+        for (int i = 0; i < count; i++)
+        {
+            var slot = guarded.Slice(i * stride, stride);
+            slot[0] = 0x80;
+            Assert.IsFalse(lenient.TryCopy(ref target[0], ref guarded[0], total));
+            slot[0] = 0;
+            for (int b = 1; b < stride; b++)
+            {
+                slot[b] = 0x80;
+                Assert.IsFalse(strict.TryCopy(ref target[0], ref guarded[0], total));
+                Assert.IsTrue(lenient.TryCopy(ref target[0], ref guarded[0], total));
+                slot[b] = 0;
+            }
+            slot[0] = 1;
+            slot[^1] = 0xA5;
+            Assert.IsTrue(strict.TryCopy(ref target[0], ref guarded[0], total));
+            Assert.IsTrue(guarded.SequenceEqual(target.AsSpan(0, encoded.Length)));
+        }
+        Assert.AreEqual((byte)0xA5, target[^1]);
     }
 
     private delegate bool ReadSignedLanes(ref byte source, ref byte target, int count);
@@ -499,16 +518,16 @@ public class ValueCheckLayoutTests
             var bytes = new NinoBlockBytes(new[] { wordAt, 0, 8, 8 - wordAt, 8, 2 }, 10, 16);
             var field = new NinoSignedField(wordAt, 8 - wordAt, 504_000_000_000L,
                 (ulong)DateTime.MaxValue.Ticks - 1_008_000_000_000UL, 840);
-            var plan = new NinoSignedLanePlan(bytes, new[] { field });
-            CheckSignedLanes(plan.Move128<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
-            CheckSignedLanes(plan.Move256<NinoSignedLanePlan.CheckedCopy>, 2, wordAt);
-            CheckSignedLanes(plan.Move512<NinoSignedLanePlan.CheckedCopy>, 4, wordAt);
+            var lane = NinoSignedLane.Create(bytes, new[] { field });
+            CheckSignedLanes(lane.Read128<NinoCheckedCopy>, 2, wordAt);
+            CheckSignedLanes(lane.Read256<NinoCheckedCopy>, 2, wordAt);
+            CheckSignedLanes(lane.Read512<NinoCheckedCopy>, 4, wordAt);
         }
     }
 
     private static void CheckSignedLanes(ReadSignedLanes read, int width, int wordAt)
     {
-        foreach (int count in new[] { width, width + 1, 2 * width - 1, 2 * width, 2 * width + 1, 3 * width + 1 })
+        for (int count = width; count <= 6 * width; count++)
         {
             var bytes = new byte[10 * count];
             var target = new byte[16 * count + 1];
@@ -557,13 +576,13 @@ public class ValueCheckLayoutTests
     }
 
     /// <summary>
-    /// The groups of values that hold an offset next to other fields, as each instruction set solves them: a process
-    /// runs only its own, so the shuffles are done here, and the check, the widening and the loop are the library's.
+    /// The groups of values that hold an offset next to other fields, at the width of each instruction set: the
+    /// library's own, whatever vectors this CPU has.
     /// </summary>
     [TestMethod]
     public void MappedOffsetGroupsCheckEveryLaneAtEachWidth()
     {
-        int solved =
+        int plans =
             CheckMappedGroups<(int, DateTimeOffset),
                 ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>, DateTimeOffsetFormatter>>(4) +
             CheckMappedGroups<(DateTimeOffset, DateTimeOffset),
@@ -572,7 +591,7 @@ public class ValueCheckLayoutTests
                 NinoMapEntryFormatter<int, (int, DateTimeOffset), UnmanagedFormatter<int>,
                     ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>, DateTimeOffsetFormatter>>>(8);
         // Vector shuffles or not, the solver has plans for these.
-        Assert.IsTrue(solved >= 4, $"{solved} plans");
+        Assert.IsTrue(plans >= 4, $"{plans} plans");
     }
 
     private static int CheckMappedGroups<T, TFormatter>(params int[] offsets)
@@ -587,17 +606,18 @@ public class ValueCheckLayoutTests
         where TVector : struct
         where TOps : struct, INinoVectors<TVector>
     {
-        var bytes = NinoBlockPlan<T, TFormatter>.Bytes;
-        Assert.IsTrue(bytes.HoldsSigned(NinoBlockPlan<T, TFormatter>.Description.SignedFields));
-        var plan = NinoLanes.Solve(Unsafe.SizeOf<TVector>(), bytes, writes: false, tables: false, partial: true);
-        if (plan == null)
+        Assert.IsTrue(NinoBlockPlan<T, TFormatter>.SignedLanes);
+        int round = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Round;
+        if (round == 0)
             return 0;
 
-        int size = bytes.Size, memory = Unsafe.SizeOf<T>();
-        var window = new SolvedWindow<T, TFormatter, TVector, TOps>(plan);
-        foreach (int count in new[] { plan.Group, plan.Group + 1, 2 * plan.Group, 2 * plan.Group + 1, 5 * plan.Group + 1 })
+        // Every value of a run is a group's here: no other read hides a lane that is not checked.
+        int size = NinoBlockPlan<T, TFormatter>.Size;
+        int start = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Start;
+        int over = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Reach - round;
+        foreach (int count in new[] { round, round + 1, 2 * round, 2 * round + 1, 5 * round + 1 })
         {
-            int total = plan.Start + count + plan.End / size + 1;
+            int total = start + count + over;
             var wire = new byte[total * size];
             for (int i = 0; i < wire.Length; i++)
                 wire[i] = (byte)(i * 37);
@@ -606,14 +626,15 @@ public class ValueCheckLayoutTests
                 WriteOffset(wire.AsSpan(i * size + offsets[k]), DateTime.UnixEpoch.Ticks + i, (short)(i * 7 - 3 * k - 20));
 
             var expected = new T[total + 1];
-            for (int i = plan.Start; i < plan.Start + count; i++)
+            for (int i = start; i < start + count; i++)
                 default(TFormatter).ReadBlock(ref expected[i], ref wire[i * size]);
             var read = new T[total + 1];
             Assert.IsTrue(Move(read));
-            Assert.IsTrue(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(read.AsSpan())),
+            Assert.IsTrue(MemoryMarshal.AsBytes(expected.AsSpan(0, start + count)).SequenceEqual(
+                    MemoryMarshal.AsBytes(read.AsSpan(0, start + count))),
                 $"{typeof(T)}, {Unsafe.SizeOf<TVector>()}-byte vectors, {count} values");
 
-            for (int i = plan.Start; i < plan.Start + count; i++)
+            for (int i = start; i < start + count; i++)
             foreach (int offset in offsets)
             {
                 var field = wire.AsSpan(i * size + offset, 10);
@@ -635,78 +656,39 @@ public class ValueCheckLayoutTests
                 valid.CopyTo(field);
             }
 
-            bool Move(T[] target) => NinoSignedLanePlan.Move<SolvedWindow<T, TFormatter, TVector, TOps>, TVector, TOps>(
-                window, ref wire[plan.Start * size], ref Unsafe.As<T, byte>(ref target[plan.Start]), count, plan.Group,
-                size, memory);
+            bool Move(T[] target)
+            {
+                NinoSeen<TVector> seen = default;
+                var signed = NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Signed;
+                var group = new NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Mover<
+                    NinoSignedStore<NinoCheckedCopy, TVector, TOps>, TOps>(
+                    NinoSignedStore<NinoCheckedCopy, TVector, TOps>.Create(signed));
+                ref byte output = ref Unsafe.As<T, byte>(ref target[start]);
+                if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Twice)
+                    NinoGroupPass.Run(new NinoTwoGroups<NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Mover<
+                            NinoSignedStore<NinoCheckedCopy, TVector, TOps>, TOps>, TVector>(group),
+                        ref wire[start * size], ref output, count - round, ref seen);
+                else
+                    NinoGroupPass.Run(group, ref wire[start * size], ref output, count - round, ref seen);
+                return NinoSignedStore<NinoCheckedCopy, TVector, TOps>.Valid(seen, signed,
+                    NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads, TVector, NinoMany>.Vectors);
+            }
         }
 
         return 1;
     }
 
-    private readonly struct SolvedWindow<T, TFormatter, TVector, TOps> : NinoSignedLanePlan.IWindow<TVector>
-        where TFormatter : struct, INinoFormatter<T>
-        where TVector : struct
-        where TOps : struct, INinoVectors<TVector>
-    {
-        private readonly NinoLanes _plan;
-        private readonly byte[] _masks;
-
-        public SolvedWindow(NinoLanes plan)
-        {
-            _plan = plan;
-            _masks = Unsafe.SizeOf<TVector>() == 32
-                ? MemoryMarshal.AsBytes(plan.Masks32().AsSpan()).ToArray()
-                : MemoryMarshal.AsBytes(plan.Masks16().AsSpan()).ToArray();
-        }
-
-        public int Checked => _plan.Vectors;
-
-        public NinoSignedLanePlan.Peaks<TVector> Limits
-        {
-            get
-            {
-                var checks = NinoBlockCollections.SignedChecks<T, TFormatter, TVector>.Masks;
-                return new() { A = checks[0].Limit, B = checks[1].Limit, C = checks[2].Limit, D = checks[3].Limit };
-            }
-        }
-
-        public NinoSignedLanePlan.Peaks<TVector> Read(ref byte source, ref byte target)
-        {
-            int width = Unsafe.SizeOf<TVector>();
-            var biased = new TVector[4];
-            Span<byte> lanes = stackalloc byte[width];
-            for (int v = 0; v < _plan.Vectors; v++)
-            {
-                lanes.Clear();
-                for (int load = 0; load < 2; load++)
-                for (int i = 0; i < width; i++)
-                {
-                    int window = _plan.Windows[v * 4 + load * 2 + i / 16], index = _masks[(v * 2 + load) * width + i];
-                    if (window != NinoLanes.None && index < 16)
-                        lanes[i] |= Unsafe.Add(ref source, window + index);
-                }
-                biased[v] = NinoSignedLanePlan.Widen<NinoSignedLanePlan.CheckedCopy, TVector, TOps>(
-                    MemoryMarshal.Read<TVector>(lanes),
-                    NinoBlockCollections.SignedChecks<T, TFormatter, TVector>.Masks[v].Bias, ref target, (nuint)(v * width));
-            }
-            return new() { A = biased[0], B = biased[1], C = biased[2], D = biased[3] };
-        }
-    }
-
     [TestMethod, DoNotParallelize]
     public void BooleanVectorCopiesCheckEachWidthAndTail()
     {
-        CheckBooleanCopies<Vector128<byte>, NinoVectors128>();
-        CheckBooleanCopies<Vector256<byte>, NinoVectors256>();
-        CheckBooleanCopies<Vector512<byte>, NinoVectors512>();
+        CheckBooleanCopies(Vector128<byte>.Count);
+        CheckBooleanCopies(Vector256<byte>.Count);
+        CheckBooleanCopies(Vector512<byte>.Count);
     }
 
-    private static void CheckBooleanCopies<TVector, TOps>()
-        where TVector : struct
-        where TOps : struct, INinoVectors<TVector>
+    private static void CheckBooleanCopies(int width)
     {
-        var mask = Vector128.Create(0xFEFE_FEFE_FEFE_FEFEUL);
-        int width = Unsafe.SizeOf<TVector>();
+        var pass = NinoCheckPass.ForFlags<CheckedCopy>(1, width);
         foreach (int count in new[] { width, width + 1, 2 * width - 1, 4 * width, 4 * width + 3 })
         {
             byte[] source = new byte[count];
@@ -718,12 +700,12 @@ public class ValueCheckLayoutTests
             if (data.IsEmpty)
                 Assert.Inconclusive("Guard pages are unavailable.");
 
-            Assert.IsTrue(NinoChecks.CopyFlags<TVector, TOps>(ref target[0], ref data[0], count, mask));
+            Assert.IsTrue(pass.TryCopy(ref target[0], ref data[0], (nuint)count));
             Assert.IsTrue(target.AsSpan(0, count).SequenceEqual(source));
             for (int bad = 0; bad < count; bad++)
             {
                 data[bad] = 0x80;
-                Assert.IsFalse(NinoChecks.CopyFlags<TVector, TOps>(ref target[0], ref data[0], count, mask),
+                Assert.IsFalse(pass.TryCopy(ref target[0], ref data[0], (nuint)count),
                     $"Width {width}, count {count}, byte {bad}");
                 data[bad] = source[bad];
             }
@@ -754,7 +736,8 @@ public class ValueCheckLayoutTests
         for (int layout = 0; layout < 3000; layout++)
         {
             var (pairs, stride) = Layout(random);
-            var checks = new NinoValueChecks(pairs);
+            // The values of an array, and values with something else between them (raw pairs), whose run ends with the last.
+            NinoValueChecks checks = new(pairs, stride), apart = new(pairs, End(pairs));
             for (int run = 0; run < 6; run++)
             {
                 int count = random.Next(4) switch
@@ -782,7 +765,7 @@ public class ValueCheckLayoutTests
                         expected = IsValid(data, i * stride + pairs[f], pairs[f + 1]);
                 bool passed = Passes(checks, ref data[0], count, stride);
                 var end = GuardedMemory.AtEnd(data.AsSpan(0, (count - 1) * stride + End(pairs)));
-                if (!end.IsEmpty && Passes(checks, ref end[0], count, stride) != passed)
+                if (!end.IsEmpty && Passes(apart, ref end[0], count, stride) != passed)
                     Assert.Fail($"stride {stride}, count {count}: the run at a page's end checked otherwise");
 
                 if (passed != expected)
@@ -793,9 +776,9 @@ public class ValueCheckLayoutTests
                     invalid++;
             }
 
-            // The plan of this stride, built when a run was a vector or more: its passes are null where it stays scalar.
+            // The plan of this stride, built when a run was a vector or more: it leaves no field to the scalar loops.
             if (PlanField?.GetValue(checks) is { } plan &&
-                plan.GetType().GetField("Passes")?.GetValue(plan) != null)
+                plan.GetType().GetField("Left")?.GetValue(plan) is int[] { Length: 0 })
                 vectored++;
         }
 

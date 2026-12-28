@@ -70,14 +70,12 @@ Rules in short:
   Reserve a raw set's payload in the caller and pass its byte reference to one outlined helper. Keep layout
   discovery and the packed loop in that helper. In Arm64 Tier1, `PolymorphicClass.__WriteBody` went from two
   set-related call sites to one against 9492b529, with the dense path still using the shared SIMD kernel.
-  For a raw set with an AVX-512 group plan, inline the layout check at the caller and call the existing packed
-  dispatcher directly. `SetEntry<NinoNullable<int>>` keeps the same 16-byte stride, 8-byte block and permute
-  masks as main 5eeb4560. The new compact 8-to-5 paths and prefix paths do not apply.
-  Keep the dense nullable slot reservation in the pack-and-normalize helper. Moving that reservation into the
-  caller took `NullableHashSetInts` from 366 ns to 332/319 ns in two isolated local Arm64 rounds (#355), but the
-  gain did not repeat in the combined build or in its focused rerun. Arm64 FullOpts grew the benchmark entry
-  from 572 to 828 bytes as the layout probe and reservation moved into it. The exported bytes matched.
-  Combining the null and empty set heads and taking dense raw entries in the caller did not improve both
+  For a raw set whose entries 64-byte vectors move in groups (`LanePlan.HasWide`), inline the layout check at the caller
+  and call the packed dispatcher directly. Keep the dense nullable slot reservation in the pack-and-normalize helper.
+  Moving that reservation into the caller took `NullableHashSetInts` from 366 ns to 332/319 ns in two isolated local
+  Arm64 rounds (#355), but the gain did not repeat in the combined build or in its focused rerun. Arm64 FullOpts grew
+  the benchmark entry from 572 to 828 bytes as the layout probe and reservation moved into it. The exported bytes
+  matched. Combining the null and empty set heads and taking dense raw entries in the caller did not improve both
   `HashSet` and `RandomIntSet` in the Arm64 repeats. For the EPYC 9V74 gap, trace the generated call from
   `NinoDirect.Write` through `HashSetFormatter.Serialize`, `Writer.ReserveCounted`, `CollectionFields.DenseEntries`,
   `WriteRaw` and `NinoBlockCollections.WritePacked` to the first packed store. Compare LuminPack's

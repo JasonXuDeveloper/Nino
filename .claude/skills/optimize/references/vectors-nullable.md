@@ -1,8 +1,10 @@
 # Nullable slots (.NET)
 
 Part of the `optimize` skill ([vectors.md](vectors.md) holds the general loop rules): the vector loops over nullable
-slots, from the presence-flag scan shared with strided bools to the nullable bool reads and writes. Read it before
-changing `NinoNullable`-style raw readers or writers, their flag validator or their width dispatch.
+slots: reads, writes and nullable bools. Since #587 each is a pass of the shared driver (`NinoVectorPass`) with a step
+from `NinoMaskPass` or `NinoCheckPass`, and `NinoNullables<T>` only chooses. A bullet marked "Before #587" is kept for
+its measurements; the loop it describes is gone. Read this before changing a raw `T?` reader or writer, the tables of a
+step, or which run takes which pass.
 
 Platform scope: a bullet that names a GitHub runner run (or "runners") was measured on every runner CPU. The others
 were timed on a local Apple M4 (Arm64, default JIT) or, where they say so, on an emulated x64 AVX2 guest; their x64
@@ -17,26 +19,15 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 
 - Check the nullable slot layout before adding type-specific SIMD: the Raw path already bulk-copies matching unmanaged
   values (M4).
-- Scan raw presence flags in 128-byte iterations of four-vector groups above a 128-item gate, through one inlined scan
-  compiled with `AggressiveOptimization` and specialized for 512/256/128-bit vectors selected outside the loop (M4
-  timings; x64 listings only).
-- Share that validator with strided bools, bounded at the last flag; keep its scalar tail with the early exit; unroll
-  two- and three-element scans; keep the indexed scalar conversion (M4).
-- Read raw `T?` runs by checking the presence bytes first (the read-only vector scan) and moving them with
-  `CopyToNew` (Memmove), never with a vector loop that checks while it copies, and clear the run before throwing, so
-  every collection allocates its array uninitialized (`NinoElements.CopiedWhole`) (Xeon, `9b378a07`; details under
-  Fresh reads).
-- Write nullable bools without the converter: lane masks from presence bits in 512/256/128-bit groups, 64-bit groups
-  for four to seven slots on Arm64, one word store a slot for one to three, an overlapping final vector; keep the bulk
-  clear for converted writes (M4; native AVX-512 unmeasured).
-- Read nullable bools through the checked primitive up to 1,024 elements, and from eight slots through the slot-mask
-  vectors (64-bit groups for four to seven, a scalar helper for one) with the same slot policies at 512/256/128 bits;
-  keep the per-vector read (M4; native x64 unmeasured).
-- Give x64 and x86 the four-slot groups Arm64 takes as `Vector64`, as a 64-bit word (`BoolSlotsWord`: the presence
-  bit spread over its slot by `(bits << 16) - bits`, no 64-bit multiplication for 32-bit x86), through the same
-  generic group loops: 4 to 7 slots, and every count on a host without vectors. Before, 4-7 values went through the
-  general per-element loop on x64 (`InitBlock` plus `NinoLayout.Write` each) and short reads through the converter
-  (unmeasured; the netstandard builds keep their loops, where Mono turns unaligned 64-bit loads into memcpy calls).
+- Check the presence flags of a raw `T?` run while it is copied, from one vector on, into new storage and storage in
+  use alike, and clear the run before throwing, so every collection allocates its array uninitialized
+  (`NinoElements.CopiedWhole`). Runs of 16 to 32 bytes whose stride divides 16 take the inline window, overlapping ones
+  and those too short for a pass the shared strided scan ([vectors-checks.md](vectors-checks.md) owns both) (runners
+  for new arrays from 128 slots on, the rest M4).
+- Keep the indexed scalar conversion for slots that are not their memory (M4).
+- Take nullable bools as any two-byte slot, never through the converter: whole vectors from eight slots, 8-byte words
+  for four to seven and on hosts without vectors, the netstandard builds included, one or two shorter words for one to
+  three; keep the bulk clear for writes that do go through a converter (M4; native x64 and Mono unmeasured).
 
 - Write raw `T?` runs (strides 2, 4, 8, 16, 24) with absent values zeroed in the same single pass as the padding,
   as wide as the masked copy, each byte multiplied by its flag spread over its element (GFNI `vgf2p8mulb`, else
@@ -58,100 +49,70 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   five-byte value also took Raw, with stride 6. These 21 nullable cases, including bool, round-tripped from offset one
   and reused their destinations with 0 B measured allocation. Equal value widths alone do not prove equal nullable
   slot offsets or padding. Presence checks and value conversion have separate SIMD gates.
-- Batch raw nullable presence checks in 128-byte iterations (two groups of four vector loads) for large payloads with
-  strides of 2, 4, 8 or 16, behind a 128-item gate, and keep the existing dispatch; the scalar scan stays for short
-  inputs, unsupported strides and the original diagnostic. M4 timings; x64 listings only.
-  - Batch raw nullable presence checks in 64-byte vector groups for large payloads with strides of 2, 4, 8 or 16.
-    Unlike strided pair fields, each nullable flag is followed by a full slot, so whole-vector loads stay within the
-    validated payload. Use the scalar scan for short inputs, unsupported strides, and the original invalid-flag
-    diagnostic. The first one-vector loop regressed both 64-item and cache-sized integer arrays. The 64-byte loop with
-    a 128-item gate improved the unaligned 4,095- and 4,096-item reuse cases in all four local default-JIT rounds
-    against both baselines, at 0 B allocated. Short inputs varied. The vector helper adds 320 IL bytes, 272 Arm64
-    FullOpts bytes, and 204 x64 cross-JIT bytes.
-  - Process 128 bytes per full iteration with two groups of four vector loads. Compared with the 64-byte loop, all
-    four unaligned `int?[]` reuse rounds improved against both baselines on each side of the 64 KiB working set. Time
-    fell by 19–47% at 4,095 items and 20–39% at 4,096 items versus the faster baseline in each round. Shorter samples
-    varied and allocation stayed at 0 B. The helper grew from 320 to 493 IL bytes, 272 to 336 Arm64 FullOpts bytes,
-    and 204 to 295 x64 cross-JIT bytes. The wire samples and scalar fallback matched.
-  - Keep the 128-byte loop as the common path. A 256-byte loop improved 16,384-item reads but varied near 64 KiB.
-    Gating that loop at 64 KiB of input still slowed 128-, 4,095-, and 4,096-item reads against both baselines in all
-    four rounds, despite those cases taking the 128-byte loop. The gated helper and its inline group reader went from
-    493 to 566 IL bytes, 336 to 464 Arm64 FullOpts bytes, and 295 to 483 x64 cross-JIT bytes. A separate four-round
-    comparison reproduced the 128-byte loop's gain over the 64-byte loop for 4,096 and 16,384 items. If revisiting the
-    wider loop, isolate its machine-code layout from the common path and measure both again.
-  - The out-of-line 256-byte variant kept the Arm64 FullOpts instructions of the 128-byte helper identical and kept
-    its x64 cross-JIT size at 295 bytes. It still slowed 4,095-item reads against both baselines in all four local
-    rounds, and the 16,384-item timing changed direction. The flag entry and new wide path added 174 IL bytes
-    including shared helpers, 356 Arm64 FullOpts bytes, and 303 x64 cross-JIT bytes. Keep the existing dispatch.
-- Share the 128-, 64-, and 16-byte loops through one inlined scan and pass constant offsets to the four-load helper. A
-  pre-offset reference introduced an address add on Arm64. The helper calls survived in instrumented Tier 0 and slowed
-  the scan. Compile the out-of-line validator with `AggressiveOptimization` so it starts with both helpers inlined.
-  The original loop with the same attribute confirmed that tiering accounts for most of the gain. On Apple Silicon
-  with 128-byte cache lines, pinning the wire start at offsets 0, 63, and 127 gave 43–66% less time across four rounds
-  on each side of the 64 KiB working set. Allocation remained zero. The first 128-item read median rose from 1.62 to
-  1.74 ms. With all widths optimized from entry, 64-byte groups generally trailed 128, and 256 did not consistently
-  beat 128 at those offsets. Use line size as a benchmark input; keep the batch width separate from native SIMD width.
-  The validator and helpers shrank from 493 to 354 IL bytes, with 336 Arm64 FullOpts bytes on both sides. x64
-  cross-JIT went from 295 to 301 bytes with the optimization attribute removed for the listing, since crossgen2
-  skipped the annotated method.
+- Check the flags of a run while copying it, from one vector on: a scan of its own loads every vector a second time. One
+  accumulator a vector of the round, each masked once after the loop, so a vector costs its load, an OR and its store. A
+  rejected run is cleared before the exception, in new storage and storage in use alike. Evidence (#587, M4, .NET 11,
+  cycles of 8 reads into storage in use, before → after; runs under 128 slots were checked first, then copied):
+
+  | slots | `long?` | `int?` | `Guid?` | `decimal?` |
+  |---|---|---|---|---|
+  | 32 | 333 → 229 | | 350 → 270 | 395 → 314 |
+  | 64 | 504 → 405 | 392 → 233 | 626 → 462 | 700 → 623 |
+  | 100, `Guid?` 150 | 758 → 579 | 580 → 333 | 1,363 → 927 | 1,126 → 850 |
+  | 128 | | 433 → 445 | | 1,067 → 1,141 |
+  | 1,000 | 8,200 → 7,586 | 3,773 → 3,137 | | 13,953 → 14,261 |
+
+  New arrays of 48: `long?` 1,306 → 971, `decimal?` 1,743 → 1,404; the benchmark cases of 32 new slots 0.81 to 0.93 of
+  the time, of 1,000 0.72 to 1.07 (`int?` and `decimal?` level). x64 under 128 slots is owed a runner A/B.
+  - Let a round hold up to seven vectors with their masks in registers: the flags of 20-byte slots return to their
+    places after five (1,000 `Guid?`: 33,460 instructions, 90,095 with a mask loaded per vector, 41,708 for the scan and
+    the copy).
+- Ask for a multiply-subtract by name (`AdvSimd.MultiplySubtract`, `INinoVectors.LessTimes`): the JIT makes `mla` and
+  `mls` of no sum or difference written with operators. The Untrusted copy of `long?` slots needs what a flag clears,
+  value - value * flags; with the product and the difference apart its round of 64 bytes had 24 instructions, with
+  `mls` 20, and 32 slots into a new array went from 1.07 of main's cycles to 0.93 to 1.05 in two runs (M4, #587).
+- (Before #587: a scan of the flags, then the copy. Kept for what it says about a scan alone, which the checks of
+  strided bools and of overlapping runs still are.)
+  - 128 bytes a step in two groups of four vectors beat 64 by 19 to 47 % at 4,095 `int?` and 20 to 39 % at 4,096; one
+    vector a step lost to the scalar scan at 64 items and at cache size; 256 bytes gained at 16,384 items only and
+    slowed 128, 4,095 and 4,096 even out of line (M4). The driver's round is four vectors, 64 bytes on Arm64: two rounds
+    a step for a check alone is not tried.
+  - Compile the scan optimized from its first call, its helpers inlined: they survived as calls in instrumented Tier 0,
+    and 43 to 66 % less time at wire offsets 0, 63 and 127 around a working set of 64 KiB came from that alone. The
+    first read of 128 items rose from 1.62 to 1.74 ms.
+  - Pass constant offsets to a helper of four loads (a reference moved before adds an instruction on Arm64), and a
+    repeated mask as one 128-bit vector: as two scalar words the Arm64 scan grew from 336 to 368 bytes and lost.
+  - Only a nullable slot guarantees that its whole last stride may be read; a field in a record ends at its last flag.
+  - An overlapping last vector, a tail check of its own (both lost at 4,096 `long?`) and a branchless tail (mixed over
+    strides 2 to 16) are not taken: the scalar tail keeps its early exit.
+  - Strided bools through the vectors: `List<(byte, bool)>` 30 to 35 % less at 128 items, 90 to 95 % at 16,384.
+  - Check two and three flags by hand before any slot is written (`NinoChecks.Together`): nullable bool arrays 19 to
+    20 % less, `int?` lists 14 to 18 %. Test the last flag at an unaligned offset, and what storage in use holds after a
+    rejection.
 - Keep the indexed scalar nullable conversion read. A separate scalar conversion probe replaced the indexed nullable
   read with two cursors. It removed the stride shift and reduced the `bool?` helper from 212 to 196 Arm64 FullOpts
   bytes and 261 to 247 x64 bytes, but short reuse readings often regressed. The wire and generated files matched.
-- Specialize the same scan for native 128-, 256-, and 512-bit vectors through inlined load, OR, and mask operations.
-  Select the width outside the loop with JIT-foldable acceleration checks and the existing `Wide512` policy. Keep the
-  128-byte scan batch independent of vector width. On Arm64 the 128-bit specialization stayed at 336 FullOpts bytes
-  with no repeatable local timing change. x64 cross-JIT emitted XMM, YMM, and ZMM variants of 296, 277, and 271 bytes,
-  respectively. Native x64 timings are still needed. A direct probe validated all widths for the four strides,
-  including unaligned loads and invalid flags in tails. Spell out the 512-to-256-to-128 selection. The hardware gates
-  fold and the remaining x64 v4 policy branch changes direction without growing the entry. Arm64 measured on par, at
-  152 FullOpts bytes, and x64 cross-JIT entries stayed at 84/84/112 bytes for v2/v3/v4. Use one 128-bit pattern for
-  the repeated mask. Passing two scalar words instead grew the Arm64 scan from 336 to 368 bytes and lost to the faster
-  baseline in all four 4,095-item reads.
-- Share the three-width validator with strided bools. Pass a byte bound that ends at the last flag for a field inside
-  a record; only nullable payloads guarantee the entire final stride is readable. Preserve the scalar diagnostic and
-  unsupported-stride fallback. In four local Arm64 rounds, reused `List<(byte, bool)>` took 30–35% less time at 128
-  items and 90–95% less at 16,384 against the faster duplicate baseline, at 0 B allocated. Nullable timings varied.
-  The strided bool entry grew from 68 to 160 Arm64 FullOpts bytes and 25 to 91 x64 cross-JIT bytes. All three vector
-  widths passed direct last-flag and full-slot probes.
-- Keep the scalar tail for the shared validator. An overlapping load ending on a whole stride preserved mask phase,
-  and a strided field ending at its last flag still needed one scalar check. Folding the tail vector into the
-  accumulator, then trying a separate tail check with an exact-end fast return, both lost in public zero-offset
-  `long?[]` reuse at 4,096 items. The separate tail check improved the direct 128-item stride-two bool check in all
-  four M4 rounds at both offsets. It increased the validator from 217 to 256 IL bytes and the Arm64 128-bit instance
-  from 328 to 380 B. The 256- and 512-bit x64 cross listings grew from 410 to 512 B and 437 to 543 B in MinOpts. The
-  x64 128-bit listings used different optimization tiers. All 6,144 width/stride/offset cases and their invalid-tail
-  mutations passed, with matching wire hashes and zero steady allocation. Both candidates were withdrawn.
-- Keep the early exit in the scalar tail. OR-ing the flags into one scalar mask removes the per-flag check but left
-  four M4 default-JIT pairs mixed across strides 2, 4, 8 and 16. The 4,095-item stride-eight case at offset one took
-  longer against the paired baseline in all four rounds, but identical-binary controls also varied. Wire, round trips,
-  invalid-tail and truncation results matched at zero steady allocation. The branchless tail moved the validator from
-  217 to 225 IL bytes and from 336 to 328 Arm64 FullOpts bytes. Emulated x64 grew from 288 to 294 B for 128-bit
-  vectors and from 266 to 286 B for 256-bit vectors. An overlapping load ending exactly at the byte bound also lacked
-  a stable nullable win and is valid only for whole slots, not the shared strided bool bound.
-- Unroll two- and three-element presence scans in the shared validator. Keep the OR reduction and validate every flag
-  before writing any slots. Four M4 default-JIT pairs at offsets zero and one improved nullable bool array medians by
-  19–20% and nullable Int32 list medians by 14–18%. Four- and 128-element bool arrays and 16-element lists stayed
-  within 2.2% by median. The singleton bypasses this validator and its timings varied. Eighteen wire comparisons
-  matched and timed reuse allocated 0 B. The validator grew from 46 to 92 IL bytes, 152 to 200 Arm64 FullOpts bytes
-  and 88 to 132 emulated x64 FullOpts bytes. Test the final flag at an unaligned offset and assert that the reuse
-  destination is still untouched when validation rejects it.
 
 - Read 24-byte raw nullable slots into existing storage in aligned groups of three vectors (#306). The three
   accumulators keep their flag phases across iterations and are masked once after the copy. The first and last
-  vectors have their own masks, and each load stays inside the length-checked run. Fresh arrays and overlapping
-  buffers use the shared check-then-copy. Local Apple M4, .NET 10, 1,000 mixed `decimal?` slots: the pinned kernel
-  took 372 ns against 433 ns for validation plus copy (median of five warm, alternated pairs), and public array
-  reuse took 382 against 890 ns (median of three alternated processes per build, base `925663a67`). The 127-item
-  control took 349 against 341 ns. Arm64 FullOpts emitted 296 B, with three loads, stores and ORs per 48-byte
-  group. The x64 cross-listings cover 128/256/512-bit vector bodies. Runners (A/B 47013570892, a `decimal?[1000]`
-  read into the same array, base/head): 1.42 (EPYC 9V45), 1.09 (9V74), 1.31 (7763), 1.31 (Xeon 6975P), 1.16
-  (Neoverse-N2); fresh reads and writes of `decimal?` and `long?` on par.
+  vectors have their own masks, and each load stays inside the length-checked run. Since #587 it is the driver's round
+  of three vectors, which new arrays take too; overlapping buffers are checked first. Local Apple M4, .NET 10, 1,000
+  mixed `decimal?` slots: the pinned kernel took 372 ns against 433 ns for validation plus copy (median of five warm,
+  alternated pairs), and public array reuse took 382 against 890 ns (median of three alternated processes per build,
+  base `925663a67`). The 127-item control took 349 against 341 ns. Arm64 FullOpts emitted 296 B, with three loads,
+  stores and ORs per 48-byte group. The x64 cross-listings cover 128/256/512-bit vector bodies. Runners (A/B
+  47013570892, a `decimal?[1000]` read into the same array, base/head): 1.42 (EPYC 9V45), 1.09 (9V74), 1.31 (7763), 1.31
+  (Xeon 6975P), 1.16 (Neoverse-N2); fresh reads and writes of `decimal?` and `long?` on par.
 
 ## Fresh reads
 
-- Check the flags of a raw `T?` run of 128 slots and more while copying it, into a fresh array too, and on x64 line the
-  stores up with the target (`CopyFlagsLinedBest`); no choice by CPU vendor is needed. Medians of 1,000 values of 4 to
-  12 bytes against the version that fused the check on AMD only (f743d6a90):
+- Read slots over 16 bytes with the pass that checks them while it copies, at every length: never check them first and
+  copy them then. Evidence (M4, .NET 11, cycles of eight reads, one pass / check and copy): one `decimal?` 161 / 201, 8
+  361 / 415, 32 902 / 1,016, into storage in use 8 164 / 244, 100 843 / 1,128; 8 `Guid?` 291 / 391, 32 into storage in
+  use 266 / 376 (#587).
+- Check the flags of a raw `T?` run while copying it, into a fresh array too, and on x64 line the stores up with the
+  target (the driver does from a round and 256 bytes on); no choice by CPU vendor is needed. Medians of 1,000 values of
+  4 to 12 bytes against the version that fused the check on AMD only (f743d6a90):
 
   | Loop for fresh arrays | EPYC 7763 | 9V45 | 9V74 | Xeon 6973P | 6975P |
   |---|---|---|---|---|---|
@@ -178,17 +139,17 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   four no-GC controls at the same allocations. All 72 wire samples and four generated files matched. The Arm64 entry
   shrank from 528 to 296 B, with a 388 B fresh helper and a 172 B fused loop. Emulated x64 AVX2 emitted a 191 B fused
   loop, and the 512-bit variant passed software checks. Native x64 throughput remains unmeasured (`16dc6de8`).
-- Broadcast a repeated 128-bit mask into the AVX-512 register with a lane shuffle. The low lane is initialized and the
-  shuffle selects it four times. The isolated x64 copy-and-check loop went from 257 to 220 B and dropped its ZMM stack
-  load. Broadcasting from memory saved less (238 B), and reducing halves to 128 bits took 242 B. The 256-bit
-  alternatives grew, so retain its existing mask construction. Arm64 caller and loop sizes matched, with no stable
-  timing or allocation change. All 135 software width/stride/offset cases and end-to-end wire outputs matched. AVX-512
-  hardware execution and throughput remain unmeasured (`3ab4e4e9`).
-- Inline the fresh read entry into `ReadNew` and specialize the stride from the raw slot size. Check SIMD support
-  there so the scalar build skips the dispatch. The Arm64 entry and helper went from 388 + 124 B to 432 B, or 332 B
-  with intrinsics disabled. Emulated AVX2 went from 276 + 78 B to 303 B. The fused loops kept their sizes. The helper
-  added seven IL bytes and the caller stayed at 47. Four default-JIT M4 comparisons favored the 129-item Int32 fresh
-  case at offset seven, while long, cold and reused cases varied with A/A. Wire, generated source and typical
+- (Before #587.) Broadcast a repeated 128-bit mask into the AVX-512 register with a lane shuffle. The low lane is
+  initialized and the shuffle selects it four times. The isolated x64 copy-and-check loop went from 257 to 220 B and
+  dropped its ZMM stack load. Broadcasting from memory saved less (238 B), and reducing halves to 128 bits took 242 B.
+  The 256-bit alternatives grew, so retain its existing mask construction. Arm64 caller and loop sizes matched, with no
+  stable timing or allocation change. All 135 software width/stride/offset cases and end-to-end wire outputs matched.
+  AVX-512 hardware execution and throughput remain unmeasured (`3ab4e4e9`).
+- (Before #587.) Inline the fresh read entry into `ReadNew` and specialize the stride from the raw slot size. Check SIMD
+  support there so the scalar build skips the dispatch. The Arm64 entry and helper went from 388 + 124 B to 432 B, or
+  332 B with intrinsics disabled. Emulated AVX2 went from 276 + 78 B to 303 B. The fused loops kept their sizes. The
+  helper added seven IL bytes and the caller stayed at 47. Four default-JIT M4 comparisons favored the 129-item Int32
+  fresh case at offset seven, while long, cold and reused cases varied with A/A. Wire, generated source and typical
   allocation matched. All three targeted suites passed (`b7fb6874`).
 
 ## Writes
@@ -206,6 +167,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   Relative to #543, the emitted loop went from nine loads and five stores to five loads and three stores. The N2
   llvm-mca model for RawNullables fell from 10.8 to 9.0 cycles per 80 bytes, or 5.4 to 4.5 per 40-byte item.
   The Apple medians were 538 and 552 ns for 1,000 items. Confirm the modeled gain on an N2 runner.
+  Since #587 all five vectors load their flags (`FlagsBefore`): 1.00 of the cycles, 1.02 of the instructions (M4).
 
 - On Arm64, clear 24-byte raw nullable slots two at a time from 64 slots upward. Three NEON table lookups
   distribute both flags over the bytes to keep and zero the padding indices, then three byte multiplies clear
@@ -213,9 +175,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   for odd counts. In focused, longer-warmed local Arm64 runs at 1,000 slots, default-tier writes took 434–445 ns
   against 502–559 ns on a4fe9a7ce. The ratio to the same-process LuminPack control improved 12%. In a run of all
   eight shapes the change was on par, as was the normalized 100,000-slot control. The Neoverse-N2 model estimated
-  2.3 cycles per slot against 3.4 for the scalar loop. Keep the scalar loop for short runs. Taking the vector loop
-  at 32 slots regressed under default tiering. Broadcasting a scalar flag into a 128-bit payload mask failed to
-  produce a repeatable advantage. All eight nullable cases in A/B 49377091421 used 1,000 entries and their
+  2.3 cycles per slot against 3.4 for the scalar loop. Taking the vector loop at 32 slots regressed under default
+  tiering; the pass, optimized from its first call, takes them from two slots since #587 (M4, cycles of 8 writes: 2
+  slots 119 → 119, 8 159 → 166, 32 365 → 374, 150 1,547 → 1,541). Broadcasting a scalar flag into a 128-bit payload mask
+  failed to produce a repeatable advantage. All eight nullable cases in A/B 49377091421 used 1,000 entries and their
   pre-sized writers did not grow. Empty writes were typically cheaper in Nino, while the gap grew with payload size.
   The .NET 11.0.1 width policy keeps 512-bit vectors enabled by default on 9V45 and Xeon 6975P-C given the
   runner ISA logs. To distinguish a configured width cap from an ISA cap, log both
@@ -233,10 +196,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   while LLVM-MCA estimated 2.0 cycles per vector for both operations on Granite Rapids and 1.7 against 1.8
   on Zen 5. Keep the variable permute for all supported phases pending native evidence for a specialization.
 
-- Permute the flags into each 128-bit lane before shuffling 24-byte raw nullable slots on AVX2-only hosts (#306).
-  A 96-byte period uses two `vpermq` and one `vperm2i128`, then one `vpshufb` and `vpsignb` per vector. That is
-  three vector operations instead of four per vector, with four source loads instead of six per period and the
-  same three stores. The shuffle indices clear both kinds of padding, and the one shifted load stays within the
+- Permute the flags into each 128-bit lane before shuffling 24-byte raw nullable slots on AVX2-only hosts (#306,
+  `FlagsPermuted`). A 96-byte period uses two `vpermq` and one `vperm2i128`, then one `vpshufb` and `vpsignb` per
+  vector. That is three vector operations instead of four per vector, with four source loads instead of six per period
+  and the same three stores. The shuffle indices clear both kinds of padding, and the one shifted load stays within the
   period. Faster in the emulated x64 `decimal?[1000]` benchmark with AVX-512 and GFNI disabled. Array and list
   wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Runner A/B 47032325512 on
   EPYC 7763: SerializeNullableDecimals 1.20x faster (now ahead of MemoryPack there, 1.43x LuminPack's time), the
@@ -252,15 +215,15 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 - Clear the absent values of raw `T?` runs in the copy's one pass, at the masked copy's widths, and read the listing
   for the uops a vector costs. Why: the first form (a751e6c2, bb63a255) made `NinoSerializeNullableInts`, `...Longs`
   and `...Decimals` about 2x slower on every runner CPU (A/B 43264755384: 0.29-0.65 of the base's speed) though it
-  meant to add one AND. Its listings showed why: `CopyLanes` stopped at 32-byte vectors with no unroll and spent
+  meant to add one AND. Its listings showed why: the lane loop stopped at 32-byte vectors with no unroll and spent
   six vector uops a vector (`vpand`, `vpcmpeqq`, `vshufpd`, a `vpternlogd` NOT, a `vpternlogd` AND, a zeroing
   `vxorps`) where the masked copy spends one per 64 bytes; on Arm64 a `tbl` plus `cmtst` plus two ANDs per 16 bytes
   with every constant reloaded (`ldr q, [@RWD]`) inside the loop and no `ldp`/`stp`; and `decimal?` (stride 24) took
   the masked copy and then a scalar second pass (`ClearAbsent`: a flag load, a branch and a 16-byte store per element).
   Now: 64-byte vectors where `NinoSimd.Prefer512`, four a step, the present lanes as a mask register
   (`ConditionalSelect(~Equals(flags & mask, 0), value & keep, 0)` compiles to `vpandd`, `vptestmq`,
-  `vpandq {k}{z}`; an `AndNot` of the compare compiled to `vpmovm2q`/`vpternlogd` instead); for 16 and 24 a byte
-  shuffle that puts the flag in every byte of its element (`vpshufb` with index 0 per 16-byte lane for 16;
+  `vpandq {k}{z}`; a `Vector512.AndNot` of the compare compiled to `vpmovm2q`/`vpternlogd` instead); for 16 and 24 a
+  byte shuffle that puts the flag in every byte of its element (`vpshufb` with index 0 per 16-byte lane for 16;
   `vpermb`/`vpermt2b` over the three vectors of a 24-byte period with AVX-512 VBMI, the qword `vpermq`/`vpermt2q`
   without), so the lanes are tested as they are: three ops a vector instead of four (b0df4364, local QUICK base 14a2d2df /
   7843090a / b0df4364: `...Decimals` 447 / 559 / 429 ns, `...Longs` 163 / 299 / 266, `...Ints` 90 / 145 / 143; stride 8
@@ -283,21 +246,22 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   (`vmovdqu8 {k}`) cannot skip absent lanes, the destination holds garbage that must become zeros. The JIT does
   not fold `Equals(x & m, 0)` into a two-operand `vptestmq x, m`. Arm64 timing: runners only (listings under qemu).
   Measured again and not kept (#270 stream, kernel harness, Xeon Emerald Rapids, 1,000 `long?` at a destination 4
-  bytes past an 8-byte boundary, minimum of five): the current `CopyRealigned` 174-195 ns against a plain copy's
-  118-119; the GFNI multiply with unaligned 64-byte stores 244-257, 32-byte vectors 302-336, the vector loaded 8
+  bytes past an 8-byte boundary, minimum of five): the realigning copy (now `FlagLines`) 174-195 ns against a plain
+  copy's 118-119; the GFNI multiply with unaligned 64-byte stores 244-257, 32-byte vectors 302-336, the vector loaded 8
   bytes earlier with `vpternlogq` 323-345, destination-aligned stores with the flags permuted from two source loads
   (`vpermt2b`, the next step's load reused) 314-320, general registers a word at a time 658-692. `int?` 86 against
   71 for a copy. Do not retry these on x64: the split loads and stores cost more than the shuffle saves.
 - On Arm64, write raw `T?` runs of 8- and 16-byte strides 64 bytes a step, four vectors cleared and stored where
-  they lie, not moved onto the destination's 16-byte grid (`CopySpread`). Why: Neoverse-N2's two vector pipes are
-  the bound, and the realignment (`CopySpreadRealigned`: two `ext` and a carried vector a pair) added to them more
+  they lie, not moved onto the destination's 16-byte grid (`FlagsWithin` in a round of four). Why: Neoverse-N2's two
+  vector pipes are the bound, and the realignment (two `ext` and a carried vector a pair) added to them more
   than the split stores cost; LLVM's N2 model put the realigned loop at 4.5 cycles per 32 bytes against 3.0. Runner
   A/B 47045769267 on N2, three candidates against c52cbb65: this one wrote `int?[]` and `long?[]` 1.73x and
   NullableStructs 1.78x faster (MemoryPack's lead there from about 2.5x to 1.16x), reads on par;
   general-register `ldp`/`stp` clears instead (no vector pipe) 0.81x for `int?`, 1.20x for `long?`; `ld2`/`st2`
-  splitting flags from values at the off-grid phase 1.12x. Strides 2 and 4 (`byte?`, `short?`) still realign:
-  unmeasured. The realignment was a hypothesis from listings (#270, 7f945a91); RawNullables (a struct's members,
-  NinoMask's path) did not move with it.
+  splitting flags from values at the off-grid phase 1.12x. Strides 2 and 4 realigned until
+  #587 and are stored where they lie since (M4: `byte?` 32 slots 133 → 114, 5 and 7 slots 0.70 and 0.60, 8 slots 1.15;
+  `short?` 1 slot 0.56, 4 slots 1.16). The realignment was a hypothesis from listings (#270, 7f945a91); RawNullables
+  (a struct's members, NinoMask's path) did not move with it.
   A second trial gated EXT at 512 bytes. The Arm64 measurements varied by payload and phase. The N2 model
   estimated 3.5 cycles for two realigned vectors against 4.4 cycles for four on the unaligned path, consistent
   with the earlier physical runner result. Keep all four vectors independent for strides 8 and 16.
@@ -308,23 +272,22 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   flag of a byte lies in its own 16-byte lane or the one before: two `pshufb` (the vector and the one loaded 16 bytes
   earlier, the vector before it at 16 bytes) and a `por` replace the cross-lane `vpermq` moves; with AVX-512 VBMI the
   flags permuted (`vpermb`/`vpermt2b`) are ANDed with the bytes kept and multiplied; where no 24-byte element starts
-  a destination line, each line is gathered instead (`NinoNullables.Lanes512.CopyGathered24`). The raw struct lanes
-  (`NinoMask.CopyLanes`) take the same form: `pshufb` from the vector loaded a lane earlier, `por` 1 into the other
-  kept bytes, `psignb` (Arm64: `cmtst`, `orr`, `and`), with the tables of a period of up to five vectors held in
-  registers (`CopyPeriods`). Local in-process A/B, each build in its own AssemblyLoadContext, destination phase
-  cycled, 1,000 elements, ns, base 98518d32 / this, memcpy of the bytes: SSE without GFNI (`DOTNET_EnableAVX2=0
-  DOTNET_EnableGFNI=0`) `int?` 250 / 194 (memcpy 76), `long?` 666 / 391 (128), `Vec3?` 666 / 388, `decimal?` 1,132 /
-  912 (194), `RawNullable` 2,730 / 1,605 (629); AVX2 without GFNI (Zen 3's ISA) `int?` 192 / 173, `decimal?` 958 /
-  900, `RawNullable` 2,151 / 1,643; AVX2 with GFNI `decimal?` 946 / 866, `RawNullable` 2,145 / 1,637; AVX-512 VBMI
-  `decimal?` 656 / 528, `int?` 108 / 102. `long?` and `Vec3?` under AVX2 moved within the placement noise (an
-  identical kernel in another load context read 6-14 % apart); the kernel harness (16,000 bytes, destination 4
-  bytes past a line) put `psignb` at 297-309 ns against the lane test's 332-342 and GFNI's 303-315.
-  On the line it was 186 against 277 ns for the lane test. Serialization of 1,000 `int?` values took
-  174-179 against 193-196 ns on that Xeon with AVX-512 and GFNI disabled. Arm64 by
-  llvm-mca only (`neoverse-n2`, the struct lanes): 2.0 cycles per 16 bytes against 3.0. Byte-identical on 110,080
-  runs (16 element types, lengths 0-79 and 100-1,001, 64 destination offsets, dirty padding and absent values)
-  under every ISA, tiering off and qemu Arm64. Not timed on AMD or Arm hardware: decide by runner A/B. What is
-  left to memcpy on x64 is the split store (the alignment bullet below).
+  a destination line, each line is gathered instead (`FlagLines`). The raw struct lanes (`FlagsBefore`) take the same
+  form: `pshufb` from the vector loaded a lane earlier, `por` 1 into the other kept bytes, `psignb` (Arm64: `cmtst`,
+  `orr`, `and`), with the tables of a period of up to five vectors held in registers (up to seven since #587). Local
+  in-process A/B, each build in its own AssemblyLoadContext, destination phase cycled, 1,000 elements, ns, base 98518d32
+  / this, memcpy of the bytes: SSE without GFNI (`DOTNET_EnableAVX2=0 DOTNET_EnableGFNI=0`) `int?` 250 / 194 (memcpy
+  76), `long?` 666 / 391 (128), `Vec3?` 666 / 388, `decimal?` 1,132 / 912 (194), `RawNullable` 2,730 / 1,605 (629); AVX2
+  without GFNI (Zen 3's ISA) `int?` 192 / 173, `decimal?` 958 / 900, `RawNullable` 2,151 / 1,643; AVX2 with GFNI
+  `decimal?` 946 / 866, `RawNullable` 2,145 / 1,637; AVX-512 VBMI `decimal?` 656 / 528, `int?` 108 / 102. `long?` and
+  `Vec3?` under AVX2 moved within the placement noise (an identical kernel in another load context read 6-14 % apart);
+  the kernel harness (16,000 bytes, destination 4 bytes past a line) put `psignb` at 297-309 ns against the lane test's
+  332-342 and GFNI's 303-315. On the line it was 186 against 277 ns for the lane test. Serialization of 1,000 `int?`
+  values took 174-179 against 193-196 ns on that Xeon with AVX-512 and GFNI disabled. Arm64 by llvm-mca only
+  (`neoverse-n2`, the struct lanes): 2.0 cycles per 16 bytes against 3.0. Byte-identical on 110,080 runs (16 element
+  types, lengths 0-79 and 100-1,001, 64 destination offsets, dirty padding and absent values) under every ISA, tiering
+  off and qemu Arm64. Not timed on AMD or Arm hardware: decide by runner A/B. What is left to memcpy on x64 is the split
+  store (the alignment bullet below).
 - Do not scan raw `T?` runs for dirty absent values and padding to take `NinoUnsafe.Copy` when clean (MemoryPack's
   `SafeNullable` is a plain memcpy because its memory is always clean): a read-only AVX-512 pass of the same
   test-and-masked-AND plus an XOR and OR into an accumulator, then the copy, took longer than the one-pass copy on a
@@ -357,9 +320,16 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   length, the presence byte costs a byte and a branch beside the body and stays.
 - Keep the bulk clear for converted nullable writes. Per-slot clearing wrote each slot once but slowed 64 mixed and
   16,384 all-null booleans in four paired runs. Wire bytes matched and Arm64 FullOpts grew from 1,256 to 1,404 bytes.
-- On Arm64, bypass that converter for nullable bools with the probed two-byte flag/value layout. Expand each 0/1
-  presence bit into a lane mask, clear the null slots and end the final vector at the last complete slot. Use 64-bit
-  vectors for four to seven elements and 128-bit vectors thereafter. Check the minimum count before hardware and
+- Write `bool?` as any two-byte slot (#587): from eight slots the pass every slot size takes; for four to seven, and for
+  every count on hosts without vectors and in the netstandard builds, 8-byte words (`CopySlotWords`: each slot kept by
+  `(flags << 16) - flags`, its presence bit spread over it, no multiplication for 32-bit x86); a 4- and a 2-byte word
+  for one to three. Evidence (M4, .NET 11, cycles of 8 writes): 100 slots 193 → 167, 1,000 1,255 → 843, 8 to 32 slots
+  1.09 to 1.13 of the time before; the netstandard2.1 build on .NET 8 100 slots 1,314 → 338, 1,000 12,640 → 2,900. A
+  loop a slot with a `bool?` local wrote 1,000 there in 23,755 against 13,043 at equal instructions. Not timed on Mono,
+  which turns unaligned 8-byte loads into calls.
+- (Before #587.) On Arm64, bypass that converter for nullable bools with the probed two-byte flag/value layout. Expand
+  each 0/1 presence bit into a lane mask, clear the null slots and end the final vector at the last complete slot. Use
+  64-bit vectors for four to seven elements and 128-bit vectors thereafter. Check the minimum count before hardware and
   layout tests so the single-item control stays flat. Compile the bounded vector loop optimized from its first call.
   The M4 default-JIT 128-item mixed median went from 1.78 us to 38 ns; 16,896 mixed items went from 25.9 to 0.59 us.
   The baseline was still instrumented Tier 0 at 128 items. Offsets zero and one, dirty null slots, and wire output
@@ -368,45 +338,57 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   candidates out: the shift variant still slowed the emulated 129-item probe by over 30%. The 512-bit cross listing
   showed ZMM loads and stores but did not run on hardware. Both modern suites, the scalar fallback and netstandard
   builds passed (`cc716ba8`).
-- Reuse that write loop for 512/256/128-bit groups on modern .NET. Select the largest complete group through NinoSimd
-  and require `Prefer512` (it implies AVX-512BW) for the 16-bit shifts. Four-to-seven-element groups take Arm64's
-  `Vector64` or, elsewhere, the `ulong` word (`BoolSlotsWord`). The width adapters contain the shifts and mask; the traversal and overlapping tail stay shared. Portable
-  tests directly exercised 64/128/256/512-bit kernels with dirty null slots, offsets 0/1/7 and sentinels. The x64
-  guest selected AVX2 or SSE2 and matched the scalar wire bytes. Offline x64 emitted XMM/YMM/ZMM bodies of 78/79/99 B;
-  only the audit copy omitted AggressiveOptimization for ReadyToRun. Native AVX-512 execution and throughput remain
-  unmeasured. Write IL grew from 499 to 616 B, while the shared loop/group stayed 44/48 B. Arm64 bool entry/kernel
-  sizes stayed 1,560/92 B and the raw int entry stayed 1,288 B. The AVX2 guest entry grew from 1,093 to 1,205 B plus a
-  79 B kernel. Four M4 A/B rounds were noisy with 0 B allocation. .NET 8/10 passed 45 tests each, scalar passed 36 and
-  both netstandard variants passed 32 each (c2c7f291).
-- Keep the overlapping final vector. Replacing it with a 64-bit group and up to three scalar slots slowed the
-  16,897-item control by a 12% median. Two-vector unrolling had no repeatable gain and slowed 15,873 items by a 4%
-  median. Advancing two byrefs with a signed countdown generated post-index loads and stores, but four default-JIT M4
-  pairs were broadly flat at short sizes and around a 64 KiB input/output footprint. The cursor version grew the
+- (Before #587.) Reuse that write loop for 512/256/128-bit groups on modern .NET. Select the largest complete group
+  through NinoSimd and require `Prefer512` (it implies AVX-512BW) for the 16-bit shifts. Four-to-seven-element groups
+  take Arm64's `Vector64` or, elsewhere, a `ulong` word. The width adapters contain the shifts and mask; the traversal
+  and overlapping tail stay shared. Portable tests directly exercised 64/128/256/512-bit kernels with dirty null slots,
+  offsets 0/1/7 and sentinels. The x64 guest selected AVX2 or SSE2 and matched the scalar wire bytes. Offline x64
+  emitted XMM/YMM/ZMM bodies of 78/79/99 B; only the audit copy omitted AggressiveOptimization for ReadyToRun. Native
+  AVX-512 execution and throughput remain unmeasured. Write IL grew from 499 to 616 B, while the shared loop/group
+  stayed 44/48 B. Arm64 bool entry/kernel sizes stayed 1,560/92 B and the raw int entry stayed 1,288 B. The AVX2 guest
+  entry grew from 1,093 to 1,205 B plus a 79 B kernel. Four M4 A/B rounds were noisy with 0 B allocation. .NET 8/10
+  passed 45 tests each, scalar passed 36 and both netstandard variants passed 32 each (c2c7f291).
+- Keep the overlapping final vector (the driver's too). Replacing it with a 64-bit group and up to three scalar slots
+  slowed the 16,897-item control by a 12% median. Two-vector unrolling had no repeatable gain and slowed 15,873 items by
+  a 4% median. Advancing two byrefs with a signed countdown generated post-index loads and stores, but four default-JIT
+  M4 pairs were broadly flat at short sizes and around a 64 KiB input/output footprint. The cursor version grew the
   shared loop from 44 to 81 IL bytes and kept 92 Arm64 FullOpts bytes; emulated x64 remained on the 998-byte fallback.
   All ten wire cases matched at 0 B.
-- Keep the shared loop for four to seven slots. A dedicated one-or-two-group helper removed the loop and shrank Arm64
-  FullOpts from 92 to 76 bytes, but the default JIT used 112-byte Tier 0 code and medians slowed by 10–22% in four M4
-  pairs. Requesting optimization from the first call brought the medians within 1%. Requesting inlining still slowed
-  the short cases by 11–24% and grew the Arm64 FullOpts entry from 1,512 to 1,544 bytes. The short helper added 33 IL
-  bytes beside the shared 44-byte loop. The x64 fallback stayed at 1,091 bytes in all three variants. At offsets zero
-  and one, all 26 wire cases matched for each variant and steady allocation was 0 B. Timing around the 64 KiB
+- (Before #587.) Keep the shared loop for four to seven slots. A dedicated one-or-two-group helper removed the loop and
+  shrank Arm64 FullOpts from 92 to 76 bytes, but the default JIT used 112-byte Tier 0 code and medians slowed by 10–22%
+  in four M4 pairs. Requesting optimization from the first call brought the medians within 1%. Requesting inlining still
+  slowed the short cases by 11–24% and grew the Arm64 FullOpts entry from 1,512 to 1,544 bytes. The short helper added
+  33 IL bytes beside the shared 44-byte loop. The x64 fallback stayed at 1,091 bytes in all three variants. At offsets
+  zero and one, all 26 wire cases matched for each variant and steady allocation was 0 B. Timing around the 64 KiB
   input/output footprint varied. Retain the shared optimized loop.
-- Write one to three bool slots with a single little-endian word store per element. Use typed nullable access and zero
-  the entire slot when absent. Four M4 default-JIT pairs improved the present singleton by a 36% median and three
-  present values by 23%. Mixed two- and three-item medians improved by 8% and 7%. The null singleton and vector
-  controls were broadly flat. The emulated x64 singleton improved 23%; other guest timings were noisy. Nine wire
+- (Before #587.) Write one to three bool slots with a single little-endian word store per element. Use typed nullable
+  access and zero the entire slot when absent. Four M4 default-JIT pairs improved the present singleton by a 36% median
+  and three present values by 23%. Mixed two- and three-item medians improved by 8% and 7%. The null singleton and
+  vector controls were broadly flat. The emulated x64 singleton improved 23%; other guest timings were noisy. Nine wire
   comparisons matched at 0 B. Write grew from 346 to 499 IL bytes, from 1,424 to 1,512 Arm64 FullOpts bytes and from
   998 to 1,091 emulated x64 FullOpts bytes. Dirty nulls, disabled intrinsics and portable builds passed (`0e424b38`).
 
 ## Nullable bool reads
 
-- Read short nullable bool blocks with the existing checked bool primitive after validating every presence flag. The
-  cursor-only trial had no repeatable gain. Inlining the checked conversion for every size slowed the above-64-KiB
-  default JIT case despite a smaller OSR loop. Keep blocks beyond 1,024 elements on the original loop. Four M4 pairs
-  improved mixed 16–1,024-element reads by roughly 10–11%, with zero allocation and matching bytes. The 1,025-element
-  control was flat, the cache-boundary cases varied, and emulated x64 timings were inconclusive. The entry and short
-  helper moved from 163 to 224 plus 76 IL bytes, 212 to 276 plus 132 Arm64 FullOpts bytes, and 141 to 180 plus 83
-  emulated x64 FullOpts bytes. Strict bool, fallback and compatibility checks passed (`18396f99`).
+- Read `bool?` into new storage in one pass that checks flags and values while it copies; check storage in use first and
+  then copy, so that a rejected run leaves it with the slots read up to its first invalid value (#587). One to three
+  slots go as words read before anything is stored, so the storage may lie over them; four to seven as 8-byte words.
+  Evidence (M4, .NET 11, cycles of 8 reads, before → after):
+
+  | slots | 2 | 4 | 8 | 100 | 1,000 |
+  |---|---|---|---|---|---|
+  | new array | 203 → 131 | 291 → 163 | 297 → 216 | 752 → 513 | 3,336 → 3,175 |
+  | storage in use | 160 → 82 | 245 → 99 | 245 → 166 | 567 → 328 | 1,974 → 1,685 |
+
+  The netstandard2.1 build on .NET 8 read 1,000 into storage in use in 7,205 instead of 26,877.
+- (Before #587, and so are the six bullets after it.) Read short nullable bool blocks with the existing checked bool
+  primitive after validating every presence flag. The cursor-only trial had no repeatable gain. Inlining the checked
+  conversion for every size slowed the above-64-KiB default JIT case despite a smaller OSR loop. Keep blocks beyond
+  1,024 elements on the original loop. Four M4 pairs improved mixed 16–1,024-element reads by roughly 10–11%, with zero
+  allocation and matching bytes. The 1,025-element control was flat, the cache-boundary cases varied, and emulated x64
+  timings were inconclusive. The entry and short helper moved from 163 to 224 plus 76 IL bytes, 212 to 276 plus 132
+  Arm64 FullOpts bytes, and 141 to 180 plus 83 emulated x64 FullOpts bytes. Strict bool, fallback and compatibility
+  checks passed (`18396f99`).
 - Reuse the Arm64 nullable bool slot mask for long reads into disjoint storage. Validate presence bytes first as
   before. Check each masked vector for invalid live values before storing it and use the scalar loop for a rejected
   group to preserve the first exception and earlier writes. Keep dirty null value bytes out of the destination and
@@ -484,7 +466,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `static readonly` field per `T`, and fill arrays with stores into the destination, never through a local.
 - Align the stores of a slot kernel to the destination, never the loads: write the first step as it lies and go on
   from the first slot that starts a vector of the destination, where whole slots lead to one
-  (`NinoUnsafe.BytesToAligned`, `CopyLanes`; for 24 bytes a step is three vectors and one or two slots may lead
+  (`NinoUnsafe.BytesToAligned`; for 24 bytes a step is three vectors and one or two slots may lead
   there). Why: the kernels are two or three operations a vector and their stores bound them, and a 64-byte store
   that is not aligned straddles two lines. Evidence (local AVX-512 Xeon with VBMI and GFNI, 1,000 elements, one
   process a build): `long?` 230 ns unaligned, 154 aligned, a copy 115; `int?` 131 and 96; 256-bit vectors slower at
@@ -492,16 +474,16 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   Where whole slots never lead to a line (a top-level run: 4 bytes of length into an 8-byte aligned array), clear
   each vector where it lies in the source and join the bytes of two consecutive results that fall on one line of
   the destination with one `vpermt2d` (index `j + head / 4`, built once a call; one uop on Ice Lake, Sapphire
-  Rapids and Zen 4, where `vpermt2b` is three): `Lanes512.CopyRealigned`, strides 2 to 16 from 8 vectors, every
-  store but the first and the last two aligned. 1,000 elements, three interleaved processes a build, ns, 68291cde
+  Rapids and Zen 4, where `vpermt2b` is three): `FlagLines`, for slots of 8, 16 and 24 bytes since #587, every store
+  but the first and the last two aligned. 1,000 elements, three interleaved processes a build, ns, 68291cde
   (the buffer lead) / c1ccaebf / this, misaligned phases: `long?[]` 250 / 250 / 191, `Vec3?[]` 270 / 270 / 207,
   `List<long?>` 234-250 / 250 / 193, a class with that list second 234-256 / 250 / 195, `int?[,]` 122 / 122 / 114,
   `int?[]` 130 / 130 / 116 (at a 28-byte phase c1ccaebf 139, this 135); where elements start a line all three
   164 / 168 / 102 (`long?`, `Vec3?`, `int?`);
   a copy of the bytes 116 and 62; the 16-byte struct into a writer 3.34-3.40 in all. 24 bytes realigned too at the
-  time (`CopyRealigned24`, since replaced by `CopyGathered24`), their kernel being three operations a vector (the
-  flags permuted, ANDed with the bytes kept, multiplied): `decimal?` 656 to 528 ns with both, in-process A/B; at four
-  or five operations (the lane test) the realigned period took 513 against 510-560. AVX2 has no one-uop dword shift across a 32-byte vector, so it keeps the
+  time, their kernel being three operations a vector (the flags permuted, ANDed with the bytes kept, multiplied):
+  `decimal?` 656 to 528 ns with both, in-process A/B; at four or five operations (the lane test) the realigned period
+  took 513 against 510-560. AVX2 has no one-uop dword shift across a 32-byte vector, so it keeps the
   split stores: a plain 32-byte copy 4 bytes past a line took 288-294 ns for 16,000 bytes against 100-103 on the
   line (memcpy 123-129; local Xeon, `DOTNET_EnableAVX512=0`), and the clear adds only 10-20 ns to it; realigning
   the results (`vperm2i128` and `vpalignr`) lost in L1 (350 against 303-315 ns) and matched memcpy only past it
@@ -526,7 +508,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   1-D arrays and `List<T>` only (#507, so other values keep the plain writer) did no better: runner A/B 46946020532
   moved no raw `T?` array (SerializeRawNullables 1.00 everywhere) and still slowed single values on every CPU
   (SerializeNullableObject 0.76-0.94, SerializeSimpleStruct 0.78-0.95). Read this bullet before trying a third form.
-- Keep 24-byte slots on `CopyLanes` (three whole vectors a step), not on the permutation of whole elements
+- Keep 24-byte slots on a round of three whole vectors, not on the permutation of whole elements
   (`NinoMask.CopyCleared`'s overlapping form, 48 bytes a step, so no store is ever aligned): 1,000 `decimal?` 482 to 532 ns against 584 to 715
   at every position, 393 against 583 on a line's start (local); ee3456d4, which moved them, measured 0.999 to 1.027
   on five runner CPUs.
@@ -544,9 +526,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   cannot be aligned, but reads 60 to 75 % slower than a slot read that checks only its flags (the values go back
   into `T?` memory interleaved), writes 15 to 30 % slower with AVX2 and 8 to 36 % slower without SIMD, and
   `decimal?` slower everywhere (#295). Arm64 not measured.
-- Not taken: the aligned head step in the fused check-and-copy of a fresh `T?[]` read (`NinoChecks.CopyFlags`).
-  The read of 1,000 `long?` into a new array is its allocation (2,560 ns against 236 into an existing one, local,
-  workstation GC), and the step changed nothing measurable.
+- Expect nothing from aligned stores in a read of a new `T?[]`: 1,000 `long?` are its allocation (2,560 ns against 236
+  into an existing one, local, workstation GC), and an aligned head step changed nothing measurable. The pass lines them
+  up since #587 because storage in use gains (150 `long?` 952 → 792 cycles of 8 reads, M4).
 - Clear a run whose elements do not tile a vector with `NinoMask.CopyCleared`, one kernel for every mask and every
   set of flags (a `T?` element is its mask and the triplet `(0, alignment, size)`, a raw struct its fields'): AVX-512
   VBMI with GFNI, each byte multiplied by its flag gathered by one permutation, rows of tables per phase (where in
@@ -570,7 +552,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   form 30 % behind the aligned one (4K aliasing), the opposite of the real path, and an array the GC placed
   elsewhere moved `long?` from 128 to 194 ns between two processes of one build.
 - Without VBMI, clear a raw struct run's absent values in the masked copy's pass where each is a `Nullable` of a
-  primitive (`NinoMask.CopyLanes`): each vector loaded again its lane width earlier, where every value lane finds its
+  primitive (`FlagsBefore`): each vector loaded again its lane width earlier, where every value lane finds its
   flag lane, one lane compare and an AND-NOT. Three traps, each measured: the lane width must be a type parameter
   (a `switch` on it per vector, though perfectly predicted, made the loop twice the masked copy's time: 2.5 us
   against 1.2 for 1,000 40-byte structs); the vectors must sit at multiples of the lane width into the run, so align
@@ -585,24 +567,24 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   gain for a second mechanism). Runner A/B 43739748813 (56346978): RawNullables serialize 3,293 to 1,299 ns on EPYC
   7763 and 3,091 to 2,396 on Neoverse-N2, unchanged on the VBMI CPUs; still 1.6x and 4.1x MemoryPack's there.
   Since then three operations a vector with the period's tables in registers (the multiplication bullet above).
-- Keep `Lanes512.CopyRealigned` for `int?` runs behind a 4-byte length; never replace its dword permutation with two
-  unaligned loads a vector (the vector at the destination's line and the one 4 bytes before it, whose value dwords
-  give each value its flag: a subtraction from zero and one ternary logic, no shuffle). Why: both loads straddle cache
-  lines, which costs more than the permutation saves. Evidence (#270, local AVX-512 Xeon, 1,000 `int?`): the kernel
-  alone took 131 to 174 ns against 122 to 126 for the whole `Serialize` through `CopyRealigned` (a plain copy of the
+- Keep the realigning step (`FlagLines`) for `int?` runs behind a 4-byte length; never replace its dword permutation
+  with two unaligned loads a vector (the vector at the destination's line and the one 4 bytes before it, whose value
+  dwords give each value its flag: a subtraction from zero and one ternary logic, no shuffle). Why: both loads straddle
+  cache lines, which costs more than the permutation saves. Evidence (#270, local AVX-512 Xeon, 1,000 `int?`): the
+  kernel alone took 131 to 174 ns against 122 to 126 for the whole `Serialize` through it (a plain copy of the
   8,000 bytes about 96). The gap left on the VBMI runners (6975P 86 against MemoryPack's 59 ns, run 43739748813) is
   the clearing itself.
-- Write a `T?` run that no vector clears across elements (any stride from 17 bytes without AVX-512 VBMI and GFNI:
-  a `Guid?`, a struct of several words) an element at a time (`NinoNullables.CopyPieces`): its whole vectors of 64,
-  32 or 16 bytes, then one more vector that runs at most 12 bytes into the next element (which writes those bytes
-  again; never the last element, so nothing goes past the run), else exact narrower pieces (a vector of 32 or 16
-  bytes, words of 8, 4, 2, 1). Each vector is multiplied by the flag spread from the vector itself (`vpbroadcastb`
-  from a register, `pshufb` with zero, `dup`; then `vgf2p8mulb`, `psignb`, Arm64 `mul`), ANDed with the bytes kept
-  only up to the element's last cleared byte, the keep rows in registers, up to four vectors loaded before the
-  first store; stores in address order, values read from the source. AVX2 takes strides of 17 to 31 bytes this way
-  too (one 32-byte vector an element). Local (Emerald Rapids, 1,000 elements, every fifth null, ns, main 8fa416bf
-  / faf9de98): `DOTNET_EnableAVX512=0` 20 bytes 1,170-1,330 / 830-990 (AVX2 used to take the masked copy and the
-  pass over the flags), 28 bytes 1,470 / 1,100, 32 bytes 1,380 / 1,230, 48 bytes 2,030-2,190 / 1,680, 56 bytes
+- Write a `T?` run that no pass takes (without AVX-512 VBMI and GFNI, since #587 slots of 19, 21 to 23, 25 to 31 and
+  from 33 bytes on, whose flags lie further back than the 16 bytes before a vector's lane) an element at a time
+  (`NinoNullables.CopyPieces`): its whole vectors of 64, 32 or 16 bytes, then one more vector that runs at most 12 bytes
+  into the next element (which writes those bytes again; never the last element, so nothing goes past the run), else
+  exact narrower pieces (a vector of 32 or 16 bytes, words of 8, 4, 2, 1). Each vector is multiplied by the flag spread
+  from the vector itself (`vpbroadcastb` from a register, `pshufb` with zero, `dup`; then `vgf2p8mulb`, `psignb`, Arm64
+  `mul`), ANDed with the bytes kept only up to the element's last cleared byte, the keep rows in registers, up to four
+  vectors loaded before the first store; stores in address order, values read from the source. AVX2 took all strides of
+  17 to 31 bytes this way (one 32-byte vector an element). Local (Emerald Rapids, 1,000 elements, every fifth null, ns,
+  main 8fa416bf / faf9de98): `DOTNET_EnableAVX512=0` 20 bytes 1,170-1,330 / 830-990 (AVX2 used to take the masked copy
+  and the pass over the flags), 28 bytes 1,470 / 1,100, 32 bytes 1,380 / 1,230, 48 bytes 2,030-2,190 / 1,680, 56 bytes
   2,680-2,810 / 2,260-2,310, 72 bytes 2,520-2,630 / 2,230-2,250; `DOTNET_EnableAVX2=0` 20 bytes 1,610-1,740 /
   740-940, 28 bytes 2,930 / 1,020, 32 bytes 2,040 / 1,150, 48 bytes 3,100 / 1,730, 64 bytes 3,980 / 2,290, 72 bytes
   4,240 / 3,240. Arm64 by llvm-mca on the qemu listings (cycles an element, main / this): 20 bytes neoverse-n1 6.0 /
@@ -616,13 +598,19 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   vector (1,000-1,110). The earlier pieces' measurements, against the masked copy and its pass: 72 bytes with
   AVX-512 (the flag over 64 bytes before its value's end) 2,350-2,500 against 2,720-2,870, a copy 2,030; 144 bytes
   4,310-4,600 against 5,550-5,620. Strides under 16 bytes that do not tile a vector take a 16-byte vector's whole
-  elements a step (`CopySpread`, pshufb or tbl, then the multiplication): 6 bytes 235 ns against 740 to 950 with
-  AVX2, 12 bytes 440 to 460 against 950 to 1,650; a 32-byte step there needs a second `pshufb` for the bytes whose
-  flag is in the other 16-byte lane, as many port-5 operations an element as now on Intel (not tried; Zen 3's two
-  shuffle pipes might gain, an A/B question). wip/simd-coverage stored the first vector last and ended with an
+  elements a step (now `FlagsAcross` over whole vectors; pshufb or tbl, then the multiplication): 6 bytes 235 ns against
+  740 to 950 with AVX2, 12 bytes 440 to 460 against 950 to 1,650; a 32-byte step there needs a second `pshufb` for the
+  bytes whose flag is in the other 16-byte lane, as many port-5 operations an element as now on Intel (not tried; Zen
+  3's two shuffle pipes might gain, an A/B question). wip/simd-coverage stored the first vector last and ended with an
   overlapping one: 1.7 to 1.9 times the base for 72 bytes. Use the constant-size element pass
   (`NinoNullables.ClearAbsent`) where the fused word copy or vector kernels do not apply. Iterating the mask's list
   of values took 1.3 to 2 times as long (`int?` 1,820 ns against 1,110, `DOTNET_EnableHWIntrinsic=0`).
+  - Slots of whole vectors (32 bytes) take it at every length, and those of 20 bytes in runs below eight slots with
+    16-byte vectors (24-byte ones go there by words; four slots with 32-byte vectors and two with 64-byte ones are
+    estimates), where a pass's set-up costs more than its lookups save (`NinoNullables.FlaggedFrom`). Evidence (M4,
+    .NET 11, cycles of eight writes, the pass / slot by slot): `decimal?` 2 slots 119 / 98, 5 161 / 127, 8 169 / 164,
+    16 238 / 252, 100 987 / 1,309; `Guid?` 5 165 / 142, 16 204 / 272; 32-byte slots 3 154 / 114, 8 188 / 164, 32 466 /
+    459, 100 1,317 / 1,305; lengths of 1 to 8 at random 166 / 125, 154 / 136 and 196 / 132 (#587).
 - On Arm64 multiply by the flag instead of testing it: `tbl` then `mul` (two operations a vector) for strides up
   to 16 bytes, where `tbl`, `cmtst` and `and` were three for the two vector pipes of a Neoverse core, which a
   vector store's data takes too. llvm-mca, 32 bytes a step: neoverse-n2 3.0 cycles against 4.0 (a copy 1.0),
@@ -634,8 +622,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   call run once per collection. The 1,000-item cases are above the threshold, so the steady-state changes are the
   likely cause. The N2 llvm-mca model of the emitted loops puts them at 5.0 versus 7.2 cycles per 64 bytes.
   For 24-byte slots keep the three `tbl`/`mul` pairs for two slots. That listing retains paired loads and stores,
-  and runner 49271269663 measured 1.14 on N2 for decimals. On Apple, the decimal write went from 381 to 339 ns,
-  while the `ld3`/`st3` trial took 957–975 ns.
+  and runner 49271269663 measured 1.14 on N2 for decimals. Since #587 the driver lines up the array's side of a run (a
+  write's loads, a read's stores) from a round and 1,024 bytes on, with its paired loads and stores: owed a Neoverse-N2
+  A/B. On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took 957–975 ns.
 - Fuse flag, padding and absent-value handling into the word copy when SIMD is disabled and the little-endian
   8-, 16- or 24-byte slot matches memory. Otherwise the fallback copies or masks the whole span before clearing
   absent values in a second pass. On Apple Arm64 with intrinsics off, the 1,000-item int and decimal writes fell
@@ -651,7 +640,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   On Haswell the compare loop for int, long and Vec3 was 26–49% slower at the tested nonzero destination phases.
   Splitting each store into two 128-bit stores was 33–62% slower at those phases.
 - Count the realignment separately from the AVX-512 GFNI conversion. Int, long and Vec3 need one load,
-  `vpshufb`, `vgf2p8mulb` and one store per 64 bytes. `CopyRealigned` adds `vpermt2d` per line and a register
+  `vpshufb`, `vgf2p8mulb` and one store per 64 bytes. `FlagLines` adds `vpermt2d` per line and a register
   move per four lines. The int compare prototype cross-compiled to a load, `vpandq`, `vptestmq`,
   a zero-masked `vpandq` and a store, before any realignment. It substitutes three operations for the two GFNI
   operations. With realignment in both modeled loops, Granite Rapids stayed at 2.0 cycles per 64 bytes, including
@@ -673,9 +662,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   both fixes three processes a build agreed within 2 % at 1,000 elements.
 
 - Check a `T?` slot's padding and absent value under Untrusted in the same pass as the copy, at the widest vector the
-  CPU's `TVector`/`TOps` selection gives (`NinoChecks.WideSlots16`), and on Arm64 with `ldp`/`stp` and `uzp1`/`uzp2`
-  splitting flags from values. Why: a fixed Vector128 loop of its own read `long?[1000]` at 0.73-0.83 of the
-  flag-only base on 9V74, 7763 and N2 (run 47200862361); the shared selection brought x64 to 0.92-0.98 (run
+  CPU's `TVector`/`TOps` selection gives (`NinoMaskPass.ForSlots<ComparedCopy>`), and on Arm64 with `ldp`/`stp` and
+  `uzp1`/`uzp2` splitting flags from values. Why: a fixed Vector128 loop of its own read `long?[1000]` at 0.73-0.83 of
+  the flag-only base on 9V74, 7763 and N2 (run 47200862361); the shared selection brought x64 to 0.92-0.98 (run
   47221208132), and the unzip N2 from 0.75 to 0.85 (`ld2`/`st2`: 0.76; run 47231036787). The rest is the absent
   values the flag-only pass never read (N2 model: 8 cycles per 64 bytes against 5). `decimal?[]` reads 2-2.9x
   faster with the 24-byte check (#300).
@@ -692,7 +681,13 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 - Distinguish the earlier Arm64-only gain from native x64. The earlier group of four reduced local Arm64
   `Guid?[]` writes from 13.1 to 10.3 ns (32) and 369 to 253 ns (1,000) with tiering disabled.
   The subsequent native Haswell runs reported 46 → 46 and 1,509 → 1,528 ns, respectively.
-- Group four raw 20-byte slots into five 16-byte loads and stores. Arm64 uses a two-register table
+- Write 20-byte slots in a round of five vectors whose flags are looked up in their own lane and the 16 bytes before it
+  (`FlagsAcross`, #587; a two-register `tbl` on Arm64, two `pshufb` joined on x64), as every slot of up to 18 bytes, of
+  20, 24 or 32 that does not tile a vector. The hand-written group below is gone. From eight slots on (the bullet on
+  runs no pass takes has the shorter ones). M4, .NET 11, cycles of 8 `Guid?` writes: 8 slots 135 → 156, 16 184 → 204,
+  32 310 → 315, 100 863 → 861 (26 instructions for 80 bytes against 27). x64 is owed a runner
+  A/B: AVX2 takes a second `pshufb` where the group took a `vpblendd`.
+- (Before #587.) Group four raw 20-byte slots into five 16-byte loads and stores. Arm64 uses a two-register table
   lookup where flags come from different vectors. Use one `vpblendd` on AVX2 or `shufps` on SSSE3
   to put both flags where one `pshufb` can reach them. A 16-byte `palignr` window cannot contain two
   flags 20 bytes apart. Edge vectors use one shuffle. The tail with a four-byte header and full
@@ -719,12 +714,12 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   model from 1.3 to 1.5 cycles per vector in the isolated load/clear/store. Keep the sign form
   pending native measurements.
 
-- Check short tiled runs with the same two-window copy as bools. Compare both loads before storing on reused
-  storage. For up to four slots with a 16-byte payload, fuse the flag check into the copy only for unpublished
-  storage. The Untrusted copy also accumulates invalid padding and nonzero absent values. It can take this path
-  when the layout has no separate payload check, including a raw wrapper with only a presence check. Trusted
-  `NinoNullable<T>[]` keeps its existing raw-copy semantics. The local Arm64 short-read probe for four `Guid?` values
-  took 11.6 → 9.5 ns before the ownership check was tightened for generic span callers.
+- Check short tiled runs with the same two-window copy as bools (`NinoChecks.CopyWindow`). Compare both loads before
+  storing on reused storage. (Before #587, and gone:) for up to four slots with a 16-byte payload, fuse the flag check
+  into the copy only for unpublished storage. The Untrusted copy also accumulates invalid padding and nonzero absent
+  values. It can take this path when the layout has no separate payload check, including a raw wrapper with only a
+  presence check. Trusted `NinoNullable<T>[]` keeps its existing raw-copy semantics. The local Arm64 short-read probe
+  for four `Guid?` values took 11.6 → 9.5 ns before the ownership check was tightened for generic span callers.
   The per-slot fused copy lost at 1,000, and a four-slot fused flag copy also failed to improve 1,000 reliably.
   Keep the existing large-run validators and bulk copies.
 
