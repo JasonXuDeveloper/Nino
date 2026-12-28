@@ -79,7 +79,7 @@ using Nino.Core;
 [assembly: NinoFormatter(typeof(InterfaceDictionaryFormatter<,,,,>), typeof(IDictionary<,>),
     typeof(IReadOnlyDictionary<,>), typeof(ReadOnlyDictionary<,>))]
 
-// Legacy BCL collections keep object slots on ObjectFormatter and named strings on the string runs.
+// Legacy BCL collections keep object slots on ObjectFormatter and named strings in the item loops.
 [assembly: NinoFormatter(typeof(LegacySequenceFormatter<>), typeof(System.Collections.IEnumerable),
     typeof(System.Collections.ICollection), typeof(System.Collections.IList), typeof(System.Collections.ArrayList),
     typeof(System.Collections.Queue), typeof(System.Collections.Stack))]

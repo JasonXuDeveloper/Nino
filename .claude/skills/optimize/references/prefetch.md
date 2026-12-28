@@ -103,8 +103,8 @@ prefetch again anywhere.
   `LockstepFrames` went from 1,097 to 2,074 ns without taking the prefetch path.
   The four command types have raw bodies. Keep the inline exact tests and leave the
   containing frame and player loops inline. `PolymorphicClassArray` went from 58.2 to
-  61.3 µs. Its variable body qualifies, so put the length test in the outlined
-  `WriteDenseRun` entry. For keyed entries use the generated `__WriteEntries` instead
+  61.3 µs. Its variable body qualifies, so put the length test in the base's run
+  hooks (`WriteRow`, `WriteRun`), ahead of its loop, for keyed entries too instead
   of sampling the same values in the dictionary. The other 13 cases stayed within 5 %.
 - Keep the ordinary nested loop for recursive dispatch. In the local Arm64 FullOpts listing,
   `TreeNodeFormatter.__WriteBody` gained a `WriteEach` call for every short child list. Two
@@ -124,7 +124,7 @@ prefetch again anywhere.
   rule, then compare the count once and pass the first slot, count and stride to the
   cold helper. Taking the address of the whole run cost 94 stack references in
   `NetEntity.__WriteBody` against 55 on the base in the emulated x64 listing. Passing
-  its fields kept 53. Leave `__WriteEntries` outlined for keys and free slots. Its
+  its fields kept 53. Leave the loop for keys and free slots outlined: its
   184-byte frame stayed the same and it checks the count once before the entry loop.
 - Require a full cache's worth of estimated objects for Arm64 demand loads with no member
   lookahead. A quarter-cache threshold put the 1M shuffled shapes at 23.7 ms against 15.8

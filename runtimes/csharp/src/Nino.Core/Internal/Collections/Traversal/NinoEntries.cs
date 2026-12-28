@@ -266,7 +266,7 @@ namespace Nino.Core.Internal
             Reader local = reader;
             using var fill = new NinoFill<TTable>(table);
             var run = table.Run(length);
-            if (typeof(TEntry).IsValueType || NinoKind<TFormatter>.ReadRuns || NinoKind<TFormatter>.StridedFlat)
+            if (typeof(TEntry).IsValueType || NinoKind<TFormatter>.ReadRuns)
                 ReadRun(in run, ref local);
             else
             {
@@ -301,9 +301,7 @@ namespace Nino.Core.Internal
         internal static void ReadRun(scoped in NinoRun run, ref Reader reader)
         {
             if (NinoKind<TFormatter>.ReadRuns)
-                NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: false);
-            else if (NinoKind<TFormatter>.StridedFlat)
-                NinoRuns.ReadFormattedRun<TFormatter>(in run, ref reader, flat: true);
+                default(TFormatter).ReadRun(in run, ref reader);
             else
                 NinoRuns.ReadLoop<TEntry, TFormatter>(ref run.First, run.Count, run.Stride, ref reader);
         }
@@ -315,7 +313,7 @@ namespace Nino.Core.Internal
     /// references: the storage element, a block where the value is), or the values at their offset in them, a run with
     /// the entry's stride (values with references: in code shared over a class the element's accessor was an indirect
     /// call per value, asm.py: <c>HashSet&lt;string&gt;</c>'s write loop 382 to 812 bytes; strings are read through
-    /// the string run kernels).
+    /// the item loops).
     /// </summary>
     internal readonly struct SetTable<T> : INinoHashTable<CollectionFields.SetEntry<T>>, INinoHashTable<T>
     {

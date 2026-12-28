@@ -135,9 +135,9 @@ namespace Nino.Fuzz
         public CopyShape[] FixedCases; public CopyMiddleShape[] NarrowCases;
     }
 
-    // Classes whose generated body is flat (#355): raw members, bools, raw T?s and strings read by Nino.Core's flat kernels in
-    // runs of 16 or more, a block of primitives copied at once (FlatOpen, not sealed: subtypes leave the run), a
-    // DateTime and a decimal Untrusted mode checks (FlatSealed).
+    // Classes whose generated body is flat (#355): raw members, bools, raw T?s and strings read by Nino.Core's item
+    // loops in runs of 16 or more, a block of primitives copied at once (FlatOpen, not sealed: subtypes leave the run),
+    // a DateTime and a decimal Untrusted mode checks (FlatSealed).
     [NinoType] public class FlatOpen { public long W; public int X; public string S; }
     [NinoType] public class FlatOpenSub : FlatOpen { public short Y; }
     [NinoType]
@@ -266,7 +266,7 @@ namespace Nino.Fuzz
         public string Ascii; public string Latin1; public string Utf16; [NinoUtf8] public string Utf8;
         public string[] Many; [NinoUtf8] public List<string> ManyUtf8; public Dictionary<string, string> Map;
         public char[] Chars; public List<char> CharList; public string Empty; public string Null;
-        // The string run kernels' pairs and sets: a string with a raw value on either side, UTF-8 sets and keys, and
+        // The item loops' pairs and sets: a string with a raw value on either side, UTF-8 sets and keys, and
         // pairs in a row.
         public Dictionary<string, int> Counts; public Dictionary<int, string> Names; [NinoUtf8] public HashSet<string> SetUtf8;
         [NinoUtf8] public Dictionary<string, long> CountsUtf8; public KeyValuePair<string, int>[] Pairs;

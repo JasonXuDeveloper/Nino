@@ -67,7 +67,7 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// <paramref name="run"/> as a run the compiler lets escape: for a call through a formatter's public member
-        /// (<see cref="INinoFormatter.ReadFlat"/>), which generated code implements without <c>scoped</c>, a keyword
+        /// (<see cref="INinoFormatter.ReadRun"/>), which generated code implements without <c>scoped</c>, a keyword
         /// Unity's C# 9 lacks. The caller keeps the run's storage alive across the call, as every run's caller does.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -105,6 +105,14 @@ namespace Nino.Core.CompilerServices
         /// up (a hash code), clear when from -1 up (a next index).
         /// </summary>
         public int InUse { get; }
+
+        /// <summary>Whether a base's run is read through its own items (<see cref="NinoFlat{TLayout,TBody}"/>) rather
+        /// than through its dispatch: a few values, without keys (#440).</summary>
+        public bool ReadsFlat
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Count >= Internal.NinoItemRuns.MinTypedReadRun && Key == NoKey;
+        }
 
         /// <summary>The value of the entry after <paramref name="value"/>'s.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -153,16 +161,36 @@ namespace Nino.Core.CompilerServices
         /// out of line: rare.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteEach<T, TFormatter>(NinoRun run, ref Writer writer)
+        public static void WriteEach<T, TFormatter>(in NinoRun run, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T> =>
             Internal.NinoRuns.WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, run.Key, run.InUse,
                 ref writer);
 
-        /// <summary>Writes a dense row through the ordinary formatter when the writer is too deep for shallow dispatch.</summary>
+        /// <summary>Writes a dense row (after its count where <paramref name="counted"/>) through the ordinary
+        /// formatter when the writer is too deep for shallow dispatch.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteDeepRow<T, TFormatter>(ref byte first, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T> =>
+        public static void WriteDeepRow<T, TFormatter>(ref byte first, int count, bool counted, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (counted)
+                writer.WriteLength(count);
             Internal.NinoRuns.WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NoKey, AllInUse, ref writer);
+        }
+
+        /// <summary>
+        /// Writes <paramref name="count"/> values in a row through <typeparamref name="TFormatter"/>'s
+        /// <see cref="INinoFormatter.WriteRun"/>: the <see cref="INinoFormatter.WriteRow"/> of a formatter without a
+        /// loop of its own for a row.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteRow<TFormatter>(scoped ref byte first, int count, bool counted, int stride,
+            ref Writer writer)
+            where TFormatter : struct, INinoFormatter
+        {
+            if (counted)
+                writer.WriteLength(count);
+            default(TFormatter).WriteRun(Unscoped(new NinoRun(ref first, count, stride, NoKey, AllInUse)), ref writer);
+        }
 
         /// <summary>The run of the elements of <paramref name="values"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

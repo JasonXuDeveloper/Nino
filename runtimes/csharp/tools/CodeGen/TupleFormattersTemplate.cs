@@ -277,7 +277,7 @@ namespace Nino.CodeGen
 
         /// <summary>
         /// The general value tuple run (<c>NinoItems</c>): the cursor form of a run whose
-        /// items are each a string or an item the run kernels move beside one, its items the one chain of items.
+        /// items are each a string or an item the item loops move beside one, its items the one chain of items.
         /// </summary>
         private static void AppendItemRuns(StringBuilder sb, Shape s, string type)
         {
@@ -285,19 +285,37 @@ namespace Nino.CodeGen
             bool chained = s.Arity > 1 && !s.Rest;
             AppendPlan(sb, s, "NinoItemPlanEnd", "Offset", "Items");
             AppendPlan(sb, s, "NinoKeyedPlanEnd", "Offset", "KeyedItems");
-            sb.Append("        // A run of tuples whose every item is a string or moves beside one, a string among them, through the string\n");
-            sb.Append("        // run kernels, one call per run.\n");
-            sb.Append("        bool INinoFormatter.HasCursorRun =>\n");
-            sb.Append("            " + string.Join(" &&\n            ",
+            sb.Append("        // A run of tuples whose every item is a string or moves beside one, a string among them, through the item\n");
+            sb.Append("        // loops, one call per run; a key in front of each tuple is one more item.\n");
+            sb.Append("        private static bool ItemRuns\n");
+            sb.Append("        {\n");
+            sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append("            get => " + string.Join(" &&\n                ",
                 s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>()")) + ";\n");
+            sb.Append("        }\n");
             sb.Append("\n");
-            sb.Append("        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>\n");
-            sb.Append("            " + (chained ? "NinoItems.Write(run, Items, ref writer);\n" : loop));
+            sb.Append("        bool INinoFormatter.HasCursorRun => ItemRuns;\n");
             sb.Append("\n");
-            sb.Append("        // The same with a key in front of each tuple.\n");
-            sb.Append("        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>\n");
-            sb.Append("            " + (chained ? "NinoItems.Write(run, KeyedItems, ref writer);\n" : loop));
+            sb.Append("        bool INinoFormatter.HasRunLoop => ItemRuns;\n");
             sb.Append("\n");
+            if (chained)
+            {
+                sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer)\n");
+                sb.Append("        {\n");
+                sb.Append("            if (run.Key == NinoRun.NoKey)\n");
+                sb.Append("                NinoItems.Write(in run, Items, ref writer);\n");
+                sb.Append("            else\n");
+                sb.Append("                NinoItems.Write(in run, KeyedItems, ref writer);\n");
+                sb.Append("        }\n");
+            }
+            else
+            {
+                sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>\n");
+                sb.Append("            " + loop);
+            }
+
+            sb.Append("\n");
+            AppendWriteRow(sb, $"ValueTupleFormatter<{s.TypeParameters}>", type);
             sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append("            NinoItems.Read(run, Items, ref data, end);\n");
             sb.Append("\n");
@@ -306,8 +324,9 @@ namespace Nino.CodeGen
         }
 
         /// <summary>
-        /// <paramref name="name"/>, the plan of the items' chain for the run kernels, each item at <paramref name="place"/>
-        /// and its number. It lists them from the last to the first: each puts its item in front of the chain after it.
+        /// <paramref name="name"/>, the plan of the items' chain for the item loops, each item at
+        /// <paramref name="place"/> and its number. It lists them from the last to the first: each puts its item in
+        /// front of the chain after it.
         /// </summary>
         private static void AppendPlan(StringBuilder sb, Shape s, string end, string place, string name)
         {
@@ -319,7 +338,7 @@ namespace Nino.CodeGen
                 items = $"new({place}{i}, {items})";
             }
 
-            sb.Append("        // The plan of the items' chain (last item first), for the run kernels.\n");
+            sb.Append("        // The plan of the items' chain (last item first), for the item loops.\n");
             sb.Append($"        private static {chain} {name}\n");
             sb.Append("        {\n");
             sb.Append("            [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
@@ -363,17 +382,17 @@ namespace Nino.CodeGen
 
         /// <summary>
         /// A <c>Tuple</c>'s run with keys in front (a dictionary's or a pair's values): one chain of the key, the
-        /// presence byte and the items at their places in the tuple, moved by the run kernels.
+        /// presence byte and the items at their places in the tuple, moved by the item loops.
         /// </summary>
         private static void AppendKeyedRun(StringBuilder sb, Shape s)
         {
             AppendPlan(sb, s, "NinoObjectPlanEnd", $"TupleFields<{s.Types}>.At", "Items");
-            sb.Append("        // A run of tuples each after its key, by the run kernels.\n");
+            sb.Append("        // A run of tuples each after its key, by the item loops.\n");
             sb.Append("        bool INinoFormatter.HasKeyedRunLoop =>\n");
             sb.Append("            " + string.Concat(s.Items.Select(i => $"NinoCursor.Item<{s.Type(i)}, TF{i}>() &&\n            ")) +
                 $"TupleFields{s.Arity}.Mirror;\n");
             sb.Append("\n");
-            sb.Append("        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => NinoItems.Write(run, Items, ref writer);\n");
+            sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) => NinoItems.Write(in run, Items, ref writer);\n");
             sb.Append("\n");
         }
 
@@ -385,27 +404,35 @@ namespace Nino.CodeGen
         {
             const string pairs = "NinoItems";
             const string items = "<T1, T2, TF1, TF2>";
-            sb.Append("        // A run of tuples with a string among their items through the string run kernels, one call per run; a\n");
+            sb.Append("        // A run of tuples with a string among their items through the item loops, one call per run; a\n");
             sb.Append("        // polymorphic second item's run loop, the first written by it.\n");
             sb.Append($"        bool INinoFormatter.HasCursorRun => {pairs}.Cursor{items}(Offset1, Offset2);\n");
-            sb.Append("\n");
-            sb.Append("        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>\n");
-            sb.Append($"            {pairs}.Write{items}(run, Offset1, Offset2, ref writer);\n");
             sb.Append("\n");
             sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append($"            {pairs}.Read{items}(run, Offset1, Offset2, ref data, end);\n");
             sb.Append("\n");
-            sb.Append($"        bool INinoFormatter.HasRunLoop => {pairs}.RunLoop{items}(Offset1, Offset2);\n");
+            sb.Append("        bool INinoFormatter.HasRunLoop =>\n");
+            sb.Append($"            {pairs}.Cursor{items}(Offset1, Offset2) || {pairs}.RunLoop{items}(Offset1, Offset2);\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
-            sb.Append("        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>\n");
-            sb.Append($"            {pairs}.WriteRun{items}(run, Offset1, Offset2, ref writer);\n");
+            sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>\n");
+            sb.Append($"            {pairs}.WriteRun{items}(in run, Offset1, Offset2, ref writer);\n");
             sb.Append("\n");
+            AppendWriteRow(sb, "ValueTupleFormatter<T1, T2, TF1, TF2>", "(T1, T2)");
             sb.Append($"        bool INinoFormatter.HasReadRun => {pairs}.ReadLoop<T1, TF1, TF2>(Offset1, Offset2);\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append("        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>\n");
             sb.Append($"            {pairs}.ReadRun{items}(in run, Offset1, Offset2, ref reader);\n");
+        }
+
+        /// <summary>The write of tuples in a row, as a run of the tuple's own stride.</summary>
+        private static void AppendWriteRow(StringBuilder sb, string formatter, string type)
+        {
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append("        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>\n");
+            sb.Append($"            NinoRun.WriteRow<{formatter}>(ref first, count, counted, Unsafe.SizeOf<{type}>(), ref writer);\n");
+            sb.Append("\n");
         }
 
         private static void AppendPreservesReadContext(StringBuilder sb)
@@ -480,21 +507,6 @@ namespace Nino.CodeGen
             AppendItemsInTurn(sb, s);
             sb.Append("        }\n");
             sb.Append("\n");
-            if (!s.Rest)
-            {
-                sb.Append("        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).\n");
-                sb.Append("        [MethodImpl(MethodImplOptions.NoInlining)]\n");
-                sb.Append($"        private static int WriteGrown({type} value, NinoArrayBufferWriter buffer, int position)\n");
-                sb.Append("        {\n");
-                sb.Append("            var writer = new Writer(buffer);\n");
-                sb.Append("            writer.UnsafeSetPosition(position);\n");
-                sb.Append("            writer.WritePresence(value);\n");
-                AppendItemsInTurn(sb, s);
-                sb.Append("            return writer.Position;\n");
-                sb.Append("        }\n");
-                sb.Append("\n");
-            }
-
             sb.Append("        // A tuple of fixed items, alone: its flag and one block, in an array of that size.\n");
             sb.Append("        bool INinoFormatter.HasSizedWrite => Fixed;\n");
             sb.Append("\n");
@@ -578,40 +590,37 @@ namespace Nino.CodeGen
         }
 
         /// <summary>
-        /// The write of a present <c>Tuple</c> at a local cursor, after one check of the most its items take. It
-        /// stands in <c>Serialize</c>, and so do its strings: a tuple in a member's list is written 15 calls deep, the
-        /// JIT stops inlining at 20, and a helper more left the string write's own helpers as calls. The condition
-        /// tests the items' types before <c>AtCursor</c>, which says the same: a type test folds while the JIT imports
-        /// the method, a property only after it inlined the branch's calls, at the cost of those of the live branch.
+        /// The write of a present <c>Tuple</c> at a local cursor, after one check of the room its items need; only a
+        /// longer string asks again, out of line. It stands in <c>Serialize</c>, and so do its strings: a tuple in a
+        /// member's list is written 15 calls deep, the JIT stops inlining at 20, and a helper more left the string
+        /// write's own helpers as calls. The condition tests the items' types before <c>AtCursor</c>, which says the
+        /// same: a type test folds while the JIT imports the method, a property only after it inlined the branch's
+        /// calls, at the cost of those of the live branch.
         /// </summary>
         private static void AppendCursorWrite(StringBuilder sb, Shape s)
         {
             sb.Append("            // Strings and fixed items (the types first: they fold before the JIT inlines anything).\n");
             sb.Append("            if (" + string.Concat(s.Items.Select(i =>
-                $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter)) &&\n                ")) +
+                $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter) || typeof(TF{i}) == typeof(Utf8StringFormatter)) &&\n                ")) +
                 "AtCursor && value != null)\n");
             sb.Append("            {\n");
-            sb.Append("                ref byte destination = ref writer.FreeSpace(out int available);\n");
-            sb.Append("                if (1 + " + string.Join(" + ",
-                s.Items.Select(i => $"NinoCursor.MaxSize<{s.Type(i)}, TF{i}>(value.{s.Name(i)})")) + " > available)\n");
-            sb.Append("                {\n");
-            sb.Append("                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));\n");
-            sb.Append("                    return;\n");
-            sb.Append("                }\n");
-            sb.Append("\n");
-            sb.Append("                destination = NinoWire.NotNull;\n");
-            sb.Append("                int written = 1;\n");
+            sb.Append("                int space = 1 + " + string.Join(" + ",
+                s.Items.Select(i => $"NinoCursor.WriteSpace<{s.Type(i)}, TF{i}>()")) + ";\n");
+            sb.Append("                var cursor = new NinoWriteCursor(ref writer);\n");
+            sb.Append("                cursor.Room(space, ref writer) = NinoWire.NotNull;\n");
+            sb.Append("                int at = 1;\n");
             foreach (int i in s.Items)
             {
-                string text = $"Unsafe.As<string>((object)value.{s.Name(i)})";
                 sb.Append($"                if (typeof(TF{i}) != typeof(StringFormatter))\n");
-                sb.Append($"                    written += NinoCursor.WriteAt<{s.Type(i)}, TF{i}>(ref Unsafe.Add(ref destination, written), available - written, value.{s.Name(i)});\n");
-                sb.Append($"                else if (value.{s.Name(i)} != null)\n");
-                sb.Append($"                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), {text}, {text}.Length);\n");
+                sb.Append($"                    at = NinoCursor.Write<{s.Type(i)}, TF{i}>(value.{s.Name(i)}, ref cursor, at, space, ref writer);\n");
                 sb.Append("                else\n");
-                sb.Append("                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;\n");
+                sb.Append("                {\n");
+                sb.Append($"                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.{s.Name(i)}), ref cursor, at, space, ref writer);\n");
+                sb.Append("                    at = 0;\n");
+                sb.Append("                }\n");
             }
-            sb.Append("                writer.Commit(written);\n");
+            sb.Append("                cursor.Advance(at);\n");
+            sb.Append("                cursor.Back(ref writer);\n");
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");

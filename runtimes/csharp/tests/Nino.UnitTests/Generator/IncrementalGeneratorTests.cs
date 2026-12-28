@@ -1210,7 +1210,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
     [TestMethod]
     public void ClosedDispatchFollowsAGenericSubtypeEditedInAnotherFile()
     {
-        // The base's runs write a closed type's body through the chain of its definition (__WriteDispatchBody), which
+        // The base's runs write a closed type's body through the chain of its definition (NinoFlat.WriteCase), which
         // the definition's file alone can take away: the file that names the closed type does not change.
         const string chained = "public T Value;", unchained = "public T Value; public System.Collections.Generic.Dictionary<int, int> Map;";
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new Generator.Generation.NinoGenerator().AsSourceGenerator() },
@@ -1218,7 +1218,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
         var compilation = Project(chained);
         driver = driver.RunGenerators(compilation);
         string source = DispatchSource(driver);
-        StringAssert.Contains(source, "Inc_Leaf_1Formatter<int, __C.UnmanagedFormatter<int>>.__WriteDispatchBody(");
+        StringAssert.Contains(source, "Inc_Leaf_1Formatter<int, __C.UnmanagedFormatter<int>>.__Flat.WriteCase(");
 
         compilation = Edit(compilation, "Uses.cs", "public int Count;", "public long Count;");
         driver = driver.RunGenerators(compilation);
@@ -1228,7 +1228,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
 
         compilation = Edit(compilation, "Leaf.cs", chained, unchained);
         driver = driver.RunGenerators(compilation);
-        Assert.IsFalse(DispatchSource(driver).Contains("__WriteDispatchBody("));
+        Assert.IsFalse(DispatchSource(driver).Contains(".WriteCase("));
         Assert.AreEqual(DispatchSource(CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
             .RunGenerators(Project(unchained))), DispatchSource(driver));
 

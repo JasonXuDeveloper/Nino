@@ -49,17 +49,15 @@ namespace Nino.Core.CompilerServices
         /// them takes the dispatch per value inline in its loop.
         /// </summary>
         public const int Dispatches = 4;
-
-        /// <summary>The sealed body has raw fields and raw arrays and writes without a context.</summary>
-        public const int CursorRow = 8;
     }
 
     /// <summary>
-    /// Marker for generated formatters of sealed classes whose body is inlined and reads only the reader's data and
-    /// position: nothing nests in it, tracks a reference or takes the reader's address. A loop over such values keeps
-    /// both in registers, in a local reader (<see cref="Reader.CopyCursorTo"/>). A type and not one of
-    /// <see cref="NinoBodyTraits"/>: the test chooses between two copies of the loop, and it is a constant for
-    /// NativeAOT too, where a trait read from a field would leave both in every collection of classes.
+    /// Marker for generated formatters of sealed classes whose body is inlined and uses only the reader's or writer's
+    /// data and position: nothing nests in it, tracks a reference or takes its address. A loop over such values keeps
+    /// both in registers, in a reader or writer of its own (<see cref="Reader.CopyCursorTo"/>,
+    /// <see cref="Writer.CopyCursorTo"/>). A type and not one of <see cref="NinoBodyTraits"/>: the test chooses between
+    /// two copies of the loop, and it is a constant for NativeAOT too, where a trait read from a field would leave both
+    /// in every collection of classes.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoCursorBody

@@ -380,8 +380,10 @@ internal sealed partial class BodyEmitter
     {
         var block = new RawBlock(AllMembers);
         string self = _m.Self;
-        // Importing the field path of a runtime-sized body into each dispatch case can exhaust the JIT's
-        // local budget before it knows the layout check. Keep those padding checks outside the dispatch.
+        // A dispatch takes in the bodies of many classes: the fields' path of one with structs of sizes the generator
+        // does not know is a method the JIT may inline. It does where a profile shows the path taken (the runtime puts
+        // a struct field behind the primitives: AoiUpdate 1,974 to 1,734 cycles against a call), not where it cannot
+        // fold __Check yet (no tiering, NativeAOT): both paths of 20 cases passed its limit of locals there.
         bool outlineFields = _m.RawBodyFields && !block.IsConstant && _m.IsDispatchTarget &&
             (_m.Inheritance.NinoBaseClasses.Length != 0 || _m.Inheritance.NinoInterfaces.Length != 0);
         // Marked to inline: a dispatch that writes many subtypes inline used up the JIT's budget before this
@@ -413,7 +415,6 @@ internal sealed partial class BodyEmitter
             _w.Line("__WriteRawFields(value, ref destination, offset);");
             _w.Close();
             _w.Line();
-            _w.Line(_names.NoInline);
             _w.Open($"private static void __WriteRawFields({T} value, ref byte destination, int offset)");
         }
 

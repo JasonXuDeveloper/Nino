@@ -10,11 +10,11 @@ namespace Nino.Core.Internal
     /// on a run, composed from its items at their offsets in it (-1: not known on this runtime, and the composite goes
     /// value by value), never by a rule of the composite's own (#355):
     /// <list type="bullet">
-    /// <item>the cursor form: every item a string or an item the run kernels move beside one
+    /// <item>the cursor form: every item a string or an item the item loops move beside one
     /// (<see cref="NinoCursor.Item{T,TFormatter}"/>), a string among them: the composite is the one chain of items every composite
     /// is (<see cref="NinoItemAt{TMember,TItem,TNext}"/>, a generated flat type's too), each item at its offset
     /// (<see cref="NinoOffset"/>, data: an accessor generic over the composite would be code shared over a class item),
-    /// moved by the run kernels (<see cref="NinoStringRuns"/>), one call per run. Each item's bottom item is picked once
+    /// moved by the item loops (<see cref="NinoItemRuns"/>), one call per run. Each item's bottom item is picked once
     /// per run by JIT-time constants (a string by its formatter's type, a slot's value, a value read as one), outside the
     /// loop: a pair in static methods (<see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>), which code shared over a
     /// class inlines whole, a composite of three items or more through a plan of its items
@@ -32,7 +32,7 @@ namespace Nino.Core.Internal
     internal static class NinoItems
     {
         /// <summary>
-        /// Whether pairs of the items are moved by the run kernels: one item a string, the other a string or a
+        /// Whether pairs of the items are moved by the item loops: one item a string, the other a string or a
         /// <see cref="NinoCursor.Item{T,TFormatter}"/> (pairs of raw values and blocks are blocks). A JIT-time
         /// constant, each item asked once on the path a constant takes: every inlinee counts against the budget of the
         /// generated body a dictionary's write is inlined into. Of the classes only strings are items: said by the
@@ -104,62 +104,33 @@ namespace Nino.Core.Internal
             else
             {
                 NinoRun items = run.Items(a);
-                NinoStringRuns.Write(items, pair, ref writer);
+                NinoItemRuns.Write(items, pair, ref writer);
             }
         }
 
-        /// <summary>
-        /// As <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, into the <paramref name="available"/> bytes at
-        /// <paramref name="destination"/> alone (<see cref="NinoStringRuns.WriteFree{TItem}"/>): the bytes left (low
-        /// half) and the pairs left (high half, 0 when every one fit). For a top layer out of line that takes the free
-        /// space and gives back the bytes written in registers, never a writer through memory (a dictionary's entries).
-        /// </summary>
+        /// <summary>As <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, the entries of a dictionary (some may be
+        /// free), into <paramref name="free"/>; returns what is left of it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ulong WriteFree<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
-            ref byte destination, int available)
+        public static Span<byte> WriteEntries<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
+            Span<byte> free, NinoArrayBufferWriter owner)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (typeof(TFormatterA) == typeof(StringFormatter) && typeof(TFormatterB) == typeof(StringFormatter))
-                return NinoStringRuns.WriteFree(run, default(NinoItemAt<StringMapKey, StringFormatter,
-                    NinoItemAt<StringMapValue, StringFormatter>>), ref destination, available,
-                    Unsafe.SizeOf<CollectionFields.MapEntry<string, string>>());
-
-            return NinoCursor.FormatterItem<TFormatterA>()
-                ? FreeSecond<TFormatterA, TB, TFormatterB>(run, a, b, ref destination, available)
-                : FreeSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(
-                    run, a, b, ref destination, available);
+            if (NinoCursor.FormatterItem<TFormatterA>())
+                return EntriesSecond<TFormatterA, TB, TFormatterB>(run, a, b, free, owner);
+            return EntriesSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(run, a, b, free, owner);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong FreeSecond<TItemA, TB, TFormatterB>(scoped in NinoRun run, int a, int b,
-            ref byte destination, int available)
+        private static Span<byte> EntriesSecond<TItemA, TB, TFormatterB>(scoped in NinoRun run, int a, int b,
+            Span<byte> free, NinoArrayBufferWriter owner)
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
         {
             NinoRun items = run.Items(a);
-            return NinoCursor.FormatterItem<TFormatterB>()
-                ? NinoStringRuns.WriteFree(items, From<TItemA, TFormatterB>(b - a), ref destination, available)
-                : NinoStringRuns.WriteFree(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a),
-                    ref destination, available);
-        }
-
-        private readonly struct StringMapKey : INinoMember
-        {
-            public int Size => IntPtr.Size;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Ref(ref byte item) =>
-                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Key);
-        }
-
-        private readonly struct StringMapValue : INinoMember
-        {
-            public int Size => IntPtr.Size;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Ref(ref byte item) =>
-                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Value);
+            if (NinoCursor.FormatterItem<TFormatterB>())
+                return NinoItemRuns.Write(items, From<TItemA, TFormatterB>(b - a), free, owner);
+            return NinoItemRuns.Write(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a), free, owner);
         }
 
         /// <summary>
@@ -180,7 +151,7 @@ namespace Nino.Core.Internal
 
             // A fresh dictionary has already passed Pair: a scalar key implies a formatter value.
             // A mixed in-place run can instead have two scalars.
-            if (typeof(TStore) == typeof(NinoStringRuns.FreshEntries))
+            if (typeof(TStore) == typeof(NinoItemRuns.FreshEntries))
                 return ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, TStore>(
                     run, a, b, ref data, end, store);
             return ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
@@ -211,19 +182,17 @@ namespace Nino.Core.Internal
             if (keyed)
                 return default(NinoKeyedPlanEnd).Read(run.Items(a, run.Key - (a << 8)), pairItems, ref data, end);
             var items = run.Items(a);
-            return NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
+            return NinoItemRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadGuardedPairs<TValue, TItem>(Dictionary<string, TValue> dictionary,
             int count, ref byte data, int end) where TItem : struct, INinoItem
         {
-            // The cursor loop uses its own typed scratch pair. This run only supplies the count.
-            var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var pair = default(NinoItemAt<NinoStringRuns.StringPair<TValue>.KeyMember, StringFormatter,
-                NinoItemAt<NinoStringRuns.StringPair<TValue>.ValueMember, TItem>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds<TValue>(dictionary),
-                default(NinoStringRuns.StringPair<TValue>));
+            var pair = default(NinoItemAt<NinoStringTables.StringPair<TValue>.KeyMember, StringFormatter,
+                NinoItemAt<NinoStringTables.StringPair<TValue>.ValueMember, TItem>>);
+            return NinoItemRuns.ReadEach(pair, count, ref data, end,
+                new NinoStringTables.GuardedPairAdds<TValue>(dictionary), default(NinoStringTables.StringPair<TValue>));
         }
 
         /// <summary>The chain of a pair over a run rebased to its first item: <typeparamref name="TItemA"/> at the
@@ -240,12 +209,12 @@ namespace Nino.Core.Internal
             int end)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
-            Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(run, a, b, ref data, end, default);
+            Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(run, a, b, ref data, end, default);
 
         /// <summary>
         /// Writes the composites of <paramref name="run"/> (not empty; the count is the caller's), each the chain its
         /// <paramref name="plan"/> picks (<see cref="NinoItemPlan{T,TFormatter,TNext}"/>, its last item first):
-        /// <see cref="INinoFormatter.WriteCursorRun"/> of a value tuple of three items or more.
+        /// <see cref="INinoFormatter.WriteRun"/> of a value tuple of three items or more.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,
@@ -287,21 +256,23 @@ namespace Nino.Core.Internal
             NinoRuns.KeyOf<TA, TFormatterA>() != NinoRun.NoKey && a >= 0 && b >= 0;
 
         /// <summary>
-        /// Writes a run of composites of two items (the count is the caller's): in the cursor form, a run with a key in
-        /// front of each, the key one more item of the chain (without keys the form has <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>,
-        /// a method of its own: in one that takes both, a process that wrote dictionaries first got the other loop
-        /// compiled as cold code, 40 % more cycles for an array of 1,000 tuples); else by
-        /// <see cref="WriteRunLoop{TA,TB,TFormatterA,TFormatterB}"/>.
+        /// Writes a run of composites of two items (the count is the caller's): in the cursor form where they have it,
+        /// a key in front of each one more item of the chain; else by
+        /// <see cref="WriteRunLoop{TA,TB,TFormatterA,TFormatterB}"/>. Without keys the form is a method of its own: in
+        /// one that takes both, a process that wrote dictionaries first got the other loop compiled as cold code, 40 %
+        /// more cycles for an array of 1,000 tuples.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TA, TB, TFormatterA, TFormatterB>(NinoRun run, int a, int b, ref Writer writer)
+        public static void WriteRun<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
-                WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
-            else
+            if (!Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
                 WriteRunLoop<TA, TB, TFormatterA, TFormatterB>(run, a, b, ref writer);
+            else if (run.Key == NinoRun.NoKey)
+                Write<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref writer);
+            else
+                WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
         }
 
         /// <summary>
@@ -334,7 +305,8 @@ namespace Nino.Core.Internal
                         typeof(TA).IsValueType && Nullables<TA>.Is || typeof(TB).IsValueType && Nullables<TB>.Is);
             }
 
-            /// <summary>The second item is a class the run kernels move as an item, the first an item beside it.</summary>
+            /// <summary>The second item is a class the item loops move as an item, the first an item beside
+            /// it.</summary>
             public static bool InlineSealedValue
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -364,9 +336,9 @@ namespace Nino.Core.Internal
             {
                 var items = run.Items(first);
                 if (NinoCursor.FormatterItem<TFormatterA>())
-                    NinoStringRuns.Write(items, From<TFormatterA, TFormatterB>(valueOffset), ref writer);
+                    NinoItemRuns.Write(items, From<TFormatterA, TFormatterB>(valueOffset), ref writer);
                 else
-                    NinoStringRuns.Write(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(valueOffset),
+                    NinoItemRuns.Write(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(valueOffset),
                         ref writer);
                 return;
             }
@@ -452,7 +424,7 @@ namespace Nino.Core.Internal
                     ref byte destination = ref writer.FreeSpace(out int available);
                     if ((uint)available < (uint)size)
                     {
-                        writer.UnsafeGrowAt(ref destination, available, size);
+                        writer.UnsafeGrowAt(available, 0, size);
                         destination = ref writer.FreeSpace(out available);
                     }
                     NinoBlocks.WriteItem<TB, TFormatterB>(
@@ -489,10 +461,10 @@ namespace Nino.Core.Internal
 
                 var items = run.Items(a);
                 int read = NinoCursor.FormatterItem<TFormatterA>()
-                    ? NinoStringRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
-                        reader.Remaining, default(NinoStringRuns.InPlace))
-                    : NinoStringRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
-                        ref reader.Peek(), reader.Remaining, default(NinoStringRuns.InPlace));
+                    ? NinoItemRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
+                        reader.Remaining, default(NinoItemRuns.InPlace))
+                    : NinoItemRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
+                        ref reader.Peek(), reader.Remaining, default(NinoItemRuns.InPlace));
                 reader.UnsafeAdvance(read);
                 return;
             }
@@ -504,7 +476,7 @@ namespace Nino.Core.Internal
                 (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
             if (cursorOnly && NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
             {
-                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(
+                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
                     in run, a, b, ref reader.Peek(), reader.Remaining, default));
                 return;
             }
@@ -534,9 +506,9 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter =>
             NinoCursor.FormatterItem<TFormatterA>()
-                ? ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
+                ? ReadPair<TFormatterA, TFormatterB, NinoItemRuns.FreshEntries>(
                     in run, a, b, ref data, end, default)
-                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoStringRuns.FreshEntries>(
+                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoItemRuns.FreshEntries>(
                     in run, a, b, ref data, end, default);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -578,7 +550,7 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
         {
             if (Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
-                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(
+                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
                     run, a, b, ref reader.Peek(), reader.Remaining, default, keyed: true));
             else
                 ReadRunLoop<TA, TFormatterA, TFormatterB>(in run, a, b, ref reader);
@@ -658,7 +630,7 @@ namespace Nino.Core.Internal
 
     /// <summary>
     /// The rest of a composite's plan (<see cref="NinoItems"/>): the items before <c>tail</c> in wire order, each wrapping
-    /// the chain after it, the composite's chain handed to the run kernels at the plan's end.
+    /// the chain after it, the composite's chain handed to the item loops at the plan's end.
     /// </summary>
     internal interface INinoItemPlan
     {
@@ -672,19 +644,19 @@ namespace Nino.Core.Internal
     }
 
     /// <summary>
-    /// The end of a plan: the chain composed, the run moved by the run kernels. Not generic, so code shared over a class
+    /// The end of a plan: the chain composed, the run moved by the item loops. Not generic, so code shared over a class
     /// calls it directly and inlines it.
     /// </summary>
     internal readonly struct NinoItemPlanEnd : INinoItemPlan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem =>
-            NinoStringRuns.Write(run, tail, ref writer);
+            NinoItemRuns.Write(run, tail, ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem =>
-            NinoStringRuns.Read(run, tail, ref data, end, default(NinoStringRuns.InPlace));
+            NinoItemRuns.Read(run, tail, ref data, end, default(NinoItemRuns.InPlace));
     }
 
     /// <summary>
@@ -710,12 +682,12 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteKeyed<TKey, TItem>(NinoRun run, TItem item, ref Writer writer)
             where TKey : struct, INinoItem where TItem : struct, INinoItem =>
-            NinoStringRuns.Write(run, new NinoItemAt<NinoOffset, TKey, TItem>(new(run.Key >> 8), item), ref writer);
+            NinoItemRuns.Write(run, new NinoItemAt<NinoOffset, TKey, TItem>(new(run.Key >> 8), item), ref writer);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteMemoryKeyed<TItem>(NinoRun run, TItem item, ref Writer writer)
             where TItem : struct, INinoItem =>
-            NinoStringRuns.Write(run, new NinoKeyedItem<TItem>(run.Key, item), ref writer);
+            NinoItemRuns.Write(run, new NinoKeyedItem<TItem>(run.Key, item), ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
@@ -724,20 +696,20 @@ namespace Nino.Core.Internal
             int key = NinoRun.KeySize(run.Key);
             var at = new NinoOffset(run.Key >> 8);
             if (key == sizeof(int))
-                return NinoStringRuns.Read(run, new NinoItemAt<NinoOffset, NinoStructItem<int>, TTail>(at, tail),
-                    ref data, end, default(NinoStringRuns.InPlace));
+                return NinoItemRuns.Read(run, new NinoItemAt<NinoOffset, NinoStructItem<int>, TTail>(at, tail),
+                    ref data, end, default(NinoItemRuns.InPlace));
             if (key == NinoItems.StringKey)
-                return NinoStringRuns.Read(run, new NinoItemAt<NinoOffset, NinoUtf16Item, TTail>(at, tail),
-                    ref data, end, default(NinoStringRuns.InPlace));
-            return NinoStringRuns.Read(run, new NinoKeyedItem<TTail>(run.Key, tail), ref data, end,
-                default(NinoStringRuns.InPlace));
+                return NinoItemRuns.Read(run, new NinoItemAt<NinoOffset, NinoUtf16Item, TTail>(at, tail),
+                    ref data, end, default(NinoItemRuns.InPlace));
+            return NinoItemRuns.Read(run, new NinoKeyedItem<TTail>(run.Key, tail), ref data, end,
+                default(NinoItemRuns.InPlace));
         }
     }
 
     /// <summary>
     /// The end of the plan of a class whose items lie at known places in its objects (a <c>Tuple</c>,
     /// <see cref="TupleFields{T1,T2}"/>): each element the run's key (<see cref="NinoRun.Key"/>) and the object with its
-    /// items, so that a dictionary of tuples is one chain of items moved by the run kernels as every other pair is.
+    /// items, so that a dictionary of tuples is one chain of items moved by the item loops as every other pair is.
     /// </summary>
     internal readonly struct NinoObjectPlanEnd : INinoItemPlan
     {
@@ -785,59 +757,52 @@ namespace Nino.Core.Internal
             _item = item;
         }
 
-        public bool SupportsCursorWrite
+        public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
+            get => NinoRun.KeySize(_key) + _item.FixedBytes;
         }
 
-        public bool Leaves
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
-        }
+        public NinoLeaves Leaves => NinoLeaves.None;
 
-        public int RequiredWriteSpace
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoRun.KeySize(_key) + _item.RequiredWriteSpace;
+            get => NinoRun.KeySize(_key) + _item.WriteSpace;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => NinoRun.KeySize(_key) + _item.MaxSize(ref item);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            ref byte key = ref NinoRun.KeyAddress(ref item, _key);
             int size = NinoRun.KeySize(_key);
+            ref byte destination = ref Unsafe.Add(ref cursor.Peek(out _), at);
+            ref byte key = ref NinoRun.KeyAddress(ref item, _key);
             if (size == sizeof(long))
                 Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<long>(ref key));
             else
                 NinoUnsafe.Copy(ref destination, ref key, (uint)size);
-            return size + _item.WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size), available - size, ref item);
+            return _item.UnsafeWrite(ref item, ref cursor, at + size, space, open, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
             int size = NinoRun.KeySize(_key);
-            if (available < size)
-                NinoThrow.EndOfData();
+            ref byte source = ref cursor.Take(size);
             ref byte key = ref NinoRun.KeyAddress(ref item, _key);
             if (size == sizeof(long))
                 Unsafe.WriteUnaligned(ref key, Unsafe.ReadUnaligned<long>(ref source));
             else
                 NinoUnsafe.Copy(ref key, ref source, (uint)size);
-            return size + _item.ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item, fresh);
+            return _item.UnsafeRead(ref cursor, ref item, fresh);
         }
     }
 
     /// <summary>
     /// The object an element refers to: null, or its presence byte and <typeparamref name="TItems"/> at their places in
     /// it. The object's type is no type argument: code generic over it would be shared over the class, each item an
-    /// indirect call per element. The slot is read twice, to size and to write, and may change in between: an object
-    /// written where null was sized is checked for its items' fixed bytes, and each string checks its own. Written only.
+    /// indirect call per element. Written only.
     /// </summary>
     internal readonly struct NinoObjectItem<TItems> : INinoItem where TItems : struct, INinoItem
     {
@@ -846,52 +811,41 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoObjectItem(TItems items) => _items = items;
 
-        public bool SupportsCursorWrite
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
-        }
+        public int FixedBytes => 0;
 
-        public bool Leaves
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
-        }
+        public NinoLeaves Leaves => NinoLeaves.None;
 
-        public int RequiredWriteSpace
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => 1;
+            get => 1 + _items.WriteSpace;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
             object value = Unsafe.As<byte, object>(ref item);
-            return value == null ? 1 : 1 + _items.MaxSize(ref ObjectFields.At<byte>(value, 0));
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
-        {
-            object value = Unsafe.As<byte, object>(ref item);
+            ref byte flag = ref Unsafe.Add(ref cursor.Peek(out _), at);
             if (value == null)
             {
-                destination = NinoWire.Null;
-                return 1;
+                flag = NinoWire.Null;
+                cursor.Advance(at + 1);
+                return 0;
             }
 
-            if (available - 1 < _items.RequiredWriteSpace)
-                NinoThrow.ModifiedDuringWrite();
-            destination = NinoWire.NotNull;
-            return 1 + _items.WriteAt(ref Unsafe.Add(ref destination, 1), available - 1,
-                ref ObjectFields.At<byte>(value, 0));
+            flag = NinoWire.NotNull;
+            int end = _items.UnsafeWrite(ref ObjectFields.At<byte>(value, 0), ref cursor, at + 1, space, open,
+                ref writer);
+            if (end != 0)
+                cursor.Advance(end);
+            return 0;
         }
 
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            NinoThrow.MissingCapability(null, nameof(ReadAt));
-            return 0;
+            NinoThrow.MissingCapability(null, nameof(UnsafeRead));
+            return true;
         }
     }
 

@@ -59,7 +59,7 @@ namespace Nino.UnitTests
             Assert.IsTrue(HasFlat(Formatter<FieldBlockSplit>("__Top")));
             Assert.IsTrue(HasFlat(Formatter<FieldBlockAscending>()));
             Assert.IsFalse(HasFlat(Formatter<FieldBlockSplitTwin>()));
-            Assert.AreEqual((true, false), CachedHooks<FieldBlockSplit>());
+            Assert.AreEqual((true, true, false, true), CachedHooks<FieldBlockSplit>());
             if (Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
                 Assert.IsTrue(Checked<FieldBlockSplit>("Write"));
         }

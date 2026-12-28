@@ -98,8 +98,8 @@ FlatRules.cs                 whether a class's or struct's body is flat (#355) a
                              class bodies an element opens; single writes of eligible classes (FlatModel.WriteSingle),
                              including framed bodies with stable getters and generics constrained to value-type
                              arguments; whether a property's accessors are the compiler's (FlatItem.Automatic); the
-                             locals of a run's loop budgeted for the target's JIT (Locals, MaxLocals, MaxNestedLocals:
-                             over it the heaviest neighbors are written and read by methods of their own, Calls, #456)
+                             locals of a run's loop budgeted for the target's JIT (Locals, MaxLocals: over it the
+                             heaviest neighbors are written and read by methods of their own, Calls, #456)
 PrefetchRules.cs             which classes' top-level arrays and lists prefetch their objects (INinoFormatter.PrefetchBytes):
                              the object's estimated bytes for the cache budget, and which members' objects it prefetches
 TypeFacts.cs                 everything model builds ask about one compilation's symbols, memoized and shared (Flat: a
@@ -164,7 +164,8 @@ FlatEmitter.cs               a flat type's formatter members (#355): an accessor
                              property's), the layout, the chains of items (__Flat, and __Fields with the startup check
                              __Check; a struct's NinoFlatValues), the shared block and proof for raw class bodies,
                              the run hooks (a generic type's over value-type
-                             arguments only, with the depth literal) and eligible single writes; a version-tolerant
+                             arguments only, with the depth literal; a root's as __WriteFlatRun and __ReadFlatRun, which
+                             DispatchEmitter's hooks call) and eligible single writes; a version-tolerant
                              base's unframed WriteMembers stays in BodyEmitter; keyed and version-tolerant chains (a
                              region around them, a key item or a tolerant item per member) and the nested types' items,
                              reached through each chain class's non-generic Nested struct (#451: a node whose type
@@ -172,9 +173,14 @@ FlatEmitter.cs               a flat type's formatter members (#355): an accessor
 RawBlock.cs                  consecutive raw members in one reservation (offsets as expressions)
 MemberCode.cs                expressions and statements reading or assigning a member, whatever its accessibility
 AccessorEmitter.cs           non-public member access: [UnsafeAccessor] (.NET 8+, generic .NET 9+) or a partial class
-DispatchEmitter.cs           single-value subtype dispatch and a case struct per base for NinoDispatch's run loops,
-                             which of those loops a base takes, and which subtypes' bodies they call instead of
-                             inlining (CallBodies)
+DispatchEmitter.cs           a root's subtypes: which of them its code tests for, whose bodies it calls instead of inlining
+                             (CallBodies), and every run hook of a root's formatter, flat or not (it alone knows whether
+                             subtypes exist)
+DispatchEmitter.Writes.cs    the write half: how a base tells its values apart (type tests or a table), its value as an
+                             element of Nino.Core's one write loop (__WriteCases), the entry points of a run, a row and one
+                             value, and a flat root's choice between its items and its cases
+DispatchEmitter.Reads.cs     the read half: the switch on a type id for one value (__ReadSubtype), the cases of a run
+                             (__ReadCases), and a generic root's closed reads
 UnionEmitter.cs              C# union case dispatch and calls to the selected case's formatter
 RegistryEmitter.cs           the assembly registry and the registrations of built-in formatters it uses
 LayoutEmitter.cs             the [assembly: NinoTypeLayout] of a type

@@ -313,7 +313,7 @@ namespace Top
         // back, and x64 reads it slower than main did (#587).
         StringAssert.Contains(managedHolder, "reader.CopyCursorTo(ref __r);");
         StringAssert.Contains(managedHolder, "__r.CopyPositionTo(ref reader);");
-        // A run keeps its reader's position in registers over the bodies that use nothing else of the reader, which
+        // A run keeps its reader's or writer's position in registers over the bodies that use nothing else of it, which
         // the formatter and its twin say with INinoCursorBody: not one with kernels of its own (Text), one that hands
         // the reader on (ManagedHolder, Nested) or one of a region (Tolerant).
         foreach (var type in new[] { "Ints", "Dates", "Map" })

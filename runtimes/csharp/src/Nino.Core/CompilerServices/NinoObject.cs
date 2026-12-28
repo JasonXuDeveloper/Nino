@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
@@ -34,6 +35,22 @@ namespace Nino.Core.CompilerServices
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsDeep(ref Writer writer) => writer.Depth >= NinoDepth.Checked && writer.IsDeep();
+
+        /// <summary>
+        /// As <see cref="IsDeep(ref Writer)"/> for a run of values that open up to <paramref name="depth"/> bodies in
+        /// each other (a generated literal): compared once for all of them, and a shallow run compares once.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsDeep(ref Writer writer, int depth) =>
+            writer.Depth >= FirstCompared(depth) && (writer.Depth > NinoDepth.Inline - depth || writer.IsDeep());
+
+        /// <summary>As <see cref="IsDeep(ref Writer, int)"/>, for a run read.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsDeep(ref Reader reader, int depth) =>
+            reader.Depth >= FirstCompared(depth) && (reader.Depth > NinoDepth.Inline - depth || reader.IsDeep());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FirstCompared(int depth) => Math.Min(NinoDepth.Checked, NinoDepth.Inline - depth + 1);
 
         /// <summary>
         /// Generated subtype dispatch: writes the type id and the body of a value whose runtime type the caller

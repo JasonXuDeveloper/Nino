@@ -170,7 +170,7 @@ internal static class FormatterEmitter
         w.Line();
         if (m.Flat is { WriteSingle: true })
         {
-            // Runs and one value's writes go through the flat kernels. BodyEmitter selects the single read path.
+            // Runs and one value's writes go through the item loops. BodyEmitter selects the single read path.
             FlatEmitter.Emit(w, m, names);
             w.Line();
             body.EmitReadBody();
@@ -363,7 +363,7 @@ internal static class FormatterEmitter
         EmitRawRun(w, m, names);
         if (m.FixedSize)
         {
-            // An array of them is written straight into its result (NinoFlatRuns.WriteSized).
+            // An array of them is written straight into its result (ArrayFormatter).
             w.Line($"public int FixedSize => default({m.Self}).FixedSize;");
             w.Line(names.Inline);
             w.Line($"public void WriteFixed(in {t} value, ref byte destination) => default({m.Self}).WriteFixed(in value, ref destination);");
@@ -380,12 +380,12 @@ internal static class FormatterEmitter
     {
         w.Open($"internal struct {name} : {interfaces}{BodyMarkers(m)}");
         EmitTypeId(w, m);
-        EmitDeferral(w, m, names, forwardCreate: true, cursorRow: name == TopTwinName && IsCursorRow(m));
+        EmitDeferral(w, m, names, forwardCreate: true);
     }
 
     private static string BodyMarkers(TypeModel m) =>
         (m.CursorBody ? $", {CoreCompilerServices}INinoCursorBody" : "") +
-        (m.FixedRunBody ? $", {CoreCompilerServices}INinoFixedBody" : "");
+        (m.FixedChain ? $", {CoreCompilerServices}INinoFixedBody" : "");
 
     private static bool IsCursorRow(TypeModel m) =>
         !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&
@@ -477,13 +477,14 @@ internal static class FormatterEmitter
         w.Line();
         w.Line($"bool {loops}.HasRunLoop => __Check.Write;");
         w.Line(names.Inline);
-        w.Open($"void {loops}.WriteRun({run} run, ref {Core}Writer writer)");
+        w.Open($"void {loops}.WriteRun(in {run} run, ref {Core}Writer writer)");
         w.Line($"if (run.Count > 1 && run.Key == {run}.NoKey && run.InUse == {run}.AllInUse)");
         string kernel = $"{CoreCompilerServices}NinoFlat<__Layout, {FlatEmitter.RawBlockType(m)}>";
         w.IndentedLine($"{kernel}.WriteSealed<{m.TypeName}, {m.Self}>(in run, ref writer, 1);");
         w.Line("else");
         w.IndentedLine($"{run}.WriteEach<{m.TypeName}, {m.Self}>(run, ref writer);");
         w.Close();
+        w.Line($"void {loops}.WriteRow(ref byte first, int count, bool counted, ref {Core}Writer writer) => {run}.WriteRow<{m.Self}>(ref first, count, counted, global::System.IntPtr.Size, ref writer);");
     }
 
     private static void EmitTypeId(CodeWriter w, TypeModel m)
@@ -503,10 +504,9 @@ internal static class FormatterEmitter
     private static bool IsCursorArray(MemberModel member) => member.Formatter.Name == Core + "UnmanagedArrayFormatter";
 
     /// <summary>The body traits NinoKind reads once per formatter.</summary>
-    private static void EmitBodyTraits(CodeWriter w, TypeModel m, bool cursorRow = false)
+    private static void EmitBodyTraits(CodeWriter w, TypeModel m)
     {
-        int traits = (m.Depth.Nests ? 1 : 0) | (m.Depth.Deferrable ? 2 : 0) | (m.DispatchesSubtypes ? 4 : 0) |
-            (cursorRow ? 8 : 0);
+        int traits = (m.Depth.Nests ? 1 : 0) | (m.Depth.Deferrable ? 2 : 0) | (m.DispatchesSubtypes ? 4 : 0);
         // A generic struct is a composite of its type arguments: it dispatches where a member's formatter does
         // (NinoBlocks.Dispatches, read once per formatter type), the members whose formatter may (not raw, a string or
         // a flat one), as a tuple or a pair does.
@@ -522,11 +522,10 @@ internal static class FormatterEmitter
                           FormatterTraits.Flat | FormatterTraits.Object)) == 0;
 
     /// <summary>Whether a body nested too deep can be read later, and the empty instance it is read into.</summary>
-    private static void EmitDeferral(CodeWriter w, TypeModel m, FormatterNames names, bool forwardCreate = false,
-        bool cursorRow = false)
+    private static void EmitDeferral(CodeWriter w, TypeModel m, FormatterNames names, bool forwardCreate = false)
     {
         string t = m.TypeName;
-        EmitBodyTraits(w, m, cursorRow);
+        EmitBodyTraits(w, m);
         if (!m.Depth.Deferrable)
         {
             w.Line($"public {t} Create() => default;");

@@ -60,7 +60,7 @@ internal static class FlatRules
         // A string, a T? or a nested body needs a chain for one value too; a positional body of raw members alone does not
         // (TypeModel.RawBody). A version-tolerant or keyed one is never raw, its region makes it a chain.
         // A struct (not raw: a raw one is a block) composes in place, its runs only, as a pair does: with a reference
-        // (a string, or one inside a nested body), so that collections move it through the run kernels (NinoCursor.Own);
+        // (a string, or one inside a nested body), so that collections move it through the item loops (NinoCursor.Own);
         // never in blocks (no startup check).
         bool valueType = kind == FormatterKind.Struct;
         bool positional = format == NinoFormat.Positional;
@@ -221,9 +221,8 @@ internal static class FlatRules
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
             GenericBlock: genericBlock,
-            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true),
             WriteLocals: writeLocals,
-            Parts: apart ? new EquatableArray<MemberModel>(members) : default);
+            Members: apart ? new EquatableArray<MemberModel>(members) : default);
     }
 
     /// <summary>
@@ -338,10 +337,6 @@ internal static class FlatRules
     /// </summary>
     private static int MaxLocals(bool net10) => net10 ? 430 : 255;
 
-    // The same for what stays in the loop of a chain with a nested body: the string kernels write it (NinoStringRuns), and
-    // their loop holds an element's write twice (295 fit on .NET 11, 354 did not; before .NET 10 less in proportion).
-    private static int MaxNestedLocals(bool net10) => net10 ? 300 : 175;
-
     // What a call of parts leaves in its caller.
     private const int CallLocals = 10;
 
@@ -394,16 +389,14 @@ internal static class FlatRules
 
     /// <summary>
     /// The parts of a chain that go to methods of their own (Nino.Core's NinoPartCall), as ranges in order, so that the
-    /// rest fits <see cref="MaxLocals"/> (<see cref="MaxNestedLocals"/> with a nested body): each time the heaviest
-    /// neighbors that fit one method (or one part that is heavier alone, a nested body), since a call costs an element the
-    /// same whatever it holds.
+    /// rest fits <see cref="MaxLocals"/>: each time the heaviest neighbors that fit one method (or one part that is
+    /// heavier alone, a nested body), since a call costs an element the same whatever it holds.
     /// </summary>
     public static List<(int From, int To)> Calls(IReadOnlyList<FlatPart> parts, bool net10)
     {
         var calls = new List<(int From, int To)>();
         var called = new bool[parts.Count];
-        int method = MaxLocals(net10);
-        int most = parts.Any(static p => p.Item.Kind == FlatItemKind.Nested) ? MaxNestedLocals(net10) : method;
+        int most = MaxLocals(net10);
         for (int left = parts.Sum(static p => p.Locals); left > most;)
         {
             int from = 0, to = 0, heaviest = CallLocals;
@@ -413,7 +406,7 @@ internal static class FlatRules
                 for (int end = start; end < parts.Count && !called[end]; end++)
                 {
                     sum += parts[end].Locals;
-                    if (sum > method && end > start)
+                    if (sum > most && end > start)
                         break;
                     if (sum > heaviest)
                         (from, to, heaviest) = (start, end + 1, sum);

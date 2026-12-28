@@ -93,11 +93,11 @@ namespace Nino.Core
             ref Reader reader)
         {
             // The count is tested against the data here too, though the header's read rejects it first:
-            // OrderedMergeCursor reads pairs of one size without a test of its own.
+            // OrderedMerge reads pairs of one size without a test of its own.
             if ((long)count * MinPairSize > reader.Remaining || PairsMayRecycle ||
                 !ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default) ||
                 !CollectionFields.Run(dictionary, count, out var run) || run.InUse != NinoRun.AllInUse ||
-                !OrderedMergeCursor.EndsMatch(run, ref reader.Peek()))
+                !OrderedMerge.EndsMatch(run, ref reader.Peek()))
                 return false;
 
             // Keys in order never visit a bucket. Where the ordinary path links every pair anew, and so counts the keys
@@ -105,23 +105,32 @@ namespace Nino.Core
             if (relinked && !HashTables.FewCollisions(dictionary, count))
                 return false;
 
-            if (!NinoStringRuns.TryReadInPlace(run, default(OrderedMergeCursor), ref reader.Peek(),
-                    reader.Remaining, out int read))
-                return false;
+            // A loop here, not an item of NinoItemRuns: this class's code is shared over the classes its pairs hold,
+            // and behind a type parameter an item of it is a call per pair, with the cursor in memory around it.
+            ref byte entry = ref run.First;
+            int stride = run.Stride;
+            ref byte source = ref reader.Peek();
+            int available = reader.Remaining;
+            for (; count != 0; count--)
+            {
+                int size = OrderedMerge.ReadAt(ref source, available, ref entry);
+                if (size < 0)
+                    return false;
+                source = ref Unsafe.Add(ref source, size);
+                available -= size;
+                entry = ref Unsafe.Add(ref entry, stride);
+            }
 
-            reader.UnsafeAdvance(read);
+            reader.UnsafeAdvance(reader.Remaining - available);
             return true;
         }
 
-        private readonly struct OrderedMergeCursor : INinoItem
+        private static class OrderedMerge
         {
-            public bool Leaves => true;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
-
+            /// <summary>Reads the value of the pair at <paramref name="source"/> into <paramref name="item"/>, the
+            /// entry whose key it has: the pair's size, or <see cref="NinoReadCursor.Left"/> for another key.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public static int ReadAt(ref byte source, int available, scoped ref byte item)
             {
                 ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref item);
                 int keySize = Unsafe.SizeOf<TKey>();
@@ -130,12 +139,12 @@ namespace Nino.Core
                     // Compare without allocating a new key.
                     string key = Unsafe.As<TKey, string>(ref entry.Key);
                     if (!NinoStrings.TryReuseShortLatin1(ref source, available, ref key, out keySize))
-                        return NinoFlatRuns.Left;
+                        return NinoReadCursor.Left;
                 }
                 // The count proves only pairs of one size to lie in the data (TryRefillOrdered).
                 else if (ValueKind == NinoElementKind.Slot && available < MinPairSize ||
                          !IsNumber(ref entry.Key, ref source))
-                    return NinoFlatRuns.Left;
+                    return NinoReadCursor.Left;
                 else if (ValueKind != NinoElementKind.Slot)
                 {
                     NinoEntryItem<TValue, TValueFormatter>.Read(ref entry.Value, ref Unsafe.Add(ref source, keySize));
@@ -211,26 +220,33 @@ namespace Nino.Core
         private static bool RefillCursor(Dictionary<TKey, TValue> dictionary, int length, scoped Span<TKey> seen,
             ref Reader reader)
         {
-            var run = new NinoRun(ref Unsafe.As<TKey, byte>(ref MemoryMarshal.GetReference(seen)), length,
-                Unsafe.SizeOf<TKey>(), NinoRun.NoKey, NinoRun.AllInUse);
-            var cursor = new MergeCursor(dictionary);
+            var merge = new Merge(dictionary);
 #if NET8_0_OR_GREATER
             if (typeof(TKey).IsValueType && NinoKind<TValueFormatter>.Strings &&
                 length == dictionary.Count && (typeof(TKey).IsPrimitive || typeof(TKey).IsEnum) &&
                 ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default))
-                cursor.Ordered = CollectionFields.DenseEntries(dictionary, length);
+                merge.Ordered = CollectionFields.DenseEntries(dictionary, length);
 #endif
-            reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(),
-                reader.Remaining));
+            ref TKey keys = ref MemoryMarshal.GetReference(seen);
+            ref byte source = ref reader.Peek();
+            int available = reader.Remaining;
+            for (int i = 0; i < length; i++)
+            {
+                int size = merge.ReadAt(ref source, available, ref Unsafe.Add(ref keys, i));
+                source = ref Unsafe.Add(ref source, size);
+                available -= size;
+            }
+
+            reader.UnsafeAdvance(reader.Remaining - available);
 #if NET8_0_OR_GREATER
-            return cursor.Ordered != null;
+            return merge.Ordered != null;
 #else
             return false;
 #endif
         }
 
         // The destination of a merged value is only known after the key is read.
-        private struct MergeCursor : INinoItem
+        private struct Merge
         {
             private readonly Dictionary<TKey, TValue> _dictionary;
 #if NET8_0_OR_GREATER
@@ -238,7 +254,7 @@ namespace Nino.Core
             private int _next;
 #endif
 
-            public MergeCursor(Dictionary<TKey, TValue> dictionary)
+            public Merge(Dictionary<TKey, TValue> dictionary)
             {
                 _dictionary = dictionary;
 #if NET8_0_OR_GREATER
@@ -247,19 +263,16 @@ namespace Nino.Core
 #endif
             }
 
-            public bool Leaves => false;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
-
+            /// <summary>Reads the pair at <paramref name="source"/> into the dictionary, and its key into
+            /// <paramref name="seen"/>; returns its size.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, scoped ref TKey seen)
             {
                 TKey key = default;
                 int keySize = NinoCursor.ReadAt<TKey, TKeyFormatter>(ref source, available, ref key);
                 if (NinoUnsafe.IsNull(key))
                     NinoThrow.NullKey(_dictionary);
-                Unsafe.As<byte, TKey>(ref item) = key;
+                seen = key;
 #if NET8_0_OR_GREATER
                 ref TValue value = ref Unsafe.NullRef<TValue>();
                 if (Ordered != null)
