@@ -9,6 +9,7 @@
 #    public skills of skills/; every skill's name is its directory's;
 #  - every skill's description ends with a "Triggers:" list, and the prompt hook (.claude/hooks/skill-hint.py) names
 #    the skill for at least one of its own trigger words, so every skill can load without being asked for by name;
+#    A description holds at most 1,024 characters (the Agent Skills limit); more words go to metadata.triggers;
 #  - every entry of a mapped directory is named in its AGENTS.md's file map (each .cs file for Nino.Core and the
 #    generator, each file or folder directly under the directory elsewhere).
 # tools/agents.sh writes the indexes; tools/agents.sh --check fails when anything is stale or missing (CI, verify).
@@ -93,6 +94,8 @@ for f in sorted(p for p in present if re.fullmatch(r"(\.claude/)?skills/[^/]+/SK
         out = subprocess.run(["python3", ".claude/hooks/skill-hint.py"], input=json.dumps(event), capture_output=True, text=True,
                              env={**os.environ, "CLAUDE_PROJECT_DIR": os.getcwd()}).stdout
         return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", out) is not None
+    if len(desc) > 1024:
+        problems.append(f"{f}: the description has {len(desc)} characters, over 1,024: move trigger words to metadata.triggers")
     if not any(hinted(w) for w in words[:8]):
         problems.append(f"{f}: the prompt hook names this skill for none of its first trigger words")
 

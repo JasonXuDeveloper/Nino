@@ -103,6 +103,7 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p 'test_changed_paths.py'
           python3 -m unittest discover -s .github/scripts -p 'test_layout.py'
           python3 -m unittest discover -s .github/scripts/triage -p 'test_*.py'
+          python3 -m unittest discover -s .claude/hooks -p 'test_*.py'
 
       # The job's caches ($RUNNER_TEMP/home, "Prepare maple") and what it built (untracked files in the checkout), the
       # bulk of its disk, freed whatever happened. The checkout and the rest of RUNNER_TEMP stay for the post steps that

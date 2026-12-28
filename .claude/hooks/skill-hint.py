@@ -2,16 +2,18 @@
 """Names the Nino skills (and the directory AGENTS.md) a task needs, so they load even when the model would not have
 picked them from their descriptions alone.
 
-- UserPromptSubmit: the skills whose "Triggers:" list (in each SKILL.md's description, the one source of the words)
+- UserPromptSubmit: the skills whose "Triggers:" list (at the end of each SKILL.md's description) or
+  `metadata.triggers` (more words of the same kind, for this hook alone: a description may have 1,024 characters)
   matches the prompt, most matches first. A word or phrase matches whole words, a path or symbol (any other ASCII
   character) anywhere, a word ending in "*" as a prefix ("NINO0*" for every rule id), Chinese anywhere.
 - PreToolUse: before the first edit of a file in an area, the skills that govern it and the nearest AGENTS.md;
-  before a commit or push, `verify`.
+  before a command of COMMANDS, the skill that governs it.
 
 Each skill or file is named once per session. Reads the hook's JSON on stdin; prints nothing when there is nothing new
 to say, and never blocks."""
 import glob, json, os, re, sys, tempfile
 
+OTHER_RUNTIME = ["audit-runtimes", "optimize-runtimes", "audit-security", "feature"]
 AREAS = [  # (path prefix, skills), most specific first; every match applies
     ("runtimes/csharp/src/Nino.Generator/Analysis/", ["audit-analyzer"]),
     ("runtimes/csharp/src/Nino.Generator.CodeFixes/", ["audit-analyzer"]),
@@ -27,18 +29,22 @@ AREAS = [  # (path prefix, skills), most specific first; every match applies
     ("runtimes/go/bench", ["benchmark-cases", "benchmark"]),
     ("runtimes/rust/bench", ["benchmark-cases", "benchmark"]),
     ("runtimes/typescript/bench", ["benchmark-cases", "benchmark"]),
-    ("runtimes/", ["audit-runtimes", "optimize-runtimes", "audit-security", "feature"]),
+    ("runtimes/go/", OTHER_RUNTIME),
+    ("runtimes/rust/", OTHER_RUNTIME),
+    ("runtimes/typescript/", OTHER_RUNTIME),
     ("tests/conformance/", ["wire-format", "audit-security"]),
     ("docs/spec/", ["wire-format"]),
     ("runtimes/csharp/tests/Nino.RuntimeTests/", ["runtime-internals", "platforms"]),
     ("runtimes/csharp/tests/Nino.Fuzz/", ["audit-security"]),
-    ("tests/", ["feature"]),
+    ("runtimes/csharp/tests/", ["feature"]),
     ("runtimes/csharp/benchmarks/Nino.Benchmark/", ["benchmark-cases"]),
     ("runtimes/csharp/benchmarks/", ["benchmark", "audit-code"]),
     ("runtimes/csharp/tools/BenchGen/", ["benchmark-cases"]),
     (".github/ab-request.txt", ["benchmark"]),
     (".github/dotnet-ab-request.txt", ["benchmark"]),
     (".github/", ["audit-ci"]),
+    ("runtimes/csharp/Directory.Packages.props", ["audit-ci"]),
+    ("runtimes/csharp/tools/", ["audit-code"]),
     ("tools/", ["audit-code"]),
     ("skills/", ["audit-docs"]),
     ("docs/", ["audit-docs"]),
@@ -46,6 +52,20 @@ AREAS = [  # (path prefix, skills), most specific first; every match applies
     (".github/CONTRIBUTING.md", ["audit-docs"]),
     (".claude/", ["audit-layout"]),
     ("AGENTS.md", ["audit-layout"]),
+]
+COMMANDS = [  # (a part of a shell command, skills)
+    ("git commit", ["verify"]),
+    ("git push", ["verify"]),
+    ("gh pr create", ["verify"]),
+    ("gh pr merge", ["verify"]),
+    ("git branch -d", ["housekeeping"]),
+    ("git branch -D", ["housekeeping"]),
+    ("git worktree remove", ["housekeeping"]),
+    ("push origin --delete", ["housekeeping"]),
+    ("gh issue create", ["track-work"]),
+    ("gh issue close", ["track-work"]),
+    ("/issues -f title", ["track-work"]),
+    ("/milestones", ["track-work"]),
 ]
 MAX_PROMPT_SKILLS = 4
 
@@ -62,6 +82,9 @@ def triggers(root):
         if not m or "Triggers:" not in m.group(1):
             continue
         words = m.group(1).split("Triggers:", 1)[1].rstrip(". ")
+        more = re.search(r"^  triggers: \"(.*)\"$", text, re.M)
+        if more:
+            words += ", " + more.group(1)
         found[os.path.basename(os.path.dirname(path))] = [w.strip().strip('"').lstrip("*") for w in words.split(",") if w.strip()]
     return found
 
@@ -70,7 +93,7 @@ def matches(word, prompt):
     if not word:
         return False
     if not word.isascii():
-        return word in prompt
+        return word.lower() in prompt.lower()
     if word.endswith("*"):  # a prefix: "NINO0*" matches NINO029
         return re.search(r"(?<![A-Za-z0-9_])" + re.escape(word[:-1].lower()), prompt.lower()) is not None
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9 \-]*", word):  # a word or phrase: whole words only
@@ -127,8 +150,9 @@ def main():
         skills = prompt_skills(root, event.get("prompt", ""))
     elif event.get("tool_name") == "Bash":
         command = tool_input(event).get("command", "")
-        if "git push" in command or "git commit" in command:
-            skills = ["verify"]
+        for part, names in COMMANDS:
+            if part in command:
+                skills += [n for n in names if n not in skills]
     else:
         skills, agents = edit_hints(root, tool_input(event))
 
