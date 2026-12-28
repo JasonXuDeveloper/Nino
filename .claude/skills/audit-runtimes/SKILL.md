@@ -3,6 +3,7 @@ name: audit-runtimes
 description: "Audit Nino's runtimes outside .NET (runtimes/go, runtimes/rust, runtimes/typescript) and nino-gen (runtimes/csharp/src/Nino.Codegen), which writes code for them - safety on hostile input, speed against each language's competitors, SIMD beyond strings, allocation, idiomatic API, parity with .NET's bytes and limits, and the templates against the hand-written samples. Use when changing a runtime or a template, when a runtime is slower than a competitor or than the previous main, or for a runtimes review. Triggers: Go runtime, Rust runtime, TypeScript runtime, TS runtime, runtimes/go, runtimes/rust, runtimes/typescript, nino.ts, runtimes/csharp/src/Nino.Codegen, nino-gen, Templates/*.sbn, NINOGEN*, cargo, go test, npm test, wasm, benchstat, criterion, Go 运行时, Rust 运行时, TS 运行时, 代码生成."
 metadata:
   internal: true
+  triggers: "Rust, TypeScript, Golang, go rust, go/rust, 三种语言, 四种语言, 其他语言, 各语言"
 ---
 
 # Runtimes audit

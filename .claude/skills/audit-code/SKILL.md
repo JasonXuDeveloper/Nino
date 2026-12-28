@@ -3,6 +3,7 @@ name: audit-code
 description: "Audit Nino's code for cleanliness and maintainability and fix it - the code standard every skill applies (DRY, decoupled, clear), coupling, god files and god methods, one problem solved two ways, comments that restate instead of explaining why - in the files no specialist owns: tools, the structure of tests, benchmarks and their Python scripts, .github scripts, the Unity project and the seams between projects. Use for a cleanup round, after large merges or a burst of optimization work, or when code was written in a hurry, or when the test suite is slow. Triggers: tools/, runtimes/csharp/tools/CodeGen, runtimes/csharp/tests/Shared, slow tests, test suite too slow, MSTestSettings, DoNotParallelize, runtimes/csharp/benchmarks/*.py, python, .github/scripts, runtimes/csharp/src/Nino.Unity, refactor, clean up, cleanup, coupling, god file, god class, maintainability, 整洁, 清理, 重构, 解耦, 重复代码, 可维护性, 脚本, 太大了, 拆分, 测试太慢."
 metadata:
   internal: true
+  triggers: "DRY, 多套逻辑, 维护多套, 两条路径, 统一, 共用, 通用, 抽象, 单独写, 每个类型, one path, second path"
 ---
 
 # Code audit (cleanliness)
@@ -35,6 +36,26 @@ projects or languages.
 - **One way per job**: one problem is solved one way across the codebase (throw helpers, buffer patterns, report
   parsers, test idioms, option plumbing). Pick the better one, move every site to it, and write the choice into the
   owning skill so new code follows it.
+- **One logic for every platform and every type; a second one only for a large, measured gain** (the owner's rule).
+  A second path is allowed where one platform has an instruction or a runtime facility that wins by a wide margin
+  there, and then only as a kernel inside the one traversal, behind its own check, with the shared form beside it.
+  Never add a path for a few percent, for one CPU model, for one benchmark's shape, or because the unified path is
+  slower: find out why it is slower and fix that (`optimize`, "Fix a slower unified path"). A choice by CPU vendor or
+  model needs runner numbers that no instruction-set check explains. Why: each extra path is tested, tuned and kept in
+  step on every platform for good. Evidence: copies, masks, checks and packing had grown a loop per instruction set and
+  shape, and collections and strings loops of their own; one driver with a small transform per platform replaced
+  them with thousands of lines fewer.
+- **Do in bulk whatever can be done in bulk** (the owner's rule): in every collection, trees and node chains included,
+  and in every language. Reserve or check the length once for a run, move a run of elements in one copy or vector
+  loop, size and fill a table, a tree or a node chain whole and link it afterwards, raise one change notification for
+  a batch. An `Add` per element, an enumerator, a check or a growth per element is a finding, with the reason
+  written beside it where it has to stay (a user's comparer, a collection only its public API can fill). There is
+  no threshold on the count unless a measurement shows the crossing. Techniques: `optimize`; filling a runtime's own
+  objects: `runtime-internals`.
+- **Read what the user's code already declares** (an attribute, `[InlineArray(N)]`, `[FixedBuffer]`, a field's type) in
+  the one place that describes a type, and let every path follow from it, before adding a case per feature. Something
+  Nino cannot describe is refused at build and at run time, never written in part. Evidence: #617, where only the
+  first element of an inline array and nothing of a `fixed` buffer was written, without a warning.
 - **One source of truth for a fact**: a name, a constant, a layout or a limit is declared once and referenced
   (`NinoNames` for the generator's view of Nino.Core, `wire.go` / `NinoWire` for wire constants, `Options.cs` for
   nino-gen's options); a second copy in another language is generated or checked against the first by a test.
