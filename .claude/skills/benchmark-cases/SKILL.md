@@ -76,6 +76,11 @@ each harness                          -->  reads cases.json, looks the codec up 
   `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
   (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
   special call for a type with no overload. Check the IL when moving an existing timed method into an adapter.
+- Keep the .NET frame BenchGen writes around the adapters' bodies (fields, static constructor, setup, method shells:
+  `BenchClass.Write`) in C#, not in a Scriban template as nino-gen's are. Why: most of it decides which rows there are
+  and in what order, which stays C# either way. A prototype whose `--check` was byte-identical took 186 lines (a model
+  of 88, a loader of 23, a template of 75, half of them only tags) for today's 129, in two files and two languages
+  (#381). Reconsider it when the same frame gets a second output form, which would share the model.
 - .NET: a class in `runtimes/csharp/benchmarks/Nino.Benchmark` with Nino and every competitor that can express the case (MemoryPack,
   MessagePack, protobuf-net and with it Google.Protobuf; System.Text.Json in `SimpleTest`, `PolymorphicTest`,
   `NullableTest`, `CollectionsTest`'s nullable collections and the workloads), and its class in a chart group
