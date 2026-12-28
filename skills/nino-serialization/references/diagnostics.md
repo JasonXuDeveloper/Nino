@@ -50,6 +50,8 @@ warning here usually means data is dropped. Full text: https://nino.xgamedev.net
 | NINO042 | Error | A static `[NinoOnSerializing]`, `[NinoOnSerialized]` or `[NinoOnDeserialized]`: they run on the value | Make it an instance method |
 | NINO043 | Error | An instance `[NinoOnDeserializing]` on a type created from its members (record, constructor parameters, `init`/`readonly` members): no instance before the read | Make it static, or use `[NinoOnDeserialized]` |
 | NINO044 | Error | A callback on a raw struct (positional, unmanaged fields only), copied as memory: never called | Call it from the holding type's callback, or make the struct `VersionTolerant` (changes its bytes) |
+| NINO045 | Error | A case of a `[NinoType]` C# `union` has no Nino formatter | Mark the case type `[NinoType]`, use a supported type, or register a formatter with `[assembly: NinoFormatter(...)]` |
+| NINO046 | Warning | A member's type holds a dictionary's `ValueCollection`: written as a sequence, but reading it throws `NotSupportedException` (no keys) | Use `List<TValue>` or the dictionary itself |
 
 `NinoSuppressor` also hides CS0169/CS0414/CS0649 and IDE0051/IDE0052/IDE0044 for private members Nino serializes.
 
