@@ -3,7 +3,7 @@ name: storage-layer
 description: "How Nino.Core reads and writes every collection through one layer - the kind of an element decided once, a collection described as a run, entries, nodes or segments, one loop per kind and direction, whole tables, trees and node chains built in bulk - and the steps to add a collection, an element kind, a composite or a kernel without a loop of its own. Use when adding or changing a collection or its formatter, when a collection is read or written element by element, when a type is about to get a loop or a path of its own, or when two loops do one job. Triggers: storage layer, collection, collections, NinoRuns, NinoKind, NinoItems, NinoEntries, NinoGather, NinoFill, element kind, run loop, element by element, bulk, 统一底层, 集合, 字典, 哈希表, 树结构, 链表, 批量, 逐个添加, 建表, 专用循环, 单独写."
 metadata:
   internal: true
-  triggers: "NinoGathered, NinoTreeWalk, HashTables, BclCollections, INinoGatherSource, INinoTreeNodes, per type loop, 统一去重, 统一化, 每个类型, 单独写一个循环, 数组拷贝, 快速建表, 多套逻辑, 两条路径, 自定义集合, 用户自己的集合, 队列, 不连续"
+  triggers: "重复的循环, 合并循环, 统一循环, 共用循环, 短列表, NinoGathered, NinoTreeWalk, HashTables, BclCollections, INinoGatherSource, INinoTreeNodes, per type loop, 统一去重, 统一化, 每个类型, 单独写一个循环, 数组拷贝, 快速建表, 多套逻辑, 两条路径, 自定义集合, 用户自己的集合, 队列, 不连续"
 ---
 
 # The storage layer
