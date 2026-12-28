@@ -78,7 +78,8 @@ public sealed partial class NinoAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// A call whose value is or holds <c>Vector&lt;T&gt;</c> (NINO029): a top-level <c>NinoSerializer</c> /
     /// <c>NinoDeserializer</c> call, for which the generator registers and intercepts nothing, or a generic method of
-    /// <c>Writer</c>, <c>Reader</c> or <c>NinoDirect</c> used by hand; each throws.
+    /// <c>Writer</c>, <c>Reader</c> or <c>NinoDirect</c> used by hand; each throws. Or a top-level call whose value is or
+    /// holds an inline array of managed values without a formatter (NINO047).
     /// </summary>
     private static void AnalyzeCall(OperationAnalysisContext context, NinoSymbols symbols)
     {
@@ -99,6 +100,12 @@ public sealed partial class NinoAnalyzer : DiagnosticAnalyzer
                 ? symbols.CallType(method, call, model, context.CancellationToken)
                 : null;
             vector = type == null ? null : Raw(context, invocation).HostSizedVectorIn(type);
+            // Of a type parameter only the run time knows whether it is managed.
+            if (vector == null && type != null && RawLayout.ManagedInlineArrayIn(type) is { } array &&
+                !TypeNames.ContainsTypeParameter(array) &&
+                Facts(context, invocation).Resolver.Resolve(type, false) == null)
+                context.ReportDiagnostic(Diagnostic.Create(NinoDiagnostics.UnwrittenElements,
+                    invocation.Syntax.GetLocation(), CallOf(method), NinoDiagnostics.ManagedElements(array)));
         }
         else if (method.IsGenericMethod && (SymbolEqualityComparer.Default.Equals(owner, symbols.Writer) ||
                                             SymbolEqualityComparer.Default.Equals(owner, symbols.Reader) ||
@@ -109,7 +116,9 @@ public sealed partial class NinoAnalyzer : DiagnosticAnalyzer
 
         if (vector != null && type != null)
             context.ReportDiagnostic(Diagnostic.Create(NinoDiagnostics.HostSizedVector, invocation.Syntax.GetLocation(),
-                $"The value of this {owner.Name}.{method.Name} call", type.ToDisplayString(),
-                NinoDiagnostics.HoldsVector(type, vector)));
+                CallOf(method), type.ToDisplayString(), NinoDiagnostics.HoldsVector(type, vector)));
     }
+
+    private static string CallOf(IMethodSymbol method) =>
+        $"The value of this {method.ContainingType.Name}.{method.Name} call";
 }

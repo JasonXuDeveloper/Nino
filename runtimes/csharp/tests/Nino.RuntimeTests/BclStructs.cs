@@ -131,6 +131,13 @@ public static class BclStructs
             System.Runtime.Intrinsics.Vector256.Create(5L));
         Bcl("Vector512<long>", System.Runtime.Intrinsics.Vector512.Create(1L, -2, 3, -4, 5, -6, 7, -8),
             System.Runtime.Intrinsics.Vector512.Create(9L));
+        Inline("int", 1, -2, 3);
+        Inline("bool", true, false, true);
+        Inline("long?", (long?)1, null, -3);
+        Inline("DateTimeOffset", dto1, dto2, dto1);
+        Inline("PackedByteLong1", new PackedByteLong1 { A = 1, B = -2 }, default, new PackedByteLong1 { A = 3, B = 4 });
+        Inline("(byte,long)", ((byte)1, 2L), ((byte)3, -4L), ((byte)5, 6L));
+        Inline("Odd7", new Odd7 { A = 1 }, new Odd7 { A = -2 }, new Odd7 { A = 3 });
         _netOnly = false;
 #endif
 
@@ -198,6 +205,42 @@ public static class BclStructs
     }
 
     private static void Top<T>(string name, T value) => Fixture(name, value);
+
+#if NET8_0_OR_GREATER
+    [InlineArray(3)]
+    private struct Inline3<T>
+    {
+        private T _item;
+
+        public static Inline3<T> Of(T a, T b, T c)
+        {
+            var value = new Inline3<T>();
+            new[] { a, b, c }.CopyTo(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref value._item, 3));
+            return value;
+        }
+    }
+
+    /// <summary>Elements of 7 bytes, one right after the other, where fields of the type lie 8 apart.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 7)]
+    private struct Odd7 { public int A; }
+
+    /// <summary>
+    /// An inline array of <typeparamref name="T"/>, every element of it, inside a plain struct, on its own and nullable
+    /// in an array. What was read is written again: reflection shows the first element alone.
+    /// </summary>
+    private static void Inline<T>(string name, T a, T b, T c)
+    {
+        Inline3<T> first = Inline3<T>.Of(a, b, c), second = Inline3<T>.Of(c, a, b);
+        Console.WriteLine($"# layout size Inline3<{name}>: {Unsafe.SizeOf<Inline3<T>>()} of {Unsafe.SizeOf<T>()}");
+        Fixture("Around<Inline3<" + name + ">>[]", new[]
+        {
+            new Around<Inline3<T>> { A = 1, B = first, C = -1 },
+            new Around<Inline3<T>> { A = 0xFE, B = second, C = int.MaxValue },
+        }, readsByBytes: true);
+        Fixture("Inline3<" + name + ">", first, readsByBytes: true);
+        Fixture("Inline3<" + name + ">?[]", new Inline3<T>?[] { first, null, second }, readsByBytes: true);
+    }
+#endif
 
     private static void Composite<T>(string name, T value, string hex)
     {

@@ -1,0 +1,23 @@
+{
+  "case": "struct-root-inline-array",
+  "description": "A [NinoType] that is an [InlineArray] at the top level: its elements, one after another, without a count.",
+  "type": "Conformance.Quad",
+  "features": [
+    "raw-struct",
+    "repeated"
+  ],
+  "size": 16,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.Quad": "format=Positional; header=None; trackReferences=false; raw=true; id=0x9AF26487; deferrable=false; members=raw(16){Item:float@0:raw(4)*4}"
+  },
+  "value": {
+    "$type": "Conformance.Quad",
+    "Item": [
+      "0x3fc00000",
+      "0x80000000",
+      "0x00000001",
+      "0xff800000"
+    ]
+  }
+}

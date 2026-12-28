@@ -233,16 +233,28 @@ internal static partial class ModelBuilder
             }
         }
 
+        if (diagnostics == null)
+            return set;
+        // Member by member, an inline array is its one field: the first element (all of them where it is raw).
+        if (!shape.RawStruct && RawLayout.InlineArrayLength(type) > 1)
+            diagnostics.Report(NinoDiagnostics.UnwrittenElements, type, $"NinoType '{type.ToDisplayString()}'",
+                "it is an inline array, and only its first element would be written; remove [NinoType]: Nino writes an inline array of unmanaged values without it, every element");
         // A positional struct without members is written as nothing at all: a collection of it could not be read back,
         // since its count is checked against the bytes left (every element takes at least one byte).
-        // One that has only Vector<T> members is NINO029's alone.
-        if (kind == FormatterKind.Struct && !shape.RawStruct && !shape.Tolerant && !attr.Keyed && members.Count == 0 &&
-            diagnostics != null && facts.Members.Of(type, attr).All(m =>
-                MemberCollector.MemberType(m) is not { } t || facts.Raw.HostSizedVectorIn(t) == null))
+        // One that has only members NINO029 or NINO047 names is theirs alone.
+        else if (kind == FormatterKind.Struct && !shape.RawStruct && !shape.Tolerant && !attr.Keyed && members.Count == 0 &&
+            facts.Members.Of(type, attr).All(m => MemberCollector.MemberType(m) is not { } t ||
+                facts.Raw.HostSizedVectorIn(t) == null && RawLayout.ManagedInlineArrayIn(t) == null))
             diagnostics.Report(NinoDiagnostics.EmptyStruct, type, type.ToDisplayString());
 
-        if (diagnostics != null)
-            ReportNames(type, attr.Keyed, members, set.Symbols, facts.Symbols, diagnostics);
+        foreach (var member in facts.Members.Of(type, attr))
+        {
+            if (member is IFieldSymbol { IsFixedSizeBuffer: true } buffer && RawLayout.IsTooLong(buffer))
+                diagnostics.Report(NinoDiagnostics.UnwrittenElements, member, NinoDiagnostics.MemberOf(type, member),
+                    "a fixed-size buffer over 1 MiB is too long for the layout of a type; use an array");
+        }
+
+        ReportNames(type, attr.Keyed, members, set.Symbols, facts.Symbols, diagnostics);
         return set;
     }
 

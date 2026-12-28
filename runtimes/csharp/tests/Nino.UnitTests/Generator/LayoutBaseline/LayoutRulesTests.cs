@@ -141,6 +141,29 @@ public class LayoutRulesTests
         Breaks(One(E("Positional", "None", raw, raw: true), E("Positional", "None", "X:float:raw(4);Y:float:raw(4)")));
     }
 
+    /// <summary>
+    /// The count of a field that stands for several values (spec 5.2) is part of the layout: another one is reported
+    /// also where padding keeps the size, and one added to a layout from before version 4.8, which wrote the first alone.
+    /// </summary>
+    [TestMethod]
+    public void RepeatedFields()
+    {
+        static LayoutEntry Raw(string count) => E("Positional", "None",
+            $"raw(8){{A:byte@0:raw(1){count},B:int@4:raw(4)}}", raw: true, deferrable: false);
+        None(Raw("*3"), Raw("*3"));
+        StringAssert.Contains(One(Raw("*3"), Raw("*4")).Change, "A:byte@0:raw(1)*3,B:int@4:raw(4)} to raw(8){A:byte@0:raw(1)*4");
+        Breaks(One(Raw(""), Raw("*3")));
+
+        string key = K("Values");
+        LayoutEntry Member(string count) => Keyed($"Values:int:raw(4){count}:key={key}");
+        None(Member("*3"), Member("*3"));
+        var longer = One(Member("*3"), Member("*4"));
+        Breaks(longer, "Values");
+        StringAssert.Contains(longer.Change, $"changed what key {key} is written as from raw(4)*3 to raw(4)*4");
+        Breaks(One(Member(""), Member("*3")), "Values");
+        Breaks(One(Positional("Values:int:raw(4)*3;B:int:raw(4)"), Positional("Values:int:raw(4)*4;B:int:raw(4)")), "Values");
+    }
+
     [TestMethod]
     public void Deferrable()
     {
@@ -352,17 +375,19 @@ public class LayoutRulesTests
             E("Positional", "None", "raw(16){A:System.ValueTuple<int, long>@0:raw(16){Item1:int@0:raw(4),Item2:long@8:raw(8)}}", key: "Ns.Raw", raw: true, deferrable: false),
             E("VersionTolerant", "TypeId", "[elements]::seq(type(Ns.Item));Count:int:raw(4)", key: "Ns.Bag", track: true, deferrable: null),
             E("Positional", "Presence", "", key: "Ns.Outer+Empty<T>", id: 0),
+            E("Keyed", "None", $"Values:int:raw(4)*3:key={K("Values")}:former={K("Old")}", key: "Ns.Buffers"),
         };
         string text = LayoutBaseline.Write(entries);
         var parsed = LayoutBaseline.Parse(text);
         Assert.AreEqual(text, LayoutBaseline.Write(parsed));
         // Sorted by key, whatever the order given.
-        CollectionAssert.AreEqual(new[] { "Ns.Bag", "Ns.Outer+Empty<T>", "Ns.Raw", "Ns.Save" }, parsed.Select(e => e.Key).ToArray());
+        CollectionAssert.AreEqual(new[] { "Ns.Bag", "Ns.Buffers", "Ns.Outer+Empty<T>", "Ns.Raw", "Ns.Save" }, parsed.Select(e => e.Key).ToArray());
         var save = parsed.Single(e => e.Key == "Ns.Save");
         Assert.AreEqual(2, save.Members[0].Former.Count);
         Assert.AreEqual(NinoHash.Compute("Health"), save.Members[0].Key);
         Assert.IsNull(parsed.Single(e => e.Key == "Ns.Bag").Deferrable);
         Assert.AreEqual("seq(type(Ns.Item))", parsed.Single(e => e.Key == "Ns.Bag").Elements);
+        Assert.AreEqual("raw(4)*3", parsed.Single(e => e.Key == "Ns.Buffers").Members[0].Encoding);
         foreach (var entry in parsed)
             Assert.AreEqual(0, LayoutRules.Compare(entries.Single(e => e.Key == entry.Key), entry, true).Count);
         StringAssert.Contains(text, $"\n['Ns.Save']\nformat = 'Keyed'\nheader = 'Presence'\nid = 0x11111111\ndeferrable = true\nmembers = [\n  {{ name = 'Health', type = 'int', encoding = 'raw(4)', key = {K("Health")}, former = [{K("Hp")}, {K("HitPoints")}] }},\n");

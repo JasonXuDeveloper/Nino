@@ -1,0 +1,28 @@
+{
+  "case": "struct-root-fixed-buffer-members",
+  "description": "A struct that is not raw holding `fixed` buffers: each member's elements one after another, without padding.",
+  "type": "Conformance.BufferedLabel",
+  "features": [
+    "struct",
+    "repeated"
+  ],
+  "size": 11,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.BufferedLabel": "format=Positional; header=None; trackReferences=false; raw=false; id=0x51F80B89; deferrable=false; members=Id:byte:raw(1);Values:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2"
+  },
+  "value": {
+    "$type": "Conformance.BufferedLabel",
+    "Id": 1,
+    "Values": [
+      2,
+      3,
+      4
+    ],
+    "Name": "x",
+    "Flags": [
+      true,
+      false
+    ]
+  }
+}

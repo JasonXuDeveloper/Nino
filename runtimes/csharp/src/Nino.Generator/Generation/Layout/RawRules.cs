@@ -306,7 +306,8 @@ internal sealed class RawRules
             // plain struct's (its flag, its padding and its value where they lie, cleared when written). Tuples,
             // pairs, nint and DateTimeOffset keep the struct member by member: fixed-size, without padding, and
             // with its bools checked in every mode (BlockStructTests).
-            if (!IsRawUnmanaged(field.Type) && !IsRawNullable(field.Type))
+            var fieldType = MemberCollector.MemberType(field)!;
+            if (!IsRawUnmanaged(fieldType) && !IsRawNullable(fieldType))
                 return false;
         }
 
