@@ -7,7 +7,7 @@ warning here usually means data is dropped. Full text: https://nino.xgamedev.net
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | NINO001 | Error | The type (or a containing type) is not `public`/`internal`, or is a `static` class or `ref struct` | Make it public or internal 🔧 |
-| NINO002 | Error | Non-public members (or `[NinoPooled]`) where generated code cannot use `[UnsafeAccessor]` (before .NET 8, generic types before .NET 9, Unity) | Make the type and every containing type `partial` 🔧 |
+| NINO002 | Error | Non-public members (or `[NinoPooled]`) where generated code cannot use `[UnsafeAccessor]` (before .NET 8, generic types before .NET 9, fixed-size buffers, Unity) | Make the type and every containing type `partial` 🔧 |
 | NINO003 | Warning | A subtype of a `[NinoType(inheritedBySubtypes: false)]` base is not serialized as itself | Add `[NinoType]` to the subtype 🔧 |
 | NINO004 | Error | No usable constructor | Add a parameterless one, one whose parameters match members by name, or `[NinoConstructor]` |
 | NINO005 | Error | A `[NinoConstructor]` parameter or name matches no serialized member | Fix the names |
@@ -52,6 +52,7 @@ warning here usually means data is dropped. Full text: https://nino.xgamedev.net
 | NINO044 | Error | A callback on a raw struct (positional, unmanaged fields only), copied as memory: never called | Call it from the holding type's callback, or make the struct `VersionTolerant` (changes its bytes) |
 | NINO045 | Error | A case of a `[NinoType]` C# `union` has no Nino formatter | Mark the case type `[NinoType]`, use a supported type, or register a formatter with `[assembly: NinoFormatter(...)]` |
 | NINO046 | Warning | A member's type holds a dictionary's `ValueCollection`: written as a sequence, but reading it throws `NotSupportedException` (no keys) | Use `List<TValue>` or the dictionary itself |
+| NINO047 | Error | An inline array or fixed-size buffer Nino cannot write whole: a `[NinoType]` inline array that is not raw, an inline array of a type that is not unmanaged (`string`) without a formatter, a buffer over 1 MiB, `[NinoMemberFormatter]` on a buffer | Remove `[NinoType]` 🔧 (an inline array of unmanaged values is written without it), or use an array |
 
 `NinoSuppressor` also hides CS0169/CS0414/CS0649 and IDE0051/IDE0052/IDE0044 for private members Nino serializes.
 
