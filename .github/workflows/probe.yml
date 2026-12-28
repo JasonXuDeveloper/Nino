@@ -1,8 +1,8 @@
 name: Machine code probe (test branch)
 
-# Development only, on the test branch: never merge this file into main. A push that changes this file times one
-# benchmark on two commits on AMD's AVX-512 runners and prints the machine code the JIT made for it.
-# Now: the same write with the dictionary's entries at every place in a cache line, on both commits.
+# Development only, on the test branch: never merge this file into main. A push that changes this file times single
+# benchmarks on several commits on x64 runners, samples them with perf and prints the machine code the JIT made.
+# Now: which step of one item loop (#587) made three writes slower on x64, and in which method.
 on:
   push:
     branches: [bench/ab]
@@ -12,75 +12,73 @@ permissions:
   contents: read
 
 env:
-  BASE: 2f44b0d2b
-  HEAD: 1c62ae5300572865fbf44b346580641b8943dc52
-  CLASS: CollectionsTest
-  METHOD: NinoSerializeIntDictionary
+  SIDES: base=86c6bbf2b25243b72415b54cd3191b0c081a9615 s3=bfd0f8927505aefb4956da84b2958473e3225a24 s5=4ca3c88d503b9f2d3cf748cecdad6383f8d3bbb3 s6=b43e07f79a1d2ad103b72aab4d0e209436c02b45
+  CASES: WorkloadTest.NinoSerializeLockstepFrames AppDataTest.NinoSerializeEvents WorkloadTest.NinoSerializeStateSnapshot PolymorphicTest.NinoSerializePolymorphicClass
 
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        slot: [1, 2, 3, 4, 5, 6]
+        slot: [1, 2]
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
-      - id: cpu
-        run: |
-          lscpu | grep 'Model name'
-          lscpu | grep -qE 'EPYC 9V' && echo go=true >> "$GITHUB_OUTPUT" || echo "::notice::not an AMD AVX-512 processor"
-      - if: steps.cpu.outputs.go == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ env.HEAD }}
           persist-credentials: false
-      - if: steps.cpu.outputs.go == 'true'
-        uses: ./.github/actions/setup-dotnet
-      - if: steps.cpu.outputs.go == 'true'
+      - name: Install .NET 11 and perf
+        run: |
+          lscpu | grep 'Model name'
+          curl -sSfL --retry 3 https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          for channel in 11.0 10.0 8.0; do
+            bash "$RUNNER_TEMP/dotnet-install.sh" --channel "$channel" --install-dir "$HOME/.dotnet" > /dev/null
+          done
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq "linux-tools-$(uname -r)" linux-tools-azure > /dev/null || true
+          perf --version || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+      - name: Build
         run: |
           set -euo pipefail
-          for s in base head; do
-            sha=$BASE; [ $s = head ] && sha=$HEAD
-            git worktree add -q --detach /tmp/$s $sha
-            dotnet build -c Release -f net10.0 -v q -nologo /tmp/$s/runtimes/csharp/src/Nino.Core/Nino.Core.csproj | tail -3
-            mkdir -p /tmp/p-$s
-            cat > /tmp/p-$s/p.csproj <<X
-          <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-          <ItemGroup><Reference Include="$(ls /tmp/$s/runtimes/csharp/src/Nino.Core/bin/Release/net10.0/Nino.Core.dll)" /></ItemGroup></Project>
-          X
-            cat > /tmp/p-$s/p.cs <<'X'
-          using System.Diagnostics; using System.Reflection; using Nino.Core;
-          var f = typeof(Dictionary<int, int>).GetField("_entries", BindingFlags.NonPublic | BindingFlags.Instance)!;
-          var keep = new List<object>(); var all = new List<(Dictionary<int, int> D, object E)>();
-          for (int n = 0; n < 400; n++)
-          {
-              keep.Add(new byte[1 + n * 8 % 56]);
-              var d = new Dictionary<int, int>(1000); for (int i = 0; i < 1000; i++) d.Add(i * 3, i * 7);
-              all.Add((d, f.GetValue(d)!));
-          }
-          for (int i = 0; i < 3; i++) GC.Collect(2, GCCollectionMode.Forced, true, true);
-          GC.TryStartNoGCRegion(200_000_000);
-          unsafe long Phase(object o) => ((long)*(nint*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref o) + 16) & 63;
-          var seen = new SortedDictionary<long, (Dictionary<int, int> D, object E)>();
-          foreach (var x in all) seen.TryAdd(Phase(x.E), x);
-          var w = new NinoArrayBufferWriter(1 << 16);
-          double Time(Dictionary<int, int> d)
-          {
-              double best = 1e9;
-              for (int r = 0; r < 60; r++)
-              {
-                  long t = Stopwatch.GetTimestamp();
-                  for (int i = 0; i < 20000; i++) { w.ResetWrittenCount(); NinoSerializer.Serialize(d, w); }
-                  best = Math.Min(best, Stopwatch.GetElapsedTime(t).TotalNanoseconds / 20000);
-              }
-              return best;
-          }
-          foreach (var x in seen.Values) Time(x.D);
-          for (int r = 0; r < 2; r++)
-              Console.WriteLine(args[0] + " phase:ns " + string.Join(" ", seen.Values.Select(x => $"{Phase(x.E)}:{Time(x.D):F0}")));
-          X
-            dotnet build -c Release -v q -nologo -o /tmp/o-$s /tmp/p-$s | tail -4
+          for side in $SIDES; do
+            git worktree add -q --detach "$RUNNER_TEMP/${side%%=*}" "${side#*=}"
           done
-          for r in 1 2 3; do for s in base head; do dotnet /tmp/o-$s/p.dll $s; done; done
+          asm="$RUNNER_TEMP/s6/runtimes/csharp/benchmarks/asm"
+          dotnet build -c Release -v q -nologo -o "$RUNNER_TEMP/host" "$asm/loop" | tail -2
+          for side in $SIDES; do
+            dotnet build -c Release -v q -nologo "$RUNNER_TEMP/${side%%=*}/runtimes/csharp/benchmarks/Nino.Benchmark" | tail -2
+          done
+      - name: Time, sample, list
+        run: |
+          set -uo pipefail
+          run() { # side case seconds
+            local dll; dll=$(ls "$RUNNER_TEMP/$1"/runtimes/csharp/benchmarks/Nino.Benchmark/bin/Release/net*/Nino.Benchmark.dll | sort -V | tail -1)
+            dotnet exec --additionalprobingpath ~/.nuget/packages "$RUNNER_TEMP/host/loop.dll" "$dll" "${2%%.*}" "${2#*.}" "$3"
+          }
+          mkdir -p "$RUNNER_TEMP/out"
+          for case in $CASES; do
+            for round in 1 2 3 4; do
+              for side in $SIDES; do s=${side%%=*}; echo "TIME $s $(PAD=$((round * 16 - 16)) run "$s" "$case" 5 | tail -1)"; done
+            done
+            for side in $SIDES; do
+              s=${side%%=*} out="$RUNNER_TEMP/out/${side%%=*}-${case#*.}"
+              DOTNET_EnableWriteXorExecute=0 DOTNET_PerfMapEnabled=3 DOTNET_PerfMapShowOptimizationTiers=1 run "$s" "$case" 12 > "$out.run" 2>&1 &
+              for ((i = 0; i < 100; i++)); do grep -q WARM "$out.run" && break; sleep 0.2; done
+              pid=$(awk '/WARM/{print $2}' "$out.run")
+              perf record -q -F 1999 -p "$pid" -o "$out.data" -- sleep 6 2> /dev/null
+              echo "PERF $s $case"
+              perf report -q -i "$out.data" --sort symbol --percent-limit 1.5 --stdio 2> /dev/null | grep -v '^$' | head -16 | cut -c1-260
+              wait
+              DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile="$out.asm" run "$s" "$case" 5 > /dev/null 2>&1
+              rm -f "$out.data"
+            done
+          done
+          gzip -9 "$RUNNER_TEMP"/out/*.asm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ matrix.slot }}
+          path: ${{ runner.temp }}/out/*.asm.gz
+          retention-days: 5
