@@ -13,8 +13,11 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "慢的或持平的继续研究能否进一步优化，记得要dry、统一、共用、通用、解耦这些": "audit-code",
     "慢的或持平的继续研究能否进一步优化": "optimize",
     "有没有更快的做法？Luminpack是怎么做的？你研究一下": "audit-perf",
-    "为什么我们快速建表不用而用逐个添加": "runtime-internals",
-    "比如树结构的读写之类的看看批量做了没": "optimize",
+    "为什么我们快速建表不用而用逐个添加": "storage-layer",
+    "比如树结构的读写之类的看看批量做了没": "storage-layer",
+    "看看统一去重、抽象之类的做了吗": "storage-layer",
+    "你数组拷贝，如果 T 是非托管类型，那不应该一次性批量直接拷贝吗": "storage-layer",
+    "这个集合怎么还在逐个添加": "storage-layer",
     "尽可能的不要维护多套逻辑，除非某个东西在另一个平台有很大收益": "audit-code",
     "怎么还有几十上百个不同的专用循环？不应该每个类型都单独写一个吧": "audit-redundancy",
     "不要因为变慢了就回退原路径，不要留两条路径": "optimize",
@@ -31,7 +34,10 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "maple咋改呢": "audit-ci",
     "dependabot的pr可能需要合并了": "audit-ci",
     "能合并的 PR 你自己合": "verify",
-    "617的问题加到unit test了吗，怎么修": "feature",
+    "617的问题加到unit test了吗，是什么导致的，怎么修呢": "debug",
+    "为什么还会慢？为什么路径还会错？没看明白": "debug",
+    "the conformance job crashes with SIGBUS on arm64": "debug",
+    "加个新功能，支持这种集合": "feature",
     "远程分支也研究一下看看哪些可以删就删了呗": "housekeeping",
     "tmp下的实验目录看看哪些能删": "housekeeping",
     "以后的想法记成 issue 评论": "track-work",
@@ -42,6 +48,8 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
 SILENT = ["进度如何", "继续任务，之前进度如何", "好的"]
 CSHARP_ONLY = {  # edits that must not load the skills of the other languages
     "runtimes/csharp/src/Nino.Core/CompilerServices/NinoUnsafe.cs": {"audit-core", "optimize", "audit-security", "feature"},
+    "runtimes/csharp/src/Nino.Core/Internal/Collections/Traversal/NinoRuns.cs": {"storage-layer", "optimize", "audit-core"},
+    "runtimes/csharp/src/Nino.Core/Formatters/Collections/Sequences/ListFormatter.cs": {"storage-layer", "optimize"},
     "runtimes/csharp/src/Nino.Generator/Generation/Emit/BodyEmitter.cs": {"audit-generated-code", "optimize", "audit-generator"},
     "runtimes/csharp/tests/Nino.UnitTests/Layout/BlockCopyTests.cs": {"feature"},
     "runtimes/csharp/tests/Nino.Fuzz/Program.cs": {"audit-security"},
@@ -80,6 +88,14 @@ def named(**event):
     return skills.group(1).split(", ") if skills else []
 
 
+def copilot(session, temporary, **event):
+    """The hook as GitHub Copilot's CLI runs it: its variable set, its field names, one session."""
+    run = subprocess.run([sys.executable, os.path.join(HOOKS, "skill-hint.py")], text=True, capture_output=True, check=True,
+                         input=json.dumps({**event, "session_id": session}),
+                         env={**os.environ, "CLAUDE_PROJECT_DIR": ROOT, "COPILOT_PROJECT_DIR": ROOT, "TMPDIR": temporary})
+    return run.stdout
+
+
 def edited(path):
     return set(named(hook_event_name="PreToolUse", tool_name="Edit", tool_input={"file_path": os.path.join(ROOT, path)}))
 
@@ -109,6 +125,27 @@ class SkillHintTests(unittest.TestCase):
         for command, skills in COMMANDS.items():
             with self.subTest(command=command):
                 self.assertLessEqual(skills, set(named(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command})))
+
+    def test_copilot_gets_the_prompt_skills_with_its_first_tool_call(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            self.assertEqual("", copilot("c", temporary, hook_event_name="UserPromptSubmit", prompt="这个集合怎么还在逐个添加"))
+            path = os.path.join(ROOT, "runtimes/csharp/src/Nino.Core/IO/Reader.cs")
+            edit = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"path": path}}
+            first = copilot("c", temporary, **edit)
+            self.assertIn("storage-layer", first)
+            self.assertIn("audit-security", first)
+            self.assertEqual("", copilot("c", temporary, **edit))
+
+    def test_a_written_task_gets_the_skills_of_its_paths_and_words(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = os.path.join(temporary, "task.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Make Internal/Collections/Traversal/NinoRuns.cs and runtimes/go/reader.go agree.")
+            out = subprocess.run([sys.executable, os.path.join(HOOKS, "skill-hint.py"), "--brief", path], text=True,
+                                 capture_output=True, check=True).stdout
+        for skill in ("storage-layer", "optimize", "optimize-runtimes", "audit-security"):
+            self.assertIn(skill, out)
+        self.assertIn("runtimes/go/AGENTS.md", out)
 
     def test_every_area_exists(self):
         source = open(os.path.join(HOOKS, "skill-hint.py"), encoding="utf-8").read()

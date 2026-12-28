@@ -9,6 +9,8 @@ picked them from their descriptions alone.
 - PreToolUse: before the first edit of a file in an area, the skills that govern it and the nearest AGENTS.md;
   before a command of COMMANDS, the skill that governs it.
 
+`skill-hint.py --brief FILE` prints the same for a task written for another agent.
+
 Each skill or file is named once per session. Reads the hook's JSON on stdin; prints nothing when there is nothing new
 to say, and never blocks."""
 import glob, json, os, re, sys, tempfile
@@ -21,8 +23,11 @@ AREAS = [  # (path prefix, skills), most specific first; every match applies
     ("runtimes/csharp/src/Nino.Generator", ["audit-generator", "feature"]),
     ("runtimes/csharp/src/Nino.Codegen", ["audit-runtimes", "audit-generated-code", "optimize-runtimes"]),
     ("runtimes/csharp/src/Nino.Core/Attributes/", ["audit-naming", "audit-docs"]),
+    ("runtimes/csharp/src/Nino.Core/Internal/Collections/", ["storage-layer"]),
+    ("runtimes/csharp/src/Nino.Core/Internal/Blocks/", ["storage-layer"]),
+    ("runtimes/csharp/src/Nino.Core/Formatters/Collections/", ["storage-layer"]),
     ("runtimes/csharp/src/Nino.Core/", ["audit-core", "optimize", "audit-security", "feature"]),
-    ("runtimes/csharp/src/Nino.Immutable/", ["audit-core", "runtime-internals", "optimize", "feature"]),
+    ("runtimes/csharp/src/Nino.Immutable/", ["storage-layer", "audit-core", "runtime-internals", "optimize", "feature"]),
     ("runtimes/csharp/src/Nino.AspNetCore/", ["audit-core", "feature"]),
     ("runtimes/csharp/src/Nino.UnityTypes/", ["audit-core", "platforms"]),
     ("runtimes/csharp/src/Nino.Unity/", ["platforms", "audit-code"]),
@@ -68,6 +73,7 @@ COMMANDS = [  # (a part of a shell command, skills)
     ("/milestones", ["track-work"]),
 ]
 MAX_PROMPT_SKILLS = 4
+LATER = "later:"
 
 
 def triggers(root):
@@ -101,13 +107,13 @@ def matches(word, prompt):
     return word.lower() in prompt.lower()  # a path, file name or symbol
 
 
-def prompt_skills(root, prompt):
+def prompt_skills(root, prompt, limit=MAX_PROMPT_SKILLS, least=1):
     scored = []
     for skill, words in triggers(root).items():
         hits = sum(1 for w in words if matches(w, prompt))
-        if hits:
+        if hits >= least:
             scored.append((-hits, skill))
-    return [skill for _, skill in sorted(scored)[:MAX_PROMPT_SKILLS]]
+    return [skill for _, skill in sorted(scored)[:limit]]
 
 
 def tool_input(event):
@@ -122,7 +128,7 @@ def tool_input(event):
 
 
 def edit_hints(root, data):
-    path = data.get("file_path") or data.get("notebook_path") or ""
+    path = data.get("file_path") or data.get("notebook_path") or data.get("path") or ""  # Copilot's edits say "path"
     rel = os.path.relpath(os.path.abspath(path), root) if path else ""
     if not rel or rel.startswith(".."):
         return [], None
@@ -161,7 +167,14 @@ def main():
         seen = set(open(seen_file).read().split())
     except OSError:
         seen = set()
-    new = [s for s in skills if s not in seen]
+    if name == "UserPromptSubmit" and "COPILOT_PROJECT_DIR" in os.environ:
+        # Copilot's CLI does not pass a prompt hook's words on to the model, but it does a tool hook's: keep them for
+        # the session's next edit or command.
+        with open(seen_file, "a") as f:
+            f.write(" ".join(LATER + s for s in skills) + " ")
+        return
+    skills = [s[len(LATER):] for s in sorted(seen) if s.startswith(LATER)] + skills
+    new = [s for s in dict.fromkeys(skills) if s not in seen]
     new_agents = agents if agents and agents not in seen else None
     if not new and not new_agents:
         return
@@ -178,4 +191,27 @@ def main():
     print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": " ".join(parts)}}))
 
 
-main()
+def brief(path):
+    """The skills and AGENTS.md files for a written task: those its words trigger and those of every path it names. For
+    an agent that runs without this hook (Copilot's CLI in a folder that is not trusted skips a repository's hooks)."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    text = open(path, encoding="utf-8").read()
+    skills, agents = [], []
+    for name in re.findall(r"[\w.\-]+(?:/[\w.\-]+)+/?", text):
+        if name.startswith((".claude/", ".agents/")):  # a skill to read, not a file to change
+            continue
+        for base in ("", "runtimes/csharp/", "runtimes/csharp/src/Nino.Core/", "runtimes/csharp/src/Nino.Generator/"):  # often left out
+            if os.path.exists(os.path.join(root, base + name)):
+                found, near = edit_hints(root, {"file_path": os.path.join(root, base + name)})
+                skills += [s for s in found if s not in skills]
+                agents += [near] if near and near not in agents else []
+                break
+    skills += [s for s in prompt_skills(root, text, limit=8, least=3) if s not in skills]
+    print("Load these Nino skills before you start, with the skill tool or by reading .claude/skills/<name>/SKILL.md: "
+          + ", ".join(skills) + ("." if skills else "none matched; choose from the table in AGENTS.md."))
+    if agents:
+        print("Read in full before changing files there: " + ", ".join(agents) + ".")
+
+
+if __name__ == "__main__":
+    brief(sys.argv[2]) if sys.argv[1:2] == ["--brief"] else main()
