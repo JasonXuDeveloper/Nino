@@ -55,8 +55,8 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
 
 # maple, the repository's self-hosted runner ([self-hosted, Linux, X64, maple]; release.yml says what it has), takes
-# the short jobs of trusted runs: a push to main, a manual run, and a pull request from a branch of this repository
-# that Dependabot did not open. A pull request from a fork or from Dependabot runs them on GitHub's runners (the
+# the short jobs of trusted runs: a push to main, a manual run, and a pull request from a branch of this repository,
+# Dependabot's included. A pull request from a fork runs them on GitHub's runners (the
 # fallback in each runs-on), as does every run while the repository variable NINO_MAPLE is false (maple offline: a job
 # for a runner that is not there waits in the queue for a day). fuzz.yml, runtimes.yml, codeql.yml and agents.yml
 # repeat the condition (runs-on cannot read env). A job on maple keeps its caches in RUNNER_TEMP and
@@ -75,10 +75,9 @@ jobs:
   changes:
     name: Plan
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]')) &&
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
@@ -392,7 +391,7 @@ jobs:
       # scratch projects build with build/Nino.Codegen.targets for TypeScript, Go and Rust, and the old
       # NinoTypeScript* properties.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: current
           cache: npm
@@ -401,14 +400,14 @@ jobs:
       # Go and Rust run the generated code against the bytes .NET writes (GoTests, RustTests; without them on the
       # PATH those tests are inconclusive): the oldest Go go.mod allows, and stable Rust.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: runtimes/go/go.mod
           cache-dependency-path: runtimes/go/bench/go.sum
 
       - name: Set up Rust
         id: rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-08
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-10-08
         with:
           toolchain: stable
 
@@ -705,10 +704,9 @@ jobs:
     # not ubuntu-26.04, whose runners the jobs above had just taken: this job waited 45 and 82 s for one in two of four
     # runs, at the end of every run's critical path, while every job before it had started within seconds.
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]')) &&
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-24.04' }}
     needs: [ changes, unit-tests, integrations, runtime-tests ]
     # Not when the run itself was cancelled (a newer push supersedes it): its cancelled jobs are not failures.
@@ -777,9 +775,8 @@ jobs:
     name: Plan the benchmark shards
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'benchmark')
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
-          github.event.pull_request.user.login != 'dependabot[bot]' &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     outputs:

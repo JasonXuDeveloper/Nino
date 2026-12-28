@@ -21,6 +21,11 @@ the runtime it targets.
   presize, what an element larger in memory than on the wire claims. Every recursive path counts depth: class bodies
   through `Depth`, structs and collections that can hold themselves through `EnterStruct`/`ExitStruct` on both the
   reader and the writer, against `NinoSettings.MaxDepth`.
+- Depth alone does not protect a small stack: every body that can hold others also asks whether the stack has room
+  (`NinoDepth`), on reads and writes, and leaves enough for the caller's `catch`, which from .NET 9 on runs on top of
+  the frames that threw. Why: legal data about 120 levels deep ended the process on a 256 to 512 KB thread stack
+  (macOS threads, IIS, mobile), since bodies asked only past level 128 (#605). Test on such a stack, optimized,
+  unoptimized and under NativeAOT.
 - Reject bytes no writer writes: a `bool` or presence byte other than 0 or 1 (`ReadBool`, `ReadPresent`,
   `NinoChecks.Bools`), keyed members that do not fill their entry (`EndMember`), sections of deferred bodies that do
   not match their region, headers that are not minimal. A raw block copy of a type with a `bool` in it goes through

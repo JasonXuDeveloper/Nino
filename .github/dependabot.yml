@@ -26,6 +26,9 @@ updates:
       - dependency-name: "Nino"
       - dependency-name: "Nino.Generator"
       - dependency-name: "Nino.Serialization"
+      # MessagePack 4 has other namespaces and attributes: the benchmarks move to it by hand, then this entry goes.
+      - dependency-name: "MessagePack"
+        update-types: ["version-update:semver-major"]
       # Each major of the System.* packages supports the .NET versions in support when it ships: 11.0.0 warns on
       # net8.0 (Nino.Codegen, and users of Nino.Immutable on .NET 8). Majors follow the oldest .NET Nino targets.
       - dependency-name: "System.Collections.Immutable"

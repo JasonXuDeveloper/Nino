@@ -1,8 +1,9 @@
 ---
 name: benchmark-cases
-description: "One set of benchmark cases on every platform - the .NET suite's [BenchCase]s and adapters (BenchGen), the bytes and case list --write-data hands to Go, Rust, TypeScript and Unity, nino-gen's codecs looked up by .NET type, one adapter per competitor in each language, Broken cases, the case manifest, the report formats and the docs site's parsers that read them, and the checks that prove a case or a competitor. Use when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes. Triggers: BenchCase, BenchGen, bench-cases.json, cases.json, roots.txt, generics.txt, --write-data, Adapters/, adapter_*.go, Broken, Quick, Nino.Benchmark.Schema, NinoCodecOf, ninoCodecOf, with_nino_type, BenchCases.cs, new case, add a case, competitor, new serializer, sync-benchmarks.ts, 加用例, 加个用例, 新用例, 加竞品, 对比库, 加一个库, 用例清单, 各平台用例."
+description: "One set of benchmark cases on every platform - the .NET suite's [BenchCase]s and adapters (BenchGen), the bytes and case list --write-data hands to Go, Rust, TypeScript and Unity, nino-gen's codecs looked up by .NET type, one adapter per competitor in each language, Broken cases, the case manifest, the report formats and the docs site's parsers that read them, and the checks that prove a case or a competitor. Use when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes. Triggers: BenchCase, BenchGen, bench-cases.json, cases.json, roots.txt, generics.txt, --write-data, Adapters/, adapter_*.go, Broken, Quick, Nino.Benchmark.Schema, NinoCodecOf, ninoCodecOf, with_nino_type, BenchCases.cs, new case, add a case, competitor, new serializer, sync-benchmarks.ts, 加用例, 加个用例, 新用例, 加竞品, 对比库, 加一个库"
 metadata:
   internal: true
+  triggers: "用例清单, 各平台用例, 漏掉什么用例, 覆盖, 对比用例"
 ---
 
 # Benchmark cases
@@ -72,6 +73,9 @@ each harness                          -->  reads cases.json, looks the codec up 
   four times larger). Compare IL with the renamed fields mapped back (a script that rewrites the old names), never by
   eye. A migration that moves where values or bytes are allocated is proven by one A/B on runners of the classes it
   touched, not by IL alone: allocation order alone moves timings (4K aliasing).
+- Keep a case whose type an A/B's base cannot serialize in a class of its own (`NonGenericCollectionsTest`). The data of a
+  class is made in its static constructor, so one unsupported type fails there and takes every case of the class with
+  it: main has no formatter for `ArrayList`, and one such case cost an A/B all of `CollectionsTest` (#608).
 - Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
   `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
   (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
