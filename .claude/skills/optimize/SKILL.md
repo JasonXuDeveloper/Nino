@@ -699,6 +699,9 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   below compiled that case's loops, which return a `Span<byte>`, and the methods calling them without optimization, and
   the listing read as a slower program. Without `ROSETTA_ADVERTISE_AVX=1` the listing is a machine's with SSE4.2. The
   last `(Tier1)` listing of a method is the one that runs. Take times from an x64 runner: Rosetta runs a translation.
+  Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
+  this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
+  method's length.
 - For AVX-512, which Rosetta lacks, use the matching cross JIT (`asm/cross-jit.sh`) in a private .NET runtime copy.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.

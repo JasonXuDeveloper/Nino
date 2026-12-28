@@ -36,6 +36,13 @@ skills fix what it finds in their files (the `audit` scopes table says who owns 
   "merge into X" or "delete", with the reason; then merge the family that repeats most. Reading one file at a time finds
   twins, a map finds families: "fill a table, then link it" existed seven times under seven names, and the copies for
   aligned groups once per instruction set.
+- **Carry over the measured reasons of the code you delete.** Before a loop, a condition or a threshold goes, read its
+  comment and `git log -S` on it: each number there is a case the new code has to win too. List them in the map with
+  where each went (kept as what, or timed again and no longer true), time those cases by name, and have the reviewer
+  check the deleted comments, not only the new code. Why: `OwnsRowLoop` said that a small base's loop stays in the
+  collection's write, since lists of one to five values paid for the call (1,411 to 2,045 ns). The one shared loop
+  dropped the rule with the method, the review read only the new loop, and `LockstepFrames` came out 1.10 to 1.20
+  times as long on the runners (#587).
 - **Simplify in this order**: delete what nothing calls; move what differs only by data into that data (a size, a
   stride, an offset); turn what differs by platform into a small transform inside one loop; last, let types say what
   flags said. Lines saved are the result, not the aim: fewer places to be wrong is.

@@ -52,6 +52,7 @@ both sides are ours, a round trip agrees with itself: compare with the bytes .NE
 | Bus error on Arm64 | an aligned instruction on an unaligned field, often reflection's, not Nino's | #605 |
 | Every case of a class fails | its static constructor threw on one of them | #608 |
 | Stale or foreign values after a rejected read | storage published before it was complete | `audit-security`, the poisoned fuzz targets |
+| Slower on x64, level on Arm64 | a value too many for the five registers x64 keeps across a call, a call per short list, a store read back wider | #587; `optimize` references/jit.md, listings through `rosetta.sh` |
 | Slower on one machine only | that CPU, a repeated payload the predictor learned, or noise | `benchmark`, before touching code |
 
 ## 4. Fix and prove

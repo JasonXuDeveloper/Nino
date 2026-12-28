@@ -55,6 +55,10 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   controls reproduce it: the string-miss probe timed a seven-char ASCII hit at 29–44 ns after 100 ms per case, and
   near 3.7 ns on both builds after an isolated one-second warmup (Tier1 listings). The fixture that held validates
   first, warms every case path and its wrapper for two seconds, then alternates complete processes over four rounds.
+- Look at the build's result before timing it: a failed build leaves the last binary where it was, and the comparison is
+  then the old code with itself, called "new" (#587: an interface member missing in one struct, four cases of plausible
+  ratios). Stop the script on the error (`set -o pipefail`; a `grep` behind the build hides its exit code), or check that
+  the DLL is newer than the sources.
 - Never read a gap off a hand-timed loop that calls one method over and over (a Stopwatch around `b.NinoX()`) until
   the same loop, run after other calls, agrees: the method can stay on its on-stack-replacement code (`Tier1-OSR` in
   `DOTNET_JitDisasmSummary`) for the whole process. LuminPack's `ActiveBuff[]` serialize measured 985 to 1,097 ns
@@ -134,6 +138,13 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      "repos/JasonXuDeveloper/Nino/actions/runs?head_sha=<sha>"`. A push can take minutes to start its run, so a
      script that took the newest run a minute after pushing waited on the previous, finished one and reported its
      numbers as the new A/B (#506's recheck); a second push to "retrigger" then started two runs for one request.
+   - **Find the step and the method that got slower on one machine, not across an A/B's.** `.github/workflows/probe.yml`
+     on `bench/ab` (set `SIDES` and `CASES`, push) builds every step of a branch on one x64 runner, times them in turn,
+     samples each with perf and uploads its Tier1 listings: two jobs of 40 minutes. A line per step in dotnet-ab puts
+     each on whatever CPU it draws, 27 jobs, and tells neither the method nor why. Evidence (#587): the probe showed the
+     shared loop's call with a third of `LockstepFrames`' time, and that `Events` was fastest at the third of six steps,
+     which the comparison of the branch's two ends could not show. Read the listings on a Mac first (`optimize`, Reading
+     the listings).
    - **Compare a series of steps with the previous main, not only each step with its base.** Every #355 step was
      judged against the step before it, mostly on large collections, and each added a little fixed cost per collection;
      the A/B of the whole branch against main then found SimpleClass serialize 1.44-1.60, AppData Players 1.75-2.5 and
@@ -190,8 +201,9 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      `/workspace/agent-notes/ab-queue.txt` under `flock`, not /tmp, which a container restart wipes) and wait; whoever
      pushes next takes every queued line in one commit and tells their owners the run id. Request only lines that
      decide a question (narrow filters, one floor per base shared by everyone, repeats only for a verdict). The
-     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a session
-     returns 403, so a run started is a run spent: 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
+     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a cloud
+     session returns 403, so there a run started is a run spent (with the owner's `gh`, `gh run cancel <id>` a run of your
+     own once its question is answered): 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
      other workflow for hours. The whole .NET suite in one line, `*Test.Nino*`, took about 24 minutes a round at 128
      cases (5 rounds 2 hours a job; an A/B line, its floor and a second Neoverse line 6 h 17 min, run 41364890698); at
      326 cases (rc.11) one side of a round takes about 33 minutes on an EPYC 9V74, so 3 rounds are 3 h 20 min a job, and

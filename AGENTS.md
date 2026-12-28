@@ -143,7 +143,9 @@ reusing is written down before the task ends, in the same series of commits as t
   characters: GitHub Copilot's CLI silently leaves out a skill with a longer one, and `optimize` (1,040) was missing
   from every task delegated to it until this was found. That CLI runs the hook too, in a trusted folder, with the
   prompt's skills named at the first command or edit. More trigger words go to `metadata.triggers`, which the
-  hook reads as well; `tools/agents.sh --check` counts.
+  hook reads as well; `tools/agents.sh --check` counts. Try new words with
+  `echo '{"hook_event_name":"UserPromptSubmit","prompt":"...","session_id":"<new>"}' | python3 .claude/hooks/skill-hint.py`:
+  without the event's name, or with a session that saw them, it prints nothing.
 - **Split, never shrink.** A skill that has grown past one concern is split by concern (every line moves, the old
   skill keeps a pointer, `audit` gains the scope, `tools/agents.sh` the index). A SKILL.md is loaded whole each time it
   runs: aim at under 250 lines, never over 500; what one kind of task needs goes to `references/<topic>.md`, and the
