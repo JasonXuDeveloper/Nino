@@ -56,9 +56,9 @@ about linearly.
 ## Runtime
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` (`ShortRun` job with 5 warm-up and 15 measured iterations, each case in 3 processes, server
-GC), every benchmark class, v4 and MemoryPack 1.22.0 side by side, with MessagePack 3.1.12 and protobuf-net
-3.4.40 wherever they can write the same data, and in `SimpleTest`, `PolymorphicTest`, `NullableTest`, `CollectionsTest`'s nullable
-collections and `WorkloadTest` Google.Protobuf 3.36.2 and System.Text.Json (.NET 10), and in every class that declares
+GC), every benchmark class, v4 and MemoryPack 1.22.0 side by side, with MessagePack 3.1.13 and protobuf-net
+3.4.68 wherever they can write the same data, and in `SimpleTest`, `PolymorphicTest`, `NullableTest`, `CollectionsTest`'s nullable
+collections and `WorkloadTest` Google.Protobuf 3.37.1 and System.Text.Json (.NET 10), and in every class that declares
 its cases LuminPack 1.1.9 (n/a in the cases it cannot run: [runtimes/csharp/benchmarks/README.md](../runtimes/csharp/benchmarks/README.md#luminpack);
 its bytes copy padding and absent `T?` values as they lie in memory, so they are not canonical): the release run spreads the classes over seventeen runners per architecture
 and keeps every serializer's run of a case on one. v3 is Nino 3.3.13 from nuget.org, running a port of
