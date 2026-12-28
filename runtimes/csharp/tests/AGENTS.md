@@ -131,7 +131,7 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              (IncrementalGeneratorTests), the runtimes/csharp/tools/CodeGen output checks (*FormattersGenerationTests)
   Analyzer/                  AnalyzerTests (every rule; the AnalyzerReleases files), a partial file per group of rules
                              (Types, Construction, Members, Utf8, InterfaceMembers, Vectors, Features, Pooling,
-                             Registrations, Unions: C# 15, net11.0); the callbacks' rules and fixes (CallbackAnalyzerTests: NINO038-NINO044)
+                             Registrations, RepeatedFields, Unions: C# 15, net11.0); the callbacks' rules and fixes (CallbackAnalyzerTests: NINO038-NINO044)
   CodeFixes/                 CodeFixTests, a partial file per group of fixes (Types, Members, Annotations, Utf8,
                              InterfaceMembers, WeakTolerance, Features, Pooling)
   LayoutBaseline/            the layout baseline: LayoutRulesTests (its rules and TOML on the shared sources, linked),

@@ -49,7 +49,7 @@
         <AssemblyMetadata Include="NinoCoreTfm" Value="$(NinoCoreTfm)" Condition="'$(NinoCoreTfm)' != ''"/>
         <AssemblyMetadata Include="NinoCoreTfm" Value="net10.0" Condition="'$(NinoCoreTfm)' == ''"/>
         <Protobuf Include="Workloads/workloads.proto" GrpcServices="None"/>
-        <!-- SimpleTest's and PolymorphicTest's messages import protobuf-net's bcl.proto (DateTime, Guid) from Fixtures/. -->
+        <!-- The cases' messages import protobuf-net's bcl.proto (DateTime, Guid) from Fixtures/. -->
         <Protobuf Include="Fixtures/cases.proto;Fixtures/protobuf-net/bcl.proto" ProtoRoot="Fixtures" GrpcServices="None"/>
         <!-- The classes check them against what the models' protobuf-net contracts generate (ProtoFile, Nino.Benchmark
              with write-proto). -->

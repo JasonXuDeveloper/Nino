@@ -410,6 +410,35 @@ func TestNullableGridsAsDotNetWritesThem(t *testing.T) {
 	}
 }
 
+// A union's case is written as its type's own formatter writes it: a tuple and a pair item by item, a raw struct as its
+// memory, an array of five dimensions with its lengths. The bytes .NET writes for the AssortedValue of ModelTests.cs,
+// AssortedHex.
+func TestUnionCasesAsDotNetWritesThem(t *testing.T) {
+	const want = "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff0000000000000400" +
+		"0000000000009cbef46305ffffcbe911fc036100000000"
+	a := "a"
+	value := &AssortedHolder{Items: []Assorted{
+		&AssortedValueTupleByteInt64{Value: NinoTuple2[uint8, int64]{Item1: 1, Item2: 2}},
+		&AssortedMark{Value: ShapesLeftMark{Row: 3, Suit: ShapesLeftSuitClubs}},
+		AssortedMarkArray{Value: &NinoGrid[ShapesRightMark]{
+			Lengths: []int{1, 1, 1, 1, 1}, Items: []ShapesRightMark{{Suit: ShapesRightSuitHearts, At: 4}}}},
+		&AssortedKeyValuePairByteSuit{Value: nino.Entry[uint8, ShapesRightSuit]{Key: 5, Value: ShapesRightSuitHearts}},
+		AssortedString{Value: &a},
+		nil,
+	}}
+	data, err := nino.Serialize(value, WriteAssortedHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(data); got != want {
+		t.Fatalf("wrote\n %s\nwant %s", got, want)
+	}
+	back, err := nino.DeserializeExact(data, ReadAssortedHolder)
+	if err != nil || !reflect.DeepEqual(back, value) {
+		t.Fatalf("read back: %v, %+v", err, back)
+	}
+}
+
 // NinoNullable<T> is its memory wherever it is (a presence and a value of a T each), inside type arguments too: the
 // bytes .NET writes for the NinoNullableArgs of runtimes/csharp/tests/Nino.Codegen.Tests/ModelTests.cs, NinoNullableArgsHex.
 func TestNinoNullableAsDotNetWritesIt(t *testing.T) {
@@ -493,5 +522,52 @@ func TestNinoNullableInsideRawStructsAsDotNetWritesIt(t *testing.T) {
 	data[1+8] = 2
 	if _, err := nino.DeserializeExact(data, ReadNinoNullableRawWideType); err == nil {
 		t.Fatal("a presence byte of 2 was read")
+	}
+}
+
+// Fields that always hold so many values, more than the corpus's do: the bytes
+// ModelTests.LongFieldsAreTheirValuesOneAfterTheOther (runtimes/csharp/tests/Nino.Codegen.Tests) builds for .NET.
+func TestLongFieldsAsDotNetWritesThem(t *testing.T) {
+	value := &LongFields{Checklists: make([]Checklist, 2)}
+	want := []byte{1}
+	for i := range value.Gaps.Item {
+		value.Gaps.Item[i] = Gappy{Small: byte(i), Large: int32(-i)}
+		want = le.AppendUint32(want, uint32(i))
+		want = le.AppendUint32(want, uint32(-i))
+	}
+	for i := range value.Dates.Item {
+		ticks := 638396640000000000 + int64(i)*10000000
+		value.Dates.Item[i] = nino.NewDateTime(ticks, nino.KindUtc)
+		want = le.AppendUint64(want, uint64(ticks)|1<<62)
+	}
+	flag := func(on bool) byte {
+		if on {
+			return 1
+		}
+		return 0
+	}
+	for i := range value.Checklist.Done {
+		value.Checklist.Done[i] = i%3 == 0
+		want = append(want, flag(i%3 == 0))
+	}
+	want = le.AppendUint32(want, 2)
+	for i := 0; i < 160; i++ {
+		value.Checklists[i/80].Done[i%80] = i%7 == 0
+		want = append(want, flag(i%7 == 0))
+	}
+	data, err := nino.Serialize(value, WriteLongFields)
+	if err != nil || !reflect.DeepEqual(data, want) {
+		t.Fatalf("wrote %x (%v)\nwant %x", data, err, want)
+	}
+	if back, err := nino.DeserializeExact(data, ReadLongFields); err != nil || !reflect.DeepEqual(back, value) {
+		t.Fatalf("read back %+v (%v)", back, err)
+	}
+	// The last value of each field: a date past DateTime.MaxValue, and bools of 2.
+	for at, b := range map[int]byte{640: 0x7F, 720: 2, 804: 2, 884: 2} {
+		bad := append([]byte(nil), data...)
+		bad[at] = b
+		if _, err := nino.DeserializeExact(bad, ReadLongFields); !errors.Is(err, nino.ErrInvalidData) {
+			t.Fatalf("byte %d set to %d read: %v", at, b, err)
+		}
 	}
 }

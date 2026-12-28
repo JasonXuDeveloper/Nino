@@ -3,6 +3,7 @@ name: platforms
 description: "Every platform Nino runs on and how to test each locally - x64 with AVX-512/AVX2/SSSE3 only, Arm64 and Arm32 under qemu (with the flags that keep qemu from crashing), macOS Arm64, 32-bit and big-endian, no SIMD, WebAssembly, Mono and the net472 build, Unity IL2CPP and Burst, the netstandard2.1 build and interceptors off. Use when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path. Triggers: qemu, Arm32, linux-arm, macOS, osx-arm64, Apple silicon, x86, crossgen2, unaligned, SIGBUS, exit 138, stack size, StructLayout, Pack, FieldOffset, LayoutShapes, Vector<T>, s390x, big-endian, Mono, net472, IL2CPP, Unity, Burst, DOTNET_EnableHWIntrinsic, netstandard2.1, netstandard2.0, .NET Framework, MissingMethodException, NinoRegularCalls, 平台, 跨平台, 32位, 大端, 对齐, 布局."
 metadata:
   internal: true
+  triggers: "cpu型号, CPU 型号, Arm64, AVX-512, 模拟器, SDE, qemu-user"
 ---
 
 # Platforms
@@ -57,6 +58,7 @@ build of Nino.Core, Mono).
 | Platform | How |
 |---|---|
 | x64 ISAs | `DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`, `DOTNET_EnableHWIntrinsic=0` on the test run (this last one leaves .NET 10's baseline `X86Base` supported: an unguarded `X86Base.CpuId` ran under it and failed only on Arm64, round 129; an x86-only call is proven guarded only on Arm64) |
+| x64 AVX-512 on a CPU without it | CI's runners: ci.yml's "Test the AVX-512 paths" runs the suite without the Roslyn tests on each of its three jobs that draws such a CPU (`audit-ci`). Intel SDE runs a hello world, no test suite yet (references/emulation.md, "AVX-512 without an AVX-512 CPU") |
 | netstandard2.1 build, interceptors off, Roslyn 4.8 | `-f net8.0 -p:NinoCoreTfm=netstandard2.1`, `-p:NinoRegularCalls=true`, `-p:NinoGeneratorBuild=4.8` (`verify`) |
 | Arm64 | build `-r linux-arm64`, run under `qemu-aarch64-static -cpu neoverse-n1` |
 | macOS Arm64 (no CI job runs there) | as on Linux: the unit suite on net10.0, net8.0 and the netstandard2.1 line, `Nino.RuntimeTests`, `Nino.Conformance`; .NET 8 and .NET 10 give threads different stacks (below, "Stacks on macOS") |

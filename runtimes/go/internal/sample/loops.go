@@ -1145,6 +1145,32 @@ func writeRawOptional(w *nino.Writer, v RawOptional) {
 	}
 }
 
+func readHoldsInline(r *nino.Reader) (v HoldsInline) {
+	if b := r.Take(20); len(b) == 20 {
+		v = decodeHoldsInline(r, b)
+	}
+	return v
+}
+
+func writeHoldsInline(w *nino.Writer, v HoldsInline) {
+	if b := w.ExtendZero(20); len(b) == 20 {
+		encodeHoldsInline(b, v)
+	}
+}
+
+func readHoldsBuffers(r *nino.Reader) (v HoldsBuffers) {
+	if b := r.Take(24); len(b) == 24 {
+		v = decodeHoldsBuffers(r, b)
+	}
+	return v
+}
+
+func writeHoldsBuffers(w *nino.Writer, v HoldsBuffers) {
+	if b := w.ExtendZero(24); len(b) == 24 {
+		encodeHoldsBuffers(b, v)
+	}
+}
+
 func readI32NinoNullableDecimalEntries(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[nino.Decimal]] {
 	n := r.Length(36)
 	if n < 0 {

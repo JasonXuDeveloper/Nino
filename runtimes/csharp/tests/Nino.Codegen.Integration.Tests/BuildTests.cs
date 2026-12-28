@@ -22,7 +22,9 @@ namespace Nino.Codegen.Integration.Tests
     [TestClass]
     public partial class BuildTests
     {
+        // Reading holds structs whose fields the reference assemblies a build passes do not declare as they are laid out.
         private const string Model = @"using System.Collections.Generic;
+using System.Numerics;
 using Nino.Core;
 
 namespace Scratch
@@ -37,12 +39,21 @@ namespace Scratch
     }
 
     [NinoType]
+    public struct Reading
+    {
+        public Complex Wave;
+        public KeyValuePair<byte, long> Pair;
+    }
+
+    [NinoType]
     public class Unit
     {
         public string DisplayName;
         public Kind Kind;
         public List<Point> Path;
         public Dictionary<string, int> Counts;
+        public Reading[] Readings;
+        public (byte, long)?[] Slots;
     }
 }
 ";

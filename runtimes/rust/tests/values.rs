@@ -368,6 +368,9 @@ fn grids() {
     assert_eq!(kind::<Option<Grid<i32, 2>>>("00000000 C8FFFF7F"), ErrorKind::InvalidLength);
     assert_eq!(kind::<Option<Grid<i32, 3>>>("00000100 00000100 00000000"), ErrorKind::InvalidLength);
     assert!(deserialize_exact::<Option<Grid<i32, 3>>>(&hex("FFFF0000 FFFF0000 00000000")).unwrap().is_some());
+    // .NET's `new int[1, 1, 2, 1, 1]`: a rank past the four Nino.Core has formatters of their own for.
+    let g = Grid::<i32, 5>::new([1, 1, 2, 1, 1], vec![7, 8]).unwrap();
+    round(Some(g), "01000000 01000000 02000000 01000000 01000000 07000000 08000000");
 }
 
 #[test]

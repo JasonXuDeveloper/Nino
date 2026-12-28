@@ -235,7 +235,7 @@ namespace Nino.Codegen.Inspect
         private bool Counted(TypeModel type)
         {
             if (!_counted.TryGetValue(type, out bool counted))
-                _counted[type] = counted = type.IsGenericDefinition || _model.HoldsItself(type);
+                _counted[type] = counted = _model.Counted(type);
             return counted;
         }
 

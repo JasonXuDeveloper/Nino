@@ -32,7 +32,7 @@ Every case reads a whole input as one top-level value of the case's `type` (`Nin
 | `case` | the name, also the file name |
 | `description` | what the case shows |
 | `type` | the type the bytes are read as: its runtime-form name (`NinoTypeId.GetRuntimeName`: `Namespace.Outer+Inner`, generic arguments in `<>` separated by `,`) |
-| `features` | the wire features it exercises (tags, for filtering: `int`, `float`, `string`, `utf8`, `seq`, `map`, `grid`, `nullable`, `raw-struct`, `type-id`, `generic-type-id`, `version-tolerant`, `keyed`, `versioning`, `deferral`, `deferral-section`, `depth-limit`, `track-references`, `nino-collection`, ...) |
+| `features` | the wire features it exercises (tags, for filtering: `int`, `float`, `string`, `utf8`, `seq`, `map`, `grid`, `nullable`, `raw-struct`, `repeated`, `type-id`, `generic-type-id`, `version-tolerant`, `keyed`, `versioning`, `deferral`, `deferral-section`, `depth-limit`, `track-references`, `nino-collection`, ...) |
 | `optional` | present when the case needs a feature a runtime may leave out: `track-references` (reference tracking) |
 | `size` | the length of the `.bin` |
 | `roundTrip` | whether writing the value read gives the `.bin` back. False only where the bytes are not what .NET writes for that type: data of another version of the type (`*-old-to-new`, `*-v1-to-v2`), or a form .NET reads but does not write (`string-utf16-header-for-latin1`) |
@@ -67,6 +67,7 @@ Lossless: every value is encoded so that no JSON parser rounds or rewrites it.
 | dictionaries | an array of `[key, value]` pairs, in wire order |
 | tuples, `KeyValuePair` | an array of the items |
 | multi-dimensional arrays | `{"lengths": [..], "items": [.. row-major]}` |
+| a field that stands for several values (the one field of an `[InlineArray(N)]` struct, a `fixed T X[N]` buffer: spec §5.2) | a JSON array of its N values, those of bytes too |
 | a `[NinoType]` (class or struct) | an object: `"$type"` (the runtime type's name, as in `layouts`), then its members by C# name, in the order the layout lists them |
 | a C# union | `{"$type", "$case", "value"}`: the union's name, the runtime-form name of the case it holds (`"System.Int32"`, null when empty) and the case's value (null when empty) |
 | a tracked object (`trackReferences`) | the first time: `"$id": n` before `"$type"`; afterwards `{"$ref": n}`. `n` counts tracked objects from 1 in document order, which is the order they are written, so it is the index the wire's back reference holds |
@@ -92,7 +93,9 @@ is known to fall short of `expected` (see "Known .NET gaps").
 
 The `untrusted` cases today: bytes after the top-level value (`trailing-byte`); values outside their type's range
 (`decimal-bad-scale`, `datetime-ticks-past-max`, `dateonly-day-past-max`); and a `bool` or a `Nullable` flag other
-than 0 or 1 inside a raw struct, alone or in a block of them (`presence-raw-*`), and so the memory of a
+than 0 or 1 inside a raw struct, alone or in a block of them (`presence-raw-*`), in every element of a field that
+stands for several (`presence-raw-inline-array-*`, `presence-raw-fixed-buffer-*`, `decimal-inline-array-bad-scale`);
+the bytes of an absent slot (`presence-slot-absent-value-*`); and so the memory of a
 `NinoNullable<T>`, a raw struct wherever it is: its presence (0 or 1, zeros above its first byte), a value of zeros
 where it is absent, and the value's own range where it is present (`presence-ninonullable-*`,
 `decimal-ninonullable-bad-scale`). In .NET's default mode such a flag is

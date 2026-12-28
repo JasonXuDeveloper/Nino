@@ -87,7 +87,50 @@ namespace Nino.Fuzz
             DtoTuples = Enumerable.Range(0, 6).Select(i => ((byte)i, DateTimeOffset.UnixEpoch.AddDays(i).ToOffset(TimeSpan.FromMinutes(-30 * i)))).ToArray(),
             PairArray = Enumerable.Range(0, 4).Select(i => new KeyValuePair<long, (int, long)>(-i, (i, (long)i << 33))).ToArray(),
             ByTuple = Enumerable.Range(0, 3).ToDictionary(i => (i, -(long)i), Bcl),
+            Repeated = Repeated(1), Repeats = Enumerable.Range(0, 5).Select(Repeated).ToArray(),
+            Threes = Enumerable.Range(0, 9).Select(i => Three(i, j => new Pair2 { A = (byte)j, B = -j })).ToList(),
+            MaybeThree = Three(6, i => (long)i << 40),
+            Members = RepeatedMembers(1), ManyMembers = Enumerable.Range(0, 4).Select(RepeatedMembers).ToArray(),
         };
+
+        private static Three<T> Three<T>(int first, Func<int, T> element)
+        {
+            var value = new Three<T>();
+            for (int i = 0; i < 3; i++) value[i] = element(first + i);
+            return value;
+        }
+
+        /// <summary>A <see cref="RawRepeated"/> whose every element depends on <paramref name="i"/>.</summary>
+        private static unsafe RawRepeated Repeated(int i)
+        {
+            var value = new RawRepeated
+            {
+                A = (byte)i, Pairs = Three(i, j => new Pair2 { A = (byte)j, B = -j }),
+                Nested = Three(i, j => Three(j, k => (long)k << 33)),
+            };
+            for (int j = 0; j < 5; j++) value.Numbers[j] = (short)(i - j);
+            return value;
+        }
+
+        /// <summary>A <see cref="RawRepeatedChecked"/> of <paramref name="i"/>, some of its nullables null.</summary>
+        private static unsafe RawRepeatedChecked RepeatedChecked(int i)
+        {
+            var value = new RawRepeatedChecked
+            {
+                A = (byte)i, Maybe = Three<long?>(i, j => j % 2 == 0 ? -j : null),
+                Dates = Three(i, j => DateTime.UnixEpoch.AddDays(j)), Decimals = Three(i, j => j / 7m),
+            };
+            for (int j = 0; j < 3; j++) value.Flags[j] = (i + j) % 2 == 0;
+            return value;
+        }
+
+        private static unsafe RepeatedMembers RepeatedMembers(int i)
+        {
+            var value = new RepeatedMembers { Name = i % 3 == 2 ? null : "m" + i, Raw = Repeated(i), Last = ~i };
+            for (int j = 0; j < 3; j++) value.Flags[j] = (i + j) % 2 == 0;
+            for (int j = 0; j < 2; j++) value.Numbers[j] = (long)(i + j) << 35;
+            return value;
+        }
 
         /// <summary>A <see cref="RawBcl"/> whose every field depends on <paramref name="i"/>.</summary>
         public static RawBcl Bcl(int i) => new()
@@ -115,6 +158,7 @@ namespace Nino.Fuzz
             ById = Enumerable.Range(0, 4).ToDictionary(i => i, Flags),
             Bcl = Bcl(9), Bcls = Enumerable.Range(0, 3).Select(Bcl).ToArray(),
             ByTuple = Enumerable.Range(0, 3).ToDictionary(i => (i, -(long)i), Bcl),
+            Repeated = RepeatedChecked(2), Repeats = Enumerable.Range(0, 5).Select(RepeatedChecked).ToArray(), MaybeFlags = Three(3, Flags),
             Dates = Enumerable.Range(0, 9).ToDictionary(i => (long)i, i => new DateTime(2026, 11, 7).AddDays(i)),
         };
 

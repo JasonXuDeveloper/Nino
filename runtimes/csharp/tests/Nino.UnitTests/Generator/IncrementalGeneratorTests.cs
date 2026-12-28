@@ -624,6 +624,8 @@ public class Outer<T>
 [NinoType] public class DispatchAlias<__CS> { public __CS Value; }
 [NinoType] public sealed class DispatchAliasLeaf : DispatchAlias<int> { public short Tail; }
 [NinoType(includeNonPublicMembers: true)] public partial class Hidden { private int _secret; public int Get() => _secret; }
+[NinoType] public unsafe struct Buffers { public fixed int Values[3]; public fixed bool Flags[2]; public string Name; }
+[NinoType(includeNonPublicMembers: true)] public unsafe partial struct HiddenBuffers { private fixed int _values[3]; private fixed bool _flags[2]; public string Name; }
 public class Tree : System.Collections.Generic.List<Tree> { }
 [NinoType] public class Forest { public Tree Root; }
 public static class Calls

@@ -9,6 +9,7 @@ const (
 	idBoxPoints          int32 = -1116656767 // Conformance.Box<System.Collections.Generic.List<Conformance.Point>>, 0xBD712B81
 	idBoxString          int32 = -110345065  // Conformance.Box<System.String>, 0xF96C4497
 	idBoxVec2            int32 = -1580784064 // Conformance.Box<Conformance.Vec2>, 0xA1C72640
+	idBufferedLabel      int32 = 1375210377  // Conformance.BufferedLabel, 0x51F80B89
 	idBytes              int32 = 1087255839  // Conformance.Bytes, 0x40CE351F
 	idCat                int32 = -1384569984 // Conformance.Cat, 0xAD792380
 	idChain              int32 = -2126005709 // Conformance.Chain, 0x8147BA33
@@ -21,9 +22,12 @@ const (
 	idEmptyStruct        int32 = 413335892   // Conformance.EmptyStruct, 0x18A30154
 	idEnums              int32 = 1206893526  // Conformance.Enums, 0x47EFBBD6
 	idFloats             int32 = 889504333   // Conformance.Floats, 0x3504C24D
+	idHoldsBuffers       int32 = -2009264951 // Conformance.HoldsBuffers, 0x883D0CC9
+	idHoldsInline        int32 = 1571891987  // Conformance.HoldsInline, 0x5DB12B13
 	idIShape             int32 = 2093204672  // Conformance.IShape, 0x7CC3C4C0
 	idInner              int32 = -1898071576 // Conformance.Inner, 0x8EDDB9E8
 	idIntegers           int32 = 347943379   // Conformance.Integers, 0x14BD31D3
+	idKeyedBuffers       int32 = 499623547   // Conformance.KeyedBuffers, 0x1DC7A67B
 	idKeyedChain         int32 = -872576427  // Conformance.KeyedChain, 0xCBFD8A55
 	idKeyedHolder        int32 = 2143134216  // Conformance.KeyedHolder, 0x7FBDA208
 	idKeyedStruct        int32 = 1686252215  // Conformance.KeyedStruct, 0x64822AB7
@@ -45,6 +49,7 @@ const (
 	idPlain              int32 = 824449116   // Conformance.Plain, 0x3124185C
 	idPoint              int32 = -1773443910 // Conformance.Point, 0x964B64BA
 	idPuppy              int32 = -1808724502 // Conformance.Puppy, 0x94310DEA
+	idQuad               int32 = -1695390585 // Conformance.Quad, 0x9AF26487
 	idRawOptional        int32 = 471508404   // Conformance.RawOptional, 0x1C1AA5B4
 	idRawOptionals       int32 = 259839135   // Conformance.RawOptionals, 0x0F7CD49F
 	idRecordChain        int32 = 552666118   // Conformance.RecordChain, 0x20F10406
@@ -81,6 +86,7 @@ var typeNames = map[int32]string{
 	idBoxPoints:          "Conformance.Box<System.Collections.Generic.List<Conformance.Point>>",
 	idBoxString:          "Conformance.Box<System.String>",
 	idBoxVec2:            "Conformance.Box<Conformance.Vec2>",
+	idBufferedLabel:      "Conformance.BufferedLabel",
 	idBytes:              "Conformance.Bytes",
 	idCat:                "Conformance.Cat",
 	idChain:              "Conformance.Chain",
@@ -93,9 +99,12 @@ var typeNames = map[int32]string{
 	idEmptyStruct:        "Conformance.EmptyStruct",
 	idEnums:              "Conformance.Enums",
 	idFloats:             "Conformance.Floats",
+	idHoldsBuffers:       "Conformance.HoldsBuffers",
+	idHoldsInline:        "Conformance.HoldsInline",
 	idIShape:             "Conformance.IShape",
 	idInner:              "Conformance.Inner",
 	idIntegers:           "Conformance.Integers",
+	idKeyedBuffers:       "Conformance.KeyedBuffers",
 	idKeyedChain:         "Conformance.KeyedChain",
 	idKeyedHolder:        "Conformance.KeyedHolder",
 	idKeyedStruct:        "Conformance.KeyedStruct",
@@ -117,6 +126,7 @@ var typeNames = map[int32]string{
 	idPlain:              "Conformance.Plain",
 	idPoint:              "Conformance.Point",
 	idPuppy:              "Conformance.Puppy",
+	idQuad:               "Conformance.Quad",
 	idRawOptional:        "Conformance.RawOptional",
 	idRawOptionals:       "Conformance.RawOptionals",
 	idRecordChain:        "Conformance.RecordChain",

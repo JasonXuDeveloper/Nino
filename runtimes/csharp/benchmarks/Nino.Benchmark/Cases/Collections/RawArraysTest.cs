@@ -1,5 +1,8 @@
 using System;
 using System.Linq;
+#if !NINO_BENCH_V3
+using P = Nino.Benchmark.Proto;
+#endif
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -12,26 +15,26 @@ namespace Nino.Benchmark;
 ///    elements, the padding in memory left out on the wire; and 1,000 objects of a generic [NinoType] against its
 ///    non-generic twin (<see cref="Box{T}"/> over long, <see cref="LongBox"/>);
 ///  - Rust's: 10,000 doubles and 10,000 ints.
-/// Against MemoryPack (which copies the tuples with their padding), MessagePack, protobuf-net and LuminPack. The timed
-/// methods are RawArraysTest.Cases.g.cs (Adapters/, runtimes/csharp/tools/BenchGen); the v3 build times Nino 3.3.13
-/// and MemoryPack on the same values.
+/// Against MemoryPack (which copies the tuples with their padding), MessagePack, protobuf-net, Google.Protobuf and
+/// LuminPack. The timed methods are RawArraysTest.Cases.g.cs (Adapters/, runtimes/csharp/tools/BenchGen); the v3 build
+/// times Nino 3.3.13 and MemoryPack on the same values.
 /// </summary>
-[BenchCase("IntLongPairs32")]
-[BenchCase("IntLongPairs1000")]
-[BenchCase("IntLongPairs100000", Quick = true)]
-[BenchCase("ByteIntPairs32")]
-[BenchCase("ByteIntPairs1000")]
-[BenchCase("ByteIntPairs100000")]
-[BenchCase("FiveTuples32")]
-[BenchCase("FiveTuples1000")]
-[BenchCase("FiveTuples100000")]
-[BenchCase("PaddedRaws32")]
-[BenchCase("PaddedRaws1000", Quick = true)]
-[BenchCase("PaddedRaws100000")]
-[BenchCase("Doubles10000")]
-[BenchCase("Ints10000")]
-[BenchCase("GenericBoxes")]
-[BenchCase("LongBoxes")]
+[BenchCase("IntLongPairs32", Proto = "IntLongPairList")]
+[BenchCase("IntLongPairs1000", Proto = "IntLongPairList")]
+[BenchCase("IntLongPairs100000", Quick = true, Proto = "IntLongPairList")]
+[BenchCase("ByteIntPairs32", Proto = "ByteIntPairList")]
+[BenchCase("ByteIntPairs1000", Proto = "ByteIntPairList")]
+[BenchCase("ByteIntPairs100000", Proto = "ByteIntPairList")]
+[BenchCase("FiveTuples32", Proto = "FiveTupleList")]
+[BenchCase("FiveTuples1000", Proto = "FiveTupleList")]
+[BenchCase("FiveTuples100000", Proto = "FiveTupleList")]
+[BenchCase("PaddedRaws32", Proto = "PaddedRawList")]
+[BenchCase("PaddedRaws1000", Quick = true, Proto = "PaddedRawList")]
+[BenchCase("PaddedRaws100000", Proto = "PaddedRawList")]
+[BenchCase("Doubles10000", Proto = "DoubleList")]
+[BenchCase("Ints10000", Proto = "IntList")]
+[BenchCase("GenericBoxes", Proto = "GenericBoxList")]
+[BenchCase("LongBoxes", Proto = "LongBoxList")]
 [BenchClass(Buffer = "4 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
 [NinoJob]
 public partial class RawArraysTest

@@ -1,0 +1,15 @@
+{
+  "case": "presence-fixed-buffer-bool-ff",
+  "type": "Conformance.BufferedLabel",
+  "category": "presence",
+  "expected": "error",
+  "exercises": "struct-root-fixed-buffer-members (not raw) with the second bool of Flags, its last byte, 0xff.",
+  "size": 11,
+  "layouts": {
+    "Conformance.BufferedLabel": "format=Positional; header=None; trackReferences=false; raw=false; id=0x51F80B89; deferrable=false; members=Id:byte:raw(1);Values:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

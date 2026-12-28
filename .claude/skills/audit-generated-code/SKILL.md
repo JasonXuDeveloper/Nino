@@ -3,6 +3,7 @@ name: audit-generated-code
 description: "Audit what the generators write - the C# formatters, registrations and interceptors Nino.Generator emits, and the TypeScript, Go and Rust nino-gen writes - for readable text (no dead locals, no repeated qualified names, values said once), for size (build time, package size), and for the machine code it compiles to (inlined to one method, no spills, block copies and vector paths taken). Use when changing an emitter or a template, when generated code is slow, large or hard to read, or when a type's serializer is slower than a hand-written one. Triggers: Generation/Emit, *.g.cs, EmitCompilerGeneratedFiles, generated code, generated formatter, global::, alias, IL, BodyEmitter, DispatchEmitter, FormatterTraitsOf, EndRegion, PatchLength, CodeWriter, WithAliases, Templates/*.sbn, nino_types.go, nino_types.rs, nino_types.ts, NINO_UPDATE_GENERATED, 生成代码, 生成的代码, 生成产物, 别名, 生成的读写路径."
 metadata:
   internal: true
+  triggers: "会生成什么, 生成什么样, 生成的 C#, 生成代码的大小"
 ---
 
 # Generated code audit

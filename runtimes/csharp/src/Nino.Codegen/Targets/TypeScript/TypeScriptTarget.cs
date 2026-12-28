@@ -32,7 +32,7 @@ namespace Nino.Codegen.Targets
         private readonly Dictionary<SlotModel, TsSlot> _slotByModel = new();
         private readonly List<TsSlot> _slots = new();
         private TypeModel? _context;
-        // Whether a member is an `object`: the unions are then registered in the module's subtypes too.
+        // Whether a value may be an `object`: the unions are then registered in the module's subtypes too.
         private bool _usesObject;
 
         public TypeScriptTarget(CodegenModel model, TypeScriptOptions options) : base(model) => _options = options;
@@ -79,11 +79,8 @@ namespace Nino.Codegen.Targets
             // Abstract generic classes and generic interfaces have no codec: their closed types are slots.
             var generics = layouts.Where(t => t.IsGenericDefinition && t.IsConcrete).OrderBy(Name, StringComparer.Ordinal)
                 .Select(t => new TsClass(this, t)).ToList();
-            // Every member shaped, so every codec the module and the generic codecs build is known.
-            foreach (var c in classes.Concat(generics))
-                _ = c.Derived;
             // The roots, shaped before the slots and closed types they meet are named.
-            var roots = ShapeRoots(r => Shape(r.Value)).Select(r => new TsRoot(r.Root, r.Shape)).ToList();
+            var roots = _roots.Select(r => new TsRoot(r, Shape(r.Value))).ToList();
             foreach (var slot in _slotClosed)
                 slot.Shape = ClosedShape(slot.Closed);
             // The slots' closed types are named; a slot's own codec is shaped once all are.
@@ -108,6 +105,7 @@ namespace Nino.Codegen.Targets
             renderer.Set("registered", registered);
             renderer.Set("codecs", codecs);
             renderer.Set("roots", roots);
+            renderer.Set("named", _namedCollections.OrderBy(n => n.Name, StringComparer.Ordinal).ToList());
             renderer.Set("generics", generics);
             renderer.Set("closed", _closed);
             renderer.Set("slot_closed", _slotClosed);
@@ -152,11 +150,7 @@ namespace Nino.Codegen.Targets
         }
 
         /// <summary>The enums and raw structs met while checking stay; the codecs and slots are shaped again.</summary>
-        protected override void ResetResolved()
-        {
-            ResetCodecs();
-            _structOpens.Clear();
-        }
+        protected override void ResetResolved() => ResetCodecs();
 
         private void ResetCodecs()
         {
@@ -165,6 +159,7 @@ namespace Nino.Codegen.Targets
             _closed.Clear();
             _slotByModel.Clear();
             _slots.Clear();
+            _namedCollections.Clear();
         }
 
         protected override void ShapeClosed(ClosedTypeModel closed) => ClosedShape(closed);
@@ -178,7 +173,7 @@ namespace Nino.Codegen.Targets
         /// </summary>
         private TsShape ClosedShape(ClosedTypeModel closed) => new("generic")
         {
-            Type = closed.Definition, Items = closed.Value.Arguments.Select(Shape).ToList(), Opens = true,
+            Type = closed.Definition, Items = closed.Value.Arguments.Select(Shape).ToList(),
             Header = closed.Definition.Header == HeaderKind.None ? "none" : "null",
             Slots = closed.Value.SlotArguments.Select(Shape).ToList(),
         };
@@ -190,11 +185,12 @@ namespace Nino.Codegen.Targets
         /// </summary>
         private void NameClosed(List<TypeModel> layouts)
         {
-            bool usesObject = _usesObject =
-                layouts.Any(t => !t.Raw && t.Members.Any(m => m.Value.Walk().Any(v => v.Kind == ValueKind.Object)));
+            var values = layouts.Where(t => !t.Raw).SelectMany(CodegenModel.OwnValues)
+                .Concat(_roots.Select(r => r.Value)).ToList();
+            bool usesObject = _usesObject = values.Any(v => v.Walk().Any(held => held.Kind == ValueKind.Object));
             var used = new HashSet<string>(Names, StringComparer.Ordinal);
-            // The slots of closed generic types the supported types hold, through the codecs they build too.
-            var slots = UsedSlots(layouts);
+            // The slots of closed generic types the supported types and the roots hold, through the codecs they build too.
+            var slots = UsedSlots(values);
             foreach (var closed in _model.ClosedTypes.Where(c => _closedSupported.Contains(c) && (usesObject ||
                          layouts.Any(t => t.Header == HeaderKind.TypeId && t.ClosedAssignable.Contains(c)) ||
                          slots.Any(slot => slot.ClosedAssignable.Contains(c)))))
@@ -207,25 +203,24 @@ namespace Nino.Codegen.Targets
         }
 
         /// <summary>
-        /// The slots of closed generic types (<see cref="CodegenModel.Slots"/>) a value of the supported types may be
-        /// read through: those their members hold, and those the codecs of the closed types in them need, until no
-        /// more are added.
+        /// The slots of closed generic types (<see cref="CodegenModel.Slots"/>) <paramref name="values"/> may be read
+        /// through: those they hold, and those the codecs of the closed types in them need, until no more are added.
         /// </summary>
-        private HashSet<SlotModel> UsedSlots(List<TypeModel> layouts)
+        private HashSet<SlotModel> UsedSlots(IEnumerable<ValueModel> values)
         {
             var slots = new HashSet<SlotModel>();
-            var values = new Queue<ValueModel>(layouts.Where(t => !t.Raw).SelectMany(CodegenModel.OwnValues));
+            var pending = new Queue<ValueModel>(values);
             var closedSeen = new HashSet<ClosedTypeModel>();
-            while (values.Count != 0)
+            while (pending.Count != 0)
             {
-                foreach (var value in values.Dequeue().Walk())
+                foreach (var value in pending.Dequeue().Walk())
                 {
                     foreach (var argument in value.SlotArguments)
-                        values.Enqueue(argument);
+                        pending.Enqueue(argument);
                     if (value.Slot is not { } slot || !_supported.Contains(slot.Definition) || !slots.Add(slot))
                         continue;
                     foreach (var closed in slot.ClosedAssignable.Where(c => _closedSupported.Contains(c) && closedSeen.Add(c)))
-                        values.Enqueue(closed.Value);
+                        pending.Enqueue(closed.Value);
                 }
             }
 
@@ -256,6 +251,8 @@ namespace Nino.Codegen.Targets
                     BaseShape(type, type.BaseValue);
             }
         }
+
+        protected override object ShapeValue(ValueModel value) => Shape(value);
 
         /// <summary>The concrete types of <paramref name="types"/> written behind a type id.</summary>
         private IEnumerable<TypeModel> Registered(IEnumerable<TypeModel> types) =>
@@ -301,20 +298,22 @@ namespace Nino.Codegen.Targets
         /// </summary>
         private string Helper(TsShape shape, string mode)
         {
-            if (mode == "readinto" && (shape.Kind == "grid" || shape.ArrayType != null))
+            // Only an array, a set or a map has a function of its own to read into.
+            if (mode == "readinto" && (shape.Kind is not ("seq" or "map") || shape.ArrayType != null))
                 mode = "read";
             string key = mode + ":" + shape.Identity;
             if (_helperByKey.TryGetValue(key, out var helper))
                 return helper.Name;
-            // The functions the value's code calls come first.
+            // The functions the value's code calls come first. What a set or a map holds is read new.
+            string renewed = mode == "write" ? mode : "read";
             switch (shape.Kind)
             {
                 case "seq" or "grid" when !shape.Element!.Fixed:
-                    Touch(shape.Element, mode);
+                    Touch(shape.Element, shape.Set ? renewed : mode);
                     break;
                 case "map" when !(shape.Key!.Fixed && shape.Value!.Fixed):
-                    Touch(shape.Key, mode);
-                    Touch(shape.Value!, mode);
+                    Touch(shape.Key, renewed);
+                    Touch(shape.Value!, renewed);
                     break;
             }
 
@@ -344,6 +343,7 @@ namespace Nino.Codegen.Targets
                 case "map":
                 case "grid":
                 case "rawnullable":
+                case "rawarray":
                 case "fixedtuple":
                     Helper(shape, mode);
                     break;
@@ -352,7 +352,7 @@ namespace Nino.Codegen.Targets
                     break;
                 case "tuple":
                     foreach (var item in shape.Items)
-                        Touch(item, mode);
+                        Touch(item, mode == "write" ? mode : "read");
                     break;
             }
         }

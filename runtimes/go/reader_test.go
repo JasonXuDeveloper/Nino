@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -552,6 +553,27 @@ func TestPrimitiveBlocks(t *testing.T) {
 	if b[1] != 2 || u8[1] != 4 {
 		t.Fatal("bytes")
 	}
+	// A failed read gives zeros, as every read after a failure.
+	old := []int32{7, 7}
+	expectCode(t, hx("01000000"), CodeEndOfData, func(r *Reader) { ReadPrimitivesInto(r, old) })
+	if old[0] != 0 || old[1] != 0 {
+		t.Fatal(old)
+	}
+	// In a block taken by the caller: bytes after the values stay, and a block too short for them changes nothing.
+	b = []byte{9, 9, 9, 9, 9}
+	PutPrimitives(b, []E16{1, -1})
+	expectBytes(t, b, "0100 FFFF 09")
+	PutPrimitives(b[:3], []E16{7, 7})
+	expectBytes(t, b, "0100 FFFF 09")
+	pair := [2]E16{5, 5}
+	PrimitivesAt(b[:3], pair[:])
+	if pair != [2]E16{5, 5} {
+		t.Fatal(pair)
+	}
+	PrimitivesAt(b, pair[:])
+	if pair != [2]E16{1, -1} {
+		t.Fatal(pair)
+	}
 	expectCode(t, hx("02000000 01000000"), CodeInvalidLength, func(r *Reader) { ReadPrimitives[int32](r) })
 	expectBytes(t, encode(t, func(w *Writer) { WriteBools(w, []bool{true, false}) }), "02000000 0100")
 	if v := ReadBools(NewReader(hx("02000000 0100"))); len(v) != 2 || !v[0] || v[1] {
@@ -682,6 +704,12 @@ func TestFixedAndShape(t *testing.T) {
 		t.Fatal("65535 x 0", s, r.Err())
 	}
 	expectBytes(t, encode(t, func(w *Writer) { w.WriteShape(2, 3) }), "02000000 03000000")
+	// .NET's int[1,1,2,1,1]{7,8}: a rank past the four Nino.Core has formatters of their own for.
+	r = NewReader(hx("01000000 01000000 02000000 01000000 01000000 07000000 08000000"))
+	if s, ok = r.ReadShape(5, 4); !ok || s.Total != 2 || !slices.Equal(s.Dims, []int{1, 1, 2, 1, 1}) {
+		t.Fatal("rank 5", s, r.Err())
+	}
+	expectCode(t, hx("01000000"), CodeInvalidValue, func(r *Reader) { r.ReadShape(1, 1) })
 }
 
 func TestTypeID(t *testing.T) {

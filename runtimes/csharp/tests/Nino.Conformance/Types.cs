@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core;
 
@@ -734,7 +735,7 @@ namespace Conformance
 
     // ------------------------------------------------------------------ self-nesting collections
 
-    /// <summary>A collection of itself: no class body in between, so nothing counts its depth but the stack.</summary>
+    /// <summary>A collection of itself: no class body in between, so its formatter counts each level (spec §9.9).</summary>
     public class Tree : List<Tree>
     {
     }
@@ -981,6 +982,186 @@ namespace Conformance
         public List<HashSet<int?>> Nested;
         public Dictionary<int, long?> Values;
         public List<KeyValuePair<int, int?>> Pairs;
+    }
+}
+
+namespace Conformance
+{
+    // ------------------------------------------------------------------ one field that stands for several (spec 5.2)
+
+    // An [InlineArray(N)] struct declares one field for its N elements; a `fixed T X[N]` field is a struct the compiler
+    // makes, with one field. Their elements lie one after another, one element's size apart, with no count.
+
+    [InlineArray(3)]
+    public struct ThreeInts
+    {
+        public int Item;
+    }
+
+    /// <summary>One element, which is still an array of one.</summary>
+    [InlineArray(1)]
+    public struct OneLong
+    {
+        public long Item;
+    }
+
+    /// <summary>Elements with padding: 7 zeroed bytes in each.</summary>
+    [InlineArray(2)]
+    public struct TwoPadded
+    {
+        public Padded Item;
+    }
+
+    /// <summary>An inline array of inline arrays: 24 bytes.</summary>
+    [InlineArray(2)]
+    public struct TwoThrees
+    {
+        public ThreeInts Item;
+    }
+
+    /// <summary>A short, a bool and a byte of padding.</summary>
+    public struct Flagged
+    {
+        public short Id;
+        public bool On;
+    }
+
+    [InlineArray(3)]
+    public struct ThreeFlagged
+    {
+        public Flagged Item;
+    }
+
+    /// <summary>Elements that may be absent: 8 bytes each, as an int?[]'s.</summary>
+    [InlineArray(3)]
+    public struct ThreeMaybe
+    {
+        public int? Item;
+    }
+
+    [InlineArray(2)]
+    public struct TwoPrices
+    {
+        public decimal Item;
+    }
+
+    [InlineArray(2)]
+    public struct TwoKinds
+    {
+        public EU8 Item;
+    }
+
+    /// <summary>7 bytes, aligned to 4: the elements of an inline array of it are 7 bytes apart.</summary>
+    [NinoType]
+    [StructLayout(LayoutKind.Sequential, Size = 7)]
+    public struct Seven
+    {
+        public int A;
+    }
+
+    /// <summary>40 bytes, 5 times a struct holding one: the elements at 0, 7, 14, 21 and 28, then 5 of padding.</summary>
+    [NinoType]
+    [InlineArray(5)]
+    public struct FiveSevens
+    {
+        public Seven Item;
+    }
+
+    /// <summary>A [NinoType] that is an inline array: raw, 16 bytes.</summary>
+    [NinoType]
+    [InlineArray(4)]
+    public struct Quad
+    {
+        public float Item;
+    }
+
+    /// <summary>Raw, holding an inline array between other fields: 20 bytes.</summary>
+    [NinoType]
+    public struct HoldsInline
+    {
+        public byte Before;
+        public ThreeInts Values;
+        public int After;
+    }
+
+    [NinoType]
+    public sealed class InlineArrays
+    {
+        public ThreeInts Ints;
+        public OneLong One;
+        public TwoPadded Padded;
+        public TwoThrees Nested;
+        public ThreeFlagged Flagged;
+        public ThreeMaybe Maybe;
+        public TwoPrices Prices;
+        public TwoKinds Kinds;
+        public FiveSevens Sevens;
+        public Quad Quad;
+        public HoldsInline Holds;
+        public ThreeInts[] IntsArray;
+        public ThreeFlagged[] FlaggedArray;
+        public List<TwoPadded> PaddedList;
+        public Quad[] Quads;
+        public List<HoldsInline> HoldsList;
+        public ThreeInts?[] MaybeArray;
+        public Dictionary<int, HoldsInline> ByKey;
+    }
+
+    /// <summary>Raw, holding buffers between other fields: a byte, 3 shorts at 2, 2 bools at 8, a long at 16.</summary>
+    [NinoType]
+    public unsafe struct HoldsBuffers
+    {
+        public byte Before;
+        public fixed short Values[3];
+        public fixed bool Flags[2];
+        public long After;
+    }
+
+    /// <summary>Longer buffers, which a reader copies as a block where it reads the few of a short one one by one.</summary>
+    public unsafe struct LongBuffers
+    {
+        public fixed char Text[4];
+        public fixed byte Hash[80];
+        public fixed double Weights[2];
+    }
+
+    /// <summary>A raw struct in a raw struct, each with repeated fields of its own.</summary>
+    public struct HoldsBoth
+    {
+        public byte Tag;
+        public HoldsBuffers Buffers;
+        public HoldsInline Inline;
+    }
+
+    /// <summary>Not raw (holds a string): member by member, a buffer's elements one after another without padding.</summary>
+    [NinoType]
+    public unsafe struct BufferedLabel
+    {
+        public byte Id;
+        public fixed short Values[3];
+        public string Name;
+        public fixed bool Flags[2];
+    }
+
+    [NinoType(format: NinoFormat.Keyed)]
+    public unsafe struct KeyedBuffers
+    {
+        public fixed int Values[3];
+        public string Name;
+    }
+
+    [NinoType]
+    public sealed class FixedBuffers
+    {
+        public HoldsBuffers Raw;
+        public LongBuffers Long;
+        public HoldsBoth Both;
+        public BufferedLabel Label;
+        public KeyedBuffers Keyed;
+        public HoldsBuffers[] RawArray;
+        public List<LongBuffers> LongList;
+        public BufferedLabel[] Labels;
+        public List<KeyedBuffers> KeyedList;
     }
 }
 

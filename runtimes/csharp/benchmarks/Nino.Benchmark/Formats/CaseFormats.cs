@@ -1,63 +1,22 @@
 using System.Collections.Generic;
-using System.Numerics;
 using Nino.Benchmark.Workloads;
 using ProtoBuf;
 
 #nullable disable
 namespace Nino.Benchmark;
 
-// What Google.Protobuf and System.Text.Json need for SimpleTest's, PolymorphicTest's and NullableTest's data and
-// CollectionsTest's nullable collections (the v4 build only).
+// The protobuf-net contracts of the cases whose own types are not enough (the v4 build only): Google.Protobuf's
+// messages (cases.proto, ProtoFile.Cases) are generated from them and from the models.
 
-// Google.Protobuf: protobuf-net writes an array at the top level as the repeated field 1 of a message; these contracts
-// name that message, so cases.proto (ProtoFile.Cases) has a message for each array case.
-
+/// <summary>
+/// What protobuf-net writes for a value at the top level that is no message (an array, a collection, a map, a string):
+/// a message with the value as field 1. BenchGen names it for each case whose <see cref="BenchCaseAttribute.Proto"/>
+/// is no contract of its own (<see cref="ProtoFile.TopLevel{T}"/>).
+/// </summary>
 [ProtoContract]
-public sealed class SimpleClassList : IProtoWrapper
+public sealed class TopLevelMessage<T>
 {
-    [ProtoMember(1)] public SimpleClass[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract]
-public sealed class SimpleStructList : IProtoWrapper
-{
-    [ProtoMember(1)] public SimpleStruct[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract]
-public sealed class VectorList : IProtoWrapper
-{
-    [ProtoMember(1)] public Vector4[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract]
-public sealed class PolymorphicFooList : IProtoWrapper
-{
-    [ProtoMember(1)] public PolymorphicFooBase[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract]
-public sealed class PolymorphicClassList : IProtoWrapper
-{
-    [ProtoMember(1)] public PolymorphicClassBase[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class NullableFieldsList : IProtoWrapper
-{
-    [ProtoMember(1)] public NullableFields[] Items;
-
-    object IProtoWrapper.Content => Items;
+    [ProtoMember(1)] public T Items;
 }
 
 // CollectionsTest's nullable collections. Protobuf has no null in a repeated field (protobuf-net throws on one: "An
@@ -92,9 +51,8 @@ public sealed class NullableDecimalList : IProtoWrapper
 
 /// <summary>
 /// CollectionsTest's other collections of <c>int?</c> (CollectionsTest.NullableCollections.cs), one contract for every
-/// collection type protobuf-net writes as a repeated field: <see cref="NullableIntList"/> around
-/// <typeparamref name="TCollection"/>. Not in cases.proto: Google.Protobuf has one repeated field for every sequence,
-/// so its case of each would be NullableInts' again.
+/// collection type protobuf-net writes as a repeated field. Google.Protobuf has one repeated field for every sequence,
+/// so the message of each is <see cref="NullableIntList"/>.
 /// </summary>
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
 public sealed class NullableIntsIn<TCollection> : IProtoWrapper
@@ -105,21 +63,12 @@ public sealed class NullableIntsIn<TCollection> : IProtoWrapper
 }
 
 // NullableTest's string[] with nulls: a null string is wrapped as the collections' nulls are (Level300:
-// google.protobuf.StringValue); and its raw struct with nullable members in an array (RawNullable, Level300 as
-// NullableFields), named for cases.proto.
+// google.protobuf.StringValue).
 
 [ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
 public sealed class NullableStringList : IProtoWrapper
 {
     [ProtoMember(1), NullWrappedValue] public string[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
-
-[ProtoContract, CompatibilityLevel(CompatibilityLevel.Level300)]
-public sealed class RawNullableList : IProtoWrapper
-{
-    [ProtoMember(1)] public RawNullable[] Items;
 
     object IProtoWrapper.Content => Items;
 }
@@ -152,16 +101,8 @@ public sealed class OptionalSimpleStructList : IProtoWrapper
     object IProtoWrapper.Content => Items;
 }
 
-// NullableTest's ManagedStruct (a struct with a string) and CollectionsTest's Vec3?[] (the workloads' Vec3): the same
-// contracts as SimpleStruct's, a list that names the top-level array and an optional field for a nullable struct.
-
-[ProtoContract]
-public sealed class ManagedStructList : IProtoWrapper
-{
-    [ProtoMember(1)] public ManagedStruct[] Items;
-
-    object IProtoWrapper.Content => Items;
-}
+// NullableTest's ManagedStruct? (a struct with a string) and CollectionsTest's Vec3?[] (the workloads' Vec3): the same
+// contracts as SimpleStruct?'s.
 
 [ProtoContract]
 public struct OptionalManagedStruct : IProtoWrapper

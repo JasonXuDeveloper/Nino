@@ -67,15 +67,17 @@ namespace Nino.Core.Internal
         {
             if (absent != null)
             {
+                // Where each bool is checked, by its offset (the first of two that overlap).
+                var bools = new Dictionary<int, int>();
+                for (int at = checks.Count - 2; at >= 0; at -= 2)
+                    if (checks[at + 1] == NinoValueChecks.Bool)
+                        bools[checks[at]] = at;
                 for (int i = 0; i < absent.Length; i += 3)
                 {
                     int flag = absent[i];
-                    // A slot check includes its bool. Reuse the field's position in the check list where possible.
-                    int at = 0;
-                    while (at < checks.Count && (checks[at] != flag || checks[at + 1] != NinoValueChecks.Bool))
-                        at += 2;
                     int kind = NinoValueChecks.Slot | i << NinoValueChecks.KindBits;
-                    if (at < checks.Count)
+                    // A slot check includes its bool. Reuse the field's position in the check list where possible.
+                    if (bools.Remove(flag, out int at))
                         checks[at + 1] = kind;
                     else
                     {
@@ -115,9 +117,16 @@ namespace Nino.Core.Internal
                 first = 1;
             }
 
-            for (int i = first; i < fields.Count; i++)
-                if (!AddChecks(fields[i].Key, offset + fields[i].Value, checks))
+            for (int i = first, last = 0; i < fields.Count; i++)
+            {
+                int start = checks.Count;
+                if (i > first && fields[i].Key == fields[i - 1].Key)
+                    AddMoved(checks, last, 2, fields[i].Value - fields[i - 1].Value);
+                else if (!AddChecks(fields[i].Key, offset + fields[i].Value, checks))
                     return false;
+                last = start;
+            }
+
             return true;
         }
 

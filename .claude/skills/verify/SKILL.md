@@ -3,6 +3,7 @@ name: verify
 description: "The full Nino gate before anything reaches main or the test branch - build, the unit test matrix, runtime internals, AOT, fuzz, conformance, Go/Rust/TypeScript checks, codegen, actionlint, agent instructions, the docs site - then landing through a pull request and how the owner cuts a release. Use before opening a pull request to main or pushing to the test branch, after landing other branches, and before a release. Triggers: push, pull request, PR, landing, land on main, merge to main, fast-forward, cherry-pick, release, \"is it ready\", all checks, 合入, 合进, 提 PR, 合并 PR, 合到 main, 分支能不能合, 推送, 推到, 发版, 发布, 全部检查."
 metadata:
   internal: true
+  triggers: "合并, 能合并, 能合, merge the PR, PR 合, 合好"
 ---
 
 # Verify

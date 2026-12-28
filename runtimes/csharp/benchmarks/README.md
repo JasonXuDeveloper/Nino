@@ -149,10 +149,12 @@ The scripts that read reports (`readme.py`, `ab.py`, `merge_reports.py`, `releas
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` runs these classes (BenchmarkDotNet categories in parentheses). Every one compares Nino with
 MemoryPack, and with MessagePack and protobuf-net wherever they can write the same data (see
-[MessagePack and protobuf-net](#messagepack-and-protobuf-net)); `SimpleTest`, `PolymorphicTest`, `NullableTest`,
-`CollectionsTest`'s nullable collections and `WorkloadTest` also with Google.Protobuf and System.Text.Json (see [Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)); every class that declares its cases
-(see [Cases and adapters](#cases-and-adapters)) also with LuminPack (see [LuminPack](#luminpack)). All of them land in one joined table, which each release attaches as `dotnet-x64.md` (and
-`dotnet-arm64.md`).
+[MessagePack and protobuf-net](#messagepack-and-protobuf-net)); every class that declares its cases (see
+[Cases and adapters](#cases-and-adapters)) also with LuminPack (see [LuminPack](#luminpack)) and, where the case names
+a Protocol Buffers message, with Google.Protobuf; `SimpleTest`, `PolymorphicTest`, `NullableTest`, `CollectionsTest`'s
+nullable collections and `WorkloadTest` also with System.Text.Json (see
+[Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)). All of them land in one joined table, which
+each release attaches as `dotnet-x64.md` (and `dotnet-arm64.md`).
 
 | Class | What it measures |
 |---|---|
@@ -177,10 +179,9 @@ MemoryPack, and with MessagePack and protobuf-net wherever they can write the sa
 | `UntrustedTest` | Reads with `NinoSettings.Untrusted` on (set before first use; the class runs in a process of its own): `List<CheckedSample>` of 1,000 raw structs whose `DateTime` and `bool` fields Nino checks before copying them (`UntrustedListDeserialize`). Against MemoryPack only, which copies them unchecked; under `--verify` the setting is already frozen and the case reads in trusted mode |
 
 Method names are unique across classes (`<Serializer><Serialize|Deserialize><Case>`, e.g. `NinoSerializeTolerantClass`,
-`MemoryPackDeserializeGraph`, `ProtobufSerializeStackOverflowPage`; the serializers are `Nino`, `MemoryPack`, `MessagePack`,
-`Protobuf` (protobuf-net), `GoogleProtobuf` and `Json` (System.Text.Json), the last two in `SimpleTest`, `PolymorphicTest`,
-`NullableTest`, `CollectionsTest`'s nullable collections and `WorkloadTest`, and `LuminPack`): the documentation site and
-the `Payload` column key rows by method name alone.
+`MemoryPackDeserializeGraph`, `ProtobufSerializeStackOverflowPage`; the serializers are `Nino`, `MemoryPack`,
+`LuminPack`, `MessagePack`, `Protobuf` (protobuf-net), `GoogleProtobuf` and `Json` (System.Text.Json)): the
+documentation site and the `Payload` column key rows by method name alone.
 
 ### Cases and adapters
 
@@ -217,7 +218,8 @@ in, and default to the class's `[BenchClass]`:
 | `MessagePackOptions` | MessagePack's options for the value (a static field: the immutable collections' resolver); MessagePack's methods then come from `MessagePackOptionsAdapter` | none |
 | `Returns` | the deserialize methods' return type (`object` in `BclTypesTest`, whose lazy and enumerable results BenchmarkDotNet would not time) | the value's type |
 | `ReadsNull` | the value is null: the baseline's deserialize method gets `[ReadsNull]` | false |
-| `Proto`, `Json` | Google.Protobuf's message (in the namespace of the file's alias `P`), System.Text.Json's type info: without one, that library has no rows | none |
+| `Proto` | the value's Protocol Buffers message, which Google.Protobuf (in the namespace of the file's alias `P`) and the other platforms' libraries read (see [Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)): without one, none of them has rows | none |
+| `Json` | System.Text.Json's type info: without one, it has no rows | none |
 | `JsonContext` | the source-generated context of `Json` | `CaseJson` |
 | `Old`, `OldProto`, `OldJson` | the previous version's value, message and type info: the deserialize methods read its bytes (`OldBytes`) | none |
 | `InPlace` | read into the object `Setup` read first, with each library that has `DeserializeInto` | false |
@@ -259,7 +261,7 @@ shards for a pull request labeled `benchmark`; and the other platforms' benchmar
 
 `dotnet Nino.Benchmark.dll --write-data [DIR]` writes each of these cases' bytes, `<Case>.nino.bin` and
 `<Case>.protobuf.bin` (protobuf-net's), from the values the benchmarks time, and `cases.json`: each case's .NET type
-(the type its Nino deserialize method returns), whether that is a `[NinoType]`, its Google.Protobuf message, whether it
+(the type its Nino deserialize method returns), whether that is a `[NinoType]`, its Protocol Buffers message, whether it
 is quick and whether its bytes are a previous version, and `roots.txt`, nino-gen's `--roots` for the case types that
 are not `[NinoType]`s, and `generics.txt`, the closed generic `[NinoType]`s the cases' values hold (a reader that
 never writes them registers them first). The Go, Rust and TypeScript benchmarks read them as their cases and look
@@ -386,9 +388,9 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
   the other collections of `int?` go through one generic contract (`NullableIntsIn<TCollection>`, each element wrapped
   as `List<int?>`'s are); protobuf-net has no multi-dimensional array and no `Memory` of anything but bytes, so
   `int?[40, 25]` and `Memory<int?>` have no protobuf-net case. Google.Protobuf reads and writes the messages
-  `cases.proto` has for them; it has one repeated field for every sequence, so the other collections of `int?` have no
-  Google.Protobuf case (each would be `NullableInts` again). `--verify` checks that every
-  library reads the null `SimpleClass` back as null (`[ReadsNull]` on the baseline).
+  `cases.proto` has for them (one repeated field for every sequence: `NullableIntList` is the message of each collection
+  of `int?`). `--verify` checks that every library reads the null `SimpleClass` back as null (`[ReadsNull]` on the
+  baseline).
 - v3 3.3.13 runs the Nino and MemoryPack cases of both (the v3 parts of their generated files; `ManagedStruct`, `Vec3?[]`, `RawNullable`, the strings and the queue,
   set, linked list, `Collection` and concurrent queue of `int?` too; its generator writes no overload for `int?[,]`,
   `Memory<int?>` or `IList<int?>`); v3 has no `NinoNullable<T>` and runs none of the forms below.
@@ -412,33 +414,44 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
 
 ### Google.Protobuf and System.Text.Json
 
-`SimpleTest`, `PolymorphicTest`, `NullableTest` and `WorkloadTest` also measure the two serializers most .NET services
-use by default, in every case of those classes, and in `CollectionsTest`'s nullable collections:
+The two serializers most .NET services use by default join these classes: Google.Protobuf in every declared case
+protobuf-net runs, but for `BclTypesTest`'s (types of .NET alone, which no other platform's benchmark has);
+System.Text.Json in every case of `SimpleTest`, `PolymorphicTest`, `NullableTest` and `WorkloadTest` and in
+`CollectionsTest`'s nullable collections:
 
 - Google.Protobuf 3 writes and reads its own generated messages, as its users do, compiled at build time by the
-  protoc of Grpc.Tools: `Workloads/workloads.proto` for the workloads, `Fixtures/cases.proto` for `SimpleTest`,
-  `PolymorphicTest` and the nullable data (Level300, see [Nullable values](#nullable-values)). Each file is what protobuf-net's contracts of the models generate (`RuntimeTypeModel.GetSchema`,
-  proto3; `ProtoFile` in `Formats/ProtobufModel.cs`): run `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto`
-  in `runtimes/csharp/benchmarks/Nino.Benchmark` after changing a model, and the program checks for stale files before verification or benchmarking. So both libraries write the same messages, and Google.Protobuf's data is parsed from protobuf-net's bytes of
-  the same values outside the timed region. The workload models carry `CompatibilityLevel.Level300` (`DateTime` as
-  `google.protobuf.Timestamp`, `decimal` and `Guid` as strings); `SimpleTest`'s and `PolymorphicTest`'s keep
+  protoc of Grpc.Tools: `Workloads/workloads.proto` for the workloads, `Fixtures/cases.proto` for the other cases. Each
+  file is what protobuf-net's contracts of the models generate (`RuntimeTypeModel.GetSchema`, proto3; `ProtoFile` in
+  `Formats/ProtobufModel.cs`), so both libraries write the same messages, and Google.Protobuf's data is parsed from
+  protobuf-net's bytes of the same values outside the timed region. Go's, Rust's and TypeScript's Protocol Buffers
+  libraries read the same files and bytes.
+- A case names its message (`Proto`). A model's or a contract's own name is its message (`SimpleClass`,
+  `NullableLongList` of `Formats/CaseFormats.cs`); any other name is given to a value that is no message by itself, an
+  array, a collection, a map or a string, which protobuf-net writes as field 1 of a message (`SimpleClassList`,
+  `IntMap`, `Text`; `TopLevelMessage<T>`). A `HashSet<int>`, a `Queue<int>` and an `int[]` are the same message, so
+  their cases share its name (`IntList`). After naming a new message, add it empty (`message IntList {` and `}`) to
+  `Fixtures/cases.proto`, or the generated methods do not build; after that, and after changing a model, build and run
+  `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto` in `runtimes/csharp/benchmarks/Nino.Benchmark`, which
+  writes the files. The program checks for stale ones before verification or benchmarking.
+- The workload models carry `CompatibilityLevel.Level300` (`DateTime` as `google.protobuf.Timestamp`, `decimal` and
+  `Guid` as strings), and so do the nullable data's (see [Nullable values](#nullable-values)); the others keep
   protobuf-net's default, so `cases.proto` imports protobuf-net's `bcl.proto` (`Fixtures/protobuf-net/`, for
-  `bcl.DateTime` and `bcl.Guid`), and an array at the top level is the repeated field 1 of a message
-  (`SimpleClassList`, ...: contracts in `Formats/CaseFormats.cs` that only name it). Subtypes are a `oneof` per level
-  of the hierarchy, as protobuf-net's `[ProtoInclude]` nests them. It writes with
-  `message.WriteTo(IBufferWriter<byte>)` into a reused `ArrayBufferWriter<byte>` and reads with
-  `Parser.ParseFrom(ReadOnlySpan<byte>)`; `--verify` reads its result back through protobuf-net into the model
-  (`ProtobufModel.ReadBack` selects the named contract and unwraps `IProtoWrapper.Content`) and compares it with Nino's. protobuf-net reads the subtype's field before
-  the base's, and Google.Protobuf writes fields in the order of their numbers: a workload type numbers its subtypes
-  from 1 and its own members from 20 (a `oneof` before the base's fields), and the read-back moves every `oneof`
-  field first for the older models, which number their subtypes from 100.
+  `bcl.DateTime` and `bcl.Guid`). Subtypes are a `oneof` per level of the hierarchy, as protobuf-net's `[ProtoInclude]`
+  nests them.
+- Google.Protobuf writes with `message.WriteTo(IBufferWriter<byte>)` into a reused `ArrayBufferWriter<byte>`
+  (`ToByteArray()`, a new `byte[]`, in `FixedSizeTest`) and reads with `Parser.ParseFrom(ReadOnlySpan<byte>)`;
+  `--verify` reads its result back through protobuf-net into the model (`ProtobufModel.ReadBack` selects the named
+  contract and unwraps `IProtoWrapper.Content`) and compares it with Nino's. protobuf-net reads the subtype's field
+  before the base's, and Google.Protobuf writes fields in the order of their numbers: a workload type numbers its
+  subtypes from 1 and its own members from 20 (a `oneof` before the base's fields), and the read-back moves every
+  `oneof` field first for the other models, which number their subtypes after their members.
 - System.Text.Json writes UTF-8 through its source generator (`WorkloadJson` and `CaseJson`, `IncludeFields`, subtypes
   by `[JsonDerivedType]`), with `JsonSerializer.Serialize(Utf8JsonWriter, value, JsonTypeInfo<T>)` into a reused
   `Utf8JsonWriter` (`SkipValidation`, as the serializer's own writers) over an `ArrayBufferWriter<byte>`, and reads with
   `JsonSerializer.Deserialize(ReadOnlySpan<byte>, JsonTypeInfo<T>)`: the same model types as the others. The
   workloads that share objects go through a second context with `ReferenceHandler.Preserve` (`WorkloadReferenceJson`).
-  BenchGen writes these JSON contexts and the protobuf schema roots from the cases' `Json`, `JsonContext` and `Proto`
-  properties, including the types of any previous versions.
+  BenchGen writes these JSON contexts and the list of protobuf contracts from the cases' `Json`, `JsonContext` and
+  `Proto` properties, including the types of any previous versions.
 
 In `WorkloadTest`, unlike the other classes, a library that lacks a feature a workload needs is measured with its
 usual workaround rather than left out (the owner's choice: the workloads are what applications send, whatever the

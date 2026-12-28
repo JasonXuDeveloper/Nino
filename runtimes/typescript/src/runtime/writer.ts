@@ -432,10 +432,19 @@ export class NinoWriter {
 
   /** Writes a block of fixed-size numbers without a collection length. */
   numberBlock(values: NinoNumbers): void {
+    this.numbersAt(this.reserve(values.byteLength), values);
+  }
+
+  /** The bytes of `values` at `at` (reserved), as one block. */
+  numbersAt(at: number, values: NinoNumbers): void {
     const bytes = values.byteLength;
-    const at = this.reserve(bytes);
     this.buffer.set(new Uint8Array(values.buffer, values.byteOffset, bytes), at);
     if (!littleEndian) swapBytes(this.buffer, at, at + bytes, values.BYTES_PER_ELEMENT);
+  }
+
+  /** The error for an array of `length` elements in a field that always holds `count` (`[InlineArray]`, `fixed`). */
+  wrongLength(length: number, count: number): NinoError {
+    return new NinoError(`an array of ${length} elements in a field that holds ${count}.`);
   }
 
   /** Writes exactly `rank` dimensions whose product equals the size of the rectangular array's flat data. */

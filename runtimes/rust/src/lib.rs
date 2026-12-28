@@ -48,6 +48,8 @@ pub use defer::Step;
 pub use error::{Error, ErrorKind, Result};
 pub use impls::dyn_step;
 pub use reader::{Reader, Region, INLINE_DEPTH, MAX_DEPTH};
+#[cfg(feature = "serde")]
+pub use serde_impls::serde_array;
 pub use shared::Shared;
 pub use traits::{decode_member, encode_member, sum_fixed_sizes, NinoRead, NinoReadBody, NinoWrite, NinoWriteBody};
 pub use types::{

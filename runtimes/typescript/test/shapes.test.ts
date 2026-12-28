@@ -5,10 +5,10 @@ import { describe, it } from "node:test";
 import { deserializeExact, deserializeInto, NinoError, serialize, type NinoNullable, type NullableSlot } from "../src/nino.ts";
 import { Grid, GridCodec } from "./generated/Nino.Conformance.ts";
 import {
-  Box, Flags, HoldsNinoNullable, HoldsWideNinoNullable, Measure, MeasureCodec, NinoNullableArgs, NinoNullableArgsCodec, NinoNullableRaw,
-  NinoNullableRawCodec, NinoNullableRawWide, NinoNullableRawWideCodec, NullableGrids, NullableGridsCodec,
-  NullableSlots, NullableSlotsCodec, Strides,
-  StridesCodec, TupleCell, TupleInside,
+  Assorted, AssortedHolder, AssortedHolderCodec, Box, Checklist, Flags, Gappy, HoldsNinoNullable, HoldsWideNinoNullable,
+  LongFields, LongFieldsCodec, Measure, MeasureCodec, NinoNullableArgs, NinoNullableArgsCodec, NinoNullableRaw, NinoNullableRawCodec, NinoNullableRawWide, NinoNullableRawWideCodec,
+  NullableGrids, NullableGridsCodec, NullableSlots, NullableSlotsCodec, Shapes_Left_Mark, Shapes_Left_Suit, Shapes_Right_Mark,
+  Shapes_Right_Suit, Strides, StridesCodec, TupleCell, TupleInside,
 } from "./generated/Nino.Codegen.Tests.ts";
 
 function hex(bytes: Uint8Array): string {
@@ -32,6 +32,27 @@ describe("Shapes", () => {
       assert.deepEqual(deserializeExact(MeasureCodec, bytes), value);
     }
   });
+
+  it("writes a union's case as its type's own formatter does", () => {
+    // A tuple and a pair item by item, a raw struct as its memory, an array of five dimensions with its lengths: the
+    // bytes .NET writes for the AssortedValue of ModelTests.cs, AssortedHex.
+    const { Clubs } = Shapes_Left_Suit, { Hearts } = Shapes_Right_Suit;
+    const value = Object.assign(new AssortedHolder(), {
+      items: [
+        Assorted.ValueTupleByteInt64([1, 2n]),
+        Assorted.Mark(Object.assign(new Shapes_Left_Mark(), { row: 3, suit: Clubs })),
+        Assorted.MarkArray({ lengths: [1, 1, 1, 1, 1], data: [Object.assign(new Shapes_Right_Mark(), { suit: Hearts, at: 4n })] }),
+        Assorted.KeyValuePairByteSuit([5, Hearts]),
+        Assorted.String("a"),
+        null,
+      ],
+    });
+    const data = serialize(AssortedHolderCodec, value);
+    assert.equal(hex(data), "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff" +
+      "00000000000004000000000000009cbef46305ffffcbe911fc036100000000");
+    assert.deepEqual(deserializeExact(AssortedHolderCodec, data), value);
+  });
+
   it("writes T?[] of a raw struct at the stride .NET writes", () => {
     // TupleCell is aligned to 4 by the auto layout of the (byte, short) it holds: the flag, three bytes of padding,
     // then the value; as a member and as a type argument.
@@ -175,6 +196,35 @@ describe("Shapes", () => {
     assert.deepEqual(deserializeExact(GridCodec, serialize(GridCodec, value)), value);
     value.Values = { lengths: [2, 2], data: Int32Array.of(1) };
     assert.throws(() => serialize(GridCodec, value), NinoError);
+  });
+
+  it("reads and writes fields that always hold so many values, one after the other", () => {
+    // The bytes ModelTests.LongFieldsAreTheirValuesOneAfterTheOther builds for .NET.
+    const value = Object.assign(new LongFields(), { checklists: [new Checklist(), new Checklist()] });
+    assert.notEqual(value.gaps.item[0], value.gaps.item[1]);
+    const want = new DataView(new ArrayBuffer(1 + 320 + 320 + 80 + 4 + 160));
+    want.setUint8(0, 1);
+    for (let i = 0; i < 40; i++) {
+      value.gaps.item[i] = Object.assign(new Gappy(), { small: i, large: 0 - i });
+      want.setUint8(1 + 8 * i, i);
+      want.setInt32(1 + 8 * i + 4, -i, true);
+      value.dates.item[i] = new Date(Date.UTC(2024, 0, 1, 0, 0, i));
+      want.setBigUint64(321 + 8 * i, (638396640000000000n + 10000000n * BigInt(i)) | (1n << 62n), true);
+    }
+    for (let i = 0; i < 80; i++) {
+      value.checklist.done[i] = i % 3 === 0;
+      want.setUint8(641 + i, Number(i % 3 === 0));
+    }
+    want.setInt32(721, 2, true);
+    for (let i = 0; i < 160; i++) {
+      value.checklists[Math.floor(i / 80)].done[i % 80] = i % 7 === 0;
+      want.setUint8(725 + i, Number(i % 7 === 0));
+    }
+    const data = serialize(LongFieldsCodec, value);
+    assert.equal(hex(data), hex(new Uint8Array(want.buffer)));
+    assert.deepEqual(deserializeExact(LongFieldsCodec, data), value);
+    // A bool of 2 in the last value of each field.
+    for (const at of [720, 804, 884]) assert.throws(() => deserializeExact(LongFieldsCodec, data.slice().fill(2, at, at + 1)), NinoError, `byte ${at}`);
   });
 
   it("reads and writes NinoNullable<T> inside a raw struct, its memory there too", () => {

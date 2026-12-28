@@ -1,6 +1,6 @@
 # Nino v4 wire format
 
-**Specification version 4.7 (draft), for Nino 4.0.0-rc.11.**
+**Specification version 4.8 (draft), for Nino 4.0.0-rc.11.**
 
 This document specifies the bytes Nino v4 writes and reads. A reader and a writer built from it, in any language,
 exchange data with the .NET implementation (`Nino.Core` plus the code `Nino.Generator` emits). Every rule here was
@@ -363,6 +363,11 @@ raw:
 
 Every other struct is written member by member (§7.4), with no padding.
 
+A struct marked `[InlineArray(N)]` declares one field for its `N` elements (§5.2) and is serializable only as a raw
+struct. One of a type that is not unmanaged (`string`), and a `[NinoType]` one of more than one element that rule 3
+leaves out, have no encoding: writers MUST NOT write their first element in place of the value. .NET refuses them
+(analyzer NINO047, and `NotSupportedException` for the first).
+
 `NinoNullable<T>` (Nino.Core; `T` raw) is a raw struct under rule 2, and has this one encoding wherever it stands, as
 a value, a member, an element of any collection or a field of a raw struct: `2 × size(T)` bytes, a **presence** of
 `size(T)` bytes (its first byte `1` when there is a value and `0` when there is none, its other bytes `0`), then the
@@ -411,6 +416,15 @@ runtime that writes or reads it. Implementations MUST compute it as follows (`Ni
   - The struct's alignment is the largest effective alignment of its fields. Its size is the end of its furthest
     field rounded up to that alignment, then raised to `[StructLayout(Size = n)]` if that is larger.
   - Structs nest: a struct field is laid out the same way, then placed as one field.
+- **Repeated fields**: two kinds of struct declare one field that stands for `N` values of its type. All `N` are part
+  of the layout, back to back: element `i` is at `i × size(field)`.
+  - An **inline array** is a struct marked `[InlineArray(N)]`. Its alignment is that of a struct with its one field,
+    and its size is `N` times that struct's size. This is more than the elements take only where the size of an
+    element is not a multiple of its alignment: three structs of an `int` and `Size = 7` are at 0, 7 and 14, in an
+    inline array of 24 bytes.
+  - A **fixed-size buffer** is a field `fixed T X[N]`, `T` a primitive type: `N × size(T)` bytes, aligned as `T`.
+  - Every element is a field of its type: its padding is written as zeros, and what a reader checks in such a field
+    it checks in each element (§9.3, §9.10).
 - `LayoutKind.Auto` with more than one field (every `ValueTuple`, `DateTimeOffset`, and user structs that ask for it)
   is placed by 64-bit CoreCLR's auto-layout rule (its type loader, and crossgen2's
   `MetadataFieldLayoutAlgorithm.ComputeAutoFieldLayout`):
@@ -444,6 +458,11 @@ runtime that writes or reads it. Implementations MUST compute it as follows (`Ni
 | `{ int A; DateTimeOffset B; }`, `A` = 1, `B` at −01:30 | `01`, 7 × `00`, `\|`, `A6 FF FF FF 00 00 00 00`, `\|`, `B`'s UTC ticks as a `u64` (24) |
 | `{ int A; nint B; }` = `{1, -1}` | `01 00 00 00 00 00 00 00 FF FF FF FF FF FF FF FF` (16, on every host) |
 | `{ byte A; Vector256<long> B; }` = `{1, (1, 2, 3, 4)}` | `01`, 31 × `00`, `\|`, `01`, 7 × `00`, `02`, 7 × `00`, `03`, 7 × `00`, `04`, 7 × `00` (64) |
+| `[InlineArray(3)] { int }` = `{1, 2, 3}` | `01 00 00 00 02 00 00 00 03 00 00 00` (12) |
+| `{ byte A; [InlineArray(3)] { int } B; short C; }` = `{1, {2, 3, 4}, 5}` | `01 00 00 00 \| 02 00 00 00 03 00 00 00 04 00 00 00 \| 05 00 00 00` (20) |
+| `{ byte A; fixed short B[3]; int C; }` = `{1, {2, 3, 4}, 5}` | `01 00 \| 02 00 03 00 04 00 \| 05 00 00 00` (12) |
+| `[InlineArray(2)] { { byte A; long B; } }` = `{{1, 2}, {3, 4}}` | `01`, 7 × `00`, `02`, 7 × `00`, `\|`, `03`, 7 × `00`, `04`, 7 × `00` (32) |
+| `[InlineArray(3)] { [Size = 7] { int } }` = `{1, 2, 3}` | `01 00 00 00 00 00 00 \| 02 00 00 00 00 00 00 \| 03 00 00 00 00 00 00 \| 00 00 00` (24) |
 | `[NinoType] { int X; byte Y; }` = `{1, 2}` | `01 00 00 00 02 00 00 00` (8) |
 | `[NinoType] { int Id; long? Total; }` = `{1, 2}` | `01 00 00 00 00 00 00 00 \| 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00` (24) |
 | same, `Total` = null | `01 00 00 00`, 20 × `00` (24) |
@@ -743,6 +762,14 @@ sealed class Mixed { int A; byte B; long C; string D; short E; short F; } = {1, 
 01 | 01 00 00 00 | 02 | 03 00 00 00 00 00 00 00 | 03 78 | 04 00 | 05 00
 ```
 
+A fixed-size buffer is a member like any other, in each of the three formats: its `N` values back to back,
+`N × size(T)` bytes, with no count in front.
+
+```
+struct Samples { byte A; fixed short B[3]; string C; } = {1, {2, 3, 4}, "x"}
+01 | 02 00 03 00 04 00 | 03 78
+```
+
 ### 7.5 Version-tolerant format (`format=VersionTolerant`)
 
 ```
@@ -1015,11 +1042,10 @@ For example, `[NinoType] union Result(int, string);` writes `new Result(42)` as
 The published layout uses `format=Positional`, `header=TypeId` and
 `members=[elements]::union(type(int),type(string))`. The `union` encoding lists the case types in sorted name order.
 It does not give a case's encoding: a reader takes the case types from the union's constructors of one argument and
-writes each value as the formatter Nino.Core finds for that type writes it (as for a type argument). nino-gen writes
-unions in Go, Rust and TypeScript except a generic union, whose case ids depend on its type arguments, and a union with
-a case that is or holds a generic struct without a layout (a tuple, a `KeyValuePair`), which Nino.Core may write as
-raw memory or item by item, so the layout does not say which (NINOGEN002). The corpus cases are `unions-*`, `union-root`
-and `type-id-union-*`.
+writes each value as the formatter Nino.Core finds for that type writes it (as for a type argument): a tuple or a
+`KeyValuePair` item by item, also where a member of the same type is one block of raw memory (§6.6). nino-gen writes
+unions in Go, Rust and TypeScript except a generic union, whose case ids depend on its type arguments (NINOGEN002). The
+corpus cases are `unions-*`, `union-root` and `type-id-union-*`.
 
 ## 8. Type layout metadata and its grammar
 
@@ -1061,7 +1087,7 @@ members       = raw_encoding                      (* when raw = true *)
 member_list   = member , { ";" , member } ;
 member        = elements | named ;
 elements      = "[elements]::" , encoding ;       (* only first *)
-named         = name , ":" , type , ":" , encoding , [ key ] ;
+named         = name , ":" , type , ":" , ( encoding | repeated ) , [ key ] ;
 key           = ":key=0x" , hex8 , [ ":former=0x" , hex8 , { ",0x" , hex8 } ] ;   (* Keyed only *)
 
 encoding      = raw_encoding
@@ -1079,7 +1105,8 @@ encoding      = raw_encoding
               | "formatter(" , type , ")" ;
 union_case    = "type(" , type , ")" ;
 raw_encoding  = "raw" , [ "(" , size , ")" , [ "{" , field , { "," , field } , "}" ] ] ;
-field         = name , ":" , type , "@" , size , ":" , encoding ;
+field         = name , ":" , type , "@" , size , ":" , ( encoding | repeated ) ;
+repeated      = raw_encoding , "*" , size ;         (* that many values of the type, see 5.2 *)
 
 name          = identifier ;                        (* the C# member name *)
 type          = ? a C# type name, see 8.2 ? ;
@@ -1107,6 +1134,7 @@ hexdigit      = digit | "A" | "B" | "C" | "D" | "E" | "F" ;
 | --- | --- |
 | `raw(n)` | `n` raw bytes (§3, §5) |
 | `raw(n){f:T@o:E,...}` | a raw struct of `n` canonical bytes, field `f` at offset `o` |
+| `raw(n)*c` | `c` values of `raw(n)` back to back, `c × n` bytes, with no count (§5.2, repeated fields): a fixed-size buffer, or the field of an inline array |
 | `raw` | a raw struct whose layout the generator could not publish (§10, item 3) |
 | `string`, `utf8` | §4.1, §4.2 |
 | `object` | `i32` type id (`0` = null), then that type's body (§7.8) |
@@ -1128,6 +1156,11 @@ canonical offsets (§5.2): `B:System.Int128@16:raw(16){_lower:ulong@0:raw(8),_up
 `raw(16){dateTime:System.DateTime@8:raw(8),offsetMinutes:int@0:raw(4)}`. A `Nullable<Int128>` element of a
 sequence is `seq(raw(32){hasValue:bool@0:raw(1),value:System.Int128@16:raw(16){...}})` (§6.2; corpus cases
 `bcl-raw-host`, `bcl-raw-offset`).
+A repeated field (§5.2) is published once, with the type and the encoding of one element and the number of elements
+after a `*`: `fixed short B[3]` is `B:short@2:raw(2)*3` in a raw struct and `B:short:raw(2)*3` as a member (keyed:
+`B:short:raw(2)*3:key=0x...`), and an inline array of three `int`s is `raw(12){_item:int@0:raw(4)*3}`. The count is part
+of the layout: another count is another layout. Layouts from before version 4.8 carry no count, and their data no element
+after the first.
 `Vector64<T>` to `Vector512<T>`, and raw structs holding one, are published as the bare `raw`: no target of nino-gen
 expresses them, and it leaves out the types that hold them (NINOGEN002). `Vector<T>` is never published: no type that
 holds one is serializable (§3).
@@ -1163,9 +1196,10 @@ checked one product at a time against overflow and the remaining bytes.
 ### 9.3 Presence bytes and `bool`
 
 A presence byte or a `bool` MUST be `0` or `1`, and readers MUST reject other values: a `bool` read as a value or a
-member, the elements of a `bool[]` or `List<bool>` (and other raw blocks of `bool`), the presence byte of a sealed
-class, `T?`, `Lazy<T>` or `Tuple<...>`, and the presence bytes of the fixed-stride elements of a sequence (§6.2). **.NET:** done
-(`Nino: invalid bool byte`, `Nino: invalid presence byte`); so are the Go, Rust and TypeScript runtimes.
+member, the elements of a `bool[]` or `List<bool>` (and other raw blocks of `bool`), those of a `fixed bool X[N]`
+member (§7.4), the presence byte of a sealed class, `T?`, `Lazy<T>` or `Tuple<...>`, and the presence bytes of the
+fixed-stride elements of a sequence (§6.2). **.NET:** done (`Nino: invalid bool byte`, `Nino: invalid presence byte`);
+so are the Go, Rust and TypeScript runtimes.
 
 A `NinoNullable<T>` (§5.1) MUST have a presence whose first byte is `0` or `1` and whose other bytes are `0`, and a
 value of zeros where the presence is `0`; readers MUST reject anything else, under the rule for raw structs below.
@@ -1176,10 +1210,10 @@ the presence byte is `0`. The Go, Rust and TypeScript readers MUST reject any no
 `untrusted` (`presence-slot-absent-value-*`).
 
 Note: the .NET reader validates sequence slot flags in both modes. For raw struct fields (§5), it checks a
-`bool` or a `T?` flag only in untrusted mode. The same applies to the presence of `NinoNullable<T>`, whether it
-stands on its own or is a raw struct field. These checks run when `NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined
-behavior to the .NET JIT, not only a wrong value: the struct can compare unequal to itself once its code is
-recompiled (a `long?` with a flag of 2 was boxed as null by one compiled body and as a value by another), and be lost
+`bool` or a `T?` flag only in untrusted mode, then in every element of a repeated field (§5.2). The same applies to
+the presence of `NinoNullable<T>`, whether it stands on its own or is a raw struct field. These checks run when
+`NinoSettings.Untrusted` is set (§9.10). In the default mode such a byte other than 0 or 1 is undefined behavior to
+the .NET JIT, not only a wrong value: the struct can compare unequal to itself once its code is recompiled (a `long?` with a flag of 2 was boxed as null by one compiled body and as a value by another), and be lost
 as a key or value in a `Dictionary`. Data from an untrusted source MUST be read with `NinoSettings.Untrusted`. The
 corpus marks these inputs `untrusted` (`presence-raw-*`): readers in their untrusted mode reject them; the Go, Rust and
 TypeScript runtimes always do.
@@ -1277,9 +1311,9 @@ have bits set other than the sign and the scale, or its scale exceeds 28; `DateO
 `DateOnly.MaxValue`'s, and `TimeOnly` when its ticks reach a day.
 
 **.NET:** with `NinoSettings.Untrusted` set, every such value is checked where it is read, as a value, a member, an
-element or a field of a raw struct or tuple, and so is every `bool` inside one (§9.3); a `DateTimeOffset` inside a raw
-struct gets the checks of §3.4, on its 32-bit offset. Without it (the default) these
-values are copied as they are, at no cost: a `DateTime` with out-of-range ticks, or a `decimal` with an invalid scale,
+element or a field of a raw struct or tuple (each element of a repeated field, §5.2), and so is every `bool` inside one
+(§9.3); a `DateTimeOffset` inside a raw struct gets the checks of §3.4, on its 32-bit offset. Without it (the default)
+these values are copied as they are, at no cost: a `DateTime` with out-of-range ticks, or a `decimal` with an invalid scale,
 then reaches the caller. `TimeSpan`, `Guid` and `char` have no invalid bits. Enum values are never checked against
 the enum's defined members (§2.5), in either mode: flags enums combine them, and data written by a newer version may
 carry members this one lacks.
@@ -1538,6 +1572,17 @@ sealed class Nulls { int?[] Arr; List<int?> L; IList<int?> IL; Dictionary<int, i
 00                                                               LongOne
 ```
 
+Repeated fields (§5.2), with no count in the bytes and one in the layout:
+
+```
+[InlineArray(3)] struct Three { int Item; }        {1, 2, 3}    01 00 00 00 | 02 00 00 00 | 03 00 00 00
+Three[] {{1,2,3}, {4,5,6}}                         02 00 00 00 | 01 00 00 00 02 00 00 00 03 00 00 00 | 04 00 00 00 05 00 00 00 06 00 00 00
+[NinoType] unsafe struct Buffered { byte A; fixed short B[3]; int C; }
+  = {1, {2,3,4}, 5}                                01 00 | 02 00 03 00 04 00 | 05 00 00 00
+```
+A `Three` is published as `raw(12){Item:int@0:raw(4)*3}`, and `Buffered` as
+`members=raw(12){A:byte@0:raw(1),B:short@2:raw(2)*3,C:int@8:raw(4)}`.
+
 ---
 
 ## Appendix B: reference algorithms
@@ -1572,10 +1617,14 @@ function measure(t) -> (size, align, leaves):
         leaves += [(off + o, s) for (o, s) in fl]
         end = max(end, off + fs)
         align = max(align, fa)
-    size = max(roundUp(end, align), SizeAttribute(t))
+    n = N for a struct marked [InlineArray(N)]; 1 for every other
+    leaves = [(i * end + o, s) for i in 0 .. n - 1 for (o, s) in leaves]
+    size = max(n * roundUp(end, align), SizeAttribute(t))
     if size == 0: fail
     return (size, align, leaves)
 ```
+
+A field `fixed T X[N]` is measured as an inline array of `N` fields of type `T`.
 
 ```text
 function measureAuto(fields) -> (size, align, leaves):

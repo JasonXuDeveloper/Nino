@@ -45,10 +45,9 @@ jobs:
   check:
     name: Indexes, imports and file maps
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-            github.event.pull_request.user.login != 'dependabot[bot]')) &&
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
@@ -104,6 +103,7 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p 'test_changed_paths.py'
           python3 -m unittest discover -s .github/scripts -p 'test_layout.py'
           python3 -m unittest discover -s .github/scripts/triage -p 'test_*.py'
+          python3 -m unittest discover -s .claude/hooks -p 'test_*.py'
 
       # The job's caches ($RUNNER_TEMP/home, "Prepare maple") and what it built (untracked files in the checkout), the
       # bulk of its disk, freed whatever happened. The checkout and the rest of RUNNER_TEMP stay for the post steps that

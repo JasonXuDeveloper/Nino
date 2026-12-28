@@ -78,7 +78,8 @@ internal static class FlatRules
         for (int i = 0; i < members.Count; i++)
         {
             var member = members[i];
-            if (member.Access != MemberAccess.Direct || member.ConstructionOnly || member.Unassignable)
+            if (member.Access != MemberAccess.Direct || member.ConstructionOnly || member.Unassignable ||
+                member.Raw?.Read == RawRead.Bools) // no item of a chain checks them
                 return null;
             if (generic && member.Formatter.Open)
             {
@@ -278,9 +279,7 @@ internal static class FlatRules
                 return false;
             }
 
-            var raw = facts.IsRawMember(item.Type)
-                ? RawLayout.SizeOf(item.Type) with { Layout = RawLayout.Describe(item.Type) }
-                : null;
+            var raw = facts.IsRawMember(item.Type) ? RawLayout.OfMember(item.Type, 0) : null;
             var part = member with
             {
                 Name = member.Name + "_" + name,

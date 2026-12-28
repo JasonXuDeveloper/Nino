@@ -11,7 +11,7 @@ import (
 
 // protobufAdapter is google.golang.org/protobuf on the message of the case's protobuf-net contract (benchpb, from
 // the .NET suite's .proto files), parsed from protobuf-net's bytes once outside the timing, as an application that
-// keeps its data in generated protobuf structs would. A case without such a message has no protobuf row, as in .NET.
+// keeps its data in generated protobuf structs would.
 type protobufAdapter struct{}
 
 func (protobufAdapter) Name() string { return "Protobuf" }
@@ -21,7 +21,7 @@ var protoPackages = []protoreflect.FullName{"nino.cases", "nino.workloads"}
 
 func (protobufAdapter) Prepare(c *Case, _ any) (*Codec, string) {
 	if c.Proto == "" {
-		return nil, "no Protocol Buffers message (as in .NET: no Google.Protobuf rows)"
+		return nil, "no Protocol Buffers message: protobuf-net cannot express the case"
 	}
 	var kind protoreflect.MessageType
 	for _, p := range protoPackages {

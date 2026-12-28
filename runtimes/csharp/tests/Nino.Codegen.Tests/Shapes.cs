@@ -324,6 +324,39 @@ namespace Shapes
         public int Large;
     }
 
+    /// <summary>Forty values of any type: more than Rust's own defaults and serde's arrays go to.</summary>
+    [System.Runtime.CompilerServices.InlineArray(40)]
+    public struct Forty<T>
+    {
+        public T Item;
+    }
+
+    /// <summary>More bools than Go checks by their offsets in a list of raw structs.</summary>
+    public unsafe struct Checklist
+    {
+        public fixed bool Done[80];
+    }
+
+    /// <summary>
+    /// Fields that always hold so many values, more than the corpus's do: structs and dates, of which TypeScript makes
+    /// one per value, and bools, in a generic inline array and in a fixed-size buffer.
+    /// </summary>
+    [NinoType]
+    public sealed class LongFields
+    {
+        public Forty<Gappy> Gaps;
+        public Forty<System.DateTime> Dates;
+        public Checklist Checklist;
+        public Checklist[] Checklists;
+    }
+
+    /// <summary>The same of a value TypeScript has no form for: NINOGEN002 there, an array in Go and Rust.</summary>
+    [NinoType]
+    public sealed class DayFields
+    {
+        public Forty<System.DateOnly> Days;
+    }
+
     /// <summary>Keyed, with a former name.</summary>
     [NinoType(format: NinoFormat.Keyed)]
     public sealed class Renamed
@@ -371,9 +404,19 @@ namespace Shapes
     [NinoType]
     public union Either<T>(T, string);
 
-    /// <summary>A tuple case: its encoding as a case is not published (NINOGEN002 in every language).</summary>
+    /// <summary>
+    /// Cases of types nothing else holds, each written as a payload of its type is: a tuple item by item (a member of
+    /// that type is its memory, padding included), a raw struct and an enum of one name in two namespaces, a grid of
+    /// five dimensions and a pair.
+    /// </summary>
     [NinoType]
-    public union TupleCase((int, int), string);
+    public union Assorted((byte, long), Left.Mark, Right.Mark[,,,,], KeyValuePair<byte, Right.Suit>, string);
+
+    [NinoType]
+    public sealed class AssortedHolder
+    {
+        public Assorted[] Items;
+    }
 
     /// <summary>
     /// Cases TypeScript cannot tell apart by their values (an int and a double are both numbers, two lists both
@@ -400,6 +443,17 @@ namespace Shapes.Left
     {
         public int Left;
     }
+
+    public enum Suit : byte
+    {
+        Clubs = 1,
+    }
+
+    public struct Mark
+    {
+        public byte Row;
+        public Suit Suit;
+    }
 }
 
 namespace Shapes.Right
@@ -408,6 +462,17 @@ namespace Shapes.Right
     public sealed class Item
     {
         public int Right;
+    }
+
+    public enum Suit : short
+    {
+        Hearts = -1,
+    }
+
+    public struct Mark
+    {
+        public Suit Suit;
+        public long At;
     }
 }
 

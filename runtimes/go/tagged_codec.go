@@ -40,6 +40,7 @@ const (
 	kClass        // pointer to a class: presence byte or type id, then the body
 	kStruct       // a struct written member by member
 	kRawStruct    // a raw struct
+	kArray        // [N]T of a raw T (an inline array, a fixed-size buffer): N values one after another, no length
 	kIface        // interface: type id, then a registered type
 )
 
@@ -61,9 +62,14 @@ type codec struct {
 	write func(w *Writer, v reflect.Value)
 }
 
-// rawCapable: the value can be a field of a raw struct (a fixed-size leaf or a raw struct).
+// rawCapable: the value can be a field of a raw struct (a fixed-size leaf, a raw struct or an array of them).
 func (c *codec) rawCapable() bool {
-	return c.kind <= kHalf || c.kind == kRawStruct || c.kind == kNinoNullable
+	return c.kind <= kHalf || c.kind == kRawStruct || c.kind == kNinoNullable || c.kind == kArray
+}
+
+// isNumber: every bit pattern is a value, so a run of them is copied as one block where the CPU is little-endian.
+func (c *codec) isNumber() bool {
+	return c.kind == kInt || c.kind == kUint || c.kind == kFloat32 || c.kind == kFloat64
 }
 
 // plan is the body of a struct type.
@@ -90,6 +96,7 @@ type field struct {
 	c       *codec
 	key     int32
 	formers []int32
+	at      int    // place in declaration order: that of its member or raw field in a layout that is not keyed
 	off     int    // raw offset
 	raw     *codec // the field inside the type's raw block (c, or the slot of a T?); nil when it cannot lie in one
 	member  int    // index of the layout member, -1 without one

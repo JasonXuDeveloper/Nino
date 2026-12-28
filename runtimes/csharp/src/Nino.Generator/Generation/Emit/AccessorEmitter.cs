@@ -136,6 +136,23 @@ internal static class AccessorEmitter
             w.Close();
     }
 
+    /// <summary>
+    /// The structs that stand for the types of the <c>fixed</c> buffers among the members
+    /// (<see cref="MemberModel.BufferOf"/>), in the formatter.
+    /// </summary>
+    public static void EmitBuffers(CodeWriter w, TypeModel m)
+    {
+        foreach (var member in m.Members)
+        {
+            if (member.BufferOf == null)
+                continue;
+            w.Line();
+            w.Open($"internal struct {member.TypeName}");
+            w.Line($"public fixed {member.BufferOf} Items[{member.BufferLength}];");
+            w.Close();
+        }
+    }
+
     private static bool HasAccess(TypeModel m, MemberAccess access)
     {
         foreach (var member in m.Members)
@@ -157,6 +174,12 @@ internal static class AccessorEmitter
             string o = (member.DeclaringTypeIsValueType ? "ref " : "") + m.TypeName + " o";
             string name = Identifier(member.SourceName);
             w.Line(InlineAttribute);
+            if (member.BufferOf != null)
+            {
+                w.Line($"internal static unsafe ref {member.BufferOf} {FieldRef(member)}({o}) => ref o.{name}[0];");
+                continue;
+            }
+
             w.Line($"internal static {member.TypeName} {Getter(member)}({o}) => o.{name};");
             if (member.ConstructionOnly)
                 continue;

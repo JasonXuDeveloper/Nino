@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Tests;
 using Samples;
@@ -70,9 +69,7 @@ fn main() {
                     (indexmap ? ", features = [\"indexmap\"] }\nindexmap = \"2\"\n" : " }\n") + "\n[workspace]\n");
                 File.WriteAllText(Path.Combine(dir, "src", "main.rs"), Harness);
                 // std's HashMap writes in its own order: only maps of one entry are written back byte for byte.
-                var cases = GenericSamples.Cases(ordered: indexmap);
-                cases.AddRange(GenericSamples.RootCases().Select(c => (c.Type, c.Bytes)));
-                GenericSamples.WriteCases(Path.Combine(dir, "cases.txt"), cases);
+                var cases = GenericSamples.WriteCases(Path.Combine(dir, "cases.txt"), ordered: indexmap);
 
                 var run = GenericSamples.Run(dir, "cargo", "run", "--quiet", "--", "cases.txt");
                 if (run == null)

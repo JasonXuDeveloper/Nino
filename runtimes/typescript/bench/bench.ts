@@ -230,7 +230,7 @@ async function scenario(c: Case, data: Uint8Array, proto: Uint8Array | null, cod
       };
     },
     Protobuf: () => {
-      if (!c.proto) return "no Protocol Buffers message (as in .NET: no Google.Protobuf rows)";
+      if (!c.proto) return "no Protocol Buffers message: protobuf-net cannot express the case";
       const schema = messages.get(c.proto);
       if (!schema) return `no message ${c.proto} in gen/pb (generate.sh)`;
       if (!proto) return "no protobuf-net bytes";
