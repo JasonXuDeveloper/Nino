@@ -184,19 +184,19 @@ The owner reads every failure email: CI stays green, and a red run is fixed at o
   some 13 Docker containers and an rclone mount) runs release.yml, unity-sign.yml, report.yml's jobs that are no
   matrix, and CI's short jobs of trusted runs: ci.yml's plan, "Build and Test" and benchmark plan, fuzz.yml's plan,
   the plans of runtimes.yml and codeql.yml, and agents.yml. A CI job goes there only through the one condition in
-  its `runs-on` (a push, `workflow_dispatch`, `schedule`, or a `pull_request` whose head repository is this one and
-  whose author is not Dependabot, while the repository variable `NINO_MAPLE` is not `false`), with a GitHub-hosted
+  its `runs-on` (a push, `workflow_dispatch`, `schedule`, or a `pull_request` whose head repository is this one,
+  Dependabot's included (the owner's choice), while the repository variable `NINO_MAPLE` is not `false`), with a GitHub-hosted
   fallback for everything else; `NINO_MAPLE=false` sends CI back to GitHub's runners when maple is offline (a job for
   an absent self-hosted runner waits a day). The condition routes honest runs only: a fork's pull request runs its
   own copy of the workflow and can name maple itself, so the guard is on maple (a job-started hook that refuses a
-  pull request from another repository or from Dependabot: `ACTIONS_RUNNER_HOOK_JOB_STARTED`) and the repository's
+  pull request from another repository: `ACTIONS_RUNNER_HOOK_JOB_STARTED`) and the repository's
   approval of fork runs (GitHub: "self-hosted runners should almost never be used for public repositories").
   Keep off it: jobs that install with apt (libFuzzer's clang, Mono, qemu) or run Docker (Unity), the CodeQL analyses
   (a bundle of about 1.5 GB per version), the unit test configurations (three processes of about 3.5 GB each), the
   mutational fuzzers (without VBMI its "SIMD" and "without AVX-512" runs take the same paths, where GitHub's x64
   runners have AVX-512 about half the time, and the nightly two 30-minute configurations would hold a runner for an
   hour beside the other job's memory), the benchmark matrices (published numbers come from GitHub's runners), and anything a fork
-  or Dependabot started.
+  started.
 - **Leave nothing on maple after a job.** Every job there starts with "Prepare maple" and ends with "Free maple's
   disk" (each workflow's first maple job defines them as the anchors `&maple-prepare` and `&free-maple`, the others
   use them; inline steps, not a local action, since release.yml and report.yml check out tags that lack one). Prepare
@@ -234,9 +234,7 @@ The owner reads every failure email: CI stays green, and a red run is fixed at o
     *) echo "maple refuses $GITHUB_EVENT_NAME"; exit 1 ;;
   esac
   head=$(jq -r '.pull_request.head.repo.full_name' "$GITHUB_EVENT_PATH")
-  author=$(jq -r '.pull_request.user.login' "$GITHUB_EVENT_PATH")
-  [[ "$head" == "$GITHUB_REPOSITORY" && "$author" != 'dependabot[bot]' && "$GITHUB_ACTOR" != 'dependabot[bot]' ]] ||
-    { echo "maple refuses a pull request from $head by $author"; exit 1; }
+  [[ "$head" == "$GITHUB_REPOSITORY" ]] || { echo "maple refuses a pull request from $head"; exit 1; }
   ```
 
   No `actions/cache` there (setup-dotnet skips its `cache` input on a self-hosted runner): the job's caches are its
