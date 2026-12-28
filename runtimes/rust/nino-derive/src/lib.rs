@@ -951,8 +951,34 @@ fn write_body(members: &[Member], keys: &[(i32, Vec<i32>)], format: Format, _kra
     }
 }
 
+/// The number of values a member's encoding gives its field (`raw(4)*3`: 3, the specification, 5.2), or `None` for one
+/// value, and the encoding of one.
+fn repeated(enc: &str) -> (&str, Option<usize>) {
+    match enc.rsplit_once('*').map(|(one, n)| (one, n.parse())) {
+        Some((one, Ok(n))) => (one, Some(n)),
+        _ => (enc, None),
+    }
+}
+
+/// Checks a field written as raw memory: its size, `raw(4)*3` being an array of 3 values. Nothing on the wire tells
+/// one length from another, so an array field with any other encoding is an error.
+fn check_size(enc: &str, m: &Member, krate: &syn::Path) -> syn::Result<Tokens> {
+    let (one, count) = repeated(enc);
+    if count.is_none() && matches!(m.ty, Type::Array(_)) {
+        return Err(Error::new(m.ident.span(), format!("layout: field `{}` is {enc}, not an array", m.ident)));
+    }
+    let size = one.strip_prefix("raw(").and_then(|r| r.split_once(')')).and_then(|(n, _)| n.parse::<usize>().ok());
+    let Some(size) = size.and_then(|n| n.checked_mul(count.unwrap_or(1))) else {
+        return Ok(Tokens::new());
+    };
+    let ty = m.ty;
+    let values = count.map_or(String::new(), |n| format!("{n} values, "));
+    let msg = format!("layout: field `{}` is {values}{size} bytes", m.ident);
+    Ok(quote_spanned!(ty.span()=> assert!(<#ty as #krate::Raw>::SIZE == #size, #msg);))
+}
+
 /// Compile-time checks of the struct against its published layout: member names and order, keys, string
-/// encodings, sizes of primitives; for a raw struct, its size and field offsets.
+/// encodings, sizes of primitives and arrays; for a raw struct, its size and its fields' offsets and sizes.
 fn check_layout(
     l: &Layout,
     span: Span,
@@ -978,9 +1004,9 @@ fn check_layout(
         };
         let (n, fields) = rest.split_once(')').unwrap_or((rest, ""));
         let size: usize = n.parse().map_err(|_| Error::new(span, "layout: bad raw size"))?;
-        let mut asserts = vec![quote!(assert!(<#name as #krate::Raw>::SIZE == #size, "layout: the raw size differs");)];
-        let fields = fields.trim_start_matches('{').trim_end_matches('}');
-        let parsed: Vec<(String, usize)> = if fields.is_empty() {
+        let mut asserts = Vec::new();
+        let fields = fields.strip_prefix('{').and_then(|f| f.strip_suffix('}')).unwrap_or(fields);
+        let parsed: Vec<(String, usize, String)> = if fields.is_empty() {
             Vec::new()
         } else {
             split_top(fields, ',')
@@ -988,21 +1014,24 @@ fn check_layout(
                 .filter_map(|f| {
                     let (name, rest) = f.split_once(':')?;
                     let (_, rest) = rest.split_once('@')?;
-                    let (off, _) = rest.split_once(':')?;
-                    Some((name.to_string(), off.parse().ok()?))
+                    let (off, enc) = rest.split_once(':')?;
+                    Some((name.to_string(), off.parse().ok()?, enc.to_string()))
                 })
                 .collect()
         };
         if parsed.len() != members.len() {
             return err(format!("{} raw fields, the struct has {}", parsed.len(), members.len()));
         }
-        for (i, ((name, off), m)) in parsed.iter().zip(members).enumerate() {
+        for (i, ((name, off, enc), m)) in parsed.iter().zip(members).enumerate() {
             if *name != m.cs_name {
                 return Err(Error::new(m.ident.span(), format!("layout: field {i} is `{name}`, not `{}`", m.cs_name)));
             }
             let msg = format!("layout: field `{}` is not at offset {off}", m.ident);
             asserts.push(quote!(assert!(OFFSETS[#i] == #off, #msg);));
+            asserts.push(check_size(enc, m, krate)?);
         }
+        // Last: a field of another size is named above.
+        asserts.push(quote!(assert!(<#name as #krate::Raw>::SIZE == #size, "layout: the raw size differs");));
         return Ok(quote!(#(#asserts)*));
     }
     if l.members.len() != members.len() {
@@ -1047,14 +1076,10 @@ fn check_layout(
                 return Err(Error::new(here, format!("layout: field `{}` has other former keys", m.ident)));
             }
         }
-        // raw(n) for a Rust primitive: the size must match.
-        if let (Some(n), Some((prim, _))) = (enc.strip_prefix("raw(").and_then(|r| r.strip_suffix(')')), segment(m.ty))
-        {
-            if let (Ok(n), true) = (n.parse::<usize>(), PRIMITIVES.contains(&prim.as_str())) {
-                let ty = m.ty;
-                let msg = format!("layout: field `{}` is {n} bytes", m.ident);
-                asserts.push(quote!(assert!(<#ty as #krate::Raw>::SIZE == #n, #msg);));
-            }
+        // A Rust primitive or an array: the size must match (another type may be the user's own, which has none).
+        let primitive = segment(m.ty).is_some_and(|(prim, _)| PRIMITIVES.contains(&prim.as_str()));
+        if primitive || matches!(m.ty, Type::Array(_)) || repeated(enc).1.is_some() {
+            asserts.push(check_size(enc, m, krate)?);
         }
     }
     Ok(quote!(#(#asserts)*))

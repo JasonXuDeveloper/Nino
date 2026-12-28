@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: layout: field `b` is 3 values, 12 bytes
+ --> tests/compile_fail/array_length.rs:5:8
+  |
+5 |     b: [i32; 2],
+  |        ^^^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: layout: field `x` is 3 values, 12 bytes
+  --> tests/compile_fail/array_length.rs:11:8
+   |
+11 |     x: [i32; 4],
+   |        ^^^^^^^^ evaluation of `_` failed here

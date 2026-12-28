@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
@@ -52,16 +53,31 @@ namespace Nino.Core.Internal
                 "so no host could read every other host's bytes (docs/spec/wire-format.md §3). Store a fixed number of lanes (an array or fixed buffer, Vector128<T> or " +
                 "Vector256<T>) and expose the Vector<T> through a [NinoIgnore] property over them (diagnostic NINO029).");
 
+        /// <summary>
+        /// <paramref name="type"/> is or holds <paramref name="unknown"/>, whose layout is not known
+        /// (<see cref="NinoLayout.Info.Unknown"/>).
+        /// </summary>
+        [MethodImpl(Cold)]
+        public static void UnknownLayout(Type type, Type unknown) =>
+            throw new NotSupportedException(NinoReflection.IsIl2Cpp && NinoReflection.IsSplitGeneric(unknown)
+                ? Il2CppSplitMessage(type, unknown)
+                : $"Nino: {type} cannot be serialized: it is or holds {unknown}, which takes more memory on this runtime " +
+                  "than the fields Nino finds in it (or is a fixed-size buffer over 1 MiB), so part of its value would be " +
+                  "lost. Store the values in an array, or declare a formatter for the type ([assembly: NinoFormatter], " +
+                  "[NinoMemberFormatter]).");
+
         [MethodImpl(Cold)]
         public static void Il2CppSplitLayout(Type type, Type generic) =>
-            throw new NotSupportedException(
-                $"Nino: {type} cannot be serialized on IL2CPP without a formatter generated for it: it is or holds " +
-                $"{generic}, a generic struct whose fields IL2CPP places in one way for reflection and shared " +
-                "generic code and in another for the code compiled for the type, because of a [StructLayout(Pack)] " +
-                "in it. The generator registers such a type where code names it (a member of a [NinoType], a " +
-                "NinoSerializer or NinoDeserializer call with the type written out) and its fields are public or " +
-                "internal; this one was reached only through generic code or has fields it cannot name. Name it so, " +
-                "remove that Pack, or use NinoNullable<T> instead of T? (docs/pitfalls.md).");
+            throw new NotSupportedException(Il2CppSplitMessage(type, generic));
+
+        private static string Il2CppSplitMessage(Type type, Type generic) =>
+            $"Nino: {type} cannot be serialized on IL2CPP without a formatter generated for it: it is or holds " +
+            $"{generic}, a generic struct whose fields IL2CPP places in one way for reflection and shared " +
+            "generic code and in another for the code compiled for the type, because of a [StructLayout(Pack)] " +
+            "in it. The generator registers such a type where code names it (a member of a [NinoType], a " +
+            "NinoSerializer or NinoDeserializer call with the type written out) and its fields are public or " +
+            "internal; this one was reached only through generic code or has fields it cannot name. Name it so, " +
+            "remove that Pack, or use NinoNullable<T> instead of T? (docs/pitfalls.md).";
 
         [MethodImpl(Cold)]
         public static void NullElements(Type type) =>
@@ -143,6 +159,7 @@ namespace Nino.Core.Internal
                 type != type.GetElementType().MakeArrayType())
 #endif
                 throw new NotSupportedException("Nino: rank-one arrays with explicit bounds are not supported.");
+            RefuseManagedInlineArray(type);
 
             throw new InvalidOperationException(
                 $"Nino: no formatter for {type.FullName}. Mark it with [NinoType], or declare a struct formatter with " +
@@ -156,13 +173,29 @@ namespace Nino.Core.Internal
                 $"{member}, which its other members said it has (FixedSize, BlockMap, HasRunLoop, HasMemberPrefetch): " +
                 "implement it, or report none.");
 
+        /// <summary>
+        /// Elements are written as the memory they are, and a managed one is not: marking the type, as the messages of a
+        /// type without a formatter advise, would write the first element alone.
+        /// </summary>
+        private static void RefuseManagedInlineArray(Type type)
+        {
+            if (type.IsValueType && !NinoUnsafe.IsUnmanaged(type) && NinoLayoutCore.InlineArrayLength(type) != 0)
+                throw new NotSupportedException(
+                    $"Nino: {type.FullName} is an inline array, and Nino writes only those of unmanaged values. Use an " +
+                    "array, or declare a formatter for it ([assembly: NinoFormatter], or [NinoMemberFormatter] on the " +
+                    "member).");
+        }
+
         [MethodImpl(Cold)]
-        public static void NoGeneratedFormatter(Type type) =>
+        public static void NoGeneratedFormatter(Type type)
+        {
+            RefuseManagedInlineArray(type);
             throw new InvalidOperationException(
                 $"Nino: no formatter for {type.FullName}. This runtime cannot build formatters at run time (no " +
                 "dynamic code, as under NativeAOT), so only the formatters the generator registered exist: it " +
                 "registers every closed type it sees used (a [NinoType] member, a NinoSerializer/NinoDeserializer " +
                 "call). Name this exact type in one of them, or mark it with [NinoType].");
+        }
 
         [MethodImpl(Cold)]
         public static void FactoryReturnedNull(Type type) =>

@@ -17,6 +17,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.Enum:
                 case ValueKind.RawStruct:
                 case ValueKind.RawNullable:
+                case ValueKind.RawArray:
                     return Raw(value);
                 case ValueKind.RawTuple:
                 {
@@ -245,7 +246,7 @@ namespace Nino.Codegen.Targets
                 {
                     var model = value.Struct!;
                     var fields = model.Fields.Select(f => f.Value.Kind is ValueKind.Primitive or ValueKind.Enum or ValueKind.RawStruct
-                            or ValueKind.RawTuple or ValueKind.RawNullable
+                            or ValueKind.RawTuple or ValueKind.RawNullable or ValueKind.RawArray
                         ? Raw(f.Value)
                         : throw new UnsupportedException(
                             $"{model.FullName}.{f.Name} ({f.Value.Encoding}) has no Rust form inside a raw struct")).ToList();
@@ -279,6 +280,15 @@ namespace Nino.Codegen.Targets
                     return new RustShape("rawnullable")
                     {
                         Inner = inner, Size = value.Size, Align = inner.Align, Hashable = inner.Hashable,
+                    };
+                }
+                case ValueKind.RawArray:
+                {
+                    var element = Raw(value.Element!);
+                    return new RustShape("rawarray")
+                    {
+                        Element = element, Count = value.Count, Size = value.Size, Align = element.Align,
+                        Hashable = element.Hashable,
                     };
                 }
                 case ValueKind.RawTuple when value.Fallback != null:

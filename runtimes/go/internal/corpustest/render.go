@@ -153,8 +153,8 @@ func renderValue(v reflect.Value) any {
 			return out
 		}
 		return renderValue(v.Elem())
-	case reflect.Slice:
-		if v.IsNil() {
+	case reflect.Slice, reflect.Array:
+		if t.Kind() == reflect.Slice && v.IsNil() {
 			return nil
 		}
 		out := make([]any, v.Len())

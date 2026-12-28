@@ -26,6 +26,48 @@ impl ShapesRightSuit {
     pub const Hearts: i16 = -1;
 }
 
+/// `Shapes.Checklist`: raw, 80 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Checklist {
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub done: [bool; 80],
+}
+
+impl Default for Checklist {
+    fn default() -> Self {
+        Self {
+            done: core::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+
+impl nino::Raw for Checklist {
+    const SIZE: usize = 80;
+    const ALIGN: usize = 1;
+
+    fn decode_raw(b: &[u8]) -> nino::Result<Self> {
+        let b = b.get(..80).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            done: <[bool; 80] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.done, o);
+        }
+    }
+}
+
+impl NinoRead for Checklist {
+    nino::raw_read!();
+}
+
+impl NinoWrite for Checklist {
+    nino::raw_write!();
+}
+
 /// `System.DateTimeOffset`: raw, 16 bytes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -64,6 +106,132 @@ impl NinoRead for DateTimeOffset {
 }
 
 impl NinoWrite for DateTimeOffset {
+    nino::raw_write!();
+}
+
+/// `Shapes.Forty<System.DateOnly>`: raw, 160 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FortyDateOnly {
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub item: [nino::DateOnly; 40],
+}
+
+impl Default for FortyDateOnly {
+    fn default() -> Self {
+        Self {
+            item: core::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+
+impl nino::Raw for FortyDateOnly {
+    const SIZE: usize = 160;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> nino::Result<Self> {
+        let b = b.get(..160).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            item: <[nino::DateOnly; 40] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for FortyDateOnly {
+    nino::raw_read!();
+}
+
+impl NinoWrite for FortyDateOnly {
+    nino::raw_write!();
+}
+
+/// `Shapes.Forty<System.DateTime>`: raw, 320 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FortyDateTime {
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub item: [nino::DateTime; 40],
+}
+
+impl Default for FortyDateTime {
+    fn default() -> Self {
+        Self {
+            item: core::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+
+impl nino::Raw for FortyDateTime {
+    const SIZE: usize = 320;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> nino::Result<Self> {
+        let b = b.get(..320).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            item: <[nino::DateTime; 40] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for FortyDateTime {
+    nino::raw_read!();
+}
+
+impl NinoWrite for FortyDateTime {
+    nino::raw_write!();
+}
+
+/// `Shapes.Forty<Shapes.Gappy>`: raw, 320 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FortyGappy {
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub item: [Gappy; 40],
+}
+
+impl Default for FortyGappy {
+    fn default() -> Self {
+        Self {
+            item: core::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+
+impl nino::Raw for FortyGappy {
+    const SIZE: usize = 320;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> nino::Result<Self> {
+        let b = b.get(..320).ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            item: <[Gappy; 40] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for FortyGappy {
+    nino::raw_read!();
+}
+
+impl NinoWrite for FortyGappy {
     nino::raw_write!();
 }
 
@@ -957,6 +1125,44 @@ impl<T> BoxType<T> {
     nino::type_consts!("Shapes.Generic.Box<T>", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x00000000; deferrable=true; members=Value:T:type(T)");
 }
 
+/// `Shapes.DayFields`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DayFields {
+    pub days: FortyDateOnly,
+}
+
+impl NinoReadBody for DayFields {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.days)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for DayFields {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.days)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for DayFields {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for DayFields {
+    nino::sealed_write!();
+}
+
+impl DayFields {
+    nino::type_consts!(0xFDB90E7Au32 as i32, "Shapes.DayFields", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xFDB90E7A; deferrable=true; members=Days:Shapes.Forty<System.DateOnly>:raw(160){Item:System.DateOnly@0:raw(4)*40}");
+}
+
 /// `Shapes.Empty`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1403,6 +1609,64 @@ impl NinoWrite for Keywords {
 
 impl Keywords {
     nino::type_consts!(0x58F430A5u32 as i32, "Shapes.Keywords", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x58F430A5; deferrable=true; members=Type:int:raw(4);Self:int:raw(4);Match:int:raw(4);Default:string:string;Body:int:raw(4);Key:int:raw(4);Value:int:raw(4);R:int:raw(4);W:int:raw(4);V:int:raw(4)");
+}
+
+/// `Shapes.LongFields`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LongFields {
+    pub gaps: FortyGappy,
+    pub dates: FortyDateTime,
+    pub checklist: Checklist,
+    pub checklists: Option<Vec<Checklist>>,
+}
+
+impl NinoReadBody for LongFields {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.gaps)?;
+        r.read_into(&mut self.dates)?;
+        r.read_into(&mut self.checklist)?;
+        r.read_into(&mut self.checklists)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for LongFields {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.gaps)?;
+        w.write(&self.dates)?;
+        w.write(&self.checklist)?;
+        w.write(&self.checklists)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for LongFields {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for LongFields {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<Vec<Checklist>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.checklists.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.checklists.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl LongFields {
+    nino::type_consts!(0x6DE68B0Cu32 as i32, "Shapes.LongFields", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x6DE68B0C; deferrable=true; members=Gaps:Shapes.Forty<Shapes.Gappy>:raw(320){Item:Shapes.Gappy@0:raw(8){Small:byte@0:raw(1),Large:int@4:raw(4)}*40};Dates:Shapes.Forty<System.DateTime>:raw(320){Item:System.DateTime@0:raw(8)*40};Checklist:Shapes.Checklist:raw(80){Done:bool@0:raw(1)*80};Checklists:Shapes.Checklist[]:seq(raw(80){Done:bool@0:raw(1)*80})");
 }
 
 /// `Shapes.Measure`, a C# union: the case it holds, or `Empty` (type id 0).
@@ -3627,6 +3891,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
     Some(match name {
         "Shapes.Assorted" => f.visit::<Assorted>(),
         "Shapes.AssortedHolder" => f.visit::<Option<Box<AssortedHolder>>>(),
+        "Shapes.DayFields" => f.visit::<Option<Box<DayFields>>>(),
         "Shapes.Empty" => f.visit::<Option<Box<Empty>>>(),
         "Shapes.FixedCollections" => f.visit::<Option<Box<FixedCollections>>>(),
         "Shapes.ForestHolder" => f.visit::<Option<Box<ForestHolder>>>(),
@@ -3642,6 +3907,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Shapes.IThing" => f.visit::<Option<IThingRef>>(),
         "Shapes.Keywords" => f.visit::<Option<Box<Keywords>>>(),
         "Shapes.Left.Item" => f.visit::<Option<Box<ShapesLeftItem>>>(),
+        "Shapes.LongFields" => f.visit::<Option<Box<LongFields>>>(),
         "Shapes.Marked" => f.visit::<Marked>(),
         "Shapes.Measure" => f.visit::<Measure>(),
         "Shapes.NinoGrid" => f.visit::<Option<Box<NinoGrid>>>(),
@@ -3680,6 +3946,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
     Some(match name {
         "Shapes.Assorted" => f.visit::<Assorted>(),
         "Shapes.AssortedHolder" => f.visit::<Option<Box<AssortedHolder>>>(),
+        "Shapes.DayFields" => f.visit::<Option<Box<DayFields>>>(),
         "Shapes.Empty" => f.visit::<Option<Box<Empty>>>(),
         "Shapes.FixedCollections" => f.visit::<Option<Box<FixedCollections>>>(),
         "Shapes.ForestHolder" => f.visit::<Option<Box<ForestHolder>>>(),
@@ -3695,6 +3962,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Shapes.IThing" => f.visit::<Option<IThingRef>>(),
         "Shapes.Keywords" => f.visit::<Option<Box<Keywords>>>(),
         "Shapes.Left.Item" => f.visit::<Option<Box<ShapesLeftItem>>>(),
+        "Shapes.LongFields" => f.visit::<Option<Box<LongFields>>>(),
         "Shapes.Marked" => f.visit::<Marked>(),
         "Shapes.Measure" => f.visit::<Measure>(),
         "Shapes.NinoGrid" => f.visit::<Option<Box<NinoGrid>>>(),

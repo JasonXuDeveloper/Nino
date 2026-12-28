@@ -1,7 +1,7 @@
 {
   "rule": "For each case, every strict prefix of valid/<case>.bin (lengths 0 to size - 1) read as <type> must be an error.",
   "expected": "error",
-  "prefixCount": 12076,
+  "prefixCount": 13301,
   "cases": [
     {
       "case": "integers-mixed",
@@ -463,6 +463,83 @@
         "outcome": "error",
         "exceptions": {
           "NinoDataException": 77
+        }
+      }
+    },
+    {
+      "case": "struct-root-inline-array",
+      "type": "Conformance.Quad",
+      "prefixes": 16,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 16
+        }
+      }
+    },
+    {
+      "case": "struct-root-holds-inline-array",
+      "type": "Conformance.HoldsInline",
+      "prefixes": 20,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 20
+        }
+      }
+    },
+    {
+      "case": "struct-root-fixed-buffers",
+      "type": "Conformance.HoldsBuffers",
+      "prefixes": 24,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 24
+        }
+      }
+    },
+    {
+      "case": "struct-root-fixed-buffer-members",
+      "type": "Conformance.BufferedLabel",
+      "prefixes": 11,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 11
+        }
+      }
+    },
+    {
+      "case": "struct-root-fixed-buffer-keyed",
+      "type": "Conformance.KeyedBuffers",
+      "prefixes": 38,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 38
+        }
+      }
+    },
+    {
+      "case": "inline-arrays",
+      "type": "Conformance.InlineArrays",
+      "prefixes": 495,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 495
+        }
+      }
+    },
+    {
+      "case": "fixed-buffers",
+      "type": "Conformance.FixedBuffers",
+      "prefixes": 621,
+      "dotnet": {
+        "outcome": "error",
+        "exceptions": {
+          "NinoDataException": 621
         }
       }
     },

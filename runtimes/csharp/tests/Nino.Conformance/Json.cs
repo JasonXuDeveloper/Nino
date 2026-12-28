@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -144,6 +145,30 @@ namespace Conformance
 
             return read(target);
         }
+
+        /// <summary>
+        /// Every value of a field that stands for several (spec §5.2), as an array: a <c>fixed</c> buffer, or the one
+        /// field of an <c>[InlineArray]</c> struct. Null for any other member.
+        /// </summary>
+        public static Array Repeated(MemberInfo member, object target)
+        {
+            // The boxed struct holding the values back to back, their type and their number.
+            object holder;
+            Type element;
+            int length;
+            if (member.GetCustomAttribute<FixedBufferAttribute>() is { } buffer)
+                (holder, element, length) = (Get(member, target), buffer.ElementType, buffer.Length);
+            else if (member.DeclaringType!.GetCustomAttribute<InlineArrayAttribute>() is { } inline)
+                (holder, element, length) = (target, MemberType(member), inline.Length);
+            else
+                return null;
+            return (Array)typeof(Layouts).GetMethod(nameof(Values), BindingFlags.Static | BindingFlags.NonPublic)!
+                .MakeGenericMethod(holder.GetType(), element).Invoke(null, new[] { holder, length });
+        }
+
+        private static TElement[] Values<TStruct, TElement>(object boxed, int length) where TStruct : struct =>
+            MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TStruct, TElement>(ref Unsafe.Unbox<TStruct>(boxed)), length)
+                .ToArray();
 
         /// <summary>
         /// The <c>[NinoType]</c>s a value of <paramref name="type"/> may hold: the type, the types of its members and
@@ -344,10 +369,7 @@ namespace Conformance
                 }
 
                 foreach (string name in Layouts.MemberNames(layout))
-                {
-                    w.WritePropertyName(name);
-                    Write(w, Layouts.Get(Layouts.Member(type, name), value));
-                }
+                    Member(w, Layouts.Member(type, name), value);
 
                 w.WriteEndObject();
                 return;
@@ -360,10 +382,7 @@ namespace Conformance
                 w.WriteStartObject();
                 w.WriteString("$type", Layouts.Name(type));
                 foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
-                {
-                    w.WritePropertyName(field.Name);
-                    Write(w, Layouts.Get(field, value));
-                }
+                    Member(w, field, value);
 
                 w.WriteEndObject();
                 return;
@@ -398,6 +417,15 @@ namespace Conformance
             }
 
             throw new InvalidOperationException($"No JSON encoding for {type}");
+        }
+
+        private void Member(Utf8JsonWriter w, MemberInfo member, object target)
+        {
+            w.WritePropertyName(member.Name);
+            if (Layouts.Repeated(member, target) is { } values)
+                Elements(w, values);
+            else
+                Write(w, Layouts.Get(member, target));
         }
 
         private void Elements(Utf8JsonWriter w, IEnumerable sequence)

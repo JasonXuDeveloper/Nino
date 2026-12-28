@@ -1,0 +1,19 @@
+{
+  "case": "presence-raw-fixed-buffer-bool-02",
+  "type": "Conformance.HoldsBuffers",
+  "category": "presence",
+  "expected": "error",
+  "exercises": "struct-root-fixed-buffers with the second bool of Flags (byte 9 of the raw struct) 0x02.",
+  "untrusted": true,
+  "size": 24,
+  "layouts": {
+    "Conformance.HoldsBuffers": "format=Positional; header=None; trackReferences=false; raw=true; id=0x883D0CC9; deferrable=false; members=raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)}"
+  },
+  "dotnet": {
+    "outcome": "returned"
+  },
+  "dotnetUntrusted": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

@@ -304,6 +304,58 @@ namespace Game
             baseline).RunAsync();
     }
 
+    // Fields that stand for several values
+
+    /// <summary>
+    /// Another length of an inline array or a fixed-size buffer moves every byte after it, or keeps the size where
+    /// padding followed, which only the count in the layout shows. The struct whose member it is reports it.
+    /// </summary>
+    [TestMethod]
+    public async Task NINO034_AnotherLength()
+    {
+        const string source = @"
+using System.Runtime.CompilerServices;
+using Nino.Core;
+
+namespace Game
+{
+    [NinoType(format: NinoFormat.Keyed)]
+    public sealed class Save
+    {
+        public Tile Tile;
+        public Rgb Sky;
+        public Label Label;
+    }
+
+    [NinoType]
+    public struct Tile
+    {
+        public Rgb Color;
+        public int Height;
+    }
+
+    [NinoType]
+    public unsafe struct Label
+    {
+        public fixed int Codes[3];
+        public string Name;
+    }
+
+    [InlineArray(3)]
+    public struct Rgb
+    {
+        private byte _item;
+    }
+}";
+        string baseline = await Baseline(source);
+        await Test(source, baseline).RunAsync();
+        await Test(Edit(Edit(Edit(source, "[InlineArray(3)]", "[InlineArray(4)]"), "public Rgb Sky;",
+                "public Rgb {|#0:Sky|};"), "public struct Tile", "public struct {|#1:Tile|}"), baseline,
+            D("NINO034").WithLocation(0), D("NINO034").WithLocation(1)).RunAsync();
+        await Test(Edit(source, "public fixed int Codes[3];", "public fixed int {|#0:Codes|}[4];"), baseline,
+            D("NINO034").WithLocation(0)).RunAsync();
+    }
+
     // NinoNullable<T>
 
     private const string Nullables = @"

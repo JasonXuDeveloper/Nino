@@ -11,6 +11,10 @@ func (BlueLink) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xA9C583C8; deferrable=true; members=Value:int:raw(4);Next:Conformance.Link:type(Conformance.Link);Note:string:string"
 }
 
+func (BufferedLabel) NinoLayout() string {
+	return "format=Positional; header=None; trackReferences=false; raw=false; id=0x51F80B89; deferrable=false; members=Id:byte:raw(1);Values:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2"
+}
+
 func (Bytes) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x40CE351F; deferrable=true; members=Array:byte[]:seq(raw(1));List:System.Collections.Generic.List<byte>:seq(raw(1));Signed:sbyte[]:seq(raw(1))"
 }
@@ -59,12 +63,24 @@ func (Floats) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x3504C24D; deferrable=true; members=F16:System.Half:raw(2);F32:float:raw(4);F64:double:raw(8)"
 }
 
+func (HoldsBuffers) NinoLayout() string {
+	return "format=Positional; header=None; trackReferences=false; raw=true; id=0x883D0CC9; deferrable=false; members=raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)}"
+}
+
+func (HoldsInline) NinoLayout() string {
+	return "format=Positional; header=None; trackReferences=false; raw=true; id=0x5DB12B13; deferrable=false; members=raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}"
+}
+
 func (Inner) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x8EDDB9E8; deferrable=true; members=Value:long:raw(8);Text:string:string;Point:Conformance.Point:type(Conformance.Point)"
 }
 
 func (Integers) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x14BD31D3; deferrable=true; members=I8:sbyte:raw(1);U8:byte:raw(1);I16:short:raw(2);U16:ushort:raw(2);I32:int:raw(4);U32:uint:raw(4);I64:long:raw(8);U64:ulong:raw(8);I128:System.Int128:raw(16){_lower:ulong@0:raw(8),_upper:ulong@8:raw(8)};U128:System.UInt128:raw(16){_lower:ulong@0:raw(8),_upper:ulong@8:raw(8)}"
+}
+
+func (KeyedBuffers) NinoLayout() string {
+	return "format=Keyed; header=None; trackReferences=false; raw=false; id=0x1DC7A67B; deferrable=false; members=Values:int:raw(4)*3:key=0xBDA62C95;Name:string:string:key=0x3085B3E2"
 }
 
 func (KeyedChain) NinoLayout() string {
@@ -149,6 +165,10 @@ func (Point) NinoLayout() string {
 
 func (Puppy) NinoLayout() string {
 	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x94310DEA; deferrable=true; members=Name:string:string;Bones:int:raw(4);Sleepy:bool:raw(1)"
+}
+
+func (Quad) NinoLayout() string {
+	return "format=Positional; header=None; trackReferences=false; raw=true; id=0x9AF26487; deferrable=false; members=raw(16){Item:float@0:raw(4)*4}"
 }
 
 func (RawOptional) NinoLayout() string {

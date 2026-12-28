@@ -65,10 +65,16 @@ namespace Nino.Codegen.Model
                     continue;
                 }
 
-                text.Append(TypeNames.Runtime(fields[i].Type)).Append('@')
+                var element = ElementOf(fields[i].Type);
+                text.Append(TypeNames.Runtime(element)).Append('@')
                     .Append(offsets[i].ToString(CultureInfo.InvariantCulture)).Append(':');
-                if (!Describe(fields[i].Type, text))
+                if (!Describe(element, text))
                     return false;
+                int count = element != fields[i].Type
+                    ? NinoLayoutCore.RepeatsOf(fields[i].Type, element)
+                    : NinoLayoutCore.InlineArrayLength(type);
+                if (count > 0)
+                    text.Append('*').Append(count.ToString(CultureInfo.InvariantCulture));
             }
 
             text.Append('}');
@@ -76,16 +82,21 @@ namespace Nino.Codegen.Model
         }
 
         /// <summary>
+        /// The type of the values of a field: a fixed-size buffer's elements, where the field is of the struct the
+        /// compiler makes for them, else the field's own (an inline array's field is declared as one of its values).
+        /// </summary>
+        public static Type ElementOf(Type field) =>
+            field.Name.EndsWith(NinoLayoutCore.BufferSuffix, StringComparison.Ordinal) ? Fields(field)[0].Type : field;
+
+        /// <summary>
         /// What <paramref name="type"/> is when its memory is not that of its fields one after the other, which is all
-        /// a layout publishes, or null: a SIMD vector, an inline array, or a struct holding one of them.
+        /// a layout publishes, or null: a SIMD vector, or a struct holding one.
         /// </summary>
         public static string? Unknown(Type type)
         {
             var leaf = default(View).Leaf(type);
             if (leaf != NinoLeaf.None)
                 return leaf == NinoLeaf.Vector ? "a SIMD vector" : null;
-            if (Has(type.GetCustomAttributesData(), "System.Runtime.CompilerServices.InlineArrayAttribute"))
-                return "an inline array";
             foreach (var field in Fields(type))
             {
                 string? problem = field.Problem ?? Unknown(field.Type) ??
@@ -133,8 +144,7 @@ namespace Nino.Codegen.Model
                     a.AttributeType.FullName == "System.Runtime.InteropServices.FieldOffsetAttribute");
                 fields.Add(new Field(name, field.FieldType,
                     offset == null ? -1 : (int)offset.ConstructorArguments[0].Value!,
-                    Has(attributes, "System.Runtime.CompilerServices.FixedBufferAttribute") ? "a fixed-size buffer"
-                    : name is "_dummy" or "_dummyPrimitive" && Has(type.Assembly.GetCustomAttributesData(),
+                    name is "_dummy" or "_dummyPrimitive" && Has(type.Assembly.GetCustomAttributesData(),
                         "System.Runtime.CompilerServices.ReferenceAssemblyAttribute")
                         ? "what its reference assembly has in place of its private fields"
                         : null));
@@ -208,10 +218,11 @@ namespace Nino.Codegen.Model
             }
 
             public bool TryGetFields(Type type, List<KeyValuePair<Type, int>> fields, out LayoutKind kind, out int pack,
-                out int minSize)
+                out int minSize, out int repeats)
             {
                 foreach (var field in Fields(type))
                     fields.Add(new KeyValuePair<Type, int>(field.Type, field.Offset));
+                repeats = NinoLayoutCore.RepeatsOf(type, fields.Count == 1 ? fields[0].Key : null);
                 var layout = Known(type) == null ? type.StructLayoutAttribute : null;
                 // Value tuples and DateTimeOffset are auto; a reference assembly says sequential.
                 kind = CodegenModel.IsValueTuple(type) || type.FullName == "System.DateTimeOffset"

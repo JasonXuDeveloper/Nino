@@ -26,3 +26,4 @@ NINO043 | Nino | Error | No instance exists before the members are read
 NINO044 | Nino | Error | Serialization callback on a struct copied as raw memory
 NINO045 | Nino | Error | Union case cannot be serialized
 NINO046 | Nino | Warning | A dictionary value view cannot be deserialized
+NINO047 | Nino | Error | Inline array or fixed-size buffer cannot be serialized

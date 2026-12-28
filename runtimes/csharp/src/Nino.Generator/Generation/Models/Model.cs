@@ -62,6 +62,9 @@ internal enum RawRead
     /// <summary>A <c>bool</c>: its byte is checked to be 0 or 1.</summary>
     Bool,
 
+    /// <summary>A <c>fixed</c> buffer of <c>bool</c>: each of its bytes is checked as one.</summary>
+    Bools,
+
     /// <summary>
     /// A type that may hold values no constructor makes, checked in <c>NinoSettings.Untrusted</c> mode
     /// (<c>ReadChecked</c>): a struct (not a primitive or enum, whose sizes are constants), or a <c>DateTime</c>,
@@ -144,6 +147,18 @@ internal sealed record MemberModel(
     /// <summary>For an item of a value tuple a flat body takes apart (FlatRules.TakeApart), its path from the member:
     /// <c>.Item1</c>, a nested tuple's <c>.Item1.Item2</c>; "" for the member itself.</summary>
     public string Path { get; init; } = "";
+
+    /// <summary>
+    /// For a <c>fixed</c> buffer, the type of its elements; null for any other member. <see cref="TypeName"/> is then a
+    /// struct the formatter declares, which holds such a buffer: the compiler's own has no name in C#.
+    /// </summary>
+    public string? BufferOf { get; init; }
+
+    /// <summary>How many elements a <c>fixed</c> buffer has.</summary>
+    public int BufferLength { get; init; }
+
+    /// <summary>The member's type as its published layout names it: a buffer's is that of its elements.</summary>
+    public string PublishedType => BufferOf ?? TypeName;
 
     /// <summary>Whether the member is a string, which generated code reads and writes through the reader and writer.</summary>
     public bool IsString => (Traits & (FormatterTraits.String | FormatterTraits.Utf8String)) != 0;

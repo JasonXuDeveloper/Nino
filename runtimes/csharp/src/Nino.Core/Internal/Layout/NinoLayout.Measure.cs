@@ -115,7 +115,9 @@ namespace Nino.Core.Internal
             if (leaf != NinoLeaf.None || TryAddTabled(type, values.Count - 1, values) ||
                 AddPacked(type, values.Count - 1, values))
                 return true;
-            foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            int first = values.Count;
+            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var field in fields)
             {
                 // A function pointer reads as a boxed IntPtr, measured as the UIntPtr it is laid out as.
                 var fieldType = NinoReflection.LayoutFieldType(field);
@@ -127,6 +129,23 @@ namespace Nino.Core.Internal
                     return false;
             }
 
+            return AddRepeats(type, fields, first, values);
+        }
+
+        /// <summary>
+        /// The values of an <c>[InlineArray]</c> or a <c>fixed</c> buffer after its first element, whose own are
+        /// <paramref name="values"/> from <paramref name="first"/> on: reflection shows that one field, and each of the
+        /// others (<see cref="RepeatsOf"/>) lies an element's size after the one before it.
+        /// </summary>
+        private static bool AddRepeats(Type type, FieldInfo[] fields, int first, List<Measured> values)
+        {
+            int repeats = RepeatsOf(type, fields.Length == 1 ? fields[0].FieldType : null);
+            if (repeats <= 1)
+                return repeats == 1;
+            int count = values.Count, stride = RuntimeSizeOf(values[first].Type);
+            for (int i = 1; i < repeats; i++)
+                for (int j = first; j < count; j++)
+                    values.Add(new Measured(values[j].Type, 0, j, i * stride));
             return true;
         }
 
@@ -161,19 +180,18 @@ namespace Nino.Core.Internal
         [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = FieldsJustification)]
         private static bool AddModeled(Type type, int index, List<Measured> values)
         {
-            var offsets = new List<int>();
-            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            var fields = new List<KeyValuePair<Type, int>>();
             if (!NinoLayoutCore.Measure<Type, RuntimeView>(default, type, Runtime, 0, new List<NinoLayoutCore.Leaf>(),
-                    out _, out _, offsets) || offsets.Count != fields.Length)
+                    out _, out _, placedFields: fields))
                 return false;
-            for (int i = 0; i < fields.Length; i++)
+            foreach (var field in fields)
             {
-                var fieldType = NinoReflection.LayoutFieldType(fields[i]);
+                var fieldType = field.Key;
                 // A Nullable's flag and value, and pointers, are measured as Visit measures them.
                 if (fieldType.IsPointer || Nullable.GetUnderlyingType(fieldType) != null)
                     return false;
                 int at = values.Count;
-                values.Add(new Measured(fieldType, 0, index, offsets[i]));
+                values.Add(new Measured(fieldType, 0, index, field.Value));
                 var leaf = default(RuntimeView).Leaf(fieldType);
                 if (leaf == NinoLeaf.Unsupported || leaf == NinoLeaf.None && !AddModeled(fieldType, at, values))
                     return false;
@@ -210,6 +228,7 @@ namespace Nino.Core.Internal
             if (fields.Length != table.Offsets.Length ||
                 Nullable.GetUnderlyingType(type) != null && fields[0].FieldType != typeof(bool))
                 return false;
+            int first = values.Count;
             for (int i = 0; i < fields.Length; i++)
             {
                 var fieldType = NinoReflection.LayoutFieldType(fields[i]);
@@ -236,7 +255,7 @@ namespace Nino.Core.Internal
                     values.Add(new Measured(below[j].Key, 0, at, below[j].Value));
             }
 
-            return true;
+            return AddRepeats(type, fields, first, values);
         }
 
         /// <summary>
@@ -282,6 +301,68 @@ namespace Nino.Core.Internal
             return null;
         }
 
+        /// <summary>
+        /// The struct <paramref name="type"/> (<paramref name="size"/> bytes) is or holds that is longer on this runtime
+        /// than its fields and its <c>Size</c> make it: it holds more than reflection shows, as an <c>[InlineArray]</c>
+        /// does to code that takes its field for one value, and what passes for padding would be lost. Also a buffer
+        /// over <see cref="NinoLayoutCore.MaxRepeated"/>, which is not laid out. <see cref="NinoLayout{T}"/> refuses both.
+        /// Null for none, and where the sizes cannot be told.
+        /// </summary>
+        internal static Type LongerThanItsFields(Type type, int size)
+        {
+            try
+            {
+                return LongerThanItsFields(type, size, new HashSet<Type>());
+            }
+            catch
+            {
+                return null; // NativeAOT has no size of a type no code names
+            }
+        }
+
+        private static Type LongerThanItsFields(Type type, int size, HashSet<Type> seen)
+        {
+            var fields = new List<KeyValuePair<Type, int>>();
+            if (default(RuntimeView).Leaf(type) != NinoLeaf.None || !seen.Add(type) ||
+                !default(RuntimeView).TryGetFields(type, fields, out _, out _, out int minSize, out int repeats))
+                return null;
+            if (repeats > 1 && minSize > NinoLayoutCore.MaxRepeated)
+                return type;
+            foreach (var field in fields)
+                if (LongerThanItsFields(field.Key, -1, seen) is { } found)
+                    return found;
+            if (NinoReflection.IsIl2Cpp) // it drops Pack, and its shared generic code has sizes of its own
+                return null;
+            if (size < 0)
+                size = RuntimeSizeOf(type);
+            if (FieldsSize(type, default) >= size)
+                return null;
+            // The model misses a field with an alignment of its own (Decimal128 on .NET 11): each as this runtime has it.
+            int fieldsSize = FieldsSize(type, new RuntimeView { FieldsOf = type });
+            return fieldsSize >= 0 && fieldsSize < size ? type : null;
+        }
+
+        /// <summary>
+        /// The bytes the fields and the <c>Size</c> of a struct take by <paramref name="view"/>, rounded up to its
+        /// alignment, as Mono rounds a <c>Size</c>; -1 where they cannot be told (an auto layout).
+        /// </summary>
+        private static int FieldsSize(Type type, RuntimeView view) =>
+            NinoLayoutCore.Measure(view, type, Runtime, 0, new List<NinoLayoutCore.Leaf>(), out int size, out int align)
+                ? (size + align - 1) / align * align
+                : -1;
+
+        /// <summary>The size of a struct on this runtime, and its alignment as a field.</summary>
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Measured only where reflection works; null otherwise.")]
+        private static bool RuntimeLayout(Type type, out int size, out int align)
+        {
+            size = RuntimeSizeOf(type);
+            // Where the size is no multiple of the alignment, the probe's is rounded up, by less than the alignment.
+            int rest = RuntimeSizeOf(typeof(AlignProbe<>).MakeGenericType(type)) - size;
+            for (align = 1; 2 * align <= rest;)
+                align *= 2;
+            return true;
+        }
+
         /// <summary>A <c>Nullable</c> field whose flag (its first byte) is <paramref name="set"/> in this pass.</summary>
         private static bool VisitNullable(bool set, Type nullable, Type underlying, int bit, List<Measured> values)
         {
@@ -323,6 +404,9 @@ namespace Nino.Core.Internal
         }
 
         /// <summary><c>Unsafe.SizeOf</c> of a type known at run time.</summary>
+#if NET9_0_OR_GREATER
+        private static int RuntimeSizeOf(Type type) => RuntimeHelpers.SizeOf(type.TypeHandle);
+#else
         [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Measured only where reflection works; null otherwise.")]
         [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Measured only where reflection works; null otherwise.")]
         private static int RuntimeSizeOf(Type type) =>
@@ -330,5 +414,6 @@ namespace Nino.Core.Internal
                 .MakeGenericMethod(type).Invoke(null, null)!;
 
         private static int SizeOf<T>() => Unsafe.SizeOf<T>();
+#endif
     }
 }

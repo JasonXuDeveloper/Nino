@@ -1,0 +1,5 @@
+error: layout: field `x` is seq(raw(4)), not an array
+ --> tests/compile_fail/array_of_a_sequence.rs:4:5
+  |
+4 |     x: [i32; 4],
+  |     ^

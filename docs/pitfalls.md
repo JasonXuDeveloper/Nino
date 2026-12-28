@@ -195,6 +195,29 @@ packed struct (its layout comes from il2cpp.exe on both sides), and `NinoNullabl
 `T?` (two `T`s, laid out alike by both). IL2CPP on Unity 6000.6 also refuses to load an `Explicit` struct with a struct field at offset 1.
 `LayoutShapes` (Unity's `Assets/Test/Runtime/BclFixtureTypes.cs`) checks every layout form on every runtime.
 
+### Inline arrays and fixed-size buffers declare one field for all their elements
+
+`[InlineArray(3)] struct Three { int _item; }` is 12 bytes, but metadata and reflection show one `int`. The type of a
+`fixed int X[3]` field is a struct the compiler makes, of one `int` and an explicit size. A layout made from the
+declared fields holds the first element only. Up to 4.0.0-rc.10 Nino wrote 4 bytes for `Three`, zeros after the first
+element of a buffer, and nothing at all for a buffer of a `[NinoType]` struct, without an error (#617).
+
+The view of a type's fields (`INinoLayoutView.TryGetFields`: reflection in Nino.Core, symbols in the generator,
+metadata in nino-gen) now says how often the field repeats, and `NinoLayoutCore.Measure` places every element, so
+masks, checks, conversions and blocks cover them all. What to know when changing this:
+
+- **Elements are one element's size apart**, which is not where separate fields would be: three structs of an `int`
+  and `Size = 7` are at 0, 7 and 14 in an inline array, and at 0, 8 and 16 as three fields.
+- **NativeAOT's reflection shows no field in a buffer's struct.** Nino takes the element type from the
+  `FixedBufferAttribute` of the field that declares the buffer (`NinoLayout.BufferElement`).
+- **A repeated field is laid out up to 1 MiB**, the size .NET allows an inline array. A longer buffer is refused
+  (NINO047, and `NotSupportedException` at run time).
+- **.NET cannot create an array of structs of 64 KB or more** (`TypeLoadException`): a struct with such a buffer can be
+  a value or a member, never an element.
+- **A struct that takes more memory than the fields Nino finds in it is refused** with a `NotSupportedException` that
+  names it (`NinoLayout.LongerThanItsFields`), so the next feature of this kind cannot lose data without a word. On
+  IL2CPP no sizes are compared, because it drops `Pack`.
+
 ### `Vector<T>` is not serializable
 
 `Vector<T>` is 16, 32 or 64 bytes, chosen by the CPU (the spec's §3 lists which host has which; `DOTNET_MaxVectorTBitWidth`
@@ -311,8 +334,10 @@ Reading a raw struct copies its block, so the default mode does not check a `boo
 it, nor a `NinoNullable<T>` (a raw struct itself: its presence and its absent value): the default mode copies raw blocks as they are, at no cost (the owner's decision, round 104). A byte other than 0 or 1 there is undefined
 behavior to the JIT, not only a wrong value: a `long?` with a flag of 2 was boxed as null by one compiled body and as
 a value by another, so the struct compared unequal to itself and was lost in a `Dictionary`. `NinoSettings.Untrusted`
-rejects such bytes (the corpus's `presence-raw-*` cases are `untrusted`), and the docs tell users to read untrusted
-data with it (spec §9.3; the site's security page). The Go, Rust and TypeScript runtimes always reject them.
+rejects such bytes (the corpus's `presence-raw-*` cases are `untrusted`), in every element of an inline array or a
+fixed-size buffer too, and the docs tell users to read untrusted data with it (spec §9.3; the site's security page).
+The Go, Rust and TypeScript runtimes always reject them. The bools of a buffer that is a member of a struct written
+member by member are checked in both modes, as a `bool` member is.
 
 ### Reordering fields of a raw struct changes the format
 

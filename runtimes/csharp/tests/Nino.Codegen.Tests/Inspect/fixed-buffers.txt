@@ -1,0 +1,79 @@
+nino-gen inspect: Conformance.FixedBuffers, 621 byte(s) from offset 0
+  offset  length  value
+       0     621  value: Conformance.FixedBuffers
+       0       1    presence = 1
+       1      24    Raw: Conformance.HoldsBuffers [raw(24){...}]
+       1       1      Before: System.Byte = 1
+       3       6      Values: System.Int16[] = [2, 3, 4]
+       9       2      Flags: System.Boolean[] = [true, true]
+      17       8      After: System.Int64 = 5
+      25     104    Long: Conformance.LongBuffers [raw(104){...}]
+      25       8      Text: System.Char[] = ['N' (U+004E), 'i' (U+0069), 'n' (U+006E), 'o' (U+006F)]
+      33      80      Hash: System.Byte[] = [6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, ... (48 more)]
+     113      16      Weights: System.Double[] = [1.5, -Infinity]
+     129      56    Both: Conformance.HoldsBoth [raw(56){...}]
+     129       1      Tag: System.Byte = 7
+     137      24      Buffers: Conformance.HoldsBuffers
+     137       1        Before: System.Byte = 8
+     139       6        Values: System.Int16[] = [9, 10, 11]
+     145       2        Flags: System.Boolean[] = [false, true]
+     153       8        After: System.Int64 = -12
+     161      20      Inline: Conformance.HoldsInline
+     161       1        Before: System.Byte = 13
+     165      12        Values: Conformance.ThreeInts
+     165      12          Item: System.Int32[] = [14, 15, -14]
+     177       4        After: System.Int32 = 15
+     185      15    Label: Conformance.BufferedLabel [type(Conformance.BufferedLabel)]
+     185       1      Id: byte [raw(1)] = 16
+     186       6      Values: short [raw(2)*3] = [17, 18, 19]
+     192       6      Name: string [string] = "label"  (Latin-1, 5 char(s))
+     198       2      Flags: bool [raw(1)*2] = [false, true]
+     200      39    Keyed: Conformance.KeyedBuffers [type(Conformance.KeyedBuffers)]  (keyed)
+     200       4      length = 35
+     204      20      Values: int [raw(4)*3] = [20, 21, 22]  (key 0xBDA62C95)
+     224      15      Name: string [string] = "twenty"  (key 0x3085B3E2; Latin-1, 6 char(s))
+     239      76    RawArray: Conformance.HoldsBuffers[] [seq(raw(24){...}]  (3 elements)
+     243      24      [0]
+     243       1        Before: System.Byte = 23
+     245       6        Values: System.Int16[] = [24, 25, 26]
+     251       2        Flags: System.Boolean[] = [true, false]
+     259       8        After: System.Int64 = 27
+     267      24      [1]
+     267       1        Before: System.Byte = 0
+     269       6        Values: System.Int16[] = [0, 0, 0]
+     275       2        Flags: System.Boolean[] = [false, false]
+     283       8        After: System.Int64 = 0
+     291      24      [2]
+     291       1        Before: System.Byte = 28
+     293       6        Values: System.Int16[] = [29, 30, 31]
+     299       2        Flags: System.Boolean[] = [true, true]
+     307       8        After: System.Int64 = 32
+     315     212    LongList: System.Collections.Generic.List<Conformance.LongBuffers> [seq(raw(104){...}]  (2 elements)
+     319     104      [0]
+     319       8        Text: System.Char[] = [U+D800, U+0000, 'é' (U+00E9), '￿' (U+FFFF)]
+     327      80        Hash: System.Byte[] = [33, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, 102, 105, 108, 111, 114, 117, 120, 123, 126, ... (48 more)]
+     407      16        Weights: System.Double[] = [8.25, -Infinity]
+     423     104      [1]
+     423       8        Text: System.Char[] = [U+0000, U+0000, U+0000, U+0000]
+     431      80        Hash: System.Byte[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ... (48 more)]
+     511      16        Weights: System.Double[] = [0, 0]
+     527      24    Labels: Conformance.BufferedLabel[] [seq(type(Conformance.BufferedLabel))]  (2 elements)
+     531      10      [0]
+     531       1        Id: byte [raw(1)] = 34
+     532       6        Values: short [raw(2)*3] = [35, 36, 37]
+     538       1        Name: string [string] = null
+     539       2        Flags: bool [raw(1)*2] = [true, true]
+     541      10      [1]
+     541       1        Id: byte [raw(1)] = 0
+     542       6        Values: short [raw(2)*3] = [0, 0, 0]
+     548       1        Name: string [string] = null
+     549       2        Flags: bool [raw(1)*2] = [false, false]
+     551      70    KeyedList: System.Collections.Generic.List<Conformance.KeyedBuffers> [seq(type(Conformance.KeyedBuffers))]  (2 elements)
+     555      33      [0]  (keyed)
+     555       4        length = 29
+     559      20        Values: int [raw(4)*3] = [38, 39, 40]  (key 0xBDA62C95)
+     579       9        Name: string [string] = ""  (key 0x3085B3E2; Latin-1, 0 char(s))
+     588      33      [1]  (keyed)
+     588       4        length = 29
+     592      20        Values: int [raw(4)*3] = [0, 0, 0]  (key 0xBDA62C95)
+     612       9        Name: string [string] = null  (key 0x3085B3E2)

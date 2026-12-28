@@ -48,6 +48,10 @@ A generic `[NinoType]` closed over such a type (`Box<Action>`) compiles, but wri
 - A `[NinoType]` struct with a `[NinoIgnore]`d field, or with `format: NinoFormat.VersionTolerant` (so fields can be
   added later), is not raw: it is written member by member, and its `bool` members are checked in every mode.
 - A struct that serializes no member is NINO023.
+- An inline array (`[InlineArray(N)]`, .NET 8+) of unmanaged values and a fixed-size buffer (`fixed int X[N]`, Unity
+  too) are written whole, element after element with no count, so `N` is part of the format. An inline array needs no
+  `[NinoType]`. One of a type that is not unmanaged (`string`) is refused (NINO047), as is a buffer over 1 MiB: use an
+  array. Up to 4.0.0-rc.10 only the first element was written: serialize such data again.
 
 ### `NinoNullable<T>`: nullable values in hot collections
 
@@ -89,8 +93,9 @@ it, and a byte other than 0 or 1 there is undefined behavior to the .NET JIT, no
 a flag of 2 read as null in one compiled method and as a value in another, so the struct compared unequal to itself
 and was lost in a `Dictionary`. `NinoSettings.Untrusted = true` rejects such bytes (and checks `DateTime`, `decimal`,
 `DateOnly`, `TimeOnly` copied as bytes). It also rejects nonzero padding and absent values in `T?` slots, including
-raw struct fields, and validates `NinoNullable<T>`'s presence and absent value. .NET checks sequence slot flags in
-both modes. Go, Rust and TypeScript always make the slot checks.
+raw struct fields, and validates `NinoNullable<T>`'s presence and absent value. It checks every element of an inline
+array or fixed-size buffer. .NET checks sequence slot flags in both modes. Go, Rust and TypeScript always make the
+slot checks.
 [Wire format §9.3](https://github.com/JasonXuDeveloper/Nino/blob/main/docs/spec/wire-format.md#93-presence-bytes-and-bool)
 
 ## `Vector<T>` is never serializable (NINO029)

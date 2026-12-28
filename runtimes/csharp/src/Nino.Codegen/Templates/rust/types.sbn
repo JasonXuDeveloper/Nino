@@ -56,6 +56,8 @@ func rtype(s)
     ret "nino::NullableSlot<" + rtype(s.inner) + ">"
   when "ninonullable"
     ret "nino::NinoNullable<" + rtype(s.inner) + ">"
+  when "rawarray"
+    ret "[" + rtype(s.element) + "; " + s.count + "]"
   when "tuple"
     $parts = []
     for $i in s.items
@@ -200,11 +202,31 @@ func derive_enum(extra)
 end
 
 func field(f, type)
-  $o = ""
+  $serde = []
   if f.serde_rename
-    $o = "    #[cfg_attr(feature = \"serde\", serde(rename = " + rust_string(f.serde_rename) + "))]\n"
+    $serde = array.add $serde ("rename = " + rust_string(f.serde_rename))
+  end
+  if serde && f.shape.is_long_array
+    $serde = array.add $serde "with = \"nino::serde_array\""
+  end
+  $o = ""
+  if $serde.size != 0
+    $o = "    #[cfg_attr(feature = \"serde\", serde(" + (array.join $serde ", ") + "))]\n"
   end
   ret $o + "    pub " + f.name + ": " + type + ","
+end
+
+# The Default impl of a type no derive gives one (`writes_default`), with the bounds `generics`.
+func default_impl(name, generics, fields, phantom)
+  $o = "\nimpl" + generics + " Default for " + name + " {\n    fn default() -> Self {\n        Self {\n"
+  for $f in fields
+    $o = $o + "            " + $f.name + ": "
+    $o = $o + ($f.shape.is_long_array ? "core::array::from_fn(|_| Default::default())" : "Default::default()") + ",\n"
+  end
+  if phantom
+    $o = $o + "            _params: core::marker::PhantomData,\n"
+  end
+  ret $o + "        }\n    }\n}"
 end
 
 # The type's NINO_TYPE_ID (none for a generic type), NINO_TYPE_NAME and NINO_LAYOUT, documented once by nino::type_consts!,
@@ -309,7 +331,7 @@ impl {{ e.name }} {
 {{~ for s in raw_structs ~}}
 
 /// `{{ s.model.full_name }}`: raw, {{ s.size }} bytes.
-{{ derive(s.hashable ? "Debug, Default, Clone, Copy, PartialEq, Eq, Hash" : "Debug, Default, Clone, Copy, PartialEq") }}{{~ if s.fields.size == 0 ~}}
+{{ derive("Debug, " + (s.writes_default ? "" : "Default, ") + "Clone, Copy, PartialEq" + (s.hashable ? ", Eq, Hash" : "")) }}{{~ if s.fields.size == 0 ~}}
 pub struct {{ s.name }} {}
 {{~ else ~}}
 pub struct {{ s.name }} {
@@ -317,6 +339,9 @@ pub struct {{ s.name }} {
 {{ field(f, rtype(f.shape)) }}
 {{~ end ~}}
 }
+{{~ end ~}}
+{{~ if s.writes_default ~}}
+{{ default_impl(s.name, "", s.fields, null) }}
 {{~ end ~}}
 
 impl nino::Raw for {{ s.name }} {
@@ -371,7 +396,7 @@ impl NinoWrite for {{ s.name }} {
 {{~ continue; end ~}}
 
 /// `{{ t.runtime_name }}`: {{ t.model.format }}, header {{ t.model.header }}.
-{{ derive(t.default_generics ? "Debug, Clone, PartialEq" : "Debug, Default, Clone, PartialEq") }}{{~ if t.members.size == 0 && !t.elements_member && !t.phantom ~}}
+{{ derive("Debug, " + (t.writes_default ? "" : "Default, ") + "Clone, PartialEq") }}{{~ if t.members.size == 0 && !t.elements_member && !t.phantom ~}}
 pub struct {{ t.name }}{{ t.declared_generics }} {}
 {{~ else ~}}
 pub struct {{ t.name }}{{ t.declared_generics }} {
@@ -390,23 +415,8 @@ pub struct {{ t.name }}{{ t.declared_generics }} {
 {{~ end ~}}
 }
 {{~ end ~}}
-{{~ if t.default_generics ~}}
-
-impl{{ t.default_generics }} Default for {{ t.name }}{{ t.generics }} {
-    fn default() -> Self {
-        Self {
-{{~ if t.elements_member ~}}
-            {{ t.elements_member.name }}: Default::default(),
-{{~ end ~}}
-{{~ for m in t.members ~}}
-            {{ m.name }}: Default::default(),
-{{~ end ~}}
-{{~ if t.phantom ~}}
-            _params: core::marker::PhantomData,
-{{~ end ~}}
-        }
-    }
-}
+{{~ if t.writes_default ~}}
+{{ default_impl(t.name + t.generics, t.default_generics, t.fields, t.phantom) }}
 {{~ end ~}}
 
 impl{{ t.impl_generics }} NinoReadBody for {{ t.name }}{{ t.generics }} {

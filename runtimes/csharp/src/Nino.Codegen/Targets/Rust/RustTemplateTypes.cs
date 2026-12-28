@@ -99,6 +99,9 @@ namespace Nino.Codegen.Targets
         /// <summary>The bytes no field covers: zero on the wire.</summary>
         public List<int> Padding { get; }
 
+        /// <summary>Whether its <c>Default</c> is written out, for an array std has none for.</summary>
+        public bool WritesDefault => Fields.Any(f => f.Shape.IsLongArray);
+
         /// <summary>The <c>[NinoType]</c> it is, if any: written behind its id in a polymorphic slot.</summary>
         public TypeModel? Type => Model.Layout;
     }
@@ -214,6 +217,9 @@ namespace Nino.Codegen.Targets
 
         private RustMember? _elements;
 
+        /// <summary>Its fields as the struct declares them: the elements of a collection, then the members.</summary>
+        public IEnumerable<RustMember> Fields => ElementsMember == null ? Members : Members.Prepend(ElementsMember);
+
         /// <summary>A class written behind reference headers (trackReferences): held as a <c>nino::Shared</c>.</summary>
         public bool Tracked => Model.TrackReferences;
 
@@ -275,9 +281,8 @@ namespace Nino.Codegen.Targets
         {
             get
             {
-                var shapes = Members.Select(m => m.Shape).Concat(ElementsMember != null ? new[] { ElementsMember.Shape } : Array.Empty<RustShape>());
-                var used = new HashSet<string>(shapes.SelectMany(Walk).Where(s => s.Kind == "param").Select(s => s.Parameter!),
-                    StringComparer.Ordinal);
+                var used = new HashSet<string>(Fields.SelectMany(m => Walk(m.Shape)).Where(s => s.Kind == "param")
+                    .Select(s => s.Parameter!), StringComparer.Ordinal);
                 var unused = Parameters.Where(p => !used.Contains(p)).ToList();
                 return unused.Count == 0 ? null
                     : "core::marker::PhantomData<fn() -> (" + string.Join(", ", unused) + ",)>";
@@ -307,10 +312,13 @@ namespace Nino.Codegen.Targets
                 " + 'static").Concat(SlotParameters.Select(p => p + ": NinoRead + NinoWrite + 'static"))) + ">";
 
         /// <summary>
-        /// The bounds of its <c>Default</c> impl, written out for a type with slot parameters (a derive would ask the
-        /// slots' enums for one), else null.
+        /// Whether its <c>Default</c> is written out: for a type with slot parameters (a derive would ask the slots'
+        /// enums for one), and for an array std has none for.
         /// </summary>
-        public string? DefaultGenerics => SlotParameters.Count == 0 ? null :
+        public bool WritesDefault => SlotParameters.Count != 0 || Members.Any(m => m.Shape.IsLongArray);
+
+        /// <summary>The bounds of that impl.</summary>
+        public string DefaultGenerics => Parameters.Count == 0 ? "" :
             "<" + string.Join(", ", Parameters.Select((p, i) => p + ": Default" +
                 (_target.HashedParameters(Model).Contains(i) ? " + Eq + core::hash::Hash" : "")).Concat(SlotParameters)) + ">";
 

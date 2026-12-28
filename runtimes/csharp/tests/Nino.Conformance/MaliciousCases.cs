@@ -115,6 +115,13 @@ namespace Conformance
                 nnPaddedArray = nnGuidList + 3 * 32 + 4, nnPaddedList = nnPaddedArray + 2 * 32 + 4,
                 nnGuidQueue = nnPaddedList + 3 * 32 + 4, nnDecimalMap = nnGuidQueue + 2 * 32 + 4,
                 nnFields = nnDecimalMap + 2 * (4 + 32), nnFieldsArray = nnFields + 48 + 4;
+
+            // Where the members of inline-arrays start that hold values to check: after the null flag, Ints (12), One (8),
+            // Padded (32) and Nested (24).
+            const int inlineFlagged = 1 + 12 + 8 + 32 + 24, inlineMaybe = inlineFlagged + 12,
+                inlinePrices = inlineMaybe + 24,
+                // After Kinds (2), Sevens (40), Quad (16), Holds (20), IntsArray (3 elements of 12) and the count.
+                inlineFlaggedArray = inlinePrices + 32 + 2 + 40 + 16 + 20 + 4 + 3 * 12 + 4;
             Add<NinoNullables>("length", "ninonullable-element-truncated",
                 "ninonullables-values without its last 24 bytes: the last of FieldsArray's three 48-byte elements is " +
                 "half there.", validBytes["ninonullables-values"][..^24]);
@@ -309,6 +316,23 @@ namespace Conformance
                 NinoNullableFlag("field", "Fields.Count (at byte 4 of the raw struct)", nnFields + 4);
                 NinoNullableFlag("field-array", "FieldsArray[2].Price (at byte 16 of the third raw struct)",
                     nnFieldsArray + 2 * 48 + 16);
+
+                // A field that stands for several values (spec §5.2): each is checked as a field of its type is.
+                AddUntrusted<InlineArrays>("presence", $"raw-inline-array-bool-{hex}",
+                    $"inline-arrays with the bool of the third of Flagged's 3 elements 0x{hex}.",
+                    Patched("inline-arrays", inlineFlagged + 2 * 4 + 2, b));
+                AddUntrusted<InlineArrays>("presence", $"raw-inline-array-nullable-flag-{hex}",
+                    $"inline-arrays with the has-value byte of the third of Maybe's 3 elements (an int? each) 0x{hex}.",
+                    Patched("inline-arrays", inlineMaybe + 2 * 8, b));
+                AddUntrusted<InlineArrays>("presence", $"raw-array-inline-array-bool-{hex}",
+                    $"inline-arrays with the bool of the third element of FlaggedArray[1] (a block of raw structs) 0x{hex}.",
+                    Patched("inline-arrays", inlineFlaggedArray + 12 + 2 * 4 + 2, b));
+                AddUntrusted<HoldsBuffers>("presence", $"raw-fixed-buffer-bool-{hex}",
+                    $"struct-root-fixed-buffers with the second bool of Flags (byte 9 of the raw struct) 0x{hex}.",
+                    Patched("struct-root-fixed-buffers", 9, b));
+                Add<BufferedLabel>("presence", $"fixed-buffer-bool-{hex}",
+                    $"struct-root-fixed-buffer-members (not raw) with the second bool of Flags, its last byte, 0x{hex}.",
+                    Patched("struct-root-fixed-buffer-members", 10, b));
             }
 
             void SlotBytes<T>(string name, string control, int slot, int valueOffset)
@@ -327,6 +351,7 @@ namespace Conformance
             SlotBytes<NullableSlotRuns>("decimal-array", slotRuns, decimalSlots + 24, 8);
             SlotBytes<NullableSlotRuns>("int-list", slotRuns, intSlots + 8, 4);
             SlotBytes<RawOptional>("raw-field", "struct-root-raw-optional", 8, 8);
+            SlotBytes<InlineArrays>("inline-array", "inline-arrays", inlineMaybe + 8, 4);
 
             // The rest of a NinoNullable<T>'s memory, which .NET checks in untrusted mode too: zeros above the first
             // byte of its presence (a whole T), and zeros for a value that is absent.
@@ -648,6 +673,9 @@ namespace Conformance
                 "A decimal whose scale byte is 29 (at most 28) and whose reserved flag bits are set.", NotNull,
                 new byte[] { 0 }, new byte[] { 0x61, 0 }, new byte[] { 0xFF, 0xFF, 29, 0 }, new byte[12],
                 new byte[16], new byte[8], new byte[4], new byte[8]);
+            AddUntrusted<InlineArrays>("decimal", "inline-array-bad-scale",
+                "inline-arrays with a scale of 29 in the second of Prices' 2 elements.",
+                Patched("inline-arrays", inlinePrices + 16 + 2, 29));
             AddUntrusted<Dates>("datetime", "ticks-past-max",
                 "A DateTime whose ticks are past DateTime.MaxValue (the low 62 bits).", NotNull,
                 I64(0x3FFFFFFFFFFFFFFF), new byte[8], new byte[8], new byte[10]);
@@ -779,6 +807,8 @@ namespace Conformance
                 "deep-tolerant-chain-129", "deep-keyed-chain-129", "deep-links-129", "deep-in-region",
                 "references-shared", "tree-collections", "bcl-raw-values", "bcl-raw-nullables",
                 "bcl-raw-host", "bcl-raw-offset",
+                "struct-root-inline-array", "struct-root-holds-inline-array", "struct-root-fixed-buffers",
+                "struct-root-fixed-buffer-members", "struct-root-fixed-buffer-keyed", "inline-arrays", "fixed-buffers",
                 "unions-values",
             };
             return names.Select(n => valid.Single(c => c.Name == n)).ToList();

@@ -51,8 +51,10 @@ internal static class FormatterEmitter
             iface += $", {CoreCompilerServices}INinoRawBodyFormatter<{t}>";
         iface += BodyMarkers(m);
 
-        // Partial where NinoGen.Dispatch.g.cs adds its dispatch: every class that dispatches its subtypes.
-        w.Open($"internal {(m.DispatchesSubtypes ? "partial " : "")}struct {self} : {iface}{m.FormatterConstraints}");
+        // Partial where NinoGen.Dispatch.g.cs adds its dispatch: every class that dispatches its subtypes. Unsafe where it
+        // names a fixed-size buffer, which its type's assembly must allow anyway.
+        string modifiers = m.DispatchesSubtypes ? "partial " : m.Members.Any(static x => x.BufferOf != null) ? "unsafe " : "";
+        w.Open($"internal {modifiers}struct {self} : {iface}{m.FormatterConstraints}");
         if (m.Kind == FormatterKind.Union)
         {
             EmitTypeId(w, m);
@@ -237,6 +239,7 @@ internal static class FormatterEmitter
         if (!m.IsGeneric)
             AccessorEmitter.EmitUnsafeAccessors(w, m, aliases);
         AccessorEmitter.EmitInterfaceAccessors(w, m);
+        AccessorEmitter.EmitBuffers(w, m);
 
         w.Close();
     }

@@ -15,6 +15,7 @@ const (
 	keyKeyedV2Level    int32 = -358083429  // 0xEAA8149B
 	keyKeyedStructA    int32 = 1792377636  // 0x6AD58324
 	keyKeyedStructB    int32 = -589499809  // 0xDCDCF25F
+	keyBuffersValues   int32 = -1113183083 // 0xBDA62C95
 	keyKeyedChainValue int32 = -1015864514 // 0xC373233E
 	keyKeyedChainNext  int32 = -911863494  // 0xC9A6113A
 )
@@ -324,6 +325,42 @@ func writeKeyedStruct(w *nino.Writer, v KeyedStruct) {
 	w.EndRegion(g)
 }
 
+func readKeyedBuffers(r *nino.Reader) (v KeyedBuffers) {
+	g := r.BeginRegion()
+	var seen uint64
+	for r.More() {
+		key := r.I32()
+		e := r.BeginMember()
+		switch key {
+		case keyBuffersValues:
+			if r.KeyedSeen(&seen, 0) {
+				nino.ReadPrimitivesInto(r, v.Values[:])
+			}
+		case keyName:
+			if r.KeyedSeen(&seen, 1) {
+				v.Name = r.StringPtr()
+			}
+		default:
+			r.SkipMember(e)
+			continue
+		}
+		r.EndMember(e)
+	}
+	r.EndRegion(g)
+	return v
+}
+
+func writeKeyedBuffers(w *nino.Writer, v KeyedBuffers) {
+	g := w.BeginRegion()
+	e := w.BeginMember(keyBuffersValues)
+	nino.WritePrimitivesRaw(w, v.Values[:])
+	w.EndMember(e)
+	e = w.BeginMember(keyName)
+	w.StringPtr(v.Name)
+	w.EndMember(e)
+	w.EndRegion(g)
+}
+
 func readKeyedHolderBody(r *nino.Reader, v *KeyedHolder) {
 	v.Keyed = ReadKeyedV1(r)
 	v.Struct = readKeyedStruct(r)
@@ -338,3 +375,6 @@ func writeKeyedHolderBody(w *nino.Writer, v *KeyedHolder) {
 
 func ReadKeyedStruct(r *nino.Reader) KeyedStruct     { return readKeyedStruct(r) }
 func WriteKeyedStruct(w *nino.Writer, v KeyedStruct) { writeKeyedStruct(w, v) }
+
+func ReadKeyedBuffers(r *nino.Reader) KeyedBuffers     { return readKeyedBuffers(r) }
+func WriteKeyedBuffers(w *nino.Writer, v KeyedBuffers) { writeKeyedBuffers(w, v) }

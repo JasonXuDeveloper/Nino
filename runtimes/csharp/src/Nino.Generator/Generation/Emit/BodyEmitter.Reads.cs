@@ -438,8 +438,7 @@ internal sealed partial class BodyEmitter
         bool initialized = false;
         foreach (var member in _m.Members)
         {
-            if (member.Access != MemberAccess.Direct || member.Unassignable ||
-                IsConstructorArgument(c.Arguments, args, member.Name))
+            if (!InInitializer(member) || member.Unassignable || IsConstructorArgument(c.Arguments, args, member.Name))
                 continue;
             if (!initialized)
             {
@@ -455,14 +454,17 @@ internal sealed partial class BodyEmitter
             _w.Line(call + ";");
 
         foreach (var member in _m.Members)
-            if (member.Access != MemberAccess.Direct && !member.Unassignable &&
-                !IsConstructorArgument(c.Arguments, args, member.Name))
+            if (!InInitializer(member) && !member.Unassignable && !IsConstructorArgument(c.Arguments, args, member.Name))
                 _w.Line(Set(_m, member, target, Local(member)));
 
         if (isClass)
             _w.Line($"{Core}NinoRecycler.Replace(ref value, __new);");
         EmitCallbacks(CallbackKind.Deserialized, "value");
     }
+
+    // An object initializer sets members by their own names, and cannot assign a fixed-size buffer.
+    private static bool InInitializer(MemberModel member) =>
+        member.Access == MemberAccess.Direct && member.BufferOf == null;
 
     private static bool IsConstructorArgument(EquatableArray<string> arguments, HashSet<string>? lookup, string name)
     {
@@ -640,6 +642,7 @@ internal sealed partial class BodyEmitter
     private static string ReadRaw(MemberModel member, string p, string offset) => member.Raw!.Read switch
     {
         RawRead.Bool => $"{CoreCompilerServices}NinoUnsafe.ReadBool(ref {p}, {offset})",
+        RawRead.Bools => $"{CoreCompilerServices}NinoUnsafe.ReadBools<{member.TypeName}>(ref {p}, {offset})",
         RawRead.Checked => $"{CoreCompilerServices}NinoUnsafe.ReadChecked<{member.TypeName}>(ref {p}, {offset})",
         _ => $"{CoreCompilerServices}NinoUnsafe.Read<{member.TypeName}>(ref {p}, {offset})",
     };
@@ -688,6 +691,7 @@ internal sealed partial class BodyEmitter
             _w.Line(Store(_m, member, inPlace, member.Raw.Read switch
             {
                 RawRead.Bool => $"{r}.ReadBool()",
+                RawRead.Bools => ReadRaw(member, $"{r}.ReadBlock({raw.Expression})", "0"),
                 RawRead.Checked => $"{r}.ReadChecked<{member.TypeName}>()",
                 _ => $"{r}.UnsafeRead<{member.TypeName}>()",
             }, _mode.Target));

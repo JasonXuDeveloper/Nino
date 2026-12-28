@@ -59,6 +59,11 @@ var tagRoots = map[string]reflect.Type{
 	"Conformance.RawOptionals":      reflect.TypeFor[*RawOptionals](),
 	"Conformance.Label":             reflect.TypeFor[Label](),
 	"Conformance.KeyedStruct":       reflect.TypeFor[KeyedStruct](),
+	"Conformance.Quad":              reflect.TypeFor[Quad](),
+	"Conformance.HoldsInline":       reflect.TypeFor[HoldsInline](),
+	"Conformance.HoldsBuffers":      reflect.TypeFor[HoldsBuffers](),
+	"Conformance.BufferedLabel":     reflect.TypeFor[BufferedLabel](),
+	"Conformance.KeyedBuffers":      reflect.TypeFor[KeyedBuffers](),
 	"Conformance.EmptyStruct":       reflect.TypeFor[EmptyStruct](),
 
 	"Conformance.Targets.AnimalSlot":    reflect.TypeFor[*tagValue[Animal]](),
@@ -231,20 +236,23 @@ func TestSampleLayoutsAreTheCorpus(t *testing.T) {
 	}
 	checked := 0
 	for _, typ := range types {
-		if typ.Kind() != reflect.Pointer {
-			continue // an interface: its implementations are checked
+		if typ.Kind() == reflect.Interface {
+			continue // its implementations are checked
 		}
-		v, ok := reflect.New(typ.Elem()).Interface().(interface{ NinoLayout() string })
+		if typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		v, ok := reflect.New(typ).Interface().(interface{ NinoLayout() string })
 		if !ok {
 			continue
 		}
-		want, ok := published["Conformance."+typ.Elem().Name()]
+		want, ok := published["Conformance."+typ.Name()]
 		if !ok {
 			continue
 		}
 		checked++
 		if got := v.NinoLayout(); got != want {
-			t.Errorf("%s: NinoLayout()\n%s\nthe corpus publishes\n%s", typ.Elem().Name(), got, want)
+			t.Errorf("%s: NinoLayout()\n%s\nthe corpus publishes\n%s", typ.Name(), got, want)
 		}
 	}
 	if checked == 0 {

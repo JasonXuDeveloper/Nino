@@ -322,6 +322,8 @@ namespace Nino.Codegen.Tests
         [DataRow("references-shared", DisplayName = "reference tracking")]
         [DataRow("nino-collections", DisplayName = "[NinoType] collections")]
         [DataRow("bcl-raw-values", DisplayName = "BCL values in raw structs")]
+        [DataRow("inline-arrays", DisplayName = "inline arrays: numbers as one value, structs one by one")]
+        [DataRow("fixed-buffers", DisplayName = "fixed-size buffers, in raw structs and in others")]
         [DataRow("ninonullables-values", DisplayName = "NinoNullable<T>: its memory, alone, in collections and in raw structs")]
         [DataRow("nullable-sequences", DisplayName = "raw nullables: slots in sets, grids and nested sequences, single values in maps and pairs")]
         [DataRow("deep-tolerant-chain-129", DisplayName = "a section of deferred bodies")]

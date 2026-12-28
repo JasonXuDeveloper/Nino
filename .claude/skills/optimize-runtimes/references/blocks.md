@@ -131,3 +131,9 @@ value check in a runtime or a template.
   staging copies took 82–339 % more time than `TypedArray.set` across the default and historical threshold
   runs. For views already backed by Wasm memory, `memory.copy` varied from 8 % lower to 17 % higher by size and
   CPU. These views avoid the staging cost and are timed separately from ordinary arrays.
+- Fill a short array of a fixed length in place, in a loop, in TypeScript, and copy as a block only above 64 bytes.
+  Why: V8 keeps typed arrays of up to 64 bytes on its heap, and touching `.buffer` moves them off it (`InlineLength` in
+  `TypeScriptTarget.Shapes.cs`; #617).
+- Expect Rust's `Default` for arrays, and serde's impls, to end at 32 values, and `core::array::try_from_fn` to be
+  unstable: a generated type with a longer array writes its `Default` and uses `nino::serde_array`, and reading a
+  `[T; N]` needs `T: Default` (#617).

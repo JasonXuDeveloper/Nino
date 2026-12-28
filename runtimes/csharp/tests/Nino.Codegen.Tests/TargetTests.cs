@@ -362,6 +362,29 @@ namespace Nino.Codegen.Tests
             Assert.IsFalse(tsOutput.Contains("NullableSlots", StringComparison.Ordinal), tsOutput);
         }
 
+        /// <summary>
+        /// A field that always holds so many values is the language's own array of that length: an array type in Go and
+        /// Rust, and in TypeScript an array the class starts with, whose objects are not shared, refused when written
+        /// with another length. Only a value a language has no form for leaves its type out.
+        /// </summary>
+        [TestMethod]
+        public void RepeatedFieldsAreArraysOfTheirLengthInEveryLanguage()
+        {
+            var (go, _) = Run("go", "nino_types.go");
+            foreach (string field in new[] { "Item +\\[40\\]Gappy", "Item +\\[40\\]nino\\.DateTime", "Item +\\[40\\]nino\\.DateOnly", "Done +\\[80\\]bool" })
+                Assert.IsTrue(Regex.IsMatch(go, "\n\t" + field + " "), field);
+            var (rust, _) = Run("rust", "nino_types.rs");
+            foreach (string field in new[] { "item: [Gappy; 40]", "item: [nino::DateTime; 40]", "item: [nino::DateOnly; 40]", "done: [bool; 80]" })
+                StringAssert.Contains(rust, "\n    pub " + field + ",\n");
+            var (ts, output) = Run("ts", "Nino.Codegen.Tests.ts");
+            StringAssert.Contains(ts, "\n  item: Gappy[] = Array.from({ length: 40 }, () => new Gappy());\n");
+            StringAssert.Contains(ts, "\n  item: Date[] = Array.from({ length: 40 }, () => new Date(");
+            StringAssert.Contains(ts, "\n  done: boolean[] = new Array<boolean>(80).fill(false);\n");
+            StringAssert.Contains(ts, "\n  if (values.length !== 80) throw w.wrongLength(values.length, 80);\n");
+            StringAssert.Contains(output, "NINOGEN002: Shapes.DayFields is not written to TypeScript: System.DateOnly (raw(4)) has no TypeScript form");
+            Assert.IsFalse(output.Contains("LongFields", StringComparison.Ordinal), output);
+        }
+
         [TestMethod]
         public void ClosedGenericStructsGiveGoCollectionsTheirMinimumSize()
         {

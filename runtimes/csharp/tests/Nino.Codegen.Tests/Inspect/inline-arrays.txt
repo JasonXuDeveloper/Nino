@@ -1,0 +1,135 @@
+nino-gen inspect: Conformance.InlineArrays, 495 byte(s) from offset 0
+  offset  length  value
+       0     495  value: Conformance.InlineArrays
+       0       1    presence = 1
+       1      12    Ints: Conformance.ThreeInts [raw(12){...}]
+       1      12      Item: System.Int32[] = [1, 2, 3]
+      13       8    One: Conformance.OneLong [raw(8){...}]
+      13       8      Item: System.Int64[] = [-9223372036854775808]
+      21      32    Padded: Conformance.TwoPadded [raw(32){...}]
+      21      32      Item: Conformance.Padded[]
+      21      16        [0]: Conformance.Padded
+      21       1          A: System.Byte = 4
+      29       8          B: System.Int64 = -5
+      37      16        [1]: Conformance.Padded
+      37       1          A: System.Byte = 6
+      45       8          B: System.Int64 = 7
+      53      24    Nested: Conformance.TwoThrees [raw(24){...}]
+      53      24      Item: Conformance.ThreeInts[]
+      53      12        [0]: Conformance.ThreeInts
+      53      12          Item: System.Int32[] = [8, 9, 10]
+      65      12        [1]: Conformance.ThreeInts
+      65      12          Item: System.Int32[] = [11, 12, 13]
+      77      12    Flagged: Conformance.ThreeFlagged [raw(12){...}]
+      77      12      Item: Conformance.Flagged[]
+      77       4        [0]: Conformance.Flagged
+      77       2          Id: System.Int16 = -1
+      79       1          On: System.Boolean = true
+      81       4        [1]: Conformance.Flagged
+      81       2          Id: System.Int16 = 14
+      83       1          On: System.Boolean = false
+      85       4        [2]: Conformance.Flagged
+      85       2          Id: System.Int16 = 32767
+      87       1          On: System.Boolean = true
+      89      24    Maybe: Conformance.ThreeMaybe [raw(24){...}]
+      89      24      Item: System.Nullable<System.Int32>[]
+      89       8        [0]: System.Nullable<System.Int32> = 15
+      97       8        [1]: System.Nullable<System.Int32> = null
+     105       8        [2]: System.Nullable<System.Int32> = -16
+     113      32    Prices: Conformance.TwoPrices [raw(32){...}]
+     113      32      Item: System.Decimal[] = [1.50, -79228162514264337593543950335]
+     145       2    Kinds: Conformance.TwoKinds [raw(2){...}]
+     145       2      Item: Conformance.EU8[] = [255 (Max), 0 (Zero)]
+     147      40    Sevens: Conformance.FiveSevens [raw(40){...}]
+     147      35      Item: Conformance.Seven[]
+     147       7        [0]: Conformance.Seven
+     147       4          A: System.Int32 = 17
+     154       7        [1]: Conformance.Seven
+     154       4          A: System.Int32 = -18
+     161       7        [2]: Conformance.Seven
+     161       4          A: System.Int32 = 19
+     168       7        [3]: Conformance.Seven
+     168       4          A: System.Int32 = 20
+     175       7        [4]: Conformance.Seven
+     175       4          A: System.Int32 = -21
+     187      16    Quad: Conformance.Quad [raw(16){...}]
+     187      16      Item: System.Single[] = [0.25, 0.5, 0.75, 1]
+     203      20    Holds: Conformance.HoldsInline [raw(20){...}]
+     203       1      Before: System.Byte = 20
+     207      12      Values: Conformance.ThreeInts
+     207      12        Item: System.Int32[] = [21, 22, -21]
+     219       4      After: System.Int32 = 22
+     223      40    IntsArray: Conformance.ThreeInts[] [seq(raw(12){...}]  (3 elements)
+     227      12      [0]
+     227      12        Item: System.Int32[] = [23, 24, 25]
+     239      12      [1]
+     239      12        Item: System.Int32[] = [0, 0, 0]
+     251      12      [2]
+     251      12        Item: System.Int32[] = [26, 27, 28]
+     263      28    FlaggedArray: Conformance.ThreeFlagged[] [seq(raw(12){...}]  (2 elements)
+     267      12      [0]
+     267      12        Item: Conformance.Flagged[]
+     267       4          [0]: Conformance.Flagged
+     267       2            Id: System.Int16 = 0
+     269       1            On: System.Boolean = false
+     271       4          [1]: Conformance.Flagged
+     271       2            Id: System.Int16 = 0
+     273       1            On: System.Boolean = false
+     275       4          [2]: Conformance.Flagged
+     275       2            Id: System.Int16 = 0
+     277       1            On: System.Boolean = false
+     279      12      [1]
+     279      12        Item: Conformance.Flagged[]
+     279       4          [0]: Conformance.Flagged
+     279       2            Id: System.Int16 = 29
+     281       1            On: System.Boolean = false
+     283       4          [1]: Conformance.Flagged
+     283       2            Id: System.Int16 = 30
+     285       1            On: System.Boolean = true
+     287       4          [2]: Conformance.Flagged
+     287       2            Id: System.Int16 = 31
+     289       1            On: System.Boolean = true
+     291      36    PaddedList: System.Collections.Generic.List<Conformance.TwoPadded> [seq(raw(32){...}]  (1 element)
+     295      32      [0]
+     295      32        Item: Conformance.Padded[]
+     295      16          [0]: Conformance.Padded
+     295       1            A: System.Byte = 32
+     303       8            B: System.Int64 = 33
+     311      16          [1]: Conformance.Padded
+     311       1            A: System.Byte = 34
+     319       8            B: System.Int64 = 35
+     327      36    Quads: Conformance.Quad[] [seq(raw(16){...}]  (2 elements)
+     331      16      [0]
+     331      16        Item: System.Single[] = [-1, -2, -3, -4]
+     347      16      [1]
+     347      16        Item: System.Single[] = [0, 0, 0, 0]
+     363      44    HoldsList: System.Collections.Generic.List<Conformance.HoldsInline> [seq(raw(20){...}]  (2 elements)
+     367      20      [0]
+     367       1        Before: System.Byte = 36
+     371      12        Values: Conformance.ThreeInts
+     371      12          Item: System.Int32[] = [37, 38, -37]
+     383       4        After: System.Int32 = 38
+     387      20      [1]
+     387       1        Before: System.Byte = 39
+     391      12        Values: Conformance.ThreeInts
+     391      12          Item: System.Int32[] = [40, 41, -40]
+     403       4        After: System.Int32 = 41
+     407      36    MaybeArray: System.Nullable<Conformance.ThreeInts>[] [seq(raw(16){...}]  (2 elements)
+     411      16      [0]
+     415      12        Item: System.Int32[] = [42, 43, 44]
+     427      16      [1] = null
+     443      52    ByKey: System.Collections.Generic.Dictionary<int, Conformance.HoldsInline> [map(raw(4),raw(20){...}]  (2 entries)
+     447      24      [0]
+     447       4        key: System.Int32 = 45
+     451      20        value: Conformance.HoldsInline
+     451       1          Before: System.Byte = 46
+     455      12          Values: Conformance.ThreeInts
+     455      12            Item: System.Int32[] = [47, 48, -47]
+     467       4          After: System.Int32 = 48
+     471      24      [1]
+     471       4        key: System.Int32 = 49
+     475      20        value: Conformance.HoldsInline
+     475       1          Before: System.Byte = 0
+     479      12          Values: Conformance.ThreeInts
+     479      12            Item: System.Int32[] = [0, 0, 0]
+     491       4          After: System.Int32 = 0

@@ -68,6 +68,10 @@ using Nino.Core;
 namespace Extra
 {
     [NinoType] public struct RawPoint { public int X; public long Y; public byte Z; }
+    [System.Runtime.CompilerServices.InlineArray(3)] public struct Three { private int _item; }
+    [NinoType] public unsafe struct RawRepeated { public byte Id; public fixed short Values[3]; public Three Ints; }
+    [NinoType] public unsafe struct Label { public fixed bool Flags[2]; public string Name; public Three Ints; }
+    [NinoType(format: NinoFormat.Keyed)] public unsafe struct KeyedBuffer { [NinoFormerName(""Old"")] public fixed int Values[3]; public string Name; }
     [NinoType(format: NinoFormat.VersionTolerant)] public struct TolerantPoint { public int X; public string Name; }
     [NinoType(format: NinoFormat.VersionTolerant)] public sealed class Bag : List<int> { public string Name; }
     [NinoType(format: NinoFormat.Keyed)] public sealed class KeyedBag : List<Item> { public int Tag; }

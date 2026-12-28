@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core;
 
 namespace Conformance
@@ -840,6 +842,81 @@ namespace Conformance
             {
                 IntSet = new HashSet<int?>(), Grid = new int?[0, 3], Nested = new List<HashSet<int?>>(),
             }, "nullable", "seq", "grid");
+            // ---------------------------------------------------------- one field that stands for several (spec §5.2)
+
+            HoldsInline Holds(byte before, int first, int after) =>
+                new() { Before = before, Values = Inline<ThreeInts, int>(first, first + 1, -first), After = after };
+
+            Flagged Flag(short id, bool on) => new() { Id = id, On = on };
+
+            Add("struct-root-inline-array", "A [NinoType] that is an [InlineArray] at the top level: its elements, one " +
+                                            "after another, without a count.",
+                Inline<Quad, float>(1.5f, -0f, float.Epsilon, float.NegativeInfinity), "raw-struct", "repeated");
+            Add("struct-root-holds-inline-array", "A raw struct holding an [InlineArray] between other fields: every " +
+                                                  "element at its place.",
+                Holds(0xFF, 7, -1), "raw-struct", "repeated");
+            Add("struct-root-fixed-buffers", "A raw struct holding `fixed` buffers: 3 shorts at 2, 2 bools at 8, then " +
+                                             "6 bytes of padding.",
+                Buffers(9, new short[] { short.MinValue, 2, -3 }, new[] { false, true }, long.MinValue),
+                "raw-struct", "repeated");
+            Add("struct-root-fixed-buffer-members", "A struct that is not raw holding `fixed` buffers: each member's " +
+                                                    "elements one after another, without padding.",
+                Labelled(1, new short[] { 2, 3, 4 }, "x", new[] { true, false }), "struct", "repeated");
+            Add("struct-root-fixed-buffer-keyed", "A keyed struct holding a `fixed` buffer: its elements are the " +
+                                                  "member's bytes, 12.",
+                Keyed("keyed", int.MinValue, 0, int.MaxValue), "keyed", "struct", "repeated");
+            Add("inline-arrays", "Inline arrays as members and as elements: of elements with padding, of inline arrays, " +
+                                 "of structs with a bool, of nullables, of decimals, of enums and of elements whose " +
+                                 "size is not a multiple of their alignment.",
+                new InlineArrays
+                {
+                    Ints = Inline<ThreeInts, int>(1, 2, 3),
+                    One = Inline<OneLong, long>(long.MinValue),
+                    Padded = Inline<TwoPadded, Padded>(new Padded { A = 4, B = -5 }, new Padded { A = 6, B = 7 }),
+                    Nested = Inline<TwoThrees, ThreeInts>(Inline<ThreeInts, int>(8, 9, 10), Inline<ThreeInts, int>(11, 12, 13)),
+                    Flagged = Inline<ThreeFlagged, Flagged>(Flag(-1, true), Flag(14, false), Flag(short.MaxValue, true)),
+                    Maybe = Inline<ThreeMaybe, int?>(15, null, -16),
+                    Prices = Inline<TwoPrices, decimal>(1.50m, decimal.MinValue),
+                    Kinds = Inline<TwoKinds, EU8>(EU8.Max, EU8.Zero),
+                    Sevens = Inline<FiveSevens, Seven>(new Seven { A = 17 }, new Seven { A = -18 }, new Seven { A = 19 },
+                        new Seven { A = 20 }, new Seven { A = -21 }),
+                    Quad = Inline<Quad, float>(0.25f, 0.5f, 0.75f, 1f),
+                    Holds = Holds(20, 21, 22),
+                    IntsArray = new[] { Inline<ThreeInts, int>(23, 24, 25), default, Inline<ThreeInts, int>(26, 27, 28) },
+                    FlaggedArray = new[] { default, Inline<ThreeFlagged, Flagged>(Flag(29, false), Flag(30, true), Flag(31, true)) },
+                    PaddedList = new List<TwoPadded> { Inline<TwoPadded, Padded>(new Padded { A = 32, B = 33 }, new Padded { A = 34, B = 35 }) },
+                    Quads = new[] { Inline<Quad, float>(-1f, -2f, -3f, -4f), default },
+                    HoldsList = new List<HoldsInline> { Holds(36, 37, 38), Holds(39, 40, 41) },
+                    MaybeArray = new ThreeInts?[] { Inline<ThreeInts, int>(42, 43, 44), null },
+                    ByKey = new Dictionary<int, HoldsInline> { [45] = Holds(46, 47, 48), [49] = default },
+                }, "raw-struct", "repeated", "nullable", "seq", "map");
+            Add("inline-arrays-default", "Inline arrays, zero, and null collections of them.", new InlineArrays(),
+                "raw-struct", "repeated", "nullable", "seq", "map");
+            Add("fixed-buffers", "`fixed` buffers in raw structs, in a raw struct in another, and in structs that are " +
+                                 "not raw, as members and as elements.",
+                new FixedBuffers
+                {
+                    Raw = Buffers(1, new short[] { 2, 3, 4 }, new[] { true, true }, 5),
+                    Long = Long("Nino", 6),
+                    Both = new HoldsBoth
+                    {
+                        Tag = 7, Buffers = Buffers(8, new short[] { 9, 10, 11 }, new[] { false, true }, -12),
+                        Inline = Holds(13, 14, 15),
+                    },
+                    Label = Labelled(16, new short[] { 17, 18, 19 }, "label", new[] { false, true }),
+                    Keyed = Keyed("twenty", 20, 21, 22),
+                    RawArray = new[]
+                    {
+                        Buffers(23, new short[] { 24, 25, 26 }, new[] { true, false }, 27), default,
+                        Buffers(28, new short[] { 29, 30, 31 }, new[] { true, true }, 32),
+                    },
+                    LongList = new List<LongBuffers> { Long("\uD800\0\u00E9\uFFFF", 33), default },
+                    Labels = new[] { Labelled(34, new short[] { 35, 36, 37 }, null, new[] { true, true }), default },
+                    KeyedList = new List<KeyedBuffers> { Keyed("", 38, 39, 40), default },
+                }, "raw-struct", "struct", "keyed", "repeated", "seq");
+            Add("fixed-buffers-default", "`fixed` buffers, zero, and null collections of them.", new FixedBuffers(),
+                "raw-struct", "struct", "keyed", "repeated", "seq");
+
             // ---------------------------------------------------------- C# unions (spec §7.12)
 
             Add("unions-values", "C# unions holding each case: an int, a string, a sealed class, a subtype behind its " +
@@ -862,6 +939,50 @@ namespace Conformance
                 "union");
 
             return cases;
+        }
+
+        /// <summary>An <c>[InlineArray]</c> struct holding <paramref name="items"/>.</summary>
+        private static TArray Inline<TArray, T>(params T[] items) where TArray : struct
+        {
+            var array = default(TArray);
+            Fill(ref Unsafe.As<TArray, T>(ref array), items);
+            return array;
+        }
+
+        /// <summary>Copies <paramref name="items"/> to the fields from <paramref name="first"/> on.</summary>
+        private static void Fill<T>(ref T first, T[] items) =>
+            items.CopyTo(MemoryMarshal.CreateSpan(ref first, items.Length));
+
+        private static unsafe HoldsBuffers Buffers(byte before, short[] values, bool[] flags, long after)
+        {
+            var b = new HoldsBuffers { Before = before, After = after };
+            Fill(ref b.Values[0], values);
+            Fill(ref b.Flags[0], flags);
+            return b;
+        }
+
+        private static unsafe LongBuffers Long(string text, byte seed)
+        {
+            var b = default(LongBuffers);
+            Fill(ref b.Text[0], text.ToCharArray());
+            Fill(ref b.Hash[0], Enumerable.Range(0, 80).Select(i => (byte)(seed + 3 * i)).ToArray());
+            Fill(ref b.Weights[0], new[] { seed / 4.0, double.NegativeInfinity });
+            return b;
+        }
+
+        private static unsafe BufferedLabel Labelled(byte id, short[] values, string name, bool[] flags)
+        {
+            var b = new BufferedLabel { Id = id, Name = name };
+            Fill(ref b.Values[0], values);
+            Fill(ref b.Flags[0], flags);
+            return b;
+        }
+
+        private static unsafe KeyedBuffers Keyed(string name, params int[] values)
+        {
+            var b = new KeyedBuffers { Name = name };
+            Fill(ref b.Values[0], values);
+            return b;
         }
 
         internal static byte[] I32(int value) => BitConverter.GetBytes(value);
