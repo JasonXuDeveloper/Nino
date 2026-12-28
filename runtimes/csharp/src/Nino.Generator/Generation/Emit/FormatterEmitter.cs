@@ -363,7 +363,7 @@ internal static class FormatterEmitter
         EmitRawRun(w, m, names);
         if (m.FixedSize)
         {
-            // An array of them is written straight into its result (NinoFlatRuns.WriteSized).
+            // An array of them is written straight into its result (ArrayFormatter).
             w.Line($"public int FixedSize => default({m.Self}).FixedSize;");
             w.Line(names.Inline);
             w.Line($"public void WriteFixed(in {t} value, ref byte destination) => default({m.Self}).WriteFixed(in value, ref destination);");

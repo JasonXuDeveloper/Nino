@@ -53,14 +53,14 @@ namespace Nino.Core
             // and the bytes written back, in registers, as main's pair loops had it. With the full writer by reference,
             // each step of the cursor went through memory, the
             // caller's stores loaded back in the call and its stores loaded back here (a top-level
-            // Dictionary<int, string> of one pair written in 1.4 times main's time). What does not fit there takes the
-            // writer's path, which grows the buffer.
+            // Dictionary<int, string> of one pair written in 1.4 times main's time). What that call does not take goes
+            // through the writer.
             if (useCursor)
             {
-                int written = WriteFree(value, count, ref writer.FreeSpace(out int available), available);
-                if (written >= 0)
+                int end = WriteItems(value, count, writer.UnsafeBuffer, writer.Position);
+                if (end >= 0)
                 {
-                    writer.Commit(written);
+                    writer.UnsafeSetPosition(end);
                     return;
                 }
             }
@@ -169,18 +169,19 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Writes the count and the pairs of a dictionary's entries into the <paramref name="available"/> bytes at
-        /// <paramref name="destination"/>, the kernels <see cref="WriteEntries"/> takes: entries without references as
-        /// one block (none free), pairs holding strings (<see cref="CursorPairs"/>) through the string run kernels.
-        /// Returns the bytes written, or -1 when they did not fit, an entry is free in a block or the entries are not
-        /// known (nothing then counts as written: the writer's path writes them all, <see cref="WriteEntries"/>). Out
-        /// of line, one call per dictionary.
+        /// Writes the count and the pairs of a dictionary's entries into <paramref name="buffer"/> from
+        /// <paramref name="position"/>, by the kernels <see cref="WriteEntries"/> takes, or entries without references as
+        /// one block; returns the position after them, or -1 with nothing written. Out of line: see its caller.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteFree(Dictionary<TKey, TValue> value, int count, ref byte destination, int available)
+        private static int WriteItems(Dictionary<TKey, TValue> value, int count, NinoArrayBufferWriter buffer,
+            int position)
         {
-            if (available < sizeof(int) || !CollectionFields.Run(value, count, out var run))
+            int available = buffer.Buffer.Length - position;
+            if (available < sizeof(int) || !CollectionFields.Run(value, count, out var run) || run.Count == 0)
                 return -1;
+
+            ref byte destination = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(buffer.Buffer), position);
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<CollectionFields.MapEntry<TKey, TValue>>() &&
                 !CursorPairs)
             {
@@ -192,13 +193,14 @@ namespace Nino.Core
                 NinoElements.WriteBlock<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
                     ref Unsafe.Add(ref destination, sizeof(int)),
                     ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref run.First), count);
-                return sizeof(int) + count * block;
+                return position + sizeof(int) + count * block;
             }
 
             NinoUnsafe.Write(ref destination, count);
-            ulong left = NinoItems.WriteFree<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset,
-                ref Unsafe.Add(ref destination, sizeof(int)), available - sizeof(int));
-            return left >> 32 != 0 ? -1 : available - (int)left;
+            var writer = new Writer(buffer);
+            writer.UnsafeSetPosition(position + sizeof(int));
+            NinoItems.WriteEntries<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset, ref writer);
+            return writer.Position;
         }
 
         /// <summary>The count and standalone pairs through the enumerator, out of line.</summary>

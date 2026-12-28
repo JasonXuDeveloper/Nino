@@ -47,6 +47,35 @@ namespace Nino.Core
             return ReserveInt32();
         }
 
+        /// <summary>A region in what is <see cref="Open"/> around an item; a class body is one.</summary>
+        internal const int Region = 1 << 16;
+
+        /// <summary>
+        /// Counts the class bodies and the regions <paramref name="open"/> around an item of a run
+        /// (<see cref="INinoWriteItem.UnsafeWrite"/>), before a formatter writes a part of it; the negative takes them
+        /// back.
+        /// </summary>
+        internal void Open(int open)
+        {
+            Depth += (short)open;
+            _regions += (open - (short)open) / Region;
+        }
+
+        /// <summary>
+        /// At a run loop's cursor with <paramref name="available"/> free bytes: ends the region <paramref name="at"/> bytes
+        /// after it, in what is <paramref name="open"/> around that, where <paramref name="space"/> bytes are free
+        /// afterwards.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void UnsafeEndRegionAt(ref byte cursor, int available, int at, int lengthPosition, int space, int open)
+        {
+            UnsafeSetCursor(ref Unsafe.Add(ref cursor, at), available - at);
+            Open(open + Region);
+            EndRegion(lengthPosition);
+            Open(-open);
+            Ensure(space);
+        }
+
         /// <summary>
         /// Generated code: <see cref="BeginRegion()"/> together with the region's first <paramref name="size"/> - 4
         /// bytes (raw members), in one reservation of <paramref name="size"/> bytes that starts with the region's
@@ -182,6 +211,19 @@ namespace Nino.Core
             // and would be zeroed in the prolog of every method this is inlined into.
             if (depth == 0 && _context != null)
                 WriteTopDeferred();
+        }
+
+        /// <summary>Whether <see cref="ExitBody"/> has more to do at depth 0 than to store it.</summary>
+        internal readonly bool HasContext => _context != null;
+
+        /// <summary><see cref="ExitBody"/> at depth 0, <paramref name="at"/> bytes after a run loop's cursor, where
+        /// <paramref name="space"/> bytes are free afterwards.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void UnsafeExitTopAt(ref byte cursor, int available, int at, int space)
+        {
+            UnsafeSetCursor(ref Unsafe.Add(ref cursor, at), available - at);
+            ExitBody(0);
+            Ensure(space);
         }
 
         /// <summary>

@@ -480,21 +480,6 @@ namespace Nino.CodeGen
             AppendItemsInTurn(sb, s);
             sb.Append("        }\n");
             sb.Append("\n");
-            if (!s.Rest)
-            {
-                sb.Append("        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).\n");
-                sb.Append("        [MethodImpl(MethodImplOptions.NoInlining)]\n");
-                sb.Append($"        private static int WriteGrown({type} value, NinoArrayBufferWriter buffer, int position)\n");
-                sb.Append("        {\n");
-                sb.Append("            var writer = new Writer(buffer);\n");
-                sb.Append("            writer.UnsafeSetPosition(position);\n");
-                sb.Append("            writer.WritePresence(value);\n");
-                AppendItemsInTurn(sb, s);
-                sb.Append("            return writer.Position;\n");
-                sb.Append("        }\n");
-                sb.Append("\n");
-            }
-
             sb.Append("        // A tuple of fixed items, alone: its flag and one block, in an array of that size.\n");
             sb.Append("        bool INinoFormatter.HasSizedWrite => Fixed;\n");
             sb.Append("\n");
@@ -578,40 +563,37 @@ namespace Nino.CodeGen
         }
 
         /// <summary>
-        /// The write of a present <c>Tuple</c> at a local cursor, after one check of the most its items take. It
-        /// stands in <c>Serialize</c>, and so do its strings: a tuple in a member's list is written 15 calls deep, the
-        /// JIT stops inlining at 20, and a helper more left the string write's own helpers as calls. The condition
-        /// tests the items' types before <c>AtCursor</c>, which says the same: a type test folds while the JIT imports
-        /// the method, a property only after it inlined the branch's calls, at the cost of those of the live branch.
+        /// The write of a present <c>Tuple</c> at a local cursor, after one check of the room its items need; only a
+        /// longer string asks again, out of line. It stands in <c>Serialize</c>, and so do its strings: a tuple in a
+        /// member's list is written 15 calls deep, the JIT stops inlining at 20, and a helper more left the string
+        /// write's own helpers as calls. The condition tests the items' types before <c>AtCursor</c>, which says the
+        /// same: a type test folds while the JIT imports the method, a property only after it inlined the branch's calls,
+        /// at the cost of those of the live branch.
         /// </summary>
         private static void AppendCursorWrite(StringBuilder sb, Shape s)
         {
             sb.Append("            // Strings and fixed items (the types first: they fold before the JIT inlines anything).\n");
             sb.Append("            if (" + string.Concat(s.Items.Select(i =>
-                $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter)) &&\n                ")) +
+                $"(typeof({s.Type(i)}).IsValueType || typeof(TF{i}) == typeof(StringFormatter) || typeof(TF{i}) == typeof(Utf8StringFormatter)) &&\n                ")) +
                 "AtCursor && value != null)\n");
             sb.Append("            {\n");
-            sb.Append("                ref byte destination = ref writer.FreeSpace(out int available);\n");
-            sb.Append("                if (1 + " + string.Join(" + ",
-                s.Items.Select(i => $"NinoCursor.MaxSize<{s.Type(i)}, TF{i}>(value.{s.Name(i)})")) + " > available)\n");
-            sb.Append("                {\n");
-            sb.Append("                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));\n");
-            sb.Append("                    return;\n");
-            sb.Append("                }\n");
-            sb.Append("\n");
-            sb.Append("                destination = NinoWire.NotNull;\n");
-            sb.Append("                int written = 1;\n");
+            sb.Append("                int space = 1 + " + string.Join(" + ",
+                s.Items.Select(i => $"NinoCursor.WriteSpace<{s.Type(i)}, TF{i}>()")) + ";\n");
+            sb.Append("                var cursor = new NinoWriteCursor(ref writer);\n");
+            sb.Append("                cursor.Room(space, ref writer) = NinoWire.NotNull;\n");
+            sb.Append("                int at = 1;\n");
             foreach (int i in s.Items)
             {
-                string text = $"Unsafe.As<string>((object)value.{s.Name(i)})";
                 sb.Append($"                if (typeof(TF{i}) != typeof(StringFormatter))\n");
-                sb.Append($"                    written += NinoCursor.WriteAt<{s.Type(i)}, TF{i}>(ref Unsafe.Add(ref destination, written), available - written, value.{s.Name(i)});\n");
-                sb.Append($"                else if (value.{s.Name(i)} != null)\n");
-                sb.Append($"                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), {text}, {text}.Length);\n");
+                sb.Append($"                    at = NinoCursor.Write<{s.Type(i)}, TF{i}>(value.{s.Name(i)}, ref cursor, at, space, ref writer);\n");
                 sb.Append("                else\n");
-                sb.Append("                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;\n");
+                sb.Append("                {\n");
+                sb.Append($"                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.{s.Name(i)}), ref cursor, at, space, ref writer);\n");
+                sb.Append("                    at = 0;\n");
+                sb.Append("                }\n");
             }
-            sb.Append("                writer.Commit(written);\n");
+            sb.Append("                cursor.Advance(at);\n");
+            sb.Append("                cursor.Back(ref writer);\n");
             sb.Append("                return;\n");
             sb.Append("            }\n");
             sb.Append("\n");

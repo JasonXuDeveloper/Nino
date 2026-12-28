@@ -59,7 +59,7 @@ namespace Nino.Core
 
         // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
 
-        /// <summary>Writes into <paramref name="buffer"/> (null: none yet) from <paramref name="pos"/>.</summary>
+        /// <summary>Writes into <paramref name="buffer"/> from <paramref name="pos"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void SetBuffer(byte[] buffer, int pos)
         {
@@ -67,14 +67,6 @@ namespace Nino.Core
             // Through a local: a writer in memory would store a field and load it back. The array's data directly, not
             // through a Span (its conversion and GetReference were two inline levels under every Grow, which the JIT
             // gave up as "too deep" in collections' writes: AppData Lookups, Events).
-            if (buffer == null)
-            {
-                _start = ref Unsafe.NullRef<byte>();
-                _cur = ref Unsafe.Add(ref _start, (nuint)(uint)pos);
-                _avail = -pos;
-                return;
-            }
-
             ref byte start = ref MemoryMarshal.GetArrayDataReference(buffer);
             _start = ref start;
             _cur = ref Unsafe.Add(ref start, (nuint)(uint)pos);
@@ -312,15 +304,24 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Generated run loops: <see cref="UnsafeSetCursor"/>, then room for <paramref name="size"/> bytes (growing the
-        /// buffer); the loop takes the cursor again with <see cref="UnsafeCursor"/>. Out of line: rare.
+        /// For a cursor kept in locals with <paramref name="available"/> free bytes (<see cref="UnsafeCursor"/>): a buffer
+        /// with <paramref name="size"/> free bytes from <paramref name="at"/> bytes after it, with what lies between.
+        /// This writer is then where the cursor was, to be taken again.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void UnsafeGrowAt(ref byte cursor, int available, int size)
+        public void UnsafeGrowAt(int available, int at, int size) =>
+            SetBuffer(GrowAt(_owner, available, at, size), _owner.Index);
+
+        // By value, as Grow.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static byte[] GrowAt(NinoArrayBufferWriter owner, int available, int at, int size)
         {
-            UnsafeSetCursor(ref cursor, available);
-            Ensure(size);
+            int position = owner.Buffer.Length - available;
+            // A growth copies the bytes in front of the position it is given.
+            byte[] buffer = Grow(owner, position + at, size);
+            owner.Index = position;
+            return buffer;
         }
     }
 }

@@ -14,43 +14,59 @@ namespace Nino.UnitTests
 {
     public partial class FlatTests
     {
+        /// <summary>An element's room is checked once, for its short texts: a longer one grows the buffer before it
+        /// writes a byte, and keeps the element's room behind it.</summary>
         [TestMethod]
-        public void BoundedStringItemChecksTheCapturedValueBeforeWriting()
+        [DataRow(16)]
+        [DataRow(17)]
+        [DataRow(1000)]
+        public void AStringPastItsRoomGrowsTheBufferBeforeWriting(int length)
         {
-            string text = new string('界', 16);
-            byte[] buffer = new byte[64];
-            Array.Fill(buffer, (byte)0xA5);
-            Assert.ThrowsExactly<InvalidOperationException>(() =>
-                default(NinoUtf16Item.Bounded).WriteAt(ref buffer[0], 8, ref Unsafe.As<string, byte>(ref text)));
-            for (int i = 0; i < buffer.Length; i++)
-                Assert.AreEqual((byte)0xA5, buffer[i]);
+            string text = new string('界', length);
+            var item = default(NinoUtf16Item);
+            int space = item.WriteSpace;
+            byte[] first = WriteItem(item, ref Unsafe.As<string, byte>(ref text), space,
+                NinoSerializer.Serialize(text));
+            Assert.AreEqual(length > 16, first.All(static b => b == 0xA5));
         }
 
+        /// <summary>A nullable's room is its value's whether or not it holds one: a slot that gains its value after the
+        /// check writes inside it, or grows the buffer first.</summary>
         [TestMethod]
         [DataRow(null)]
         [DataRow("longer than the bytes a null slot reserves")]
-        public void NullSlotThatGainsAValueAfterItsSizingIsRejectedBeforeWriting(string name)
+        public void NullSlotThatGainsAValueAfterItsRoomCheckWritesInside(string name)
         {
             Type body = Formatter<FlatPoint>();
             var item = (INinoItem)Activator.CreateInstance(
                 typeof(NullableFormatter<,>).MakeGenericType(typeof(FlatPoint), body));
             FlatPoint? slot = null;
-            int reserved = (int)item.MaxSize(ref Unsafe.As<FlatPoint?, byte>(ref slot));
+            int space = item.WriteSpace;
+            WriteItem(item, ref Unsafe.As<FlatPoint?, byte>(ref slot), space, NinoSerializer.Serialize(slot));
+            Assert.AreEqual(1 + ((INinoItem)Activator.CreateInstance(body)).WriteSpace, space);
             slot = new FlatPoint { Id = 37, Name = name };
+            WriteItem(item, ref Unsafe.As<FlatPoint?, byte>(ref slot), space, NinoSerializer.Serialize(slot));
+        }
 
-            // What the null reserved, then every reservation without room for the value's fixed bytes after its flag.
-            byte[] buffer = new byte[256];
-            int required = ((INinoItem)Activator.CreateInstance(body)).RequiredWriteSpace;
-            Assert.IsTrue(reserved <= required);
-            for (int available = reserved; available <= required; available++)
-            {
-                Array.Fill(buffer, (byte)0xA5);
-                int room = available;
-                Assert.ThrowsExactly<InvalidOperationException>(() =>
-                    item.WriteAt(ref buffer[0], room, ref Unsafe.As<FlatPoint?, byte>(ref slot)));
-                foreach (byte untouched in buffer)
-                    Assert.AreEqual((byte)0xA5, untouched);
-            }
+        // Writes the item where its room ends with the buffer, behind bytes already written; returns the first buffer's
+        // room as the write left it.
+        private static byte[] WriteItem<TItem>(TItem item, ref byte value, int space, byte[] expected)
+            where TItem : INinoItem
+        {
+            const int start = 5;
+            var pool = new ExactPool();
+            using var buffer = pool.Buffer = new NinoArrayBufferWriter(start + space, pool);
+            buffer.GetSpan().Fill(0xA5);
+            buffer.Advance(start);
+            byte[] first = buffer.Buffer;
+            var writer = new Writer(buffer);
+            var cursor = new NinoWriteCursor(ref writer);
+            cursor.Advance(item.UnsafeWrite(ref value, ref cursor, 0, space, 0, ref writer));
+            cursor.Back(ref writer);
+            int end = writer.Position;
+            CollectionAssert.AreEqual(expected, buffer.Buffer.AsSpan(start, end - start).ToArray());
+            Assert.IsTrue(buffer.Buffer.Take(start).All(static b => b == 0xA5));
+            return first.AsSpan(start).ToArray();
         }
 
         [TestMethod]
@@ -123,9 +139,7 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        [DataRow(-1L)]
-        [DataRow((long)int.MaxValue - sizeof(int) + 1)]
-        public void PolymorphicFlatRunFallsBackWhenSizingCannotIncludeTheTypeId(long firstSize)
+        public void PolymorphicFlatRunGrowsForALongText()
         {
             FlatOne value = new FlatOneDerived { Id = 37, Name = new string('界', 8192), Extra = 42 };
             FlatOne[] values = { value, null, value };
@@ -136,109 +150,56 @@ namespace Nino.UnitTests
                 Rt.ToHex(hash.ComputeHash(expected)));
             CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(values));
 
-            var encoded = NinoSerializer.Serialize(value);
-            int id = NinoUnsafe.Read<int>(ref encoded[0]);
-            var probe = new FlatBodySizeProbe(id, encoded.AsSpan(sizeof(int)).ToArray(), firstSize);
-            FlatBodySizeProbe[] run = { probe, null, probe };
-            using var buffer = new NinoArrayBufferWriter(1);
-            var writer = new Writer(buffer);
-            writer.WriteLength(run.Length);
-            // Model a failed first sizing pass without allocating a multi-gigabyte string. The legacy
-            // write re-observes the value, whose actual body is the long-string subtype above.
-            var row = NinoRun.Of<FlatBodySizeProbe>(run);
-            NinoDispatch.WriteRow<ProbeCases>(ref row.First, row.Count, row.Stride, ref writer);
-            writer.Flush();
-
-            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.ToArray());
-            var decoded = NinoDeserializer.Deserialize<FlatOne[]>(buffer.WrittenSpan);
+            var decoded = NinoDeserializer.Deserialize<FlatOne[]>(expected);
             Assert.IsTrue(Same(value, decoded[0]));
             Assert.IsNull(decoded[1]);
             Assert.IsTrue(Same(value, decoded[2]));
         }
 
-        private sealed class FlatBodySizeProbe
+        /// <summary>The longest size of a text, with the room behind it, may pass an int's range: refused before the
+        /// buffer or a byte of it changes.</summary>
+        [TestMethod]
+        [DataRow(int.MinValue)]
+        [DataRow(-1)]
+        public void AWindowPastAnIntsRangeIsRefused(int size)
         {
-            public FlatBodySizeProbe(int id, byte[] body, long firstSize)
+            using var buffer = new NinoArrayBufferWriter(16);
+            byte[] first = buffer.Buffer;
+            Assert.ThrowsExactly<OverflowException>(() =>
             {
-                Id = id;
-                Body = body;
-                NextSize = firstSize;
-            }
-
-            public int Id { get; }
-            public byte[] Body { get; }
-            public long NextSize { get; set; }
-        }
-
-        private readonly struct ProbeCases : INinoWriteCases
-        {
-            public bool TryWrite(object value, ref NinoWriteCursor cursor, ref Writer writer)
-            {
-                NinoFlat<ProbeLayout, ProbeBody>.WriteDispatchBody(value, ((FlatBodySizeProbe)value).Id, ref cursor,
-                    ref writer);
-                return true;
-            }
-
-            public void WriteOther(object value, ref Writer writer) => throw new NotSupportedException();
-        }
-
-        private readonly struct ProbeLayout : INinoFlatLayout
-        {
-            public object Create() => throw new NotSupportedException();
-            public bool IsExact(object value) => value is FlatBodySizeProbe;
-            public int TypeId => throw new NotSupportedException();
-        }
-
-        private readonly struct ProbeBody : INinoPart
-        {
-            public int RequiredWriteSpace => 0;
-            public int FixedBytes => 0;
-            public bool Leaves => false;
-
-            public long MaxSize(ref byte item)
-            {
-                var probe = Unsafe.As<byte, FlatBodySizeProbe>(ref item);
-                long size = probe.NextSize;
-                probe.NextSize = probe.Body.Length;
-                return size;
-            }
-
-            public int WriteAt(ref byte destination, int available, ref byte item)
-            {
-                var body = Unsafe.As<byte, FlatBodySizeProbe>(ref item).Body;
-                body.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref destination, available));
-                return body.Length;
-            }
-
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-                throw new NotSupportedException();
-
-            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh) =>
-                throw new NotSupportedException();
+                var writer = new Writer(buffer);
+                new NinoWriteCursor(ref writer).Grow(sizeof(int), size, ref writer);
+            });
+            Assert.AreSame(first, buffer.Buffer);
+            Assert.AreEqual(0, buffer.WrittenCount);
         }
 
         [TestMethod]
-        public void GrowingStringPropertyThrowsForSingleValueAndIsLoadedOnceInRuns()
+        public void GrowingStringPropertyIsLoadedOnce()
         {
             Assert.IsTrue(HasFlat(Formatter<GrowingFlatClass>()));
 
-            // The second string fits the full reservation but cannot fit beside the four longs after it.
-            AssertBoundedWrite(new GrowingFlatClass());
+            // A write sizes the text it writes, so there is no second string: the first one's bytes, and none after them.
+            using var one = new NinoArrayBufferWriter();
+            var writer = new Writer(one);
+            writer.Write(NinoWire.NotNull);
+            writer.Write((string)null);
+            for (int i = 0; i < 4; i++)
+                writer.Write(0L);
+            writer.Flush();
+            byte[] first = one.WrittenSpan.ToArray();
+            AssertFirstLoads(new GrowingFlatClass(), first);
 
-            // A run sizes the text it writes, so there is no second string: the first one's bytes, and none after them.
             foreach (int count in new[] { 1, 2, 20 })
             {
                 var values = new GrowingFlatClass[count];
                 using var buffer = new NinoArrayBufferWriter();
-                var writer = new Writer(buffer);
+                writer = new Writer(buffer);
                 writer.WriteLength(count);
                 for (int i = 0; i < count; i++)
                 {
                     values[i] = new GrowingFlatClass();
-                    writer.Write(NinoWire.NotNull);
-                    writer.Write((string)null);
-                    for (int j = 0; j < 4; j++)
-                        writer.Write(0L);
+                    writer.WriteUnmanagedRaw<byte>(first);
                 }
 
                 writer.Flush();
@@ -249,8 +210,8 @@ namespace Nino.UnitTests
             }
         }
 
-        // A generic call writes through the elements' generated formatter, as their own assembly does; one from here
-        // writes a run of one as the single value it is.
+        // A generic call writes through the type's generated formatter, as its own assembly does; one from here writes a
+        // run of one as the single value it is.
         private static void AssertFirstLoads<T>(T values, byte[] expected)
         {
             using var buffer = new NinoArrayBufferWriter(128);
@@ -265,9 +226,9 @@ namespace Nino.UnitTests
         {
             Assert.IsTrue(HasFlat(Formatter<GrowingFlatStruct>()));
 
-            // Flat struct runs switch to the chain at 16 elements. A run may write each value through a path that loads it
-            // once, or bound it by the writer's free space: it either rejects the value or writes it within bounds.
-            AssertBoundedWrite(new GrowingFlatStruct[16], mayFit: true);
+            // Flat struct runs switch to the chain at 16 elements. A run may write each value through a path that loads
+            // it once, or bound it by the writer's free space: it either rejects the value or writes it within bounds.
+            AssertBoundedWrite(new GrowingFlatStruct[16]);
         }
 
         [TestMethod]
@@ -308,7 +269,7 @@ namespace Nino.UnitTests
             }
         }
 
-        private static void AssertBoundedWrite<T>(T value, bool mayFit = false)
+        private static void AssertBoundedWrite<T>(T value)
         {
             const byte canary = 0xA5;
             const int marker = 0x12345678;
@@ -321,16 +282,11 @@ namespace Nino.UnitTests
             try
             {
                 NinoSerializer.Serialize(value, ref writer);
-                if (mayFit)
-                {
-                    int written = writer.Position;
-                    writer.Write(marker);
-                    writer.Flush();
-                    Assert.AreEqual(marker, NinoDeserializer.Deserialize<int>(buffer.WrittenSpan.Slice(written)));
-                    return;
-                }
-
-                Assert.Fail("The changed member should have exceeded its reservation.");
+                int written = writer.Position;
+                writer.Write(marker);
+                writer.Flush();
+                Assert.AreEqual(marker, NinoDeserializer.Deserialize<int>(buffer.WrittenSpan.Slice(written)));
+                return;
             }
             catch (InvalidOperationException e)
             {

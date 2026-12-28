@@ -36,6 +36,14 @@ namespace Nino.Core.CompilerServices
         public static bool IsDeep(ref Writer writer) => writer.Depth >= NinoDepth.Checked && writer.IsDeep();
 
         /// <summary>
+        /// As <see cref="IsDeep(ref Writer)"/> for a run of values that open up to <paramref name="depth"/> bodies in each
+        /// other: compared once for all of them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsDeep(ref Writer writer, int depth) =>
+            writer.Depth > NinoDepth.Inline - depth || IsDeep(ref writer);
+
+        /// <summary>
         /// Generated subtype dispatch: writes the type id and the body of a value whose runtime type the caller
         /// checked to be exactly <typeparamref name="TSub"/>.
         /// </summary>

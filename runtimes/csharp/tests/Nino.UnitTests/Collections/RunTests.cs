@@ -80,9 +80,9 @@ namespace Nino.UnitTests
 
             public bool HasCursorItem => true;
             public bool HasRunLoop => true;
-            public bool Leaves => false;
-            public int RequiredWriteSpace => default(NinoUtf16Item).RequiredWriteSpace;
-            public long MaxSize(ref byte item) => default(NinoUtf16Item).MaxSize(ref item);
+            public int FixedBytes => default(NinoUtf16Item).FixedBytes;
+            public NinoLeaves Leaves => default(NinoUtf16Item).Leaves;
+            public int WriteSpace => default(NinoUtf16Item).WriteSpace;
             public void Serialize(string value, ref Writer writer) => default(StringFormatter).Serialize(value, ref writer);
             public void Deserialize(ref Reader reader, ref string value) =>
                 default(StringFormatter).Deserialize(ref reader, ref value);
@@ -90,21 +90,21 @@ namespace Nino.UnitTests
             public void WriteRun(NinoRun run, ref Writer writer)
             {
                 if (run.Key == NinoRun.NoKey)
-                    NinoStringRuns.Write(run, this, ref writer);
+                    NinoItemRuns.Write(run, this, ref writer);
                 else
                     NinoRun.WriteEach<string, ReferenceCursorFormatter>(run, ref writer);
             }
 
-            public int WriteAt(ref byte destination, int available, ref byte item)
+            public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open, ref Writer writer)
             {
                 Writes++;
-                return default(NinoUtf16Item).WriteAt(ref destination, available, ref item);
+                return default(NinoUtf16Item).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
             }
 
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
             {
                 Reads++;
-                return default(NinoUtf16Item).ReadAt(ref source, available, ref item, fresh);
+                return default(NinoUtf16Item).UnsafeRead(ref cursor, ref item, fresh);
             }
         }
 

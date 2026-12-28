@@ -8,7 +8,7 @@ using Nino.Core;
 namespace Nino.UnitTests
 {
     // Runs of bases with many subtypes. With a body that is one copy of raw members among more than eight, the run goes
-    // through a map (NinoDispatch.WriteMappedRun); its loop of copies hands over to the loops of mixed runs once more
+    // through a map (NinoDispatch.Mapped); its loop of copies hands over to the loops of mixed runs once more
     // than one value in four has another body.
     public partial class DispatchTests
     {
@@ -259,6 +259,7 @@ namespace Nino.UnitTests
         /// <summary>Whether the dispatch <paramref name="declaration"/> opens calls bodies of its subtypes.</summary>
         private static bool CallsBodies(string code, string declaration) =>
             Regex.Split(code, "^(?=(?:partial struct|static class) )", RegexOptions.Multiline).Any(part =>
-                part.StartsWith(declaration, StringComparison.Ordinal) && part.Contains("__WriteBody_", StringComparison.Ordinal));
+                part.StartsWith(declaration, StringComparison.Ordinal) &&
+                (part.Contains(".CallCase(", StringComparison.Ordinal) || part.Contains("__WriteBody_", StringComparison.Ordinal)));
     }
 }

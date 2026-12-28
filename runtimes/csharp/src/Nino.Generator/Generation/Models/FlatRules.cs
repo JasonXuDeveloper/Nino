@@ -221,7 +221,6 @@ internal static class FlatRules
             ValueTypeArgumentsOnly: generic && TypeNames.AllTypeParameters(type)
                 .All(static p => p.HasValueTypeConstraint || p.HasUnmanagedTypeConstraint),
             GenericBlock: genericBlock,
-            HasNativeWords: members.Any(IsNativeWord) || nested.Any(static inner => inner?.HasNativeWords == true),
             WriteLocals: writeLocals,
             Parts: apart ? new EquatableArray<MemberModel>(members) : default);
     }
@@ -338,7 +337,7 @@ internal static class FlatRules
     /// </summary>
     private static int MaxLocals(bool net10) => net10 ? 430 : 255;
 
-    // The same for what stays in the loop of a chain with a nested body: the string kernels write it (NinoStringRuns), and
+    // The same for what stays in the loop of a chain with a nested body: the string kernels write it (NinoUtf16Item), and
     // their loop holds an element's write twice (295 fit on .NET 11, 354 did not; before .NET 10 less in proportion).
     private static int MaxNestedLocals(bool net10) => net10 ? 300 : 175;
 

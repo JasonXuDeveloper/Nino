@@ -335,12 +335,13 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                 bool isBase = m.IsDispatchRoot;
                 bool isTarget = m.IsDispatchTarget;
                 bool middle = m.DispatchesSubtypes && !isBase;
-                int locals = BodyEmitter.WindowLocals(m);
+                int locals = BodyEmitter.DispatchLocals(m);
+                string chain = FlatEmitter.DispatchChain(m);
                 return (Locals: locals, Entry: isBase || isTarget || middle
                     ? new DispatchEntry(m.TypeName, m.FormatterName, m.TypeParameterList, m.TypeId, isBase, isTarget,
                         m.Inheritance.NinoBaseClasses, m.Inheritance.NinoInterfaces, m.Inheritance.NinoGenericAncestors,
                         m.RawBody, !m.Depth.Nests, middle, FlatRuns: m.Flat is { NestOnly: false },
-                        WindowWrite: locals > 0,
+                        WindowWrite: locals > 0 && chain.Length == 0,
                         Sealed: m.Kind == FormatterKind.SealedClass,
                         DispatchPrefixSize: BodyEmitter.DispatchPrefixSize(m),
                         CursorRead: BodyEmitter.CursorReadOf(m),
@@ -349,7 +350,9 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                         PrefetchWrite: !m.RawBody && m.PrefetchWrite,
                         FixedBody: m.FixedBody,
                         ChainRead: FlatEmitter.ReadsRunItem(m),
-                        RunDepth: FlatEmitter.ReadsRunItem(m) ? m.Flat!.RunDepth : m.BoundedEntry ? m.Depth.Bound + 1 : 1)
+                        RunDepth: chain.Length != 0 || FlatEmitter.ReadsRunItem(m) ? m.Flat!.RunDepth
+                            : m.BoundedEntry ? m.Depth.Bound + 1 : 1)
+                    { WriteChain = chain }
                     : null);
             })
             .Select(static (x, _) => new EquatableArray<(int Locals, DispatchEntry Entry)>(
@@ -357,10 +360,10 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
                     .OrderBy(static e => e.Entry!.FormatterName, StringComparer.Ordinal)!));
         // The generic definitions whose formatters write and read a closed type's body in a run (ClosedTargets).
         var chains = CollectAll(models, static m => m.ClosedDispatchChain
-                ? (Definition: m.TypeName, Locals: BodyEmitter.WindowLocals(m),
+                ? (Definition: m.TypeName, Chain: FlatEmitter.DispatchChain(m), Locals: BodyEmitter.DispatchLocals(m),
                     RawArguments: m.Flat!.Items.Any(static i => i.Kind == FlatItemKind.GenericRaw))
                 : default)
-            .Select(static (x, _) => new EquatableArray<(string Definition, int Locals, bool RawArguments)>(
+            .Select(static (x, _) => new EquatableArray<(string Definition, string Chain, int Locals, bool RawArguments)>(
                 x.Where(static c => c.Definition != null).Distinct()
                     .OrderBy(static c => c.Definition, StringComparer.Ordinal)));
         var called = local.Combine(generics.Combine(chains)
@@ -376,7 +379,7 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
         // compiler services instead of inferring their API from the consumer's TFM.
         var prefetch = context.CompilationProvider.Select(static (c, _) =>
             c.GetTypeByMetadataName("Nino.Core.CompilerServices.NinoPrefetched") is { } helpers &&
-            helpers.GetMembers("TryWrite").Length != 0 && helpers.GetMembers("TryWriteRow").OfType<IMethodSymbol>().Any(static m => m.Parameters.Length == 4));
+            helpers.GetMembers("TryWrite").Length != 0);
         context.RegisterImplementationSourceOutput(dispatch.Combine(closed).Combine(enabled).Combine(fileScoped)
             .Combine(prefetch), static (spc, x) =>
         {
@@ -387,23 +390,24 @@ public sealed partial class NinoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// The closed generic subtypes of <paramref name="generics"/>, each with the weight of the body a run writes in its
-    /// cursor's window (<see cref="BodyEmitter.WindowLocals"/>): one whose definition is among
+    /// The closed generic subtypes of <paramref name="generics"/>, each with the weight of the body a run writes in
+    /// place (<see cref="BodyEmitter.DispatchLocals"/>): one whose definition is among
     /// <paramref name="chains"/>, with the type arguments its chain takes. Any other goes through the writer and the
     /// reader.
     /// </summary>
     private static EquatableArray<(int Locals, DispatchEntry Entry)> ClosedTargets(
         EquatableArray<TypeRegistration> generics,
-        EquatableArray<(string Definition, int Locals, bool RawArguments)> chains)
+        EquatableArray<(string Definition, string Chain, int Locals, bool RawArguments)> chains)
     {
-        var byDefinition = new Dictionary<string, (string Definition, int Locals, bool RawArguments)>(StringComparer.Ordinal);
+        var byDefinition = new Dictionary<string, (string Definition, string Chain, int Locals, bool RawArguments)>(
+            StringComparer.Ordinal);
         foreach (var chain in chains)
             byDefinition[chain.Definition] = chain;
         return new EquatableArray<(int, DispatchEntry)>(
             generics.Select(static g => g.ClosedDispatch).OfType<DispatchEntry>().Distinct().Select(entry =>
                 byDefinition.TryGetValue(entry.ValueDefinition, out var chain) &&
                 (entry.RawArguments || !chain.RawArguments)
-                    ? (chain.Locals, entry with { WindowWrite = true, ChainRead = true })
+                    ? (chain.Locals, entry with { WriteChain = chain.Chain, ChainRead = true })
                     : (0, entry)));
     }
 

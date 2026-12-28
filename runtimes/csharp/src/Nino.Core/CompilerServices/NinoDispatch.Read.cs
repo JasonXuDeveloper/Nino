@@ -12,7 +12,7 @@ namespace Nino.Core.CompilerServices
         [EditorBrowsable(EditorBrowsableState.Never)]
         public sealed class ReadMap<TBase> where TBase : class
         {
-            internal readonly WriteMap.Table Lookup;
+            internal readonly WriteMap Lookup;
 
             /// <summary>Builds an exact type table from proved layouts. Failed proofs remain on the generated path.</summary>
             public ReadMap((Type Type, int Id, int Copy)[] cases)
@@ -32,7 +32,7 @@ namespace Nino.Core.CompilerServices
                     return;
 
                 Array.Resize(ref known, count);
-                Lookup = new WriteMap(known).Lookup;
+                Lookup = new WriteMap(known);
                 Enabled = true;
             }
 
@@ -54,29 +54,29 @@ namespace Nino.Core.CompilerServices
                 NinoRun.Value<TBase>(ref run.First) == null)
                 return false;
 
-            ReadMappedRun<TCases>(in map.Lookup, in run, ref reader);
+            ReadMappedRun<TCases>(map.Lookup, in run, ref reader);
             return true;
         }
 
         // Out of line: inlined into the generated run, the three loops give its fresh reads their frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadMappedRun<TCases>(in WriteMap.Table table, in NinoRun run, ref Reader reader)
+        private static void ReadMappedRun<TCases>(WriteMap table, in NinoRun run, ref Reader reader)
             where TCases : struct, INinoReadCases
         {
             if (BodyLength(table.UniformPlan) == sizeof(int))
-                ReadMappedRun<TCases>(in table, in run, ref reader, word: true, overlap: false);
+                ReadMappedRun<TCases>(table, in run, ref reader, word: true, overlap: false);
             else if (NinoUnsafe.Is64Bit && table.OverlappingWords)
-                ReadMappedRun<TCases>(in table, in run, ref reader, word: false, overlap: true);
+                ReadMappedRun<TCases>(table, in run, ref reader, word: false, overlap: true);
             else
-                ReadMappedRun<TCases>(in table, in run, ref reader, word: false, overlap: false);
+                ReadMappedRun<TCases>(table, in run, ref reader, word: false, overlap: false);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadMappedRun<TCases>(in WriteMap.Table table, in NinoRun run, ref Reader reader,
+        private static void ReadMappedRun<TCases>(WriteMap table, in NinoRun run, ref Reader reader,
             bool word, bool overlap)
             where TCases : struct, INinoReadCases
         {
-            ref var first = ref table.First();
+            ref var first = ref table.Plans();
             ref byte slot = ref run.First;
             nint stride = run.Stride;
             scoped ref byte cursor = ref reader.Peek();

@@ -98,14 +98,12 @@ namespace Nino.UnitTests
         }
 
         [TestMethod]
-        public void CursorAndForwardingCapabilitiesAreIndependentOfElementLayout()
+        public void CursorCapabilityIsIndependentOfElementLayout()
         {
             Kind<string, RunTests.ReferenceCursorFormatter>(NinoElementKind.PerValue, -1);
             Assert.IsTrue(NinoKind<RunTests.ReferenceCursorFormatter>.CursorItem);
             Assert.IsFalse(NinoKind<RunTests.ReferenceCursorFormatter>.Strings);
-            Assert.IsFalse(NinoKind<RunTests.ReferenceCursorFormatter>.Forwards);
             Assert.IsFalse(NinoKind<LabelFormatter>.CursorItem);
-            Assert.IsTrue(NinoKind<CachedFormatter<DispatchRoot>>.Forwards);
         }
 
         private static void Kind<T, TFormatter>(NinoElementKind kind, int stride)

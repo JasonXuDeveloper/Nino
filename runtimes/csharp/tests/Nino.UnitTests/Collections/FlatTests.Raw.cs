@@ -332,7 +332,7 @@ namespace Nino.UnitTests
             bool contiguous = Unsafe.ByteOffset(ref sample.A, ref sample.B) == (IntPtr)sizeof(long);
             AssertGenericBlock<FlatReversedBox<long>, long>(formatter, BitConverter.IsLittleEndian && contiguous);
 
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => new FlatReversedBox<long> { A = -i, B = i + 1L }).ToArray();
             using var stream = new MemoryStream();
             using var wire = new BinaryWriter(stream);
@@ -352,7 +352,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void GenericBlockChecksBoolBytes()
         {
-            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoItemRuns.MinRun + 4)
                 .ToArray();
             byte[] bytes = NinoSerializer.Serialize(values);
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatGenericBox<bool>[]>(bytes)));
@@ -379,7 +379,7 @@ namespace Nino.UnitTests
             const string formatter = "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter";
             if (block.HasValue)
                 AssertGenericBlock<FlatGenericBox<T>, T>(formatter, block.Value);
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => i == 3 ? null : new FlatGenericBox<T>
                 {
                     A = item(i), B = item(i + 1), C = item(i + 2), D = item(i + 3),
@@ -518,7 +518,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void HostileRawClassesAreReadAlikeBothWays()
         {
-            var users = Users(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
+            var users = Users(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
             foreach (var user in users)
             {
                 user.Badges ??= new FlatBadge { Gold = 1 };

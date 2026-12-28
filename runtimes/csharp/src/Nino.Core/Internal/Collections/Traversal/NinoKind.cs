@@ -96,7 +96,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Whether the formatter writes strings, in the default encoding or UTF-8
         /// (<see cref="Utf8StringFormatter"/>): a run of them is moved by the string run kernels
-        /// (<see cref="NinoStringRuns"/>), one call not generic over the element. A <c>typeof</c>, as
+        /// (<see cref="NinoItemRuns"/>), one call not generic over the element. A <c>typeof</c>, as
         /// <see cref="IsString"/>: a constant in code shared over a class too, where a field of this class is not.
         /// The private <c>NinoRuns.Write</c> and <see cref="NinoCollections.WriteSpan{T,TFormatter}"/>, inlined into
         /// every collection's write, write the two tests out: the JIT folds those while it imports the method, and a
@@ -153,13 +153,6 @@ namespace Nino.Core.Internal
         public static readonly bool Flat = default(TFormatter).HasFlat;
 
         public static readonly bool StridedFlat = default(TFormatter).HasStridedFlat;
-
-        /// <summary>
-        /// Whether the formatter is <see cref="CachedFormatter{T}"/>, which forwards a run to the registered formatter's
-        /// hooks in a virtual call (#440): a run of one class is read through the virtual call it makes per value anyway.
-        /// </summary>
-        public static readonly bool Forwards =
-            typeof(TFormatter).IsGenericType && typeof(TFormatter).GetGenericTypeDefinition() == typeof(CachedFormatter<>);
 
         /// <summary><see cref="INinoFormatter.RecyclesItems"/>: a dropped value's items recycled
         /// (<see cref="NinoRecycler"/>).</summary>

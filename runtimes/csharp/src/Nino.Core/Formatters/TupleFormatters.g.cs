@@ -234,25 +234,22 @@ namespace Nino.Core
         public void Serialize(Tuple<T1> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -267,17 +264,6 @@ namespace Nino.Core
             }
 
             default(TF1).Serialize(value.Item1, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -609,32 +595,30 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -651,18 +635,6 @@ namespace Nino.Core
 
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -1041,39 +1013,38 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2, T3> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
-                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
+                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter) || typeof(TF3) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) + NinoCursor.MaxSize<T3, TF3>(value.Item3) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>() + NinoCursor.WriteSpace<T3, TF3>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF3) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T3, TF3>(ref Unsafe.Add(ref destination, written), available - written, value.Item3);
-                else if (value.Item3 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item3), Unsafe.As<string>((object)value.Item3).Length);
+                    at = NinoCursor.Write<T3, TF3>(value.Item3, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item3), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -1092,19 +1063,6 @@ namespace Nino.Core
             default(TF1).Serialize(value.Item1, ref writer);
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2, T3> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            default(TF3).Serialize(value.Item3, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -1519,46 +1477,46 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2, T3, T4> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
-                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter)) &&
-                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
+                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter) || typeof(TF3) == typeof(Utf8StringFormatter)) &&
+                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter) || typeof(TF4) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) + NinoCursor.MaxSize<T3, TF3>(value.Item3) + NinoCursor.MaxSize<T4, TF4>(value.Item4) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>() + NinoCursor.WriteSpace<T3, TF3>() + NinoCursor.WriteSpace<T4, TF4>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF3) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T3, TF3>(ref Unsafe.Add(ref destination, written), available - written, value.Item3);
-                else if (value.Item3 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item3), Unsafe.As<string>((object)value.Item3).Length);
+                    at = NinoCursor.Write<T3, TF3>(value.Item3, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item3), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF4) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T4, TF4>(ref Unsafe.Add(ref destination, written), available - written, value.Item4);
-                else if (value.Item4 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item4), Unsafe.As<string>((object)value.Item4).Length);
+                    at = NinoCursor.Write<T4, TF4>(value.Item4, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item4), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -1579,20 +1537,6 @@ namespace Nino.Core
             default(TF2).Serialize(value.Item2, ref writer);
             default(TF3).Serialize(value.Item3, ref writer);
             default(TF4).Serialize(value.Item4, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2, T3, T4> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            default(TF3).Serialize(value.Item3, ref writer);
-            default(TF4).Serialize(value.Item4, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -2043,53 +1987,54 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2, T3, T4, T5> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
-                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter)) &&
-                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter)) &&
-                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
+                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter) || typeof(TF3) == typeof(Utf8StringFormatter)) &&
+                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter) || typeof(TF4) == typeof(Utf8StringFormatter)) &&
+                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter) || typeof(TF5) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) + NinoCursor.MaxSize<T3, TF3>(value.Item3) + NinoCursor.MaxSize<T4, TF4>(value.Item4) + NinoCursor.MaxSize<T5, TF5>(value.Item5) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>() + NinoCursor.WriteSpace<T3, TF3>() + NinoCursor.WriteSpace<T4, TF4>() + NinoCursor.WriteSpace<T5, TF5>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF3) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T3, TF3>(ref Unsafe.Add(ref destination, written), available - written, value.Item3);
-                else if (value.Item3 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item3), Unsafe.As<string>((object)value.Item3).Length);
+                    at = NinoCursor.Write<T3, TF3>(value.Item3, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item3), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF4) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T4, TF4>(ref Unsafe.Add(ref destination, written), available - written, value.Item4);
-                else if (value.Item4 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item4), Unsafe.As<string>((object)value.Item4).Length);
+                    at = NinoCursor.Write<T4, TF4>(value.Item4, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item4), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF5) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T5, TF5>(ref Unsafe.Add(ref destination, written), available - written, value.Item5);
-                else if (value.Item5 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item5), Unsafe.As<string>((object)value.Item5).Length);
+                    at = NinoCursor.Write<T5, TF5>(value.Item5, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item5), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -2112,21 +2057,6 @@ namespace Nino.Core
             default(TF3).Serialize(value.Item3, ref writer);
             default(TF4).Serialize(value.Item4, ref writer);
             default(TF5).Serialize(value.Item5, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2, T3, T4, T5> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            default(TF3).Serialize(value.Item3, ref writer);
-            default(TF4).Serialize(value.Item4, ref writer);
-            default(TF5).Serialize(value.Item5, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -2613,60 +2543,62 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
-                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter)) &&
-                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter)) &&
-                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter)) &&
-                (typeof(T6).IsValueType || typeof(TF6) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
+                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter) || typeof(TF3) == typeof(Utf8StringFormatter)) &&
+                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter) || typeof(TF4) == typeof(Utf8StringFormatter)) &&
+                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter) || typeof(TF5) == typeof(Utf8StringFormatter)) &&
+                (typeof(T6).IsValueType || typeof(TF6) == typeof(StringFormatter) || typeof(TF6) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) + NinoCursor.MaxSize<T3, TF3>(value.Item3) + NinoCursor.MaxSize<T4, TF4>(value.Item4) + NinoCursor.MaxSize<T5, TF5>(value.Item5) + NinoCursor.MaxSize<T6, TF6>(value.Item6) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>() + NinoCursor.WriteSpace<T3, TF3>() + NinoCursor.WriteSpace<T4, TF4>() + NinoCursor.WriteSpace<T5, TF5>() + NinoCursor.WriteSpace<T6, TF6>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF3) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T3, TF3>(ref Unsafe.Add(ref destination, written), available - written, value.Item3);
-                else if (value.Item3 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item3), Unsafe.As<string>((object)value.Item3).Length);
+                    at = NinoCursor.Write<T3, TF3>(value.Item3, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item3), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF4) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T4, TF4>(ref Unsafe.Add(ref destination, written), available - written, value.Item4);
-                else if (value.Item4 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item4), Unsafe.As<string>((object)value.Item4).Length);
+                    at = NinoCursor.Write<T4, TF4>(value.Item4, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item4), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF5) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T5, TF5>(ref Unsafe.Add(ref destination, written), available - written, value.Item5);
-                else if (value.Item5 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item5), Unsafe.As<string>((object)value.Item5).Length);
+                    at = NinoCursor.Write<T5, TF5>(value.Item5, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item5), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF6) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T6, TF6>(ref Unsafe.Add(ref destination, written), available - written, value.Item6);
-                else if (value.Item6 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item6), Unsafe.As<string>((object)value.Item6).Length);
+                    at = NinoCursor.Write<T6, TF6>(value.Item6, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item6), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -2691,22 +2623,6 @@ namespace Nino.Core
             default(TF4).Serialize(value.Item4, ref writer);
             default(TF5).Serialize(value.Item5, ref writer);
             default(TF6).Serialize(value.Item6, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2, T3, T4, T5, T6> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            default(TF3).Serialize(value.Item3, ref writer);
-            default(TF4).Serialize(value.Item4, ref writer);
-            default(TF5).Serialize(value.Item5, ref writer);
-            default(TF6).Serialize(value.Item6, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.
@@ -3229,67 +3145,70 @@ namespace Nino.Core
         public void Serialize(Tuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer)
         {
             // Strings and fixed items (the types first: they fold before the JIT inlines anything).
-            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter)) &&
-                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter)) &&
-                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter)) &&
-                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter)) &&
-                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter)) &&
-                (typeof(T6).IsValueType || typeof(TF6) == typeof(StringFormatter)) &&
-                (typeof(T7).IsValueType || typeof(TF7) == typeof(StringFormatter)) &&
+            if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
+                (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
+                (typeof(T3).IsValueType || typeof(TF3) == typeof(StringFormatter) || typeof(TF3) == typeof(Utf8StringFormatter)) &&
+                (typeof(T4).IsValueType || typeof(TF4) == typeof(StringFormatter) || typeof(TF4) == typeof(Utf8StringFormatter)) &&
+                (typeof(T5).IsValueType || typeof(TF5) == typeof(StringFormatter) || typeof(TF5) == typeof(Utf8StringFormatter)) &&
+                (typeof(T6).IsValueType || typeof(TF6) == typeof(StringFormatter) || typeof(TF6) == typeof(Utf8StringFormatter)) &&
+                (typeof(T7).IsValueType || typeof(TF7) == typeof(StringFormatter) || typeof(TF7) == typeof(Utf8StringFormatter)) &&
                 AtCursor && value != null)
             {
-                ref byte destination = ref writer.FreeSpace(out int available);
-                if (1 + NinoCursor.MaxSize<T1, TF1>(value.Item1) + NinoCursor.MaxSize<T2, TF2>(value.Item2) + NinoCursor.MaxSize<T3, TF3>(value.Item3) + NinoCursor.MaxSize<T4, TF4>(value.Item4) + NinoCursor.MaxSize<T5, TF5>(value.Item5) + NinoCursor.MaxSize<T6, TF6>(value.Item6) + NinoCursor.MaxSize<T7, TF7>(value.Item7) > available)
-                {
-                    writer.UnsafeSetPosition(WriteGrown(value, writer.UnsafeBuffer, writer.Position));
-                    return;
-                }
-
-                destination = NinoWire.NotNull;
-                int written = 1;
+                int space = 1 + NinoCursor.WriteSpace<T1, TF1>() + NinoCursor.WriteSpace<T2, TF2>() + NinoCursor.WriteSpace<T3, TF3>() + NinoCursor.WriteSpace<T4, TF4>() + NinoCursor.WriteSpace<T5, TF5>() + NinoCursor.WriteSpace<T6, TF6>() + NinoCursor.WriteSpace<T7, TF7>();
+                var cursor = new NinoWriteCursor(ref writer);
+                cursor.Room(space, ref writer) = NinoWire.NotNull;
+                int at = 1;
                 if (typeof(TF1) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T1, TF1>(ref Unsafe.Add(ref destination, written), available - written, value.Item1);
-                else if (value.Item1 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item1), Unsafe.As<string>((object)value.Item1).Length);
+                    at = NinoCursor.Write<T1, TF1>(value.Item1, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item1), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF2) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T2, TF2>(ref Unsafe.Add(ref destination, written), available - written, value.Item2);
-                else if (value.Item2 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item2), Unsafe.As<string>((object)value.Item2).Length);
+                    at = NinoCursor.Write<T2, TF2>(value.Item2, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item2), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF3) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T3, TF3>(ref Unsafe.Add(ref destination, written), available - written, value.Item3);
-                else if (value.Item3 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item3), Unsafe.As<string>((object)value.Item3).Length);
+                    at = NinoCursor.Write<T3, TF3>(value.Item3, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item3), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF4) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T4, TF4>(ref Unsafe.Add(ref destination, written), available - written, value.Item4);
-                else if (value.Item4 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item4), Unsafe.As<string>((object)value.Item4).Length);
+                    at = NinoCursor.Write<T4, TF4>(value.Item4, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item4), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF5) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T5, TF5>(ref Unsafe.Add(ref destination, written), available - written, value.Item5);
-                else if (value.Item5 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item5), Unsafe.As<string>((object)value.Item5).Length);
+                    at = NinoCursor.Write<T5, TF5>(value.Item5, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item5), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF6) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T6, TF6>(ref Unsafe.Add(ref destination, written), available - written, value.Item6);
-                else if (value.Item6 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item6), Unsafe.As<string>((object)value.Item6).Length);
+                    at = NinoCursor.Write<T6, TF6>(value.Item6, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item6), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
                 if (typeof(TF7) != typeof(StringFormatter))
-                    written += NinoCursor.WriteAt<T7, TF7>(ref Unsafe.Add(ref destination, written), available - written, value.Item7);
-                else if (value.Item7 != null)
-                    written += NinoStrings.WriteNonNull(ref Unsafe.Add(ref destination, written), Unsafe.As<string>((object)value.Item7), Unsafe.As<string>((object)value.Item7).Length);
+                    at = NinoCursor.Write<T7, TF7>(value.Item7, ref cursor, at, space, ref writer);
                 else
-                    Unsafe.Add(ref destination, written++) = NinoStrings.NullHeader;
-                writer.Commit(written);
+                {
+                    NinoUtf16Item.WriteText(Unsafe.As<string>((object)value.Item7), ref cursor, at, space, ref writer);
+                    at = 0;
+                }
+                cursor.Advance(at);
+                cursor.Back(ref writer);
                 return;
             }
 
@@ -3316,23 +3235,6 @@ namespace Nino.Core
             default(TF5).Serialize(value.Item5, ref writer);
             default(TF6).Serialize(value.Item6, ref writer);
             default(TF7).Serialize(value.Item7, ref writer);
-        }
-
-        // The buffer grows: item by item, through a writer of its own (the caller's stays in registers).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteGrown(Tuple<T1, T2, T3, T4, T5, T6, T7> value, NinoArrayBufferWriter buffer, int position)
-        {
-            var writer = new Writer(buffer);
-            writer.UnsafeSetPosition(position);
-            writer.WritePresence(value);
-            default(TF1).Serialize(value.Item1, ref writer);
-            default(TF2).Serialize(value.Item2, ref writer);
-            default(TF3).Serialize(value.Item3, ref writer);
-            default(TF4).Serialize(value.Item4, ref writer);
-            default(TF5).Serialize(value.Item5, ref writer);
-            default(TF6).Serialize(value.Item6, ref writer);
-            default(TF7).Serialize(value.Item7, ref writer);
-            return writer.Position;
         }
 
         // A tuple of fixed items, alone: its flag and one block, in an array of that size.

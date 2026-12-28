@@ -99,10 +99,12 @@ namespace Nino.Core
             bool fresh = plain && value == null;
             var list = Prepare(ref value, length, overwritten: false, plain);
             var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            ref byte cursor = ref NinoStringRuns.ReadDense<T, TFormatter>(NinoRun.Of<T>(span), default,
-                ref reader.Peek(), reader.Remaining, out int bytesLeft, fresh);
+            int available = reader.Remaining;
+            int left = NinoItemRuns.ReadValues<T, TFormatter>(
+                ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(span)), span.Length, ref reader.Peek(), available,
+                fresh);
             ListAccess.Close(list, length, buffer);
-            reader.GiveCursor(ref cursor, bytesLeft);
+            reader.UnsafeAdvance(available - left);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>

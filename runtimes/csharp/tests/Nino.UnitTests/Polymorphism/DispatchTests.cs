@@ -112,7 +112,10 @@ namespace Nino.UnitTests
             for (int i = 0; i < parentCount; i++)
                 nested = new DispatchHolder { Kids = new List<DispatchRoot> { nested } };
 
-            DispatchRoot deep = NinoDeserializer.Deserialize<DispatchRoot>(NinoSerializer.Serialize(nested));
+            // The limit's stack: unoptimized code reads these levels in 465 KB, and .NET 8 gives a thread 512 on macOS.
+            DispatchRoot deep = null;
+            Rt.OnSmallStack(() => deep = NinoDeserializer.Deserialize<DispatchRoot>(NinoSerializer.Serialize(nested)),
+                Rt.DepthLimitStack);
             while (deep is DispatchHolder holder)
                 deep = holder.Kids[0];
             Assert.AreEqual(41, ((DispatchBounded)deep).Payload.Number);
@@ -730,7 +733,7 @@ namespace Nino.UnitTests
                 }
                 """);
             Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
-            Assert.IsFalse(compiled.GeneratedCode.Contains("NinoDispatch.WriteMappedRun", StringComparison.Ordinal));
+            Assert.IsFalse(compiled.GeneratedCode.Contains("INinoMappedCases", StringComparison.Ordinal));
             Assert.IsFalse(compiled.GeneratedCode.Contains("__WriteTypes.Map", StringComparison.Ordinal));
             Assert.IsTrue((bool)compiled.Assembly.GetType("SmallProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
@@ -784,9 +787,8 @@ namespace Nino.UnitTests
                 }
                 """ + subtypes);
             Assert.AreEqual(0, compiled.Errors.Length, compiled.ErrorText);
-            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteMappedRun");
-            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRow<");
-            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteEntries<");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRun(default(__WriteCases), run, ref target)");
+            StringAssert.Contains(compiled.GeneratedCode, "NinoDispatch.WriteRun<__WriteCases>(__WriteTypes.Map, run, ref target)");
             Assert.IsTrue((bool)compiled.Assembly.GetType("PairProbe").GetMethod("RoundTrip").Invoke(null, null));
         }
 

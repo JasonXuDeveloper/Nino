@@ -449,7 +449,8 @@ namespace Nino.Core
             CollectionFields.Version(list)++;
             try
             {
-                reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(), reader.Remaining));
+                reader.UnsafeAdvance(NinoItemRuns.ReadInPlace(run, ref cursor, ref reader.Peek(), reader.Remaining,
+                    default(NinoItemRuns.InPlace)));
             }
             catch
             {
@@ -462,7 +463,7 @@ namespace Nino.Core
             return true;
         }
 
-        private struct SortedValueCursor : INinoItem
+        private struct SortedValueCursor : INinoReadItem
         {
             private readonly TKey[] _keys;
             private int _index;
@@ -475,13 +476,20 @@ namespace Nino.Core
                 KeysChanged = false;
             }
 
-            public bool Leaves => false;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+            public int FixedBytes => 0;
+            public NinoLeaves Leaves => NinoLeaves.None;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
+                int size = ReadAt(ref source, available, ref item);
+                cursor.Advance(size);
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private int ReadAt(ref byte source, int available, scoped ref byte item)
             {
                 int size = Unsafe.SizeOf<TKey>();
                 if (available < size)

@@ -36,6 +36,11 @@ namespace Nino.Core
         private const int Utf8HeaderSlack = 2 * NinoStrings.MaxHeaderSize;
 
         /// <summary>
+        /// The longest text <see cref="NinoUtf8Item"/> writes into the room its element was given, and that room.
+        /// </summary>
+        internal const int ShortUtf8Length = 16, ShortUtf8Space = Utf8HeaderSlack + 3 * ShortUtf8Length;
+
+        /// <summary>
         /// Writes a string as UTF-8: its UTF-16 length (char count) plus one (0 for null, 1 for empty, with nothing
         /// after either), then the UTF-8 byte count and the bytes, both counts headers (see <see cref="NinoStrings"/>).
         /// Unpaired surrogates are written as U+FFFD, one char each, so the char count is that of the string read back.

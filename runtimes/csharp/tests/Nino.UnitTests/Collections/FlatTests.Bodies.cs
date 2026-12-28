@@ -491,7 +491,7 @@ namespace Nino.UnitTests
             FlatOuterNodeTwin twin = null;
             for (int i = 0; i < depth; i++)
             {
-                var items = Outers(NinoFlatRuns.MinRun + 1, i).Select(static o => o ?? new FlatOuter()).ToArray();
+                var items = Outers(NinoItemRuns.MinRun + 1, i).Select(static o => o ?? new FlatOuter()).ToArray();
                 node = new FlatOuterNode { Items = items, Next = node };
                 twin = new FlatOuterNodeTwin { Items = items.Select(Twin).ToArray(), Next = twin };
             }

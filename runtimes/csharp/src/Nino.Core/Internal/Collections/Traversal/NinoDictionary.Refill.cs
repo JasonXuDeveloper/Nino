@@ -105,7 +105,7 @@ namespace Nino.Core
             if (relinked && !HashTables.FewCollisions(dictionary, count))
                 return false;
 
-            if (!NinoStringRuns.TryReadInPlace(run, default(OrderedMergeCursor), ref reader.Peek(),
+            if (!NinoItemRuns.TryReadInPlace(run, default(OrderedMergeCursor), ref reader.Peek(),
                     reader.Remaining, out int read))
                 return false;
 
@@ -113,15 +113,24 @@ namespace Nino.Core
             return true;
         }
 
-        private readonly struct OrderedMergeCursor : INinoItem
+        private readonly struct OrderedMergeCursor : INinoReadItem
         {
-            public bool Leaves => true;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+            public int FixedBytes => 0;
+            public NinoLeaves Leaves => NinoLeaves.Read;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
+                int size = ReadAt(ref source, available, ref item);
+                if (size < 0)
+                    return false;
+                cursor.Advance(size);
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int ReadAt(ref byte source, int available, scoped ref byte item)
             {
                 ref var entry = ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref item);
                 int keySize = Unsafe.SizeOf<TKey>();
@@ -130,12 +139,12 @@ namespace Nino.Core
                     // Compare without allocating a new key.
                     string key = Unsafe.As<TKey, string>(ref entry.Key);
                     if (!NinoStrings.TryReuseShortLatin1(ref source, available, ref key, out keySize))
-                        return NinoFlatRuns.Left;
+                        return NinoReadCursor.Left;
                 }
                 // The count proves only pairs of one size to lie in the data (TryRefillOrdered).
                 else if (ValueKind == NinoElementKind.Slot && available < MinPairSize ||
                          !IsNumber(ref entry.Key, ref source))
-                    return NinoFlatRuns.Left;
+                    return NinoReadCursor.Left;
                 else if (ValueKind != NinoElementKind.Slot)
                 {
                     NinoEntryItem<TValue, TValueFormatter>.Read(ref entry.Value, ref Unsafe.Add(ref source, keySize));
@@ -220,8 +229,8 @@ namespace Nino.Core
                 ReferenceEquals(dictionary.Comparer, EqualityComparer<TKey>.Default))
                 cursor.Ordered = CollectionFields.DenseEntries(dictionary, length);
 #endif
-            reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(),
-                reader.Remaining));
+            reader.UnsafeAdvance(NinoItemRuns.ReadInPlace(run, ref cursor, ref reader.Peek(), reader.Remaining,
+                default(NinoItemRuns.InPlace)));
 #if NET8_0_OR_GREATER
             return cursor.Ordered != null;
 #else
@@ -230,7 +239,7 @@ namespace Nino.Core
         }
 
         // The destination of a merged value is only known after the key is read.
-        private struct MergeCursor : INinoItem
+        private struct MergeCursor : INinoReadItem
         {
             private readonly Dictionary<TKey, TValue> _dictionary;
 #if NET8_0_OR_GREATER
@@ -247,13 +256,20 @@ namespace Nino.Core
 #endif
             }
 
-            public bool Leaves => false;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
+            public int FixedBytes => 0;
+            public NinoLeaves Leaves => NinoLeaves.None;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
+                int size = ReadAt(ref source, available, ref item);
+                cursor.Advance(size);
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private int ReadAt(ref byte source, int available, scoped ref byte item)
             {
                 TKey key = default;
                 int keySize = NinoCursor.ReadAt<TKey, TKeyFormatter>(ref source, available, ref key);

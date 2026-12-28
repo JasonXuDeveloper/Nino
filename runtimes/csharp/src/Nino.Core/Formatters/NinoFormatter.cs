@@ -31,13 +31,13 @@ namespace Nino.Core
         /// </summary>
         bool HasSealedRunItem => false;
 
-        bool INinoItem.Leaves => false;
-        int INinoItem.RequiredWriteSpace => throw new NotSupportedException();
-        long INinoItem.MaxSize(ref byte item) => throw new NotSupportedException();
-        int INinoItem.WriteAt(ref byte destination, int available, ref byte item) =>
+        int INinoReadItem.FixedBytes => throw new NotSupportedException();
+        NinoLeaves INinoReadItem.Leaves => NinoLeaves.None;
+        bool INinoReadItem.UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh) =>
             throw new NotSupportedException();
-        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            throw new NotSupportedException();
+        int INinoWriteItem.WriteSpace => throw new NotSupportedException();
+        int INinoWriteItem.UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer) => throw new NotSupportedException();
 
         /// <summary>
         /// What a value's body does, as <see cref="NinoBodyTraits"/> flags (a constant):
@@ -172,7 +172,7 @@ namespace Nino.Core
 
         /// <summary>
         /// Whether the formatter's values are pairs of items the string run kernels move (false, the default):
-        /// <see cref="WriteCursorRun"/> and <see cref="ReadCursorRun"/> (<see cref="NinoStringRuns"/>, #355), which take the
+        /// <see cref="WriteCursorRun"/> and <see cref="ReadCursorRun"/> (<see cref="NinoItemRuns"/>, #355), which take the
         /// data and the bytes left rather than the writer or the reader, so their loops keep the data, position and end
         /// in registers. Strings themselves are told by their formatters' types, raw and block values by their kind.
         /// Nino.Core's alone (<see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). Called

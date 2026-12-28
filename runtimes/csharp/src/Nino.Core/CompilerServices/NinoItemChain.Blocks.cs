@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+#endif
 using System.Runtime.InteropServices;
 using Nino.Core.Internal;
 
@@ -91,15 +95,25 @@ namespace Nino.Core.CompilerServices
     /// checks nothing in it. A part of a generated chain (<see cref="NinoGroup{T1,T2}"/>).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public readonly struct NinoBlockAt<TMember, TCheck> : INinoPart, INinoFixedFlatBlock
+    public readonly struct NinoBlockAt<TMember, TCheck> : INinoItem
         where TMember : struct, INinoMember
         where TCheck : struct, INinoBlockCheck
     {
-        /// <inheritdoc/>
-        public bool SupportsCursorWrite => false;
+        private readonly TMember _member;
+
+        /// <summary>The block at <paramref name="member"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public NinoBlockAt(TMember member) => _member = member;
 
         /// <inheritdoc/>
-        public bool SupportsUnsafeWrite => true;
+        public int FixedBytes
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TMember).Size;
+        }
+
+        /// <inheritdoc/>
+        public NinoLeaves Leaves => NinoLeaves.None;
 
         /// <inheritdoc/>
         public int WriteSpace
@@ -110,68 +124,73 @@ namespace Nino.Core.CompilerServices
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
-            NinoArrayBufferWriter buffer) => at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), ref item);
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer) =>
+            at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), ref item);
 
         /// <inheritdoc/>
-        public bool Leaves
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
+            Read(ref cursor.Take(default(TMember).Size), ref item);
+            return true;
         }
-
-        private readonly TMember _member;
-
-        /// <summary>The block at <paramref name="member"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public NinoBlockAt(TMember member) => _member = member;
-
-        /// <inheritdoc/>
-        public int RequiredWriteSpace
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _member.Size;
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => _member.Size;
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item) =>
-            WriteAt(ref destination, ref item);
 
         /// <summary>Copies a raw body block for the generated formatter, which already reserved the block's size.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, ref byte item)
         {
-            if (_member.Size <= 64)
-                Unsafe.CopyBlockUnaligned(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
-            else
-                NinoUnsafe.Copy(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
+            Copy(ref destination, ref _member.Ref(ref item), (uint)_member.Size);
             return _member.Size;
         }
 
-        /// <inheritdoc/>
+        // The size as an argument, a constant when the JIT imports this body: it then inlines the arm of that size only.
+        // Tested where the size is a property of the member, both arms were inlined, with every part of NinoUnsafe.Copy.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
-
-        /// <inheritdoc/>
-        public int FixedBytes
+        private static void Copy(ref byte destination, ref byte source, uint size)
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _member.Size;
+#if NET8_0_OR_GREATER
+            if (AdvSimd.IsSupported && size - 17 < 48)
+            {
+                CopyVectors(ref destination, ref source, (int)size);
+                return;
+            }
+#endif
+            if (size <= 64)
+                Unsafe.CopyBlockUnaligned(ref destination, ref source, size);
+            else
+                NinoUnsafe.CopyOver64(ref destination, ref source, size);
         }
 
-        /// <inheritdoc/>
+#if NET8_0_OR_GREATER
+        // 17 to 64 bytes on Arm64, the last vector ending at the end of the body. The JIT's own block copy aligns to the
+        // destination's offset: 32 bytes behind a presence byte took three loads and three stores. Two loads before two
+        // stores become one pair of each.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+        private static void CopyVectors(ref byte destination, ref byte source, int size)
         {
-            Read(ref cursor.Take(_member.Size), ref item);
-            return true;
+            int at = 0;
+            if (size > 32)
+            {
+                CopyTwo(ref destination, ref source, 0, 16);
+                at = 32;
+            }
+
+            if (size > at + 16)
+                CopyTwo(ref destination, ref source, at, size - 16);
+            else
+                Vector128.LoadUnsafe(ref source, (nuint)(size - 16)).StoreUnsafe(ref destination, (nuint)(size - 16));
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyTwo(ref byte destination, ref byte source, int first, int second)
+        {
+            var one = Vector128.LoadUnsafe(ref source, (nuint)first);
+            var two = Vector128.LoadUnsafe(ref source, (nuint)second);
+            one.StoreUnsafe(ref destination, (nuint)first);
+            two.StoreUnsafe(ref destination, (nuint)second);
+        }
+#endif
 
         /// <summary>
         /// Copies a raw body block for the generated formatter, which already took the block's bytes from the reader:
@@ -190,13 +209,17 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>A closed generic class's proven block, written in address order on x64 for small bodies.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Ordered : INinoPart
+        public readonly struct Ordered : INinoItem
         {
             /// <inheritdoc/>
-            public bool SupportsCursorWrite => false;
+            public int FixedBytes
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TMember).Size;
+            }
 
             /// <inheritdoc/>
-            public bool SupportsUnsafeWrite => true;
+            public NinoLeaves Leaves => NinoLeaves.None;
 
             /// <inheritdoc/>
             public int WriteSpace
@@ -207,31 +230,17 @@ namespace Nino.Core.CompilerServices
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
-                NinoArrayBufferWriter buffer) =>
-                at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), default(TMember).Size, ref item);
-
-            /// <inheritdoc/>
-            public bool Leaves
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => false;
-            }
-
-            /// <inheritdoc/>
-            public int RequiredWriteSpace
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => default(TMember).Size;
-            }
+            public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+                ref Writer writer) =>
+                at + WriteAt(ref Unsafe.Add(ref cursor.Peek(out _), at), ref item);
 
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public long MaxSize(ref byte item) => RequiredWriteSpace;
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh) =>
+                default(NinoBlockAt<TMember, TCheck>).UnsafeRead(ref cursor, ref item, fresh);
 
-            /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int WriteAt(ref byte destination, int available, ref byte item)
+            private static int WriteAt(ref byte destination, ref byte item)
             {
 #if NET8_0_OR_GREATER
                 if (System.Runtime.Intrinsics.X86.X86Base.X64.IsSupported)
@@ -247,23 +256,6 @@ namespace Nino.Core.CompilerServices
 #endif
                 return default(NinoBlockAt<TMember, TCheck>).WriteAt(ref destination, ref item);
             }
-
-            /// <inheritdoc/>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-                default(NinoBlockAt<TMember, TCheck>).ReadAt(ref source, available, ref item, fresh);
-
-            /// <inheritdoc/>
-            public int FixedBytes
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => default(TMember).Size;
-            }
-
-            /// <inheritdoc/>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh) =>
-                default(NinoBlockAt<TMember, TCheck>).UnsafeRead(ref cursor, ref item, fresh);
 
 #if NET8_0_OR_GREATER
             // The size folds per generated member. The final word ends at the end of the body.

@@ -158,7 +158,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void HostileBlocksAreRejectedBothWays()
         {
-            var blocks = Blocks(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatBlocks()).ToArray();
+            var blocks = Blocks(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatBlocks()).ToArray();
             byte[] bytes = NinoSerializer.Serialize(blocks);
             for (int cut = 0; cut < bytes.Length; cut++)
             {
@@ -185,7 +185,7 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(before, NinoSerializer.Serialize(existing[^1]), $"kept {at} {flag}");
             }
 
-            var flags = Flags(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatFlags()).ToArray();
+            var flags = Flags(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatFlags()).ToArray();
             byte[] flagBytes = NinoSerializer.Serialize(flags);
             int lastFlags = flagBytes.Length - NinoSerializer.Serialize(flags[^1]).Length;
             foreach (int at in new[] { lastFlags + 4 + 4, lastFlags + 4 + 5 })
