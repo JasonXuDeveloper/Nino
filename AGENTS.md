@@ -13,6 +13,7 @@ dotnet build runtimes/csharp                                               # the
 dotnet test runtimes/csharp/tests/Nino.UnitTests                           # the unit tests (.github/CONTRIBUTING.md has the matrix)
 QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh            # benchmarks while developing (`benchmark` skill)
 python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main          # what a change did to the machine code
+runtimes/csharp/benchmarks/asm/rosetta.sh                                  # x64 machine code on a Mac (`optimize`, Reading the listings)
 tools/agents.sh                                                            # refresh the indexes below (--check in CI)
 ```
 

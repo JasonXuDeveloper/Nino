@@ -1,9 +1,9 @@
 ---
 name: optimize
-description: "Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code - the JIT's inlining budget, keeping the reader and writer in registers, direct calls instead of virtual dispatch, bounds checks, vector loops on x64 AVX-512/AVX2/SSSE3 and Arm64 tbl/ldp/stp, Unity's Burst kernels and IL2CPP's generated C++, the prefetch design of every runtime, asm.py and JitDisasm; Go, Rust and TypeScript are optimize-runtimes. Use when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here). Triggers: optimize, hot path, inlining, AggressiveInlining, NoInlining, bounds check, RNGCHKFAIL, Unsafe.Add, Vector128/256/512, AVX-512, spills, asm.py, JitDisasm, Tier1, listing, virtual dispatch, megamorphic, prefetch, Burst kernel, IL2CPP C++, 变慢, 回归, 虚调用, 优化技巧, 性能优化, 边界检查, 机器码, 汇编, 内联, 向量化."
+description: "Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code - the JIT's inlining budget, keeping the reader and writer in registers, direct calls instead of virtual dispatch, bounds checks, vector loops on x64 AVX-512/AVX2/SSSE3 and Arm64 tbl/ldp/stp, Unity's Burst kernels and IL2CPP's generated C++, the prefetch design of every runtime, asm.py and JitDisasm; Go, Rust and TypeScript are optimize-runtimes. Use when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here). Triggers: optimize, hot path, inlining, AggressiveInlining, NoInlining, bounds check, RNGCHKFAIL, Unsafe.Add, Vector128/256/512, AVX-512, spills, asm.py, JitDisasm, Tier1, listing, Rosetta, virtual dispatch, megamorphic, prefetch, Burst kernel, IL2CPP C++, 变慢, 回归, 虚调用, 优化技巧, 性能优化, 边界检查, 机器码, 汇编, 内联, 向量化."
 metadata:
   internal: true
-  triggers: "GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower"
+  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower"
 ---
 # Optimization techniques
 
@@ -685,8 +685,21 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
 
 ## Reading the listings
 
-- On an Arm64 Mac, compare x64 instructions through the matching cross JIT in a private .NET runtime copy.
-  Use the listing to check instructions and code size. Use an actual x64 runner for throughput claims.
+- On an Apple silicon Mac, read x64 code from the x64 .NET runtime under Rosetta (the owner's choice, 2026-12-29):
+
+  ```bash
+  X64=$(runtimes/csharp/benchmarks/asm/rosetta.sh)       # once: softwareupdate --install-rosetta
+  dotnet build -c Release runtimes/csharp/benchmarks/asm/loop -o <host>
+  ROSETTA_ADVERTISE_AVX=1 DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile=<out.asm> "$X64" exec \
+    --additionalprobingpath ~/.nuget/packages <host>/loop.dll <Nino.Benchmark.dll> WorkloadTest NinoSerializeRpcCall 5
+  ```
+
+  Why: the process runs what the x64 JIT made, so each method has its real Tier1 code with the dynamic PGO's
+  decisions. Evidence (`LockstepFrames` write, #587): none of its Tier1 methods was compiled with minopt; the cross JIT
+  below compiled that case's loops, which return a `Span<byte>`, and the methods calling them without optimization, and
+  the listing read as a slower program. Without `ROSETTA_ADVERTISE_AVX=1` the listing is a machine's with SSE4.2. The
+  last `(Tier1)` listing of a method is the one that runs. Take times from an x64 runner: Rosetta runs a translation.
+- For AVX-512, which Rosetta lacks, use the matching cross JIT (`asm/cross-jit.sh`) in a private .NET runtime copy.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.
   Look for `; compiling with minopt` in it first. The Linux x64 JIT hosted on macOS asks the runtime how SysV passes a

@@ -77,6 +77,7 @@ asm/                         the machine code of the cases
   loop.sh                    where a case spends its time: two commits, single methods looped in one process per side on
                              this Linux machine, alternating times and each side's methods by perf samples
   loop/                      loop.sh's host: calls one method of a built Nino.Benchmark.dll without BenchmarkDotNet
+  rosetta.sh                 the x64 .NET runtime for Rosetta on an Apple silicon Mac: the real x64 JIT's code there
   cross-jit.sh               installs the JIT for the other 64-bit architecture, so DOTNET_JitDisasm prints x64 and
                              Arm64 code on one machine
 members/                     member-by-member v3 against v4 (run.sh: v3, v4, v3 in process; DISASM=1 for listings):
