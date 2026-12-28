@@ -58,7 +58,7 @@
     <ItemGroup>
         <PackageVersion Include="BenchmarkDotNet" Version="0.15.8"/>
         <PackageVersion Include="MemoryPack" Version="1.22.0"/>
-        <PackageVersion Include="MessagePack" Version="4.1.2"/>
+        <PackageVersion Include="MessagePack" Version="3.1.13"/>
         <PackageVersion Include="MessagePackAnalyzer" Version="3.1.13"/>
         <!-- MessagePack's formatters for System.Collections.Immutable (ImmutableCollectionResolver). -->
         <PackageVersion Include="MessagePack.ImmutableCollection" Version="3.1.13"/>
