@@ -503,6 +503,13 @@ pub struct TreeNode {
     pub children: Option<Vec<Option<Box<TreeNode>>>>,
 }
 
+/// A class in a grid of itself.
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+pub struct Cave {
+    pub id: i32,
+    pub rooms: Option<Grid<Option<Box<Cave>>, 2>>,
+}
+
 /// The abstract `Link`: one of its sealed subtypes, by type id.
 #[derive(Debug, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
 pub enum LinkRef {
@@ -860,6 +867,21 @@ fn derived_values() {
     assert_eq!(nino::serialize(&back).unwrap(), bytes);
     std::mem::forget(back);
     std::mem::forget(chain);
+}
+
+#[test]
+fn grids_hold_deferred_bodies() {
+    // Bodies past the inline depth are put into the grid's elements after it is built, each beside its siblings.
+    let mut cave = None;
+    for id in (1..=400).rev() {
+        let row = vec![None, cave, Some(Box::new(Cave { id: -id, rooms: None }))];
+        cave = Some(Box::new(Cave { id, rooms: Grid::new([1, 3], row) }));
+    }
+    let bytes = nino::serialize(&cave).unwrap();
+    let mut back: Option<Box<Cave>> = nino::deserialize_exact(&bytes).unwrap();
+    assert_eq!(nino::serialize(&back).unwrap(), bytes);
+    nino::deserialize_into(&bytes, &mut back).unwrap();
+    assert_eq!(nino::serialize(&back).unwrap(), bytes);
 }
 
 #[test]

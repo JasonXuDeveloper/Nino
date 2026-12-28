@@ -210,7 +210,7 @@ namespace Nino.Codegen.Inspect
         private static InspectNode Item(InspectNode node, ValueModel tuple, int index, int offset)
         {
             var child = node.Add(tuple.IsPair ? index == 0 ? "Key" : "Value" : "Item" + (index + 1), offset);
-            child.Type = TypeNames.Runtime(tuple.Items[index].Clr);
+            child.Type = tuple.Items[index].ClrName;
             return child;
         }
 

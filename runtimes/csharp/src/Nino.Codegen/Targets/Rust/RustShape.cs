@@ -35,9 +35,6 @@ namespace Nino.Codegen.Targets
         /// <summary>Whether it is <c>Eq + Hash</c>: a set element or map key.</summary>
         public bool Hashable { get; internal set; }
 
-        /// <summary>Whether reading it may defer a class body: read through <c>read_member</c>.</summary>
-        public bool MayDefer { get; internal set; }
-
         /// <summary>A string as <c>nino::WideString</c>.</summary>
         public bool Wide { get; internal set; }
 
@@ -47,7 +44,7 @@ namespace Nino.Codegen.Targets
 
         public TypeModel? Type { get; internal set; }
 
-        public RustNamed? Named { get; internal set; }
+        public NamedCollection? Named { get; internal set; }
 
         public RustShape? Inner { get; internal set; }
 

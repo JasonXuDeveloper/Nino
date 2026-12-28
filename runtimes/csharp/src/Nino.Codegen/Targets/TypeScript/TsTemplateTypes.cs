@@ -328,14 +328,14 @@ namespace Nino.Codegen.Targets
         /// </summary>
         public bool Hierarchy => _target.InHierarchy(Model);
 
-        /// <summary>Whether the class body may hold other class bodies: it counts the depth for them.</summary>
+        /// <summary>
+        /// Whether its class body may hold what checks the depth (<see cref="CodegenModel.Nests"/>): it counts the depth
+        /// for it, and at depth 0, ends with the bodies deferred below it.
+        /// </summary>
         public bool Nests => _target.Nests(Model);
 
-        /// <summary>
-        /// A struct whose nesting is counted: one that can hold itself, or a generic struct (whose .NET formatter
-        /// counts every one).
-        /// </summary>
-        public bool Counted => !Model.IsClassBody && (Model.IsGenericDefinition || _target.HoldsItself(Model));
+        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        public bool Counted => _target.Counted(Model);
 
         /// <summary>The type parameters of a generic definition (empty otherwise).</summary>
         public IReadOnlyList<string> Parameters => Model.TypeParameters;
@@ -353,14 +353,7 @@ namespace Nino.Codegen.Targets
         public string CodecsArgument => Parameters.Count == 0 ? "" : ", c";
 
         /// <summary>The codecs a generic type's codec builds, in order.</summary>
-        public List<TsDerived> Derived
-        {
-            get
-            {
-                _ = Members;
-                return _target.DerivedOf(Model);
-            }
-        }
+        public List<TsDerived> Derived => _target.DerivedOf(Model);
 
         /// <summary><c>defer</c> (deferred past 128 bodies) or <c>deep</c> (in place up to 512).</summary>
         public string Later => _target.Deferrable(Model) ? "defer" : "deep";

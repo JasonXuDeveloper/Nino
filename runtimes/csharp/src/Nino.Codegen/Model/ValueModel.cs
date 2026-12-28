@@ -141,8 +141,8 @@ namespace Nino.Codegen.Model
         /// <summary>The .NET type of the value.</summary>
         internal Type Clr { get; }
 
-        /// <summary>Its full name (<c>System.Int32</c>, <c>Conformance.Point</c>).</summary>
-        public string ClrName => Clr.FullName ?? Clr.Name;
+        /// <summary>Its runtime-form name (<c>System.Int32</c>, <c>Conformance.Box&lt;System.Int32&gt;</c>).</summary>
+        public string ClrName => TypeNames.Runtime(Clr);
 
         /// <summary>The encoding as the layout writes it (<c>seq(raw(4))</c>).</summary>
         public string Encoding { get; }
@@ -228,11 +228,6 @@ namespace Nino.Codegen.Model
         public bool IsSByteArray => Clr.IsArray && Clr.GetElementType()?.FullName == "System.SByte";
 
         public int Rank { get; internal set; }
-
-        /// <summary>The type of <see cref="ValueKind.Named"/>.</summary>
-        internal Type? NamedType { get; set; }
-
-        public string? NamedTypeName => NamedType?.FullName;
 
         /// <summary>
         /// Why the value cannot be expressed (<see cref="ValueKind.Unsupported"/>), with <c>{lang}</c> where the

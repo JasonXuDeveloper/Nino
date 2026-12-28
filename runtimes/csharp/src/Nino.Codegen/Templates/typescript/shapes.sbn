@@ -120,6 +120,8 @@ func ts(s)
       ret name(s.type) + " | null"
     end
     ret name(s.type)
+  when "named"
+    ret s.named.name + " | null"
   when "param"
     ret s.parameter
   when "generic"
@@ -260,6 +262,8 @@ func read(s)
       ret "r.tracked(" + name(s.type) + ", read" + name(s.type) + ")"
     end
     ret "read" + name(s.type) + "(r)"
+  when "named"
+    ret "read" + s.named.name + "(r)"
   when "param", "generic"
     ret s.field + ".read(r)"
   end
@@ -341,6 +345,8 @@ func write(s, v)
       ret "if (w.ref(" + v + ")) write" + name(s.type) + "(w, " + v + ")"
     end
     ret "write" + name(s.type) + "(w, " + v + ")"
+  when "named"
+    ret "write" + s.named.name + "(w, " + v + ")"
   when "param", "generic"
     ret s.field + ".write(w, " + v + ")"
   end

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -682,6 +683,12 @@ func TestFixedAndShape(t *testing.T) {
 		t.Fatal("65535 x 0", s, r.Err())
 	}
 	expectBytes(t, encode(t, func(w *Writer) { w.WriteShape(2, 3) }), "02000000 03000000")
+	// .NET's int[1,1,2,1,1]{7,8}: a rank past the four Nino.Core has formatters of their own for.
+	r = NewReader(hx("01000000 01000000 02000000 01000000 01000000 07000000 08000000"))
+	if s, ok = r.ReadShape(5, 4); !ok || s.Total != 2 || !slices.Equal(s.Dims, []int{1, 1, 2, 1, 1}) {
+		t.Fatal("rank 5", s, r.Err())
+	}
+	expectCode(t, hx("01000000"), CodeInvalidValue, func(r *Reader) { r.ReadShape(1, 1) })
 }
 
 func TestTypeID(t *testing.T) {

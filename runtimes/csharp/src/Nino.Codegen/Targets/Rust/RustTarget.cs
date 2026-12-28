@@ -19,7 +19,6 @@ namespace Nino.Codegen.Targets
         private readonly List<EnumModel> _enums = new();
         private readonly List<RawStructModel> _rawStructs = new();
         internal Dictionary<RawStructModel, RustShape> RawShapes { get; } = new();
-        private readonly List<RustNamed> _namedCollections = new();
         private readonly Dictionary<TypeModel, HashSet<int>> _hashedParameters = new();
         private readonly Dictionary<SlotModel, string> _slotNames = new();
         private bool _usesObject;
@@ -36,14 +35,8 @@ namespace Nino.Codegen.Targets
             var types = ResolveTypes();
 
             var all = types.Select(t => new RustType(this, t)).ToList();
-            foreach (var t in all)
-            {
-                _ = t.Members;
-                _ = t.ElementsMember;
-            }
-
             // The roots, shaped before the raw structs, enums and slots they meet are listed.
-            var roots = ShapeRoots(r => Shape(r.Value, false)).Select(r => new RustRoot(r.Root, r.Shape)).ToList();
+            var roots = _roots.Select(r => new RustRoot(r, Shape(r.Value, false))).ToList();
 
             // The slots of closed generic types: shaping their closed types may name more (until none is added).
             for (int count = -1; count != _slotNames.Count;)
@@ -107,8 +100,6 @@ namespace Nino.Codegen.Targets
 
         protected override IEnumerable<object> Declared => _enums.Cast<object>().Concat(_rawStructs);
 
-        protected override void DeclareRaw(TypeModel type) => Raw(type.RawValue!);
-
         /// <summary>A closed generic type's body: the generic class or struct with its arguments.</summary>
         private RustShape ClosedShape(ClosedTypeModel closed) => GenericShape(closed.Value);
 
@@ -159,6 +150,8 @@ namespace Nino.Codegen.Targets
                     ShapeIn(type, member.Value);
             }
         }
+
+        protected override object ShapeValue(ValueModel value) => Shape(value, false);
 
         /// <summary>The concrete types an <c>object</c> slot allows: every one written behind a type id.</summary>
         private IEnumerable<TypeModel> ObjectTypes() =>

@@ -34,6 +34,11 @@ call, a helper that takes a function, or a `read_into` / `deserializeInto` path.
   A raw struct's impls followed in round 129 (`nino::raw_read!` / `raw_write!`, the derive's code with `#[inline]`;
   the template's had none): in the release build of `tests/generated` the standalone raw `read`/`write` symbols are
   gone and their callers inline them (no runner number yet: the benches' `Point` uses the macros since).
+- Set Rust's `MAY_DEFER` exactly, from what a type can hold (`CodegenModel.OpensBodies`), never `true` to be safe: with
+  it every container around the value marks and trails the bodies that may be deferred past depth 128, an element at a
+  time. A collection of itself (`Tree(Vec<Tree>)`, #381's `SelfTree`) read 16 % slower with a constant `true` and as
+  fast as before with the exact flag (Criterion's `compare`, local Arm64, a decision only). It cannot be a constant
+  expression over the value's own type there (a const cycle), so nino-gen writes the answer.
 
 - Generate a direct fixed-stride fallback when `TryReadRaw` or `TryWriteRaw` declines a Go layout. Apple Arm64
   disassembly of the padded Gappy and Marked fixtures had direct decode and encode calls on the fallback.

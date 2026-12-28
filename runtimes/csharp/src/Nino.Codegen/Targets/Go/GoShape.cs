@@ -71,7 +71,7 @@ namespace Nino.Codegen.Targets
 
         public TypeModel? Type { get; internal set; }
 
-        public GoNamed? Named { get; internal set; }
+        public NamedCollection? Named { get; internal set; }
 
         public GoShape? Inner { get; internal set; }
 

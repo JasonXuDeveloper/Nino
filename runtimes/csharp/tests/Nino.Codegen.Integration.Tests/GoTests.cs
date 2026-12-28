@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Tests;
 using Samples;
@@ -76,9 +75,7 @@ func main() {
                     "module ninotest\n\ngo 1.22\n\nrequire github.com/JasonXuDeveloper/Nino/runtimes/go/v4 v4.0.0\n\n" +
                     "replace github.com/JasonXuDeveloper/Nino/runtimes/go/v4 => " + runtime.Replace('\\', '/') + "\n");
                 File.WriteAllText(Path.Combine(dir, "main.go"), Harness);
-                var cases = GenericSamples.Cases(ordered: true);
-                cases.AddRange(GenericSamples.RootCases().Select(c => (c.Type, c.Bytes)));
-                GenericSamples.WriteCases(Path.Combine(dir, "cases.txt"), cases);
+                var cases = GenericSamples.WriteCases(Path.Combine(dir, "cases.txt"), ordered: true);
 
                 var vet = GenericSamples.Run(dir, "go", "vet", "./...");
                 if (vet == null)

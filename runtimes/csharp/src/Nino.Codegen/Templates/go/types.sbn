@@ -921,7 +921,7 @@ for s in raw_structs
 end
 
 for n in named
-  "\n// " + n.name + " is `" + n.full_name + "`, a collection of itself: no class body counts its nesting, so each\n// level is counted (up to 512, where .NET runs out of stack).\ntype " + n.name + " " + gotype(n.value) + "\n"
+  "\n// " + n.name + " is `" + n.full_name + "`, a collection of itself: no class body counts its nesting, so each\n// level is counted (up to 512, as in .NET).\ntype " + n.name + " " + gotype(n.value) + "\n"
   "\nfunc read" + n.name + "(r *nino.Reader) " + n.name + " {\n\tif !r.EnterStruct() {\n\t\treturn nil\n\t}\n\tv := " + read(n.value) + "\n\tr.ExitStruct()\n\treturn v\n}\n"
   "\nfunc write" + n.name + "(w *nino.Writer, v " + n.name + ") {\n\tif !w.EnterStruct() {\n\t\treturn\n\t}\n\t" + write(n.value, "v") + "\n\tw.ExitStruct()\n}\n"
 end
@@ -1157,7 +1157,7 @@ if uses_grid
   "\n// NinoGrid is a multi-dimensional array: its lengths and its items in row-major order.\ntype NinoGrid[T any] struct {\n\tLengths []int\n\tItems   []T\n}\n"
   "\n// readGrid reads a grid's shape and makes its items, which the caller reads: nil for null and on a failure.\n"
   "func readGrid[T any](r *nino.Reader, rank, minSize int) *NinoGrid[T] {\n\ts, ok := r.ReadShape(rank, minSize)\n\tif !ok {\n\t\treturn nil\n\t}\n"
-  "\t// ReadShape checked the element count against the bytes left.\n\treturn &NinoGrid[T]{Lengths: append([]int(nil), s.Dims[:rank]...), Items: make([]T, s.Total)}\n}\n"
+  "\t// ReadShape checked the element count against the bytes left.\n\treturn &NinoGrid[T]{Lengths: s.Dims, Items: make([]T, s.Total)}\n}\n"
   "\n// writeGrid writes a grid's shape (null for nil): whether the caller writes its items next.\n"
   "func writeGrid[T any](w *nino.Writer, g *NinoGrid[T], rank int) bool {\n\tif g == nil {\n\t\tw.NullLength()\n\t\treturn false\n\t}\n"
   "\ttotal := 1\n\tfor _, n := range g.Lengths {\n\t\tif n < 0 {\n\t\t\ttotal = -1\n\t\t\tbreak\n\t\t}\n\t\ttotal *= n\n\t}\n"

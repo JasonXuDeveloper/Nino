@@ -62,21 +62,7 @@ namespace Nino.Codegen.Targets
                     return value.IsOpen ? Open(value, shape, true) : Closed(shape);
                 }
                 case ValueKind.Named:
-                {
-                    if (!_model.NamedCollections.TryGetValue(value.NamedTypeName ?? "", out var collection))
-                        throw new UnsupportedException($"{value.ClrName} is not written to Go");
-                    var named = _namedCollections.FirstOrDefault(n => n.FullName == value.NamedTypeName);
-                    if (named == null)
-                    {
-                        named = new GoNamed(TypeNames.Pascal(string.Concat(
-                            TypeNames.WithoutArity(value.NamedTypeName!.Split('.', '+').Last())
-                                .Split('_').Select(TypeNames.Pascal))), value.NamedTypeName!);
-                        _namedCollections.Add(named);
-                        named.Value = Shape(collection, false);
-                    }
-
-                    return new GoShape("named") { Named = named, MinSize = 4 };
-                }
+                    return new GoShape("named") { Named = Named(value), MinSize = 4 };
                 case ValueKind.Nullable:
                 {
                     var inner = Shape(value.Element!, false);

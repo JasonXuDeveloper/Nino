@@ -814,7 +814,7 @@ func writeVec2(w *nino.Writer, v Vec2) {
 }
 
 // DictTree is `Conformance.DictTree`, a collection of itself: no class body counts its nesting, so each
-// level is counted (up to 512, where .NET runs out of stack).
+// level is counted (up to 512, as in .NET).
 type DictTree []nino.Entry[string, DictTree]
 
 func readDictTree(r *nino.Reader) DictTree {
@@ -835,7 +835,7 @@ func writeDictTree(w *nino.Writer, v DictTree) {
 }
 
 // Tree is `Conformance.Tree`, a collection of itself: no class body counts its nesting, so each
-// level is counted (up to 512, where .NET runs out of stack).
+// level is counted (up to 512, as in .NET).
 type Tree []Tree
 
 func readTree(r *nino.Reader) Tree {
@@ -15087,7 +15087,7 @@ func readGrid[T any](r *nino.Reader, rank, minSize int) *NinoGrid[T] {
 		return nil
 	}
 	// ReadShape checked the element count against the bytes left.
-	return &NinoGrid[T]{Lengths: append([]int(nil), s.Dims[:rank]...), Items: make([]T, s.Total)}
+	return &NinoGrid[T]{Lengths: s.Dims, Items: make([]T, s.Total)}
 }
 
 // writeGrid writes a grid's shape (null for nil): whether the caller writes its items next.

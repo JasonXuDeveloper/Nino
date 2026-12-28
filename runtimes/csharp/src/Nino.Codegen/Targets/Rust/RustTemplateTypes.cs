@@ -24,23 +24,6 @@ namespace Nino.Codegen.Targets
         public RustShape Shape { get; }
     }
 
-    /// <summary>A collection of itself (<c>class Tree : List&lt;Tree&gt;</c>): a newtype counting its nesting.</summary>
-    public sealed class RustNamed
-    {
-        internal RustNamed(string name, string fullName)
-        {
-            Name = name;
-            FullName = fullName;
-        }
-
-        public string Name { get; }
-
-        public string FullName { get; }
-
-        /// <summary>The collection (a <c>seq</c> or <c>map</c>).</summary>
-        public RustShape Value { get; internal set; } = null!;
-    }
-
     public sealed class RustEnum
     {
         internal RustEnum(string name, EnumModel model)
@@ -122,12 +105,13 @@ namespace Nino.Codegen.Targets
 
     public sealed class RustMember
     {
-        internal RustMember(MemberModel model, string name, RustShape shape, string? serdeRename)
+        internal RustMember(RustTarget target, TypeModel owner, MemberModel model, (string Field, string Plain) name)
         {
             Model = model;
-            Name = name;
-            Shape = shape;
-            SerdeRename = serdeRename;
+            Name = name.Field;
+            Shape = target.ShapeIn(owner, model.Value);
+            MayDefer = model.Value.IsOpen || target.OpensBodies(model.Value);
+            SerdeRename = target.SerdeRename(name.Plain, model.Name);
         }
 
         public MemberModel Model { get; }
@@ -138,10 +122,13 @@ namespace Nino.Codegen.Targets
 
         public RustShape Shape { get; }
 
-        public string? SerdeRename { get; }
+        /// <summary>
+        /// Whether reading it may defer a class body, or what a type parameter inside it stands for may: read through
+        /// <c>read_member_into</c>, which asks its Rust type.
+        /// </summary>
+        public bool MayDefer { get; }
 
-        /// <summary>Whether a type parameter is inside it.</summary>
-        public bool Open => Model.Value.IsOpen;
+        public string? SerdeRename { get; }
 
         /// <summary>A keyed member's key and former keys, as the reader matches them.</summary>
         public string Keys => string.Join(" | ", Model.AllKeys.Select(TypeNames.Hex));
@@ -150,18 +137,23 @@ namespace Nino.Codegen.Targets
     /// <summary>A case of a C# union: its variant, its type id and the shape of its value.</summary>
     public sealed class RustCase
     {
-        internal RustCase(string name, UnionCaseModel model, RustShape shape)
+        internal RustCase(RustTarget target, TypeModel union, UnionCaseModel model)
         {
-            Name = name;
+            Name = model.Name == "Empty" ? "EmptyCase" : model.Name;
             Model = model;
-            Shape = shape;
+            Shape = target.ShapeIn(union, model.Value);
+            MayDefer = target.OpensBodies(model.Value);
         }
 
+        /// <summary>Its variant, named after the case (<c>EmptyCase</c> for <c>Empty</c>, the empty union's variant).</summary>
         public string Name { get; }
 
         public UnionCaseModel Model { get; }
 
         public RustShape Shape { get; }
+
+        /// <summary>Whether reading it may defer a class body.</summary>
+        public bool MayDefer { get; }
     }
 
     /// <summary>A <c>[NinoType]</c> as the template writes it.</summary>
@@ -203,8 +195,7 @@ namespace Nino.Codegen.Targets
         {
             var names = FieldNames();
             int skip = Model.Elements != null ? 1 : 0;
-            return Model.Members.Select((m, i) => new RustMember(m, names[i + skip].Field, _target.ShapeIn(Model, m.Value),
-                _target.SerdeRename(names[i + skip].Plain, m.Name))).ToList();
+            return Model.Members.Select((m, i) => new RustMember(_target, Model, m, names[i + skip])).ToList();
         }
 
         /// <summary>The Rust field names: <c>elements</c> first for a <c>[NinoType]</c> collection, then the members'.</summary>
@@ -219,19 +210,15 @@ namespace Nino.Codegen.Targets
         /// (never null: the collection is the object), or null.
         /// </summary>
         public RustMember? ElementsMember => Model.Elements == null ? null
-            : _elements ??= new RustMember(new MemberModel("$elements", "", Model.Elements), FieldNames()[0].Field,
-                _target.ShapeIn(Model, Model.Elements), _target.SerdeRename(FieldNames()[0].Plain, "$elements"));
+            : _elements ??= new RustMember(_target, Model, new MemberModel("$elements", "", Model.Elements), FieldNames()[0]);
 
         private RustMember? _elements;
 
         /// <summary>A class written behind reference headers (trackReferences): held as a <c>nino::Shared</c>.</summary>
         public bool Tracked => Model.TrackReferences;
 
-        /// <summary>
-        /// A struct whose nesting is counted: one that can hold itself through no class body, or a generic struct
-        /// (whose .NET formatter counts every one).
-        /// </summary>
-        public bool Counted => Model.IsValueType && !Model.Raw && (Model.IsGenericDefinition || _target.HoldsItself(Model));
+        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        public bool Counted => _target.Counted(Model);
 
         /// <summary>
         /// A struct whose members are all of fixed size (<see cref="TypeModel.FixedSize"/>): its <c>FIXED_SIZE</c> is
@@ -239,18 +226,28 @@ namespace Nino.Codegen.Targets
         /// </summary>
         public bool Fixed => Model.FixedSize;
 
-        /// <summary>Whether reading a member may defer a class body.</summary>
-        public bool MayDefer => Members.Any(m => m.Shape.MayDefer) || ElementsMember?.Shape.MayDefer == true;
+        /// <summary>
+        /// The <c>MAY_DEFER</c> of a struct or union: <c>true</c> when what it holds may open a class body, else what its
+        /// type parameters say (never what a type holding it says, which may be itself), or null.
+        /// </summary>
+        public string? MayDefer
+        {
+            get
+            {
+                var values = CodegenModel.OwnValues(Model).ToList();
+                if (values.Any(_target.OpensBodies))
+                    return "true";
+                var parameters = values.SelectMany(v => v.Walk()).Where(v => v.Kind == ValueKind.Parameter)
+                    .Select(v => $"<{v.ParameterName} as NinoRead>::MAY_DEFER").Distinct().ToList();
+                return parameters.Count == 0 ? null : string.Join(" || ", parameters);
+            }
+        }
 
         /// <summary>A C# union: an enum with a variant per case and <c>Empty</c>, the empty union (type id 0).</summary>
         public bool IsUnion => Model.IsUnion;
 
-        /// <summary>
-        /// A union's cases, in declaration order: a variant each, named after the case (<c>EmptyCase</c> for a case
-        /// named <c>Empty</c>, the empty union's variant).
-        /// </summary>
-        public List<RustCase> Cases => Model.Cases.Select(c => new RustCase(
-            c.Name == "Empty" ? "EmptyCase" : c.Name, c, _target.ShapeIn(Model, c.Value))).ToList();
+        /// <summary>A union's cases, in declaration order.</summary>
+        public List<RustCase> Cases => Model.Cases.Select(c => new RustCase(_target, Model, c)).ToList();
 
         /// <summary>
         /// Whether a variant's name starts or ends with the enum's (<c>UnionTreeArray</c> of <c>UnionTree</c>), which

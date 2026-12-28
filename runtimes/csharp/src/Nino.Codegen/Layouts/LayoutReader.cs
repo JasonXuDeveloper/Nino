@@ -73,6 +73,12 @@ namespace Nino.Codegen.Layouts
     }
 
     /// <summary>
+    /// A formatter an assembly registers (<c>[assembly: NinoFormatter]</c>): the type it formats, which may name the
+    /// formatter's own type parameters, and the types it is registered for when it formats any (a type parameter).
+    /// </summary>
+    internal sealed record RegisteredFormatter(Type Formatter, Type Formats, IReadOnlyList<Type> Targets);
+
+    /// <summary>
     /// Reads the <c>[assembly: NinoTypeLayout]</c>s of an assembly without loading it (MetadataLoadContext), so the
     /// assembly's target framework does not matter.
     /// </summary>
@@ -80,6 +86,7 @@ namespace Nino.Codegen.Layouts
     {
         internal const string LayoutAttribute = "Nino.Core.NinoTypeLayoutAttribute";
         internal const string DeferrableProperty = "Deferrable";
+        private const string FormatterAttribute = "Nino.Core.NinoFormatterAttribute";
         private readonly MetadataLoadContext _context;
 
         public LayoutReader(string assemblyPath, IEnumerable<string> references)
@@ -102,6 +109,12 @@ namespace Nino.Codegen.Layouts
         private readonly string _path;
 
         public Assembly Assembly { get; }
+
+        /// <summary>
+        /// The formatters <see cref="ReadAll"/> met in other assemblies than Nino.Core, whose bytes only their code
+        /// says.
+        /// </summary>
+        public List<RegisteredFormatter> Formatters { get; } = new();
 
         /// <summary>The closed generic types <see cref="Assembly"/>'s metadata names (<see cref="ClosedTypeScan"/>).</summary>
         public IReadOnlyCollection<Type> ClosedTypes() => ClosedTypeScan.Scan(_path, Assembly, name =>
@@ -176,7 +189,7 @@ namespace Nino.Codegen.Layouts
             return layouts;
         }
 
-        private static IEnumerable<TypeLayout> Read(Assembly assembly)
+        private IEnumerable<TypeLayout> Read(Assembly assembly)
         {
             IList<CustomAttributeData> attributes;
             try
@@ -188,6 +201,9 @@ namespace Nino.Codegen.Layouts
                 yield break;
             }
 
+            if (assembly.GetName().Name != "Nino.Core")
+                foreach (var attribute in attributes.Where(a => a.AttributeType.FullName == FormatterAttribute))
+                    Formatters.AddRange(Registered(attribute));
             foreach (var attribute in attributes)
             {
                 if (attribute.AttributeType.FullName != LayoutAttribute)
@@ -211,6 +227,27 @@ namespace Nino.Codegen.Layouts
 
                 Parse(layout);
                 yield return layout;
+            }
+        }
+
+        /// <summary>
+        /// A registration, once for each type its formatter formats; none when they are in an assembly not found, whose
+        /// types nothing here can hold.
+        /// </summary>
+        private static IReadOnlyList<RegisteredFormatter> Registered(CustomAttributeData attribute)
+        {
+            try
+            {
+                var formatter = (Type)attribute.ConstructorArguments[0].Value!;
+                var targets = ((IEnumerable<CustomAttributeTypedArgument>)attribute.ConstructorArguments[1].Value!)
+                    .Select(a => (Type)a.Value!).ToList();
+                return formatter.GetInterfaces()
+                    .Where(i => i.IsGenericType && i.GetGenericTypeDefinition().FullName == "Nino.Core.INinoFormatter`1")
+                    .Select(i => new RegisteredFormatter(formatter, i.GetGenericArguments()[0], targets)).ToList();
+            }
+            catch (FileNotFoundException)
+            {
+                return Array.Empty<RegisteredFormatter>();
             }
         }
 

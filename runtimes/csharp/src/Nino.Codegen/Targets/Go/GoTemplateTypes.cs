@@ -162,22 +162,6 @@ namespace Nino.Codegen.Targets
         public GoShape Shape { get; }
     }
 
-    /// <summary>A collection of itself (<c>class Tree : List&lt;Tree&gt;</c>): a named Go slice type.</summary>
-    public sealed class GoNamed
-    {
-        internal GoNamed(string name, string fullName)
-        {
-            Name = name;
-            FullName = fullName;
-        }
-
-        public string Name { get; }
-
-        public string FullName { get; }
-
-        public GoShape Value { get; internal set; } = null!;
-    }
-
     public sealed class GoEnum
     {
         internal GoEnum(string name, EnumModel model, string underlying)
@@ -453,11 +437,8 @@ namespace Nino.Codegen.Targets
 
         public bool Deferrable => Model.Deferrable ?? true;
 
-        /// <summary>
-        /// A struct whose nesting is counted: one that can hold itself through no class body, or a generic struct
-        /// (whose .NET formatter counts every one).
-        /// </summary>
-        public bool Counted => Model.IsValueType && (Model.IsGenericDefinition || _target.HoldsItself(Model));
+        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        public bool Counted => _target.Counted(Model);
 
         /// <summary>The fewest bytes of a generic struct's body: its members', its arguments' as its codec has them.</summary>
         public string MinBody => _target.GenericBodyMinimum(Model);
@@ -513,15 +494,8 @@ namespace Nino.Codegen.Targets
         /// <summary><c>[T, U]</c> after the name of a generic type where it is used, else empty.</summary>
         public string TypeArgs => Parameters.Count == 0 ? "" : "[" + string.Join(", ", Parameters) + "]";
 
-        /// <summary>The codecs a generic codec builds, in order (members shaped first).</summary>
-        public List<GoDerived> Derived
-        {
-            get
-            {
-                _ = Members;
-                return _target.GenericOf(Model).Derived;
-            }
-        }
+        /// <summary>The codecs a generic codec builds, in order.</summary>
+        public List<GoDerived> Derived => _target.GenericOf(Model).Derived;
 
         public GoShape? RawShape => Model.Raw ? _target.Shape(Model.RawValue!, false) : null;
 

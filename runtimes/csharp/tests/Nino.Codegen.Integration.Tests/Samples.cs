@@ -224,6 +224,61 @@ namespace Samples
         public List<Nest> Inner;
     }
 
+    /// <summary>A class around a struct that holds itself: its body and the struct's count together.</summary>
+    [NinoType]
+    public sealed class Den
+    {
+        public Nest Nest;
+    }
+
+    /// <summary>A union that holds itself, whose cases count their nesting.</summary>
+    [NinoType]
+    public union Burrow(List<Burrow>, string);
+
+    [NinoType]
+    public sealed class Warren
+    {
+        public Burrow Burrow;
+    }
+
+    /// <summary>
+    /// A class that holds itself through what has no body of its own: an array of two dimensions, a union, and a
+    /// struct as a member, in a list, as a nullable and as a generic struct. A deferred body is put in its place
+    /// through each.
+    /// </summary>
+    [NinoType]
+    public sealed class Cave
+    {
+        public int Value;
+        public Cave[,] Caves;
+        public Door Door;
+        public List<Door> Doors;
+        public Door? Back;
+        public Duo<int, Cave> Duo;
+        public Way Way;
+    }
+
+    [NinoType]
+    public struct Door
+    {
+        public int Key;
+        public Cave Cave;
+    }
+
+    [NinoType]
+    public union Way(Cave, string);
+
+    // Collections of themselves, which no layout describes: --roots names them, and each language declares a type.
+
+    public sealed class Grove : List<Grove>
+    {
+    }
+
+    /// <summary>Through a class body, which is deferred.</summary>
+    public sealed class Thicket : List<Box<Thicket>>
+    {
+    }
+
     /// <summary>All of them, in a struct.</summary>
     [NinoType]
     public struct Deep
@@ -319,6 +374,18 @@ namespace Samples
         public List<SortedSet<int?>> Nested;
         public Box<HashSet<int?>> BoxedSet;
         public Dictionary<int, long?> Map;
+    }
+
+    /// <summary>
+    /// What is read new inside a collection that is read into: tuples, and what tuples and maps hold. No other type here
+    /// holds a list of <c>TimeSpan</c> or <c>Access</c>, so <c>tsc</c> would find a function reading into one unused.
+    /// </summary>
+    [NinoType]
+    public sealed class Ledger
+    {
+        public List<(byte, long)?> Rows;
+        public List<(string, List<TimeSpan>)> Notes;
+        public Dictionary<int, List<Access>> Days;
     }
 
     /// <summary>

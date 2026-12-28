@@ -3095,6 +3095,42 @@ function writeBody$TrackedTolerant(w: NinoWriter, v: TrackedTolerant): void {
   w.endRegion(start);
 }
 
+/** `Conformance.TreeHolder`. */
+export class TreeHolder {
+  Tree: (Tree | null)[] | null = null;
+  DictTree: Map<string | null, DictTree | null> | null = null;
+}
+
+function readTreeHolder(r: NinoReader, v: TreeHolder = new TreeHolder()): TreeHolder {
+  const depth = r.depth;
+  if (depth >= 128) return r.defer(v, readBody$TreeHolder);
+  r.depth = depth + 1;
+  readBody$TreeHolder(r, v);
+  r.exitBody(depth);
+  return v;
+}
+
+function writeTreeHolder(w: NinoWriter, v: TreeHolder): void {
+  const depth = w.depth;
+  if (depth >= 128) {
+    w.defer(v, writeBody$TreeHolder);
+    return;
+  }
+  w.depth = depth + 1;
+  writeBody$TreeHolder(w, v);
+  w.exitBody(depth);
+}
+
+function readBody$TreeHolder(r: NinoReader, v: TreeHolder): void {
+  v.Tree = (v.Tree == null ? read$59(r) : readInto$59(r, v.Tree));
+  v.DictTree = (v.DictTree == null ? read$60(r) : readInto$60(r, v.DictTree));
+}
+
+function writeBody$TreeHolder(w: NinoWriter, v: TreeHolder): void {
+  write$59(w, v.Tree);
+  write$60(w, v.DictTree);
+}
+
 /** `Conformance.TreeNode`. */
 export class TreeNode {
   Value: number = 0;
@@ -3123,12 +3159,12 @@ function writeTreeNode(w: NinoWriter, v: TreeNode): void {
 
 function readBody$TreeNode(r: NinoReader, v: TreeNode): void {
   v.Value = r.i32();
-  v.Children = (v.Children == null ? read$59(r) : readInto$59(r, v.Children));
+  v.Children = (v.Children == null ? read$61(r) : readInto$61(r, v.Children));
 }
 
 function writeBody$TreeNode(w: NinoWriter, v: TreeNode): void {
   w.i32(v.Value);
-  write$59(w, v.Children);
+  write$61(w, v.Children);
 }
 
 /** `Conformance.Unions`. */
@@ -3172,7 +3208,7 @@ function readBody$Unions(r: NinoReader, v: Unions): void {
   v.Numbers = readChoice(r);
   v.Maybe = readChoice(r);
   v.Empty = readChoice(r);
-  v.Many = (v.Many == null ? read$60(r) : readInto$60(r, v.Many));
+  v.Many = (v.Many == null ? read$62(r) : readInto$62(r, v.Many));
   v.Tree = readUnionTree(r);
 }
 
@@ -3184,7 +3220,7 @@ function writeBody$Unions(w: NinoWriter, v: Unions): void {
   writeChoice(w, v.Numbers);
   writeChoice(w, v.Maybe);
   writeChoice(w, v.Empty);
-  write$60(w, v.Many);
+  write$62(w, v.Many);
   writeUnionTree(w, v.Tree);
 }
 
@@ -3332,25 +3368,25 @@ function writeZoo(w: NinoWriter, v: Zoo): void {
 function readBody$Zoo(r: NinoReader, v: Zoo): void {
   v.Star = (v.Star == null ? AnimalCodec.read(r) : r.into(AnimalCodec, v.Star));
   v.Dog = (v.Dog == null ? DogCodec.read(r) : r.into(DogCodec, v.Dog));
-  v.Animals = (v.Animals == null ? read$61(r) : readInto$61(r, v.Animals));
-  v.Cages = (v.Cages == null ? read$61(r) : readInto$61(r, v.Cages));
+  v.Animals = (v.Animals == null ? read$63(r) : readInto$63(r, v.Animals));
+  v.Cages = (v.Cages == null ? read$63(r) : readInto$63(r, v.Cages));
   v.Shape = (v.Shape == null ? IShapeCodec.read(r) : r.into(IShapeCodec, v.Shape));
-  v.Shapes = (v.Shapes == null ? read$62(r) : readInto$62(r, v.Shapes));
+  v.Shapes = (v.Shapes == null ? read$64(r) : readInto$64(r, v.Shapes));
   v.Plain = (v.Plain == null ? PlainCodec.read(r) : r.into(PlainCodec, v.Plain));
   v.Anything = types.read(r, null);
-  v.ByName = (v.ByName == null ? read$63(r) : readInto$63(r, v.ByName));
+  v.ByName = (v.ByName == null ? read$65(r) : readInto$65(r, v.ByName));
 }
 
 function writeBody$Zoo(w: NinoWriter, v: Zoo): void {
   AnimalCodec.write(w, v.Star);
   DogCodec.write(w, v.Dog);
-  write$61(w, v.Animals);
-  write$61(w, v.Cages);
+  write$63(w, v.Animals);
+  write$63(w, v.Cages);
   IShapeCodec.write(w, v.Shape);
-  write$62(w, v.Shapes);
+  write$64(w, v.Shapes);
   PlainCodec.write(w, v.Plain);
   types.write(w, v.Anything, null);
-  write$63(w, v.ByName);
+  write$65(w, v.ByName);
 }
 
 /** `Conformance.Bag`. */
@@ -3831,12 +3867,12 @@ function writeListShelf<T>(w: NinoWriter, v: ListShelf<T>, c: ListShelf$Codecs<T
 
 function readBody$ListShelf<T>(r: NinoReader, v: ListShelf<T>, c: ListShelf$Codecs<T>): void {
   v.Item = (v.Item == null ? c.p0.read(r) : r.into(c.p0, v.Item));
-  v.More = (v.More == null ? read$64(r, c) : readInto$64(r, c, v.More));
+  v.More = (v.More == null ? read$66(r, c) : readInto$66(r, c, v.More));
 }
 
 function writeBody$ListShelf<T>(w: NinoWriter, v: ListShelf<T>, c: ListShelf$Codecs<T>): void {
   c.p0.write(w, v.Item);
-  write$64(w, v.More, c);
+  write$66(w, v.More, c);
 }
 
 /** `Conformance.PointSet`. */
@@ -4040,7 +4076,7 @@ function readUnionTree(r: NinoReader): UnionTree | null {
   let v: UnionTree;
   switch (id) {
     case 1950069485: {
-      const value = read$65(r);
+      const value = read$67(r);
       if (value === null) throw r.invalidCase(id);
       v = value;
       break;
@@ -4064,7 +4100,7 @@ function writeUnionTree(w: NinoWriter, v: UnionTree | null): void {
   w.enterStruct();
   if (Array.isArray(v)) {
     w.i32(1950069485);
-    write$65(w, v);
+    write$67(w, v);
   }
   else if (typeof v === "bigint") {
     const at = w.reserve(12);
@@ -4108,6 +4144,38 @@ function writeBody$Puppy(w: NinoWriter, v: Puppy): void {
   const at = w.reserve(5);
   w.view.setInt32(at, v.Bones, true);
   w.view.setUint8(at + 4, v.Sleepy ? 1 : 0);
+}
+
+/** `Conformance.DictTree`, a collection of itself: no class body counts its nesting, so each level is counted. */
+export type DictTree = Map<string | null, DictTree | null>;
+
+function readDictTree(r: NinoReader): DictTree | null {
+  r.enterStruct();
+  const v = read$60(r);
+  r.exitStruct();
+  return v;
+}
+
+function writeDictTree(w: NinoWriter, v: DictTree | null): void {
+  w.enterStruct();
+  write$60(w, v);
+  w.exitStruct();
+}
+
+/** `Conformance.Tree`, a collection of itself: no class body counts its nesting, so each level is counted. */
+export type Tree = (Tree | null)[];
+
+function readTree(r: NinoReader): Tree | null {
+  r.enterStruct();
+  const v = read$59(r);
+  r.exitStruct();
+  return v;
+}
+
+function writeTree(w: NinoWriter, v: Tree | null): void {
+  w.enterStruct();
+  write$59(w, v);
+  w.exitStruct();
 }
 
 types.add(-731494840, AnimalSlot, readAnimalSlot, writeAnimalSlot);
@@ -4209,6 +4277,7 @@ types.add(-1964284512, TrackedNode, (r) => r.trackedOf(TrackedNode, readTrackedN
 types.add(-1245940493, TrackedTolerant, (r) => r.trackedOf(TrackedTolerant, readTrackedTolerant), (w, v) => {
   if (w.ref(v)) writeTrackedTolerant(w, v);
 });
+types.add(-1576381312, TreeHolder, readTreeHolder, writeTreeHolder);
 types.add(1980065472, TreeNode, readTreeNode, writeTreeNode);
 types.add(-2037795165, UnionTreeObject, (r) => new UnionTreeObject(readUnionTree(r)), (w, v) => writeUnionTree(w, v.value));
 types.add(88364894, Unions, readUnions, writeUnions);
@@ -5228,6 +5297,13 @@ export const TrackedTolerantCodec: NinoCodec<TrackedTolerant | null> = {
     if (w.ref(v)) writeTrackedTolerant(w, v);
   },
 };
+export const TreeHolderCodec: NinoCodec<TreeHolder | null> = {
+  read: (r) => (r.present() ? readTreeHolder(r) : null),
+  write: (w, v) => {
+    if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeTreeHolder(w, v); }
+  },
+  readInto: (r, v) => (r.present() ? (v == null ? readTreeHolder(r) : readTreeHolder(r, v!)) : null),
+};
 export const TreeNodeCodec: NinoCodec<TreeNode | null> = {
   read: (r) => (r.present() ? readTreeNode(r) : null),
   write: (w, v) => {
@@ -5416,7 +5492,7 @@ function Nest$codecs<T>(p0: NinoCodec<T>, type: new () => Nest<T>): Nest$Codecs<
     },
   };
   let d0: NinoCodec<Nest<T[] | null> | null> | undefined;
-  Object.defineProperty(c, "d0", { get: () => (d0 ??= NestCodec<T[] | null>({ read: (r) => read$66(r, c), write: (w, v) => { write$66(w, v, c); } })) });
+  Object.defineProperty(c, "d0", { get: () => (d0 ??= NestCodec<T[] | null>({ read: (r) => read$68(r, c), write: (w, v) => { write$68(w, v, c); } })) });
   return c;
 }
 
@@ -5615,10 +5691,10 @@ const slot$4: NinoCodec<IHolder<bigint> | null> = {
 const codec$0 = NestCodec<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } }, NestInt32);
 const codec$1 = WrapCodec<NullableSlot<number>[] | null>({ read: (r) => read$29(r), write: (w, v) => { write$29(w, v); } }, WrapListNullableInt32);
 const codec$2 = WrapCodec<Set<NullableSlot<number>> | null>({ read: (r) => read$31(r), write: (w, v) => { write$31(w, v); } }, WrapHashSetNullableInt32);
-const codec$3 = WrapCodec<NullableSlot<Vec2>[] | null>({ read: (r) => read$67(r), write: (w, v) => { write$67(w, v); } }, WrapListNullableVec2);
-const codec$4 = WrapCodec<Map<number, number | null> | null>({ read: (r) => read$68(r), write: (w, v) => { write$68(w, v); } }, WrapDictionaryInt32NullableDouble);
-const codec$5 = WrapCodec<([number, string | null])[] | null>({ read: (r) => read$69(r), write: (w, v) => { write$69(w, v); } }, WrapListKeyValuePairInt32String);
-const codec$6 = WrapCodec<([string | null, number | null])[] | null>({ read: (r) => read$70(r), write: (w, v) => { write$70(w, v); } }, WrapKeyValuePair);
+const codec$3 = WrapCodec<NullableSlot<Vec2>[] | null>({ read: (r) => read$69(r), write: (w, v) => { write$69(w, v); } }, WrapListNullableVec2);
+const codec$4 = WrapCodec<Map<number, number | null> | null>({ read: (r) => read$70(r), write: (w, v) => { write$70(w, v); } }, WrapDictionaryInt32NullableDouble);
+const codec$5 = WrapCodec<([number, string | null])[] | null>({ read: (r) => read$71(r), write: (w, v) => { write$71(w, v); } }, WrapListKeyValuePairInt32String);
+const codec$6 = WrapCodec<([string | null, number | null])[] | null>({ read: (r) => read$72(r), write: (w, v) => { write$72(w, v); } }, WrapKeyValuePair);
 
 const closed$0 = Box$codecs<Vec2>({ read: (r) => readVec2(r, r.take(8)), write: (w, v) => { writeVec2(w, w.reserve(8), v); } }, BoxVec2);
 const closed$1 = Box$codecs<(Point | null)[] | null>({ read: (r) => read$16(r), write: (w, v) => { write$16(w, v); } }, BoxListPoint);
@@ -5631,16 +5707,16 @@ const closed$7 = LabeledCrate$codecs<number>({ read: (r) => r.i32(), write: (w, 
 const closed$8 = LabeledCrate$codecs<string | null>({ read: (r) => r.string(), write: (w, v) => { w.string(v); } }, LabeledCrateString);
 const closed$9 = ListShelf$codecs<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } }, ListShelfInt32);
 const closed$10 = ListShelf$codecs<string | null>({ read: (r) => r.string(), write: (w, v) => { w.string(v); } }, ListShelfString);
-const closed$11 = Nest$codecs<(((number[] | null)[] | null)[] | null)[] | null>({ read: (r) => read$72(r), write: (w, v) => { write$72(w, v); } }, NestListListListListInt32);
-const closed$12 = Nest$codecs<((number[] | null)[] | null)[] | null>({ read: (r) => read$71(r), write: (w, v) => { write$71(w, v); } }, NestListListListInt32);
+const closed$11 = Nest$codecs<(((number[] | null)[] | null)[] | null)[] | null>({ read: (r) => read$74(r), write: (w, v) => { write$74(w, v); } }, NestListListListListInt32);
+const closed$12 = Nest$codecs<((number[] | null)[] | null)[] | null>({ read: (r) => read$73(r), write: (w, v) => { write$73(w, v); } }, NestListListListInt32);
 const closed$13 = Nest$codecs<(number[] | null)[] | null>({ read: (r) => read$23(r), write: (w, v) => { write$23(w, v); } }, NestListListInt32);
 const closed$14 = Nest$codecs<number[] | null>({ read: (r) => read$9(r), write: (w, v) => { write$9(w, v); } }, NestListInt32);
 const closed$15 = Nest$codecs<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } }, NestInt32);
-const closed$16 = Wrap$codecs<Map<number, number | null> | null>({ read: (r) => read$68(r), write: (w, v) => { write$68(w, v); } }, WrapDictionaryInt32NullableDouble);
+const closed$16 = Wrap$codecs<Map<number, number | null> | null>({ read: (r) => read$70(r), write: (w, v) => { write$70(w, v); } }, WrapDictionaryInt32NullableDouble);
 const closed$17 = Wrap$codecs<Set<NullableSlot<number>> | null>({ read: (r) => read$31(r), write: (w, v) => { write$31(w, v); } }, WrapHashSetNullableInt32);
-const closed$18 = Wrap$codecs<([string | null, number | null])[] | null>({ read: (r) => read$70(r), write: (w, v) => { write$70(w, v); } }, WrapKeyValuePair);
-const closed$19 = Wrap$codecs<([number, string | null])[] | null>({ read: (r) => read$69(r), write: (w, v) => { write$69(w, v); } }, WrapListKeyValuePairInt32String);
-const closed$20 = Wrap$codecs<NullableSlot<Vec2>[] | null>({ read: (r) => read$67(r), write: (w, v) => { write$67(w, v); } }, WrapListNullableVec2);
+const closed$18 = Wrap$codecs<([string | null, number | null])[] | null>({ read: (r) => read$72(r), write: (w, v) => { write$72(w, v); } }, WrapKeyValuePair);
+const closed$19 = Wrap$codecs<([number, string | null])[] | null>({ read: (r) => read$71(r), write: (w, v) => { write$71(w, v); } }, WrapListKeyValuePairInt32String);
+const closed$20 = Wrap$codecs<NullableSlot<Vec2>[] | null>({ read: (r) => read$69(r), write: (w, v) => { write$69(w, v); } }, WrapListNullableVec2);
 const closed$21 = Wrap$codecs<NullableSlot<number>[] | null>({ read: (r) => read$29(r), write: (w, v) => { write$29(w, v); } }, WrapListNullableInt32);
 const closed$22 = Wrap$codecs<NullableSlot<number>[] | null>({ read: (r) => read$29(r), write: (w, v) => { write$29(w, v); } }, WrapNullable);
 types.add(-1580784064, BoxVec2, (r) => readBox(r, closed$0), (w, v) => writeBox(w, v, closed$0));
@@ -5767,6 +5843,7 @@ export function ninoCodecOf(name: string): NinoCodec<unknown> | undefined {
     case "Conformance.TrackedMix": return TrackedMixCodec;
     case "Conformance.TrackedNode": return TrackedNodeCodec;
     case "Conformance.TrackedTolerant": return TrackedTolerantCodec;
+    case "Conformance.TreeHolder": return TreeHolderCodec;
     case "Conformance.TreeNode": return TreeNodeCodec;
     case "Conformance.UnionTree": return UnionTreeCodec;
     case "Conformance.Unions": return UnionsCodec;
@@ -7625,7 +7702,76 @@ function write$58(w: NinoWriter, map: ReadonlyMap<number, TrackedNode | null> | 
   }
 }
 
-function read$59(r: NinoReader): (TreeNode | null)[] | null {
+function read$59(r: NinoReader): (Tree | null)[] | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = new Array<Tree | null>(r.capacity(length));
+  for (let i = 0; i < length; i++) values[i] = readTree(r);
+  return values;
+}
+
+function readInto$59(r: NinoReader, cur: (Tree | null)[]): (Tree | null)[] | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = cur;
+  for (let i = 0; i < length; i++) values[i] = readTree(r);
+  if (values.length !== length) values.length = length;
+  return values;
+}
+
+function read$60(r: NinoReader): Map<string | null, DictTree | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = new Map<string | null, DictTree | null>();
+  const guard = r.keyGuard(length);
+  for (let i = 0; i < length; i++) {
+    const key = r.string();
+    map.set(guard === null ? key : guard.string(key), readDictTree(r));
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function readInto$60(r: NinoReader, cur: Map<string | null, DictTree | null>): Map<string | null, DictTree | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = cur;
+  map.clear();
+  const guard = r.keyGuard(length);
+  for (let i = 0; i < length; i++) {
+    const key = r.string();
+    map.set(guard === null ? key : guard.string(key), readDictTree(r));
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function write$59(w: NinoWriter, values: readonly (Tree | null)[] | null): void {
+  if (values === null || values === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    writeTree(w, value);
+  }
+}
+
+function write$60(w: NinoWriter, map: ReadonlyMap<string | null, DictTree | null> | null): void {
+  if (map === null || map === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(map.size);
+  for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
+    const key = keys.next().value as string | null, value = values.next().value as DictTree | null;
+    w.string(key);
+    writeDictTree(w, value);
+  }
+}
+
+function read$61(r: NinoReader): (TreeNode | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<TreeNode | null>(r.capacity(length));
@@ -7633,7 +7779,7 @@ function read$59(r: NinoReader): (TreeNode | null)[] | null {
   return values;
 }
 
-function readInto$59(r: NinoReader, cur: (TreeNode | null)[]): (TreeNode | null)[] | null {
+function readInto$61(r: NinoReader, cur: (TreeNode | null)[]): (TreeNode | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -7642,7 +7788,7 @@ function readInto$59(r: NinoReader, cur: (TreeNode | null)[]): (TreeNode | null)
   return values;
 }
 
-function write$59(w: NinoWriter, values: readonly (TreeNode | null)[] | null): void {
+function write$61(w: NinoWriter, values: readonly (TreeNode | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7654,7 +7800,7 @@ function write$59(w: NinoWriter, values: readonly (TreeNode | null)[] | null): v
   }
 }
 
-function read$60(r: NinoReader): (Choice | null)[] | null {
+function read$62(r: NinoReader): (Choice | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Choice | null>(r.capacity(length));
@@ -7662,7 +7808,7 @@ function read$60(r: NinoReader): (Choice | null)[] | null {
   return values;
 }
 
-function readInto$60(r: NinoReader, cur: (Choice | null)[]): (Choice | null)[] | null {
+function readInto$62(r: NinoReader, cur: (Choice | null)[]): (Choice | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -7671,7 +7817,7 @@ function readInto$60(r: NinoReader, cur: (Choice | null)[]): (Choice | null)[] |
   return values;
 }
 
-function write$60(w: NinoWriter, values: readonly (Choice | null)[] | null): void {
+function write$62(w: NinoWriter, values: readonly (Choice | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7683,7 +7829,7 @@ function write$60(w: NinoWriter, values: readonly (Choice | null)[] | null): voi
   }
 }
 
-function read$61(r: NinoReader): (Animal | null)[] | null {
+function read$63(r: NinoReader): (Animal | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Animal | null>(r.capacity(length));
@@ -7691,7 +7837,7 @@ function read$61(r: NinoReader): (Animal | null)[] | null {
   return values;
 }
 
-function readInto$61(r: NinoReader, cur: (Animal | null)[]): (Animal | null)[] | null {
+function readInto$63(r: NinoReader, cur: (Animal | null)[]): (Animal | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -7700,7 +7846,7 @@ function readInto$61(r: NinoReader, cur: (Animal | null)[]): (Animal | null)[] |
   return values;
 }
 
-function read$62(r: NinoReader): (IShape | null)[] | null {
+function read$64(r: NinoReader): (IShape | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<IShape | null>(r.capacity(length));
@@ -7708,7 +7854,7 @@ function read$62(r: NinoReader): (IShape | null)[] | null {
   return values;
 }
 
-function readInto$62(r: NinoReader, cur: (IShape | null)[]): (IShape | null)[] | null {
+function readInto$64(r: NinoReader, cur: (IShape | null)[]): (IShape | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -7717,7 +7863,7 @@ function readInto$62(r: NinoReader, cur: (IShape | null)[]): (IShape | null)[] |
   return values;
 }
 
-function read$63(r: NinoReader): Map<string | null, Animal | null> | null {
+function read$65(r: NinoReader): Map<string | null, Animal | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<string | null, Animal | null>();
@@ -7730,7 +7876,7 @@ function read$63(r: NinoReader): Map<string | null, Animal | null> | null {
   return map;
 }
 
-function readInto$63(r: NinoReader, cur: Map<string | null, Animal | null>): Map<string | null, Animal | null> | null {
+function readInto$65(r: NinoReader, cur: Map<string | null, Animal | null>): Map<string | null, Animal | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -7744,7 +7890,7 @@ function readInto$63(r: NinoReader, cur: Map<string | null, Animal | null>): Map
   return map;
 }
 
-function write$61(w: NinoWriter, values: readonly (Animal | null)[] | null): void {
+function write$63(w: NinoWriter, values: readonly (Animal | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7756,7 +7902,7 @@ function write$61(w: NinoWriter, values: readonly (Animal | null)[] | null): voi
   }
 }
 
-function write$62(w: NinoWriter, values: readonly (IShape | null)[] | null): void {
+function write$64(w: NinoWriter, values: readonly (IShape | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7768,7 +7914,7 @@ function write$62(w: NinoWriter, values: readonly (IShape | null)[] | null): voi
   }
 }
 
-function write$63(w: NinoWriter, map: ReadonlyMap<string | null, Animal | null> | null): void {
+function write$65(w: NinoWriter, map: ReadonlyMap<string | null, Animal | null> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -7781,7 +7927,7 @@ function write$63(w: NinoWriter, map: ReadonlyMap<string | null, Animal | null> 
   }
 }
 
-function read$64<T>(r: NinoReader, c: ListShelf$Codecs<T>): T[] | null {
+function read$66<T>(r: NinoReader, c: ListShelf$Codecs<T>): T[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<T>(r.capacity(length));
@@ -7789,7 +7935,7 @@ function read$64<T>(r: NinoReader, c: ListShelf$Codecs<T>): T[] | null {
   return values;
 }
 
-function readInto$64<T>(r: NinoReader, c: ListShelf$Codecs<T>, cur: T[]): T[] | null {
+function readInto$66<T>(r: NinoReader, c: ListShelf$Codecs<T>, cur: T[]): T[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -7798,7 +7944,7 @@ function readInto$64<T>(r: NinoReader, c: ListShelf$Codecs<T>, cur: T[]): T[] | 
   return values;
 }
 
-function write$64<T>(w: NinoWriter, values: readonly T[] | null, c: ListShelf$Codecs<T>): void {
+function write$66<T>(w: NinoWriter, values: readonly T[] | null, c: ListShelf$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7810,7 +7956,7 @@ function write$64<T>(w: NinoWriter, values: readonly T[] | null, c: ListShelf$Co
   }
 }
 
-function read$65(r: NinoReader): (UnionTree | null)[] | null {
+function read$67(r: NinoReader): (UnionTree | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<UnionTree | null>(r.capacity(length));
@@ -7818,7 +7964,7 @@ function read$65(r: NinoReader): (UnionTree | null)[] | null {
   return values;
 }
 
-function write$65(w: NinoWriter, values: readonly (UnionTree | null)[] | null): void {
+function write$67(w: NinoWriter, values: readonly (UnionTree | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7830,7 +7976,7 @@ function write$65(w: NinoWriter, values: readonly (UnionTree | null)[] | null): 
   }
 }
 
-function read$66<T>(r: NinoReader, c: Nest$Codecs<T>): T[] | null {
+function read$68<T>(r: NinoReader, c: Nest$Codecs<T>): T[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<T>(r.capacity(length));
@@ -7838,7 +7984,7 @@ function read$66<T>(r: NinoReader, c: Nest$Codecs<T>): T[] | null {
   return values;
 }
 
-function write$66<T>(w: NinoWriter, values: readonly T[] | null, c: Nest$Codecs<T>): void {
+function write$68<T>(w: NinoWriter, values: readonly T[] | null, c: Nest$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7850,7 +7996,7 @@ function write$66<T>(w: NinoWriter, values: readonly T[] | null, c: Nest$Codecs<
   }
 }
 
-function read$67(r: NinoReader): NullableSlot<Vec2>[] | null {
+function read$69(r: NinoReader): NullableSlot<Vec2>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<Vec2>>(r.capacity(length));
@@ -7858,7 +8004,7 @@ function read$67(r: NinoReader): NullableSlot<Vec2>[] | null {
   return values;
 }
 
-function write$67(w: NinoWriter, values: readonly NullableSlot<Vec2>[] | null): void {
+function write$69(w: NinoWriter, values: readonly NullableSlot<Vec2>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7872,7 +8018,7 @@ function write$67(w: NinoWriter, values: readonly NullableSlot<Vec2>[] | null): 
   }
 }
 
-function read$68(r: NinoReader): Map<number, number | null> | null {
+function read$70(r: NinoReader): Map<number, number | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, number | null>();
@@ -7885,7 +8031,7 @@ function read$68(r: NinoReader): Map<number, number | null> | null {
   return map;
 }
 
-function write$68(w: NinoWriter, map: ReadonlyMap<number, number | null> | null): void {
+function write$70(w: NinoWriter, map: ReadonlyMap<number, number | null> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -7898,7 +8044,7 @@ function write$68(w: NinoWriter, map: ReadonlyMap<number, number | null> | null)
   }
 }
 
-function read$69(r: NinoReader): ([number, string | null])[] | null {
+function read$71(r: NinoReader): ([number, string | null])[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<[number, string | null]>(r.capacity(length));
@@ -7906,7 +8052,7 @@ function read$69(r: NinoReader): ([number, string | null])[] | null {
   return values;
 }
 
-function write$69(w: NinoWriter, values: readonly ([number, string | null])[] | null): void {
+function write$71(w: NinoWriter, values: readonly ([number, string | null])[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7918,7 +8064,7 @@ function write$69(w: NinoWriter, values: readonly ([number, string | null])[] | 
   }
 }
 
-function read$70(r: NinoReader): ([string | null, number | null])[] | null {
+function read$72(r: NinoReader): ([string | null, number | null])[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<[string | null, number | null]>(r.capacity(length));
@@ -7926,7 +8072,7 @@ function read$70(r: NinoReader): ([string | null, number | null])[] | null {
   return values;
 }
 
-function write$70(w: NinoWriter, values: readonly ([string | null, number | null])[] | null): void {
+function write$72(w: NinoWriter, values: readonly ([string | null, number | null])[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7938,7 +8084,7 @@ function write$70(w: NinoWriter, values: readonly ([string | null, number | null
   }
 }
 
-function read$71(r: NinoReader): ((number[] | null)[] | null)[] | null {
+function read$73(r: NinoReader): ((number[] | null)[] | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<(number[] | null)[] | null>(r.capacity(length));
@@ -7946,15 +8092,15 @@ function read$71(r: NinoReader): ((number[] | null)[] | null)[] | null {
   return values;
 }
 
-function read$72(r: NinoReader): (((number[] | null)[] | null)[] | null)[] | null {
+function read$74(r: NinoReader): (((number[] | null)[] | null)[] | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<((number[] | null)[] | null)[] | null>(r.capacity(length));
-  for (let i = 0; i < length; i++) values[i] = read$71(r);
+  for (let i = 0; i < length; i++) values[i] = read$73(r);
   return values;
 }
 
-function write$71(w: NinoWriter, values: readonly ((number[] | null)[] | null)[] | null): void {
+function write$73(w: NinoWriter, values: readonly ((number[] | null)[] | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7966,7 +8112,7 @@ function write$71(w: NinoWriter, values: readonly ((number[] | null)[] | null)[]
   }
 }
 
-function write$72(w: NinoWriter, values: readonly (((number[] | null)[] | null)[] | null)[] | null): void {
+function write$74(w: NinoWriter, values: readonly (((number[] | null)[] | null)[] | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -7974,6 +8120,6 @@ function write$72(w: NinoWriter, values: readonly (((number[] | null)[] | null)[
   w.i32(values.length);
   for (let i = 0; i < values.length; i++) {
     const value = values[i];
-    write$71(w, value);
+    write$73(w, value);
   }
 }

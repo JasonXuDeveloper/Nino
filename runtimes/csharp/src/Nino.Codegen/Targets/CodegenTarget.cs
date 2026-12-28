@@ -25,7 +25,11 @@ namespace Nino.Codegen.Targets
 
         protected CodegenTarget(CodegenModel model) => _model = model;
 
-        internal bool HoldsItself(TypeModel type) => _model.HoldsItself(type, _supported.Contains);
+        /// <summary><see cref="CodegenModel.Counted"/>, among the types written.</summary>
+        internal bool Counted(TypeModel type) => _model.Counted(type, _supported.Contains);
+
+        /// <summary><see cref="CodegenModel.OpensBodies"/>, among the types written.</summary>
+        internal bool OpensBodies(ValueModel value) => _model.OpensBodies(value, _supported.Contains);
 
         /// <summary>
         /// The number in the names of the functions shared by every value of one shape (by its identity), the same for
@@ -47,8 +51,7 @@ namespace Nino.Codegen.Targets
         /// <summary>
         /// The roots requested (<see cref="RootRequests"/>) as the model sees them. Throws an
         /// <see cref="ArgumentException"/> for a type the assembly and its references do not have, a [NinoType]
-        /// or a type named twice, since the command line asked for it by name; one whose formatter nino-gen does not model (a
-        /// <c>Queue&lt;T&gt;</c>) is left out with a warning, as a type a language cannot express is.
+        /// or a type named twice, since the command line asked for it by name.
         /// </summary>
         private protected List<RootModel> ResolveRoots()
         {
@@ -63,37 +66,41 @@ namespace Nino.Codegen.Targets
                         $"--roots: {r.Key}={r.Value}: a [NinoType], which has its codec already.");
                 if (RootRequests.FirstOrDefault(o => _model.ResolveType(o.Value) == type).Key is { } first && first != r.Key)
                     throw new ArgumentException($"--roots: {r.Key} and {first} name the same type, {r.Value}.");
-                if (_model.RootValue(type) is { } value)
-                    roots.Add(new RootModel(r.Key, type, value));
-                else
-                    Warnings.Add($"root {r.Key} ({r.Value}) is not written to {Language}: nino-gen does not model its formatter.");
+                roots.Add(new RootModel(r.Key, type, _model.RootValue(type)));
             }
 
             return roots;
         }
 
-        /// <summary>
-        /// Shapes each root with <paramref name="shape"/>, leaving out with a warning one the language cannot express;
-        /// after <see cref="ResolveTypes"/>, whose names a root's may not take.
-        /// </summary>
-        private protected List<(RootModel Root, TShape Shape)> ShapeRoots<TShape>(Func<RootModel, TShape> shape)
-        {
-            var shaped = new List<(RootModel, TShape)>();
-            foreach (var root in ResolveRoots())
-            {
-                if (Names.Contains(root.Name, StringComparer.Ordinal) || Reserved(root.Name))
-                    throw new ArgumentException($"--roots: {root.Name} is the name of a generated type; choose another.");
-                try
-                {
-                    shaped.Add((root, shape(root)));
-                }
-                catch (UnsupportedException e)
-                {
-                    Warnings.Add($"root {root.Name} ({root.RuntimeName}) is not written to {Language}: {e.Message}.");
-                }
-            }
+        /// <summary>The roots written, once <see cref="ResolveTypes"/> has run.</summary>
+        private protected readonly List<RootModel> _roots = new();
 
-            return shaped;
+        /// <summary>The collections of themselves shaping met (<see cref="Named"/>).</summary>
+        private protected readonly List<NamedCollection> _namedCollections = new();
+
+        /// <summary>
+        /// The collection of itself <paramref name="value"/> is (<see cref="ValueKind.Named"/>): listed before what it
+        /// holds is shaped, which is itself again.
+        /// </summary>
+        private protected NamedCollection Named(ValueModel value)
+        {
+            var collection = _model.NamedCollections[value.ClrName];
+            if (_namedCollections.Find(n => n.Model == collection) is { } met)
+                return met;
+            int count = _namedCollections.Count;
+            var named = new NamedCollection(this, collection);
+            _namedCollections.Add(named);
+            try
+            {
+                named.Value = ShapeValue(collection);
+                return named;
+            }
+            catch (UnsupportedException)
+            {
+                // Those it holds go with it: they hold it.
+                _namedCollections.RemoveRange(count, _namedCollections.Count - count);
+                throw;
+            }
         }
 
         /// <summary>The language, as the warnings name it.</summary>
@@ -126,18 +133,21 @@ namespace Nino.Codegen.Targets
         /// <summary>Shapes everything a type holds, throwing <see cref="UnsupportedException"/> for what it cannot.</summary>
         protected abstract void CheckType(TypeModel type);
 
-        /// <summary>Forgets what shaping met (enums, helpers, slots...), before each check of the types.</summary>
+        /// <summary>Shapes a value outside the types (a root, a collection of itself), as <see cref="CheckType"/> does.</summary>
+        protected abstract object ShapeValue(ValueModel value);
+
+        /// <summary>Forgets what shaping met (enums, helpers, slots...), before each check of the types and roots.</summary>
         protected abstract void Reset();
 
         /// <summary>What is forgotten once the types are resolved: <see cref="Reset"/> unless a target keeps some.</summary>
         protected virtual void ResetResolved() => Reset();
 
-        /// <summary>Why a type cannot be written, or null.</summary>
-        private string? Check(TypeModel type)
+        /// <summary>Why <paramref name="shape"/> cannot shape something, or null.</summary>
+        private static string? Reason(Action shape)
         {
             try
             {
-                CheckType(type);
+                shape();
                 return null;
             }
             catch (UnsupportedException e)
@@ -147,10 +157,10 @@ namespace Nino.Codegen.Targets
         }
 
         /// <summary>
-        /// Fills <see cref="_supported"/>: the types without a <see cref="Problem"/>, less those holding a type left
-        /// out, until every type left can be written.
+        /// Fills <see cref="_supported"/> and <see cref="_roots"/>: the types without a <see cref="Problem"/> and the
+        /// roots requested, less those holding a type left out, until everything left can be written.
         /// </summary>
-        protected void ResolveSupported()
+        private void ResolveSupported()
         {
             foreach (var type in _model.Types)
             {
@@ -161,18 +171,32 @@ namespace Nino.Codegen.Targets
                     Warn(type, reason);
             }
 
-            while (true)
-            {
+            _roots.AddRange(ResolveRoots());
+            do
                 Reset();
-                var failing = _model.Types.Where(_supported.Contains)
-                    .Select(t => (Type: t, Reason: Check(t))).FirstOrDefault(f => f.Reason != null);
-                if (failing.Type == null)
-                    break;
-                _supported.Remove(failing.Type);
-                Warn(failing.Type, failing.Reason!);
-            }
+            while (LeaveOut());
+        }
 
-            ResetResolved();
+        /// <summary>Leaves out the first type or root that cannot be written, with a warning: whether there was one.</summary>
+        private bool LeaveOut()
+        {
+            foreach (var type in _model.Types.Where(_supported.Contains))
+                if (Reason(() => CheckType(type)) is { } reason)
+                {
+                    _supported.Remove(type);
+                    Warn(type, reason);
+                    return true;
+                }
+
+            foreach (var root in _roots)
+                if (Reason(() => ShapeValue(root.Value)) is { } reason)
+                {
+                    _roots.Remove(root);
+                    Warnings.Add($"root {root.Name} ({root.RuntimeName}) is not written to {Language}: {reason}.");
+                    return true;
+                }
+
+            return false;
         }
 
         /// <summary>
@@ -195,39 +219,35 @@ namespace Nino.Codegen.Targets
         protected abstract IEnumerable<object> Declared { get; }
 
         /// <summary>
-        /// Declares a raw type no member holds (one only a polymorphic slot can hold), so that it is written too: by
-        /// default nothing.
-        /// </summary>
-        protected virtual void DeclareRaw(TypeModel type)
-        {
-        }
-
-        /// <summary>
-        /// What every target's rendering starts with: the types written (<see cref="ResolveSupported"/>), the closed
-        /// generic types (<see cref="_closedSupported"/>), the raw types no member holds, and the names of everything
-        /// declared. Returns the types written, in the model's order.
+        /// What every target's rendering starts with: the types and roots written (<see cref="ResolveSupported"/>), the
+        /// closed generic types (<see cref="_closedSupported"/>) and the names of everything declared, which a root's
+        /// may not be. Returns the types written, in the model's order, with everything they hold shaped under those
+        /// names: the raw structs, enums and slots a target lists before its template asks for a type.
         /// </summary>
         private protected List<TypeModel> ResolveTypes()
         {
+            // Named together, although a target forgets some in between: two of one simple name take their namespaces.
+            var declared = new List<object>();
+            void Declare() => declared.AddRange(Declared.Concat(_namedCollections));
+
             ResolveSupported();
+            Declare();
+            ResetResolved();
             foreach (var closed in _model.ClosedTypes.Where(c => _supported.Contains(c.Definition)))
             {
-                try
-                {
-                    ShapeClosed(closed);
+                if (Reason(() => ShapeClosed(closed)) is { } reason)
+                    WarnClosed(closed, reason);
+                else
                     _closedSupported.Add(closed);
-                }
-                catch (UnsupportedException e)
-                {
-                    WarnClosed(closed, e.Message);
-                }
             }
 
+            Declare();
             ResetClosed();
             var types = _model.Types.Where(_supported.Contains).ToList();
-            foreach (var raw in types.Where(t => t.Raw))
-                DeclareRaw(raw);
-            AssignNames(types.Cast<object>().Concat(Declared));
+            AssignNames(types.Concat(declared));
+            if (_roots.Find(r => Names.Contains(r.Name, StringComparer.Ordinal) || Reserved(r.Name)) is { } root)
+                throw new ArgumentException($"--roots: {root.Name} is the name of a generated type; choose another.");
+            types.ForEach(CheckType);
             return types;
         }
 
@@ -242,17 +262,23 @@ namespace Nino.Codegen.Targets
         /// <summary>Whether a name is the language's or the generated code's own (then it takes a <c>Type</c> suffix).</summary>
         protected virtual bool Reserved(string name) => false;
 
-        /// <summary>Names the generated types (types, enums, raw structs): unique, none reserved.</summary>
-        protected void AssignNames(IEnumerable<object> types)
+        /// <summary><see cref="BaseName"/>, a closed generic collection's as every language names one (<see cref="TypeNames.Closed"/>).</summary>
+        private string SimpleName(object declared) => declared is NamedCollection { Model.Clr.IsGenericType: true } named
+            ? TypeNames.Closed(named.Model.Clr)
+            : BaseName(Clr(declared));
+
+        /// <summary>Names what is generated (types, enums, raw structs, collections of themselves): unique, none reserved.</summary>
+        private void AssignNames(IEnumerable<object> declared)
         {
-            var all = types.Select(Clr).Distinct().ToList();
-            var simple = all.ToLookup(BaseName);
+            var all = declared.DistinctBy(Clr).ToList();
+            var simple = all.ToLookup(SimpleName);
             var used = new HashSet<string>(StringComparer.Ordinal);
             // Non-generic types first, so a generic type of the same name (Envelope and Envelope<T> in one namespace)
             // is the one that takes its arity (Envelope1).
-            foreach (var type in all.OrderBy(t => t.IsGenericTypeDefinition))
+            foreach (var item in all.OrderBy(d => Clr(d).IsGenericTypeDefinition))
             {
-                string name = BaseName(type);
+                var type = Clr(item);
+                string name = SimpleName(item);
                 if (simple[name].Count() > 1)
                     name = Qualified(type, name);
                 if (used.Contains(Unreserved(name)) && type.IsGenericTypeDefinition)
@@ -267,19 +293,48 @@ namespace Nino.Codegen.Targets
 
         private string Unreserved(string name) => Reserved(name) ? name + "Type" : name;
 
-        /// <summary>The generated name of a type, enum or raw struct.</summary>
-        internal string Name(object type) =>
-            _names.TryGetValue(Clr(type), out var name) ? name : BaseName(Clr(type));
+        /// <summary>The generated name of a type, enum, raw struct or collection of itself.</summary>
+        internal string Name(object declared) =>
+            _names.TryGetValue(Clr(declared), out var name) ? name : SimpleName(declared);
 
         /// <summary>The names given so far.</summary>
         protected IEnumerable<string> Names => _names.Values;
 
-        private static Type Clr(object type) => type switch
+        private static Type Clr(object declared) => declared switch
         {
             TypeModel t => t.Clr,
             EnumModel e => e.Clr,
             RawStructModel s => s.Clr,
-            _ => throw new ArgumentException(type.ToString()),
+            NamedCollection n => n.Model.Clr,
+            _ => throw new ArgumentException(declared.ToString()),
         };
+    }
+
+    /// <summary>
+    /// A collection of itself (<c>class Tree : List&lt;Tree&gt;</c>), a type of its own in every language: reading it
+    /// counts its nesting, which no class body does.
+    /// </summary>
+    public sealed class NamedCollection
+    {
+        private readonly CodegenTarget _target;
+
+        internal NamedCollection(CodegenTarget target, ValueModel model)
+        {
+            _target = target;
+            Model = model;
+        }
+
+        /// <summary>The collection as <see cref="CodegenModel.NamedCollections"/> has it.</summary>
+        internal ValueModel Model { get; }
+
+        public string Name => _target.Name(this);
+
+        public string FullName => Model.ClrName;
+
+        /// <summary>Whether reading it may open a class body (<see cref="CodegenModel.OpensBodies"/>).</summary>
+        public bool OpensBodies => _target.OpensBodies(Model);
+
+        /// <summary>The collection as the target shapes it: null until then, for what it holds.</summary>
+        public object? Value { get; internal set; }
     }
 }

@@ -103,7 +103,7 @@ namespace Nino.Codegen.Inspect
             {
                 var entry = node.Add("[" + i.ToString(CultureInfo.InvariantCulture) + "]", _r.Pos);
                 var key = entry.Add("key", _r.Pos);
-                key.Type = TypeNames.Runtime(v.Key!.Clr);
+                key.Type = v.Key!.ClrName;
                 Value(v.Key!, env, key);
                 string canonical = key.Canonical();
                 if (key.Json == "null")
@@ -111,7 +111,7 @@ namespace Nino.Codegen.Inspect
                 if (!seen.Add(canonical))
                     throw WireReader.Fail(key.Offset, $"key {key.Value ?? canonical} repeated");
                 var value = entry.Add("value", _r.Pos);
-                value.Type = TypeNames.Runtime(v.Value!.Clr);
+                value.Type = v.Value!.ClrName;
                 Value(v.Value!, env, value);
                 entry.Length = _r.Pos - entry.Offset;
             }
@@ -162,11 +162,9 @@ namespace Nino.Codegen.Inspect
         /// <summary>A collection of itself without a layout (<c>class Tree : List&lt;Tree&gt;</c>): each level counted (§9.9).</summary>
         private void Named(ValueModel v, InspectNode node)
         {
-            if (!_model.NamedCollections.TryGetValue(v.NamedTypeName ?? "", out var collection))
-                throw Fail($"cannot read {v.NamedTypeName}: it has no layout");
             if (++_structs + _depth > MaxDepth)
                 throw TooDeep(_r.Pos);
-            Value(collection, null, node);
+            Value(_model.NamedCollections[v.ClrName], null, node);
             _structs--;
         }
 

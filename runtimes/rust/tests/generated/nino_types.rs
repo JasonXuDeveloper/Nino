@@ -2297,12 +2297,10 @@ impl Choice {
                 Self::Animal(value)
             }
             -217079013 => {
-                let mark = r.defer_mark();
                 let value: Option<Vec<i32>> = r.read()?;
                 if value.is_none() {
                     return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
                 }
-                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<Choice>()?.case_value()));
                 Self::ListInt32(value)
             }
             1279255967 => {
@@ -6596,8 +6594,8 @@ impl NinoReadBody for TreeHolder {
     const TYPE_ID: i32 = Self::NINO_TYPE_ID;
 
     fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
-        r.read_member_into(&mut self.tree, nino::field!(Self, tree))?;
-        r.read_member_into(&mut self.dict_tree, nino::field!(Self, dict_tree))?;
+        r.read_into(&mut self.tree)?;
+        r.read_into(&mut self.dict_tree)?;
         Ok(())
     }
 }
@@ -6702,23 +6700,13 @@ pub enum UnionTree {
     Int64(i64),
 }
 impl UnionTree {
-    /// The value of the case it holds, where a body deferred inside it is put in place.
-    fn case_value(&mut self) -> Option<&mut dyn core::any::Any> {
-        match self {
-            Self::Empty => None,
-            Self::UnionTreeArray(v) => Some(v as &mut dyn core::any::Any),
-            Self::Int64(v) => Some(v as &mut dyn core::any::Any),
-        }
-    }
     fn read_case(r: &mut nino::Reader<'_>, id: i32) -> nino::Result<Self> {
         Ok(match id {
             1950069485 => {
-                let mark = r.defer_mark();
                 let value: Option<Vec<UnionTree>> = r.read()?;
                 if value.is_none() {
                     return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
                 }
-                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<UnionTree>()?.case_value()));
                 Self::UnionTreeArray(value)
             }
             337757159 => Self::Int64(r.read()?),
@@ -6727,7 +6715,6 @@ impl UnionTree {
     }
 }
 impl NinoRead for UnionTree {
-    const MAY_DEFER: bool = true;
     const MIN_SIZE: usize = 4;
     #[inline]
     fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
@@ -6791,7 +6778,7 @@ impl NinoReadBody for Unions {
         r.read_member_into(&mut self.maybe, nino::field!(Self, maybe))?;
         r.read_member_into(&mut self.empty, nino::field!(Self, empty))?;
         r.read_member_into(&mut self.many, nino::field!(Self, many))?;
-        r.read_member_into(&mut self.tree, nino::field!(Self, tree))?;
+        r.read_into(&mut self.tree)?;
         Ok(())
     }
 }
@@ -9854,7 +9841,7 @@ impl NinoRead for DictTree {
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
         r.enter_struct()?;
-        let v = <Option<indexmap::IndexMap<nino::WideString, Option<DictTree>>>>::read(r);
+        let v = <indexmap::IndexMap<nino::WideString, Option<DictTree>>>::read_option(r);
         r.exit_struct();
         Ok(v?.map(Self))
     }
@@ -9884,7 +9871,7 @@ impl NinoRead for Tree {
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
         r.enter_struct()?;
-        let v = <Option<Vec<Option<Tree>>>>::read(r);
+        let v = <Vec<Option<Tree>>>::read_option(r);
         r.exit_struct();
         Ok(v?.map(Self))
     }
