@@ -1,0 +1,47 @@
+name: Mac probe (test branch)
+
+# A probe on Apple silicon: no A/B, one commit's benchmarks. The first line of .github/mac-probe.txt that is no comment:
+# <sha> <BenchmarkDotNet filters...>. dotnet-ab.yml has the Linux runners.
+on:
+  push:
+    branches: [bench/ab]
+    paths: [.github/mac-probe.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install .NET 11
+        run: |
+          curl -sSfL --retry 3 https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          for channel in 11.0 10.0 8.0; do
+            version=$(bash "$RUNNER_TEMP/dotnet-install.sh" --channel "$channel" --dry-run | sed -n 's/.*--version "\([^"]*\)".*/\1/p' | head -1)
+            bash "$RUNNER_TEMP/dotnet-install.sh" --version "$version" --install-dir "$HOME/.dotnet" --azure-feed https://builds.dotnet.microsoft.com/dotnet
+          done
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+      - name: Measure
+        run: |
+          set -euo pipefail
+          sysctl -n machdep.cpu.brand_string
+          read -r sha filters <<< "$(grep -v -e '^#' -e '^$' .github/mac-probe.txt | head -1)"
+          read -ra F <<< "$filters"
+          git worktree add -q --detach "$RUNNER_TEMP/head" "$sha"
+          cd "$RUNNER_TEMP/head/runtimes/csharp/benchmarks/Nino.Benchmark"
+          dotnet build -c Release -v q -nologo
+          for round in 1 2 3; do
+            NINO_BENCH_QUICK=1 dotnet "$(ls bin/Release/net*/Nino.Benchmark.dll | sort -V | tail -1)" --filter "${F[@]}" --artifacts "$RUNNER_TEMP/out-$round" > "$RUNNER_TEMP/log" 2>&1 || { tail -50 "$RUNNER_TEMP/log"; exit 1; }
+            find "$RUNNER_TEMP/out-$round" -name '*-report-github.md' -exec cat {} +
+          done
