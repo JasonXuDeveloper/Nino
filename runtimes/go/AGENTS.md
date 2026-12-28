@@ -94,7 +94,8 @@ internal/
                              style a generator emits (codec_*.go; their collection loops and raw values in loops.go, as
                              the template writes them), their ids, layouts and tags; conformance, deep, registry and
                              tagged tests; FuzzDecode, FuzzTaggedDecode
-  generated/                 nino_types.go: the corpus's types as nino-gen writes them (do not edit), its corpus test and
+  generated/                 nino_types.go: the corpus's types as nino-gen writes them (do not edit), its corpus test
+                             (with the generated codecs, and with the struct tags on the same types) and
                              into_test.go (DeserializeInto: objects, slices, slots, failures, deferral),
                              nesting_test.go (nested claims share the read's allocation budget);
                              shapes/: runtimes/csharp/tests/Nino.Codegen.Tests/Shapes.cs as nino-gen writes it, round-tripped
@@ -112,7 +113,8 @@ bench/                       module of its own: the .NET suite's cases (runtimes
   adapter.go                   Adapter (Prepare: a Codec of the case's value, or why it cannot express it), Codec,
                                the adapters in the report's column order, the read-back check by Nino bytes
   adapter_nino.go              the generated codec; checkNino: .NET's bytes are written back unchanged
-  adapter_ninotags.go          the struct tags on the generated structs (MarshalAppend, Unmarshal)
+  adapter_ninotags.go          the struct tags on the generated structs (MarshalAppend, Unmarshal), registered by the
+                               model's NinoRegisterTypes
   adapter_protobuf.go          google.golang.org/protobuf on the case's message, parsed from protobuf-net's bytes
   adapter_msgpack.go, adapter_json.go, adapter_gob.go   the other serializers, by reflection on the generated structs
   bench_test.go                TestCases (every case read, written back and checked with every adapter, sizes

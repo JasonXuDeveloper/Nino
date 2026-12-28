@@ -119,6 +119,12 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   union and its holders) and `nino-gen inspect` reported valid union data as "unknown type id"; until #381 a case with
   a tuple was refused although its bytes are known (`Shapes.Assorted`, pinned in each runtime's shapes test as
   `AssortedHex`). What only a case holds (an enum, a raw struct, a grid) is declared like a member's.
+- Run Go's struct tags over the types nino-gen writes, not only over the hand-tagged sample, and pin what they refuse
+  with its reason (`TestStructTags` in `internal/generated/conformance_test.go`, after the package's
+  `NinoRegisterTypes()`): a type the tags would read or write differently is refused, never mapped. Why: until #381 the
+  tags ran on the sample's types only, and a generated raw struct holding a `DateTimeOffset` read wrong with no error
+  (`bcl-raw-offset`: nested raw values were compared by size, not by their fields' offsets; `checkRawFields`). A C# union
+  is refused for the same reason: its case keeps its own header behind the case's id, which a slot's id replaces.
 - nino-gen refuses what Nino.Core no longer serializes even in a layout an older build published
   (`System.Numerics.Vector<T>`: `CodegenModel.IsHostSizedVector`, `Shapes.OldVector`).
 - A C# feature users can declare is supported by each runtime and by nino-gen's templates, or reported as NINOGEN002

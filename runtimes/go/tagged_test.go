@@ -416,6 +416,40 @@ type tagNotRegistered struct{}
 
 func (*tagNotRegistered) isAnimal() {}
 
+// tagUnmapped has an id and a field tags cannot map.
+type tagUnmapped struct{ Count int }
+
+func (*tagUnmapped) NinoTypeID() int32 { return 0x55555555 }
+func (*tagUnmapped) isAnimal()         {}
+
+type tagBird struct{ Eggs int32 }
+
+func (*tagBird) NinoTypeID() int32 { return 0x66666666 }
+func (*tagBird) isAnimal()         {}
+
+// TestTagRegisterErrors registers a type among values that cannot be: it is registered, and the error has the reason
+// of each of the others, which writing one gives too.
+func TestTagRegisterErrors(t *testing.T) {
+	err := Register(nil, int32(1), (*tagNotRegistered)(nil), (*tagUnmapped)(nil), (*tagBird)(nil))
+	var te *TagError
+	if !errors.As(err, &te) {
+		t.Fatalf("%v, want a TagError", err)
+	}
+	for _, want := range []string{"Register(nil)", "only structs", "no type id", "tagUnmapped.Count: "} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%v\nwant %q too", err, want)
+		}
+	}
+	got, err := Marshal(&tagZoo{Star: &tagBird{2}})
+	if want := mustHex(t, "01 66666666 02000000 FFFFFFFF 00000000"); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("%X, %v; want %X", got, err, want)
+	}
+	_, err = Marshal(&tagZoo{Star: &tagUnmapped{}})
+	if !errors.Is(err, ErrUnknownType) || !strings.Contains(err.Error(), "tagUnmapped.Count: ") {
+		t.Fatalf("writing a type tags cannot map: %v", err)
+	}
+}
+
 func TestTagPolymorphism(t *testing.T) {
 	if err := Register((*tagDog)(nil), (*tagCat)(nil), tagVec{}); err != nil {
 		t.Fatal(err)
@@ -500,6 +534,26 @@ type tagTuple struct {
 
 func (tagTuple) NinoLayout() string { return "raw=false" }
 
+// tagOffset is a System.DateTimeOffset, whose minutes come before its ticks in memory: its layout says so, as the
+// layout of a struct holding it does, both in the order the fields are declared.
+type tagOffset struct {
+	Ticks   int64
+	Minutes int32
+}
+
+const tagOffsetRaw = "raw(16){dateTime:System.DateTime@8:raw(8),offsetMinutes:int@0:raw(4)}"
+
+func (tagOffset) NinoLayout() string { return "header=None; raw=true; members=" + tagOffsetRaw }
+
+type tagHoldsOffset struct {
+	A uint8
+	B tagOffset
+}
+
+func (tagHoldsOffset) NinoLayout() string {
+	return "header=None; raw=true; members=raw(24){A:byte@0:raw(1),B:System.DateTimeOffset@8:" + tagOffsetRaw + "}"
+}
+
 func TestTagRaw(t *testing.T) {
 	bothModes(t, func(t *testing.T) {
 		for _, c := range []struct {
@@ -510,6 +564,7 @@ func TestTagRaw(t *testing.T) {
 			{tagSized{5}, "05000000 000000000000000000000000"},
 			{tagMixed{1, 2, 3, 4}, "01 00 0200 03000000 04 000000"},
 			{tagTuple{1, 2}, "01 0200000000000000"},
+			{tagHoldsOffset{1, tagOffset{2, 3}}, "01 00000000000000 03000000 00000000 0200000000000000"},
 			{[]tagMixed{{1, 2, 3, 4}}, "01000000 01 00 0200 03000000 04 000000"},
 			// The bytes .NET writes: B at 16, 48 bytes; Int128? and UInt128? elements at a stride of 16 + 16.
 			{tagWide{1, Int128{Lo: ^uint64(1), Hi: ^uint64(0)}, 3},
@@ -824,6 +879,63 @@ func (badNullableValue) NinoLayout() string {
 	return "members=Run:System.Nullable<int>[]:seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})"
 }
 
+// A raw value has to lie as the layout around it says, not only to have its size: tagUnordered has no layout of its
+// own, so its fields lie as Go declares them.
+type (
+	tagUnordered struct {
+		Ticks   int64
+		Minutes int32
+	}
+	badRawOrder struct {
+		At tagUnordered `nino:"0"`
+	}
+	badRawOrderSlots struct {
+		Run []NullableSlot[tagUnordered] `nino:"0"`
+	}
+	badRawOrderInRaw struct {
+		A  int64        `nino:"0"`
+		At tagUnordered `nino:"1"`
+	}
+	badRawCount struct {
+		At tagUnordered `nino:"0"`
+	}
+	badSlotCount struct {
+		Run []NullableSlot[int32] `nino:"0"`
+	}
+	badRawWithoutFields struct {
+		A int32 `nino:"0"`
+	}
+)
+
+func (badRawOrder) NinoLayout() string { return "members=At:System.DateTimeOffset:" + tagOffsetRaw }
+
+func (badRawOrderSlots) NinoLayout() string {
+	return "members=Run:System.Nullable<System.DateTimeOffset>[]:" +
+		"seq(raw(24){hasValue:bool@0:raw(1),value:System.DateTimeOffset@8:" + tagOffsetRaw + "})"
+}
+
+func (badRawOrderInRaw) NinoLayout() string {
+	return "header=None; raw=true; members=raw(24){A:long@0:raw(8),At:System.DateTimeOffset@8:" + tagOffsetRaw + "}"
+}
+
+func (badRawCount) NinoLayout() string { return "members=At:Ticks:raw(16){Ticks:long@0:raw(8)}" }
+func (badSlotCount) NinoLayout() string {
+	return "members=Run:System.Nullable<int>[]:seq(raw(8){value:int@4:raw(4)})"
+}
+func (badRawWithoutFields) NinoLayout() string { return "header=None; raw=true; members=raw(4)" }
+
+// A C# union as nino-gen writes one: its cases' ids are its own, and a case's value keeps its header behind them, so
+// it cannot be read as the polymorphic slot it looks like.
+type (
+	tagUnion interface {
+		NinoUnionCase() string
+		isTagUnion()
+	}
+	badUnion struct {
+		U tagUnion `nino:"0"`
+	}
+)
+
 func TestTagErrors(t *testing.T) {
 	for _, c := range []struct {
 		v     any
@@ -859,6 +971,13 @@ func TestTagErrors(t *testing.T) {
 		{badNullableSlotText{}, "Run", "a NullableSlot holds a raw value"},
 		{badPointerRun{}, "Run", "nino.NullableSlot"},
 		{badNinoNullableText{}, "S", "holds a raw value"},
+		{badRawOrder{}, "At", "dateTime at 8, the Go type has it at 0"},
+		{badRawOrderSlots{}, "Run", "value: dateTime at 8, the Go type has it at 0"},
+		{badRawOrderInRaw{}, "At", "dateTime at 8, the Go type has it at 0"},
+		{badRawCount{}, "At", "1 fields, the Go type has 2"},
+		{badSlotCount{}, "Run", "1 fields, the Go type has a presence and a value"},
+		{badRawWithoutFields{}, "", "1 fields for the 0 fields of the raw layout"},
+		{badUnion{}, "U", "a C# union"},
 	} {
 		err := Check(reflect.TypeOf(c.v))
 		var te *TagError

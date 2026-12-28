@@ -45,6 +45,12 @@ namespace Nino.Codegen.Tests
             // The closed types slots do hold (MoreOpen<int> in OpenUse's slot of Open<int>) have codecs; Box<int> none.
             StringAssert.Contains(go, "typeV0 = newMoreOpenCodec(");
             Assert.IsFalse(GoClosedBoxCodec().IsMatch(go));
+            // Struct tags find a slot's types in the runtime's registry: the same types are registered.
+            string registered = go.Substring(go.IndexOf("func NinoRegisterTypes() error {", StringComparison.Ordinal));
+            StringAssert.Contains(registered, "\t\t(*MoreOpen[int32])(nil),\n");
+            StringAssert.Contains(registered, "\t\tThingStruct{},\n");
+            Assert.IsFalse(registered.Contains("Box[", StringComparison.Ordinal));
+            Assert.IsFalse(registered.Contains("\t\tRecursive{}", StringComparison.Ordinal), "a type no slot holds");
             var (ts, _) = Run("ts", "Nino.Codegen.Tests.ts");
             StringAssert.Contains(ts, "interface Box$Codecs<T> {\n  p0: NinoCodec<T>;\n  self: NinoCodec<Box<T> | null>;\n}");
             Assert.IsFalse(ts.Contains("= Box$codecs<", StringComparison.Ordinal));
@@ -589,9 +595,10 @@ namespace Nino.Codegen.Tests
             StringAssert.Contains(ts, "  switch (v.case) {");
             Assert.IsFalse(ts.Contains("PickObject", StringComparison.Ordinal), "no object member: no class for one");
             var (go, _) = Run("go", "nino_types.go");
-            StringAssert.Contains(go, "type Pick interface {\n\tisPick()\n}");
+            StringAssert.Contains(go, "\tNinoUnionCase() string\n\tisPick()\n}");
             // A generated class is the case itself; a byte and a raw struct are held by a struct of their own.
             StringAssert.Contains(go, "func (*Empty) isPick() {");
+            StringAssert.Contains(go, "func (*Empty) NinoUnionCase() string {\n\treturn \"Shapes.Empty\"\n}");
             StringAssert.Contains(go, "type PickByte struct {\n\tValue uint8");
             StringAssert.Contains(go, "func (PickByte) isPick() {");
             StringAssert.Contains(go, "func (*PickPickPair) isPick() {");

@@ -705,6 +705,8 @@ func init() {
 
 // Assorted is the C# union `Shapes.Assorted`: *AssortedValueTupleByteInt64, *AssortedMark, AssortedMarkArray, *AssortedKeyValuePairByteSuit, AssortedString, or nil for the empty union.
 type Assorted interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isAssorted()
 }
 
@@ -716,7 +718,6 @@ type AssortedValueTupleByteInt64 struct {
 func (*AssortedValueTupleByteInt64) isAssorted() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (AssortedValueTupleByteInt64) NinoUnionCase() string {
 	return "System.ValueTuple<System.Byte,System.Int64>"
 }
@@ -729,7 +730,6 @@ type AssortedMark struct {
 func (*AssortedMark) isAssorted() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (AssortedMark) NinoUnionCase() string {
 	return "Shapes.Left.Mark"
 }
@@ -742,7 +742,6 @@ type AssortedMarkArray struct {
 func (AssortedMarkArray) isAssorted() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (AssortedMarkArray) NinoUnionCase() string {
 	return "Shapes.Right.Mark[,,,,]"
 }
@@ -755,7 +754,6 @@ type AssortedKeyValuePairByteSuit struct {
 func (*AssortedKeyValuePairByteSuit) isAssorted() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (AssortedKeyValuePairByteSuit) NinoUnionCase() string {
 	return "System.Collections.Generic.KeyValuePair<System.Byte,Shapes.Right.Suit>"
 }
@@ -768,7 +766,6 @@ type AssortedString struct {
 func (AssortedString) isAssorted() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (AssortedString) NinoUnionCase() string {
 	return "System.String"
 }
@@ -1351,6 +1348,10 @@ func (Empty) NinoTypeName() string {
 
 func (*Empty) NinoTypeID() int32 {
 	return 334101194
+}
+
+func (*Empty) NinoUnionCase() string {
+	return "Shapes.Empty"
 }
 
 func ReadEmpty(r *nino.Reader) *Empty {
@@ -2296,6 +2297,8 @@ func WriteMarked(w *nino.Writer, v Marked) {
 
 // Measure is the C# union `Shapes.Measure`: *MeasureInt32, *MeasureDouble, *MeasureListInt32, *MeasureListString, or nil for the empty union.
 type Measure interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isMeasure()
 }
 
@@ -2307,7 +2310,6 @@ type MeasureInt32 struct {
 func (*MeasureInt32) isMeasure() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (MeasureInt32) NinoUnionCase() string {
 	return "System.Int32"
 }
@@ -2320,7 +2322,6 @@ type MeasureDouble struct {
 func (*MeasureDouble) isMeasure() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (MeasureDouble) NinoUnionCase() string {
 	return "System.Double"
 }
@@ -2333,7 +2334,6 @@ type MeasureListInt32 struct {
 func (*MeasureListInt32) isMeasure() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (MeasureListInt32) NinoUnionCase() string {
 	return "System.Collections.Generic.List<System.Int32>"
 }
@@ -2346,7 +2346,6 @@ type MeasureListString struct {
 func (*MeasureListString) isMeasure() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (MeasureListString) NinoUnionCase() string {
 	return "System.Collections.Generic.List<System.String>"
 }
@@ -3801,6 +3800,8 @@ func (c *pairCodec[TKey, TValue]) write(w *nino.Writer, v Pair[TKey, TValue]) {
 
 // Pick is the C# union `Shapes.Pick`: *Empty, *PickPickPair, PickByte, *TrackedPick, or nil for the empty union.
 type Pick interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isPick()
 }
 
@@ -3815,7 +3816,6 @@ type PickPickPair struct {
 func (*PickPickPair) isPick() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (PickPickPair) NinoUnionCase() string {
 	return "Shapes.PickPair"
 }
@@ -3828,7 +3828,6 @@ type PickByte struct {
 func (PickByte) isPick() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (PickByte) NinoUnionCase() string {
 	return "System.Byte"
 }
@@ -4927,6 +4926,10 @@ func (TrackedPick) NinoTypeName() string {
 
 func (*TrackedPick) NinoTypeID() int32 {
 	return 550720032
+}
+
+func (*TrackedPick) NinoUnionCase() string {
+	return "Shapes.TrackedPick"
 }
 
 func ReadTrackedPick(r *nino.Reader) *TrackedPick {
@@ -7178,4 +7181,20 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		return codecOf(ReadUses, ReadUsesInto, WriteUses), true
 	}
 	return NinoCodec{}, false
+}
+
+// NinoRegisterTypes registers the types a polymorphic slot here may hold for struct tags (nino.Marshal and
+// nino.Unmarshal); the functions above need no registration. The error names each type struct tags cannot map: the
+// others are registered all the same.
+func NinoRegisterTypes() error {
+	return nino.Register(
+		(*BasedInt)(nil),
+		(*ThingClass)(nil),
+		ThingStruct{},
+		(*TwinA)(nil),
+		(*MoreOpen[int32])(nil),
+		(*MoreOpen[int64])(nil),
+		(*Open[int32])(nil),
+		(*Open[int64])(nil),
+	)
 }

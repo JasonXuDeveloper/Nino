@@ -196,7 +196,8 @@ string .NET publishes for it (spec §8), or any subset of its `key=value` parts:
   an `Int128?` element 32); `raw=false` declares a `ValueTuple`, which is written item by item.
 - `members=...`: the published members. With them the plan is checked against the layout: the number of members
   (all for positional, a prefix for version-tolerant, any subset for keyed), each field's encoding against the
-  member's, and the keys and former keys (the published ones are used, as the spec requires).
+  member's (a raw value's down to its fields and their offsets), and the keys and former keys (the published ones are
+  used, as the spec requires).
 - `trackReferences=true` is an error (reference tracking is for generated code only).
 - `deferrable=false` (spec §7.10.1): a type .NET never defers (a record, a type built through its constructor), so it
   nests in place past 128 bodies and fails past 512. Without the part (layouts from an older .NET generator) a type
@@ -253,24 +254,25 @@ presence other than 0 or 1, a byte set above it and a value that is not zeros wh
 
 Polymorphic types are registered once, by a value: `nino.Register((*Dog)(nil), (*Cat)(nil), Circle{})` (a nil pointer
 for a class, a zero value for a struct; `nino.RegisterID(id, v)` for a closed generic type, whose layout publishes
-id 0). Reading an id that is not registered, or whose type does not implement the field's interface, fails with
-`CodeUnknownType`, and writing an unregistered type fails too. A `*T` field holds `T` only: data with a subtype
-there fails, so a slot with subtypes needs an interface field.
+id 0). The error joins those of the values it refused; the others are registered. nino-gen's `NinoRegisterTypes()`
+registers the types the slots of its package may hold. Reading an id that is not registered, or whose type does not
+implement the field's interface, fails with `CodeUnknownType`, and writing an unregistered type fails too. A `*T`
+field holds `T` only: data with a subtype there fails, so a slot with subtypes needs an interface field.
 
 Not supported (a `*TagError` when the plan is built): `int`, `uint` and `uintptr` (no fixed size), arrays, channels,
 functions, pointers to pointers, slices, maps or interfaces, multi-dimensional arrays (`grid`), groupings,
 `BitArray`, `TimeZoneInfo`, custom formatters, `[NinoType]` collections with members (`[elements]`), reference
-tracking, and a set of nullable strings (`map[string]struct{}` reads a null element as `""`).
+tracking, C# unions, and a set of nullable strings (`map[string]struct{}` reads a null element as `""`).
 
 ### Errors, guarantees, cost
 
 A type the tags cannot map returns a `*nino.TagError` (`Type`, `Field`, `Detail`) naming the field, from `Marshal`,
-`Unmarshal`, `Register` and `Check`, before a byte is read or written. Bad data returns a `*nino.Error`, as for
-generated code: each plan reads through the same `Reader` with the same checks (bounds, lengths before allocation,
-at least one byte an element, .NET's growth caps, depth counting, deferral and sections, `EnterStruct` for types
-that hold themselves through no class body, strict bools, dates and decimals). The tag path runs the whole
-conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written codecs) and is
-fuzzed (`FuzzTagged`, `FuzzTaggedDecode`).
+`Unmarshal`, `Register` (joined: `errors.As` finds the first) and `Check`, before a byte is read or written. Bad data
+returns a `*nino.Error`, as for generated code: each plan reads through the same `Reader` with the same checks (bounds,
+lengths before allocation, at least one byte an element, .NET's growth caps, depth counting, deferral and sections,
+`EnterStruct` for types that hold themselves through no class body, strict bools, dates and decimals). The tag path
+runs the whole conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written
+codecs) and is fuzzed (`FuzzTagged`, `FuzzTaggedDecode`).
 
 A plan is built once per type, under a lock, and cached in a `sync.Map` keyed by `reflect.Type`; after that a call
 walks the plan. Fields of numbers are read and written through their address (`unsafe`), which measured faster than
@@ -293,8 +295,11 @@ types and their codecs, interfaces for slots) is in the guide's
 [Options](https://nino.xgamedev.net/en/docs/v4/advanced/codegen#options). A closed generic type written by hand
 (layout `id=0`) implements `NinoTypeID()` returning `TypeID` of its .NET name.
 
-Reference tracking (`trackReferences`) and `[NinoType]` collections are read and written by generated code only: their
-layouts are an error for struct tags (`*TagError`), so the tagged path reads none of their data.
+Generated code dispatches a polymorphic slot itself; the tagged path looks its types up in the registry, so call the
+package's `NinoRegisterTypes()` once first. Its error names the types tags cannot map.
+
+Reference tracking (`trackReferences`), `[NinoType]` collections and C# unions are read and written by generated code
+only: their types are an error for struct tags (`*TagError`), so the tagged path reads none of their data.
 
 ### Reference tracking in generated code
 
@@ -315,6 +320,7 @@ construct `&ChoiceInt32{Value: 42}` and use `case *ChoiceInt32:` in type switche
 pointers. Cases such as strings and bytes keep their value wrapper because storing it in the interface requires
 no per-case allocation. A nil case pointer writes the empty union. Existing Nino bytes decode with the new
 bindings. Collections allocate fresh typed blocks for pointer cases, and retaining a pointer keeps its block alive.
+The union's interface has `NinoUnionCase()`, the .NET name of the case's type.
 
 ## Strings
 

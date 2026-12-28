@@ -6,13 +6,15 @@ include "shapes.sbn"
 # A C# union (spec §7.12): an interface its cases implement, nil for the empty union. A case whose value is a
 # generated struct or class uses a pointer to that type. Other cases hold their value in a wrapper, using a
 # pointer to the wrapper when storing it directly would allocate. The id (0 for an empty union) comes first.
+# NinoUnionCase also tells struct tags a union from a polymorphic slot; a type that is a case itself has it once,
+# with its other methods.
 func union_type(c)
   $cases = []
   for $k in c.cases
     $cases = array.add $cases (($k.pointer_case ? "*" : "") + $k.name)
   end
   $o = "// " + c.name + " is the C# union `" + c.model.full_name + "`: " + (array.join $cases ", ") + ", or nil for the empty union.\n"
-  $o = $o + "type " + c.name + " interface {\n\tis" + c.name + "()\n}\n\n"
+  $o = $o + "type " + c.name + " interface {\n\t// NinoUnionCase returns the .NET name of the case's type.\n\tNinoUnionCase() string\n\tis" + c.name + "()\n}\n\n"
   for $k in c.cases
     if $k.direct
       $o = $o + "func (" + ($k.pointer_case ? "*" : "") + $k.name + ") is" + c.name + "() {\n}\n\n"
@@ -25,7 +27,7 @@ func union_type(c)
     $o = $o + "// " + $k.name + " is the case `" + $k.model.runtime_name + "` of " + c.name + ".\n"
     $o = $o + "type " + $k.name + " struct {\n\tValue " + gotype($k.shape) + ($tag == "" ? "" : " `" + $tag + "`") + "\n}\n\n"
     $o = $o + "func (" + ($k.pointer_case ? "*" : "") + $k.name + ") is" + c.name + "() {\n}\n\n"
-    $o = $o + "// NinoUnionCase returns the .NET name of the case's type.\nfunc (" + $k.name + ") NinoUnionCase() string {\n\treturn " + go_string($k.model.runtime_name) + "\n}\n\n"
+    $o = $o + "func (" + $k.name + ") NinoUnionCase() string {\n\treturn " + go_string($k.model.runtime_name) + "\n}\n\n"
   end
   if uses_object
     $o = $o + "// " + c.name + "Object is a " + c.name + " held as `object`: written behind the union's type id.\ntype " + c.name + "Object struct {\n\tValue " + c.name + "\n}\n\n"
@@ -1032,6 +1034,9 @@ for c in types
   "func (" + c.name + ") NinoLayout() string {\n\treturn " + go_string(c.layout) + "\n}\n\n"
   "func (" + c.name + ") NinoTypeName() string {\n\treturn " + go_string(c.runtime_name) + "\n}\n\n"
   "func (" + receiver(c) + ") NinoTypeID() int32 {\n\treturn " + c.id + "\n}\n\n"
+  if c.is_union_case
+    "func (" + receiver(c) + ") NinoUnionCase() string {\n\treturn " + go_string(c.runtime_name) + "\n}\n\n"
+  end
   for $slot in c.slots
     "func (" + receiver(c) + ") is" + $slot.slot_name + "() {\n}\n\n"
   end
@@ -1282,3 +1287,26 @@ end
 	}
 	return NinoCodec{}, false
 }
+{{~
+# The types a polymorphic slot may hold. Generated code has them in its dispatches; struct tags look them up in the
+# runtime's registry, which says which of them they cannot map.
+$values = []
+for o in objects
+  if uses_object || o.slots.size != 0 || o.markers.size != 0
+    $name = o.name + (o.is_union ? "Object" : "")
+    $values = array.add $values (o.is_struct ? $name + "{}" : "(*" + $name + ")(nil)")
+  end
+end
+for $k in slot_closed
+  $values = array.add $values ($k.is_struct ? closed_type($k) + "{}" : "(*" + closed_type($k) + ")(nil)")
+end
+if $values.size != 0
+  "\n// NinoRegisterTypes registers the types a polymorphic slot here may hold for struct tags (nino.Marshal and\n"
+  "// nino.Unmarshal); the functions above need no registration. The error names each type struct tags cannot map: the\n"
+  "// others are registered all the same.\nfunc NinoRegisterTypes() error {\n\treturn nino.Register(\n"
+  for $value in $values
+    "\t\t" + $value + ",\n"
+  end
+  "\t)\n}\n"
+end
+~}}

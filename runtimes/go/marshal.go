@@ -1,6 +1,8 @@
 package nino
 
 import (
+	"errors"
+	"maps"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -185,36 +187,69 @@ func lookupRegisteredType(t reflect.Type) *registered {
 // Register registers types that interface fields may hold, by a value of each: a nil pointer (*Dog)(nil) for a
 // class, a zero value Circle{} for a struct. Each type's id is its layout's id or its NinoTypeID. The plan of
 // each type is built and checked now. Registering a type again is a no-op; two types with one id are an error.
+// Every value that can be registered is: the error joins those of the others, a *TagError each.
 func Register(values ...any) error {
-	for _, v := range values {
-		t := reflect.TypeOf(v)
-		if t == nil {
-			return &TagError{Detail: "Register(nil)"}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	next := registryV.Load().clone()
+	errs := make([]error, len(values))
+	for i, v := range values {
+		id, err := ownID(v)
+		if err == nil {
+			err = next.add(id, v)
 		}
-		st := t
-		if t.Kind() == reflect.Pointer {
-			st = t.Elem()
-		}
-		if st.Kind() != reflect.Struct {
-			return &TagError{Type: t, Detail: "only structs and pointers to structs can be registered"}
-		}
-		c, err := codecOf(t, variantDefault)
-		if err != nil {
-			return err
-		}
-		if c.plan == nil || !c.plan.hasID {
-			return &TagError{Type: t, Detail: "no type id: declare id in NinoLayout, implement NinoTypeID, or use RegisterID"}
-		}
-		if err := RegisterID(c.plan.id, v); err != nil {
-			return err
-		}
+		errs[i] = err
 	}
-	return nil
+	registryV.Store(next)
+	return errors.Join(errs...)
 }
 
 // RegisterID is [Register] of one type under the id given (for a closed generic type, whose layout publishes
 // id 0: its id is TypeID of its .NET name).
 func RegisterID(id int32, v any) error {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	next := registryV.Load().clone()
+	if err := next.add(id, v); err != nil {
+		return err
+	}
+	registryV.Store(next)
+	return nil
+}
+
+// ownID is the type id v's type declares: its layout's, or its NinoTypeID.
+func ownID(v any) (int32, error) {
+	t := reflect.TypeOf(v)
+	if t == nil {
+		return 0, &TagError{Detail: "Register(nil)"}
+	}
+	st := t
+	if t.Kind() == reflect.Pointer {
+		st = t.Elem()
+	}
+	if st.Kind() != reflect.Struct {
+		return 0, &TagError{Type: t, Detail: "only structs and pointers to structs can be registered"}
+	}
+	c, err := codecOf(t, variantDefault)
+	if err != nil {
+		return 0, err
+	}
+	if c.plan == nil || !c.plan.hasID {
+		return 0, &TagError{Type: t, Detail: "no type id: declare id in NinoLayout, implement NinoTypeID, or use RegisterID"}
+	}
+	return c.plan.id, nil
+}
+
+// clone copies the registry (an empty one for nil) to add types to: the published one never changes.
+func (r *registry) clone() *registry {
+	if r == nil {
+		return &registry{byID: map[int32]*registered{}, byType: map[reflect.Type]*registered{}}
+	}
+	return &registry{byID: maps.Clone(r.byID), byType: maps.Clone(r.byType)}
+}
+
+// add registers v's type under id, its plan built and checked.
+func (r *registry) add(id int32, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil {
 		return &TagError{Detail: "RegisterID(nil)"}
@@ -229,31 +264,17 @@ func RegisterID(id int32, v any) error {
 	if c.kind != kClass && c.kind != kStruct && c.kind != kRawStruct {
 		return &TagError{Type: t, Detail: "only structs and pointers to classes can be registered"}
 	}
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	old := registryV.Load()
-	next := &registry{byID: map[int32]*registered{}, byType: map[reflect.Type]*registered{}}
-	if old != nil {
-		for k, e := range old.byID {
-			next.byID[k] = e
-		}
-		for k, e := range old.byType {
-			next.byType[k] = e
-		}
-	}
-	if e, ok := next.byID[id]; ok {
+	if e, ok := r.byID[id]; ok {
 		if e.t == t {
 			return nil
 		}
 		return &TagError{Type: t, Detail: "type id " + hex32(id) + " is already " + e.t.String() + "'s"}
 	}
-	if e, ok := next.byType[t]; ok {
+	if e, ok := r.byType[t]; ok {
 		return &TagError{Type: t, Detail: "already registered with id " + hex32(e.id)}
 	}
 	e := &registered{id: id, t: t}
-	next.byID[id] = e
-	next.byType[t] = e
-	registryV.Store(next)
+	r.byID[id], r.byType[t] = e, e
 	return nil
 }
 

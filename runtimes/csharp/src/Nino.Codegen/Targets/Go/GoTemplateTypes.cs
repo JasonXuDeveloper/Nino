@@ -420,6 +420,9 @@ namespace Nino.Codegen.Targets
         /// <summary>A C# union: a Go interface, implemented by a struct per case (<see cref="Cases"/>).</summary>
         public bool IsUnion => Model.IsUnion;
 
+        /// <summary>Whether it is a case of a union itself (<see cref="GoCase.Direct"/>).</summary>
+        public bool IsUnionCase => _target.IsUnionCase(Model);
+
         /// <summary>A union's cases, in declaration order: each a struct named after the union and the case.</summary>
         public List<GoCase> Cases => _target.UnionCases(Model);
 

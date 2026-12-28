@@ -338,6 +338,13 @@ namespace Nino.Codegen.Targets
             }).ToList();
         }
 
+        /// <summary>Whether a type is a case of a union here itself, with no struct around it (<see cref="GoCase.Direct"/>).</summary>
+        internal bool IsUnionCase(TypeModel type) =>
+            (_unionCases ??= _model.Types.Where(t => t.IsUnion && _supported.Contains(t)).SelectMany(UnionCases)
+                .Where(c => c.Direct).Select(c => c.Shape.Type!).ToHashSet()).Contains(type);
+
+        private HashSet<TypeModel>? _unionCases;
+
         /// <summary>The Go interface of a slot: the type's name, or <c>XType</c> for a class with subtypes.</summary>
         internal string SlotName(TypeModel type) => type.IsConcrete ? Name(type) + "Type" : Name(type);
 

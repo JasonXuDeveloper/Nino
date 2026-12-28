@@ -23826,6 +23826,10 @@ func (*UnionItem) NinoTypeID() int32 {
 	return 635318394
 }
 
+func (*UnionItem) NinoUnionCase() string {
+	return "Nino.Benchmark.UnionItem"
+}
+
 func ReadUnionItem(r *nino.Reader) *UnionItem {
 	if !r.Present() {
 		return nil
@@ -23932,6 +23936,8 @@ func WriteUnionPoint(w *nino.Writer, v UnionPoint) {
 
 // UnionTagged is the C# union `Nino.Benchmark.UnionTagged`: *UnionTaggedInt32, *UnionTaggedInt16, UnionTaggedString, or nil for the empty union.
 type UnionTagged interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isUnionTagged()
 }
 
@@ -23943,7 +23949,6 @@ type UnionTaggedInt32 struct {
 func (*UnionTaggedInt32) isUnionTagged() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionTaggedInt32) NinoUnionCase() string {
 	return "System.Int32"
 }
@@ -23956,7 +23961,6 @@ type UnionTaggedInt16 struct {
 func (*UnionTaggedInt16) isUnionTagged() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionTaggedInt16) NinoUnionCase() string {
 	return "System.Int16"
 }
@@ -23969,7 +23973,6 @@ type UnionTaggedString struct {
 func (UnionTaggedString) isUnionTagged() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionTaggedString) NinoUnionCase() string {
 	return "System.String"
 }
@@ -24066,6 +24069,8 @@ func WriteUnionTagged(w *nino.Writer, v UnionTagged) {
 
 // UnionValue is the C# union `Nino.Benchmark.UnionValue`: *UnionValueInt32, *UnionValueInt64, UnionValueString, *UnionValueUnionPoint, *UnionItem, or nil for the empty union.
 type UnionValue interface {
+	// NinoUnionCase returns the .NET name of the case's type.
+	NinoUnionCase() string
 	isUnionValue()
 }
 
@@ -24077,7 +24082,6 @@ type UnionValueInt32 struct {
 func (*UnionValueInt32) isUnionValue() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionValueInt32) NinoUnionCase() string {
 	return "System.Int32"
 }
@@ -24090,7 +24094,6 @@ type UnionValueInt64 struct {
 func (*UnionValueInt64) isUnionValue() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionValueInt64) NinoUnionCase() string {
 	return "System.Int64"
 }
@@ -24103,7 +24106,6 @@ type UnionValueString struct {
 func (UnionValueString) isUnionValue() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionValueString) NinoUnionCase() string {
 	return "System.String"
 }
@@ -24116,7 +24118,6 @@ type UnionValueUnionPoint struct {
 func (*UnionValueUnionPoint) isUnionValue() {
 }
 
-// NinoUnionCase returns the .NET name of the case's type.
 func (UnionValueUnionPoint) NinoUnionCase() string {
 	return "Nino.Benchmark.UnionPoint"
 }
@@ -31064,4 +31065,201 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		}, WriteCaseTolerantClasses), true
 	}
 	return NinoCodec{}, false
+}
+
+// NinoRegisterTypes registers the types a polymorphic slot here may hold for struct tags (nino.Marshal and
+// nino.Unmarshal); the functions above need no registration. The error names each type struct tags cannot map: the
+// others are registered all the same.
+func NinoRegisterTypes() error {
+	return nino.Register(
+		(*Alliance)(nil),
+		(*AnimationComponent)(nil),
+		(*Answer)(nil),
+		(*AoiUpdate)(nil),
+		(*Army)(nil),
+		(*Article)(nil),
+		(*AttackAction)(nil),
+		(*BadgeCount)(nil),
+		(*BattlePlayer)(nil),
+		Buff{},
+		(*BuffChanged)(nil),
+		(*BuffsComponent)(nil),
+		(*Building)(nil),
+		(*CardBattleLog)(nil),
+		(*CardDef)(nil),
+		(*CastCommand)(nil),
+		(*Cat)(nil),
+		(*ChatMessage)(nil),
+		(*Circle)(nil),
+		(*City)(nil),
+		(*Comment)(nil),
+		(*CustomerRegistered)(nil),
+		(*CustomerRenamed)(nil),
+		DamageHit{},
+		(*DealDamage)(nil),
+		(*Dog)(nil),
+		(*DrawCard)(nil),
+		(*EndTurn)(nil),
+		(*EntityEnter)(nil),
+		(*EntityLeave)(nil),
+		(*EntityMove)(nil),
+		(*Event)(nil),
+		(*EventStream)(nil),
+		(*FieldError)(nil),
+		(*FixedClass)(nil),
+		FixedStruct{},
+		(*FooA)(nil),
+		(*FooB)(nil),
+		(*FooC)(nil),
+		(*FooD)(nil),
+		(*FooE)(nil),
+		(*FooF)(nil),
+		(*FooG)(nil),
+		(*FooH)(nil),
+		(*FooI)(nil),
+		(*FooJ)(nil),
+		(*FooK)(nil),
+		(*FooL)(nil),
+		(*FooM)(nil),
+		(*FooN)(nil),
+		(*FooO)(nil),
+		(*FooP)(nil),
+		(*FooQ)(nil),
+		(*FooR)(nil),
+		(*FooS)(nil),
+		(*FooZ)(nil),
+		(*Heal)(nil),
+		(*HealthComponent)(nil),
+		(*IdleSaveV1)(nil),
+		(*IdleSaveV2)(nil),
+		(*Image)(nil),
+		InventoryItem{},
+		(*Item)(nil),
+		(*LockstepFrame)(nil),
+		(*LockstepFrames)(nil),
+		(*LogBatch)(nil),
+		(*LogEvent)(nil),
+		(*LongBox)(nil),
+		(*Lookup)(nil),
+		ManagedStruct{},
+		MapPoint{},
+		(*March)(nil),
+		(*Media)(nil),
+		(*MediaContent)(nil),
+		(*Mesh)(nil),
+		(*MoveCommand)(nil),
+		(*NetEntity)(nil),
+		(*NotFound)(nil),
+		(*NullableFields)(nil),
+		(*OfflineState)(nil),
+		(*Order)(nil),
+		(*OrderBook)(nil),
+		(*OrderCancelled)(nil),
+		(*OrderPlaced)(nil),
+		(*OrderShipped)(nil),
+		PaddedRaw{},
+		(*PaymentAuthorized)(nil),
+		(*PaymentCaptured)(nil),
+		(*PaymentRefunded)(nil),
+		(*PlainLeaf)(nil),
+		(*PlayCard)(nil),
+		(*Player)(nil),
+		(*PlayerInput)(nil),
+		(*PolymorphicClass)(nil),
+		PolymorphicTransform{},
+		(*PooledLeaf)(nil),
+		(*PooledNode)(nil),
+		(*PooledSimpleClass)(nil),
+		(*ProbeA)(nil),
+		(*ProbeB)(nil),
+		(*ProbeBoxA)(nil),
+		(*ProbeBoxB)(nil),
+		(*ProbeBoxC)(nil),
+		(*ProbeBoxD)(nil),
+		(*ProbeBoxE)(nil),
+		(*ProbeBoxF)(nil),
+		(*ProbeBoxG)(nil),
+		(*ProbeBoxH)(nil),
+		(*ProbeC)(nil),
+		(*ProbeD)(nil),
+		(*ProbeE)(nil),
+		(*ProbeF)(nil),
+		(*ProbeG)(nil),
+		(*ProbeH)(nil),
+		(*ProbeOcA)(nil),
+		(*ProbeOcB)(nil),
+		(*ProbeOcC)(nil),
+		(*ProbeOcD)(nil),
+		(*ProbeOcE)(nil),
+		(*ProbeOcF)(nil),
+		(*ProbeOcG)(nil),
+		(*ProbeOcH)(nil),
+		(*ProbeOpenItem)(nil),
+		(*ProbeScA)(nil),
+		(*ProbeScB)(nil),
+		(*ProbeScC)(nil),
+		(*ProbeScD)(nil),
+		(*ProbeScE)(nil),
+		(*ProbeScF)(nil),
+		(*ProbeScG)(nil),
+		(*ProbeScH)(nil),
+		(*ProbeSealedItem)(nil),
+		(*ProbeStrA)(nil),
+		(*ProbeStrB)(nil),
+		(*ProbeStrC)(nil),
+		(*ProbeStrD)(nil),
+		(*ProbeStrE)(nil),
+		(*ProbeStrF)(nil),
+		(*ProbeStrG)(nil),
+		(*ProbeStrH)(nil),
+		(*ProbeTupA)(nil),
+		(*ProbeTupB)(nil),
+		(*ProbeTupC)(nil),
+		(*ProbeTupD)(nil),
+		(*ProbeTupE)(nil),
+		(*ProbeTupF)(nil),
+		(*ProbeTupG)(nil),
+		(*ProbeTupH)(nil),
+		(*ProfileV1)(nil),
+		(*ProfileV2)(nil),
+		(*Puppy)(nil),
+		Quat{},
+		(*Question)(nil),
+		RawNullable{},
+		(*Rect)(nil),
+		(*RpcCall)(nil),
+		(*RpcRequest)(nil),
+		(*RpcResponse)(nil),
+		(*Samples)(nil),
+		(*ScatteredItem)(nil),
+		(*ShallowUser)(nil),
+		(*SimpleClass)(nil),
+		SimpleStruct{},
+		(*SkillCast)(nil),
+		(*StackOverflowPage)(nil),
+		(*StateSnapshot)(nil),
+		(*StopCommand)(nil),
+		(*Summon)(nil),
+		Tile{},
+		(*TolerantClass)(nil),
+		(*TransformComponent)(nil),
+		(*TreeNode)(nil),
+		(*UnionItem)(nil),
+		UnionPoint{},
+		UnionTaggedObject{},
+		UnionValueObject{},
+		(*UseItemCommand)(nil),
+		(*Utf8Strings)(nil),
+		(*Utf8Text)(nil),
+		(*ValidationFailed)(nil),
+		Vec3{},
+		(*VelocityComponent)(nil),
+		Waypoint{},
+		(*WorldRegion)(nil),
+		(*Zoo)(nil),
+		(*NinoBenchmarkWorkloadsEnvelope1Type[CustomerEvent])(nil),
+		(*NinoBenchmarkWorkloadsEnvelope1Type[OrderEvent])(nil),
+		(*NinoBenchmarkWorkloadsEnvelope1Type[PaymentEvent])(nil),
+		(*Ok[[]*Item])(nil),
+	)
 }

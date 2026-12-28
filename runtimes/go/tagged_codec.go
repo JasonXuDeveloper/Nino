@@ -90,6 +90,7 @@ type field struct {
 	c       *codec
 	key     int32
 	formers []int32
+	at      int    // place in declaration order: that of its member or raw field in a layout that is not keyed
 	off     int    // raw offset
 	raw     *codec // the field inside the type's raw block (c, or the slot of a T?); nil when it cannot lie in one
 	member  int    // index of the layout member, -1 without one
