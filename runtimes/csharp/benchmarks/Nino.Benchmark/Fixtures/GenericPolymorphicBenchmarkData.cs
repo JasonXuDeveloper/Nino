@@ -56,10 +56,10 @@ namespace Nino.Benchmark
     [NinoType, MemoryPackable, LuminPackable, MessagePackObject, ProtoContract] public sealed partial class ProbeG : ProbeBase { }
     [NinoType, MemoryPackable, LuminPackable, MessagePackObject, ProtoContract] public sealed partial class ProbeH : ProbeBase { }
 
-    // protobuf-net: the subtypes of each closed ProbeBox<T> are added to its model at startup (RegisterUnions).
+    // protobuf-net: the subtypes of each closed ProbeBox<T> are added to its model at startup (ProtobufModel).
     // LuminPack collects the subtypes of each closed base itself.
     [NinoType, LuminPackable, ProtoContract] public abstract partial class ProbeBox<T> { [ProtoMember(1)] public T V; }
-    // PBN0013 (ProbeBox<T> does not declare them): protobuf-net's reflection model takes them from RegisterUnions.
+    // PBN0013 (ProbeBox<T> does not declare them): protobuf-net's reflection model takes them from ProtobufModel.
 #pragma warning disable PBN0013
     [NinoType, MemoryPackable, LuminPackable, ProtoContract] public sealed partial class ProbeBoxA : ProbeBox<int> { }
     [NinoType, MemoryPackable, LuminPackable, ProtoContract] public sealed partial class ProbeBoxB : ProbeBox<int> { }
@@ -102,5 +102,5 @@ namespace Nino.Benchmark
     [NinoType, MemoryPackable, LuminPackable, ProtoContract] public sealed partial class ProbeOcG : ProbeBox<(ProbeOpenItem, int)> { }
     [NinoType, MemoryPackable, LuminPackable, ProtoContract] public sealed partial class ProbeOcH : ProbeBox<(ProbeOpenItem, int)> { }
 #pragma warning restore PBN0013
-#endif
 }
+#endif

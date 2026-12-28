@@ -384,8 +384,8 @@ the reports write for the docs site: the `benchmark-cases` skill.
   rows on each (`ProtobufDeserializeNew` allocates 3,544 B per call measured again), and the site showed them as 0 B.
   `merge_reports.py` writes "?" for such a cell (`unmeasured_allocation`), which the site and `readme.py` show as
   unknown; a claim of 0 B (a reuse row, "no allocation") needs a run where the GC count is zero too. Every table of the
-  site's Benchmarks page names every library that wrote the same data (MemoryPack, MessagePack, protobuf-net;
-  SimpleTest, PolymorphicTest, NullableTest, the nullable collections and the workloads add Google.Protobuf and
+  site's Benchmarks page names every library that wrote the same data (MemoryPack, MessagePack, protobuf-net and
+  Google.Protobuf; SimpleTest, PolymorphicTest, NullableTest, the nullable collections and the workloads add
   System.Text.Json): a new benchmark class gets its case list in the site's
   `moreCases` or `extraCases`, never only the raw results table (round 130: five classes and the reuse and
   polymorphism tables showed MemoryPack alone).

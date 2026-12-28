@@ -18,7 +18,12 @@ public sealed class BenchCaseAttribute(string name) : Attribute
     /// <summary>The static field that holds the value (the class's <see cref="BenchClassAttribute.Value"/>).</summary>
     public string? Value { get; set; }
 
-    /// <summary>Google.Protobuf's message for the value (a type of the namespace alias P); none: no Google.Protobuf rows.</summary>
+    /// <summary>
+    /// The value's message in the .proto the contracts generate (ProtoFile), which Google.Protobuf (through the
+    /// namespace alias P) and the other platforms' Protocol Buffers libraries read: a contract class of this name in
+    /// the class's namespace, or else a message of this name with the value as protobuf-net writes it. None: no rows of
+    /// theirs, for a value protobuf-net cannot express.
+    /// </summary>
     public string? Proto { get; set; }
 
     /// <summary>System.Text.Json's type info, a property of <see cref="JsonContext"/>; none: no System.Text.Json rows.</summary>
