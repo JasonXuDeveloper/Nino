@@ -78,7 +78,8 @@ method whose machine code changed.
 ## Performance work
 
 * Optimize from the JIT's Tier1 machine code for **both x64 and ARM64**, then confirm with timings. One machine shows
-  both: `runtimes/csharp/benchmarks/asm/cross-jit.sh` installs the other architecture's JIT, and `DISASM=1 runtimes/csharp/benchmarks/members/run.sh`
+  both: on a Mac with Apple silicon `runtimes/csharp/benchmarks/asm/rosetta.sh` installs the x64 runtime for Rosetta;
+  elsewhere, and for AVX-512, `runtimes/csharp/benchmarks/asm/cross-jit.sh` installs the other architecture's JIT, and `DISASM=1 runtimes/csharp/benchmarks/members/run.sh`
   writes both listings for the member cases ([runtimes/csharp/benchmarks/README.md](../runtimes/csharp/benchmarks/README.md#machine-code-for-x64-and-arm64)).
 * ARM64 is a load/store architecture: what x64 does in one instruction on memory is a load, an operation and a store
   there, and 64-bit constants and addresses take several instructions. Keep hot state in registers:

@@ -519,6 +519,17 @@ instruction on x64 (`cmp dword ptr [mem], 128`, `inc dword ptr [mem]`) is a load
 so a value kept in memory instead of a register (a `Reader`/`Writer` whose address reaches a call that is not
 inlined, a `ref` local, a struct with too many live fields) costs more there.
 
+On a Mac with Apple silicon, `rosetta.sh` installs Microsoft's x64 .NET 11 runtime in `~/.dotnet-x64` and prints the path
+of its `dotnet`. Rosetta runs it, so the listing is what the x64 JIT really compiles, dynamic PGO included:
+
+```sh
+X64=$(runtimes/csharp/benchmarks/asm/rosetta.sh)                  # once before: softwareupdate --install-rosetta
+ROSETTA_ADVERTISE_AVX=1 DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile=out.asm "$X64" exec <app>.dll
+```
+
+`ROSETTA_ADVERTISE_AVX=1` lets the process see AVX2; without it, it has SSE4.2. There is no AVX-512, and the timings say
+nothing about an x64 machine.
+
 `cross-jit.sh` installs the JIT for the other architecture (arm64 on an x64 machine, x64 on Apple silicon) from
 Microsoft's crossgen2 package into the .NET 11 runtime. With it every method is compiled for both, so one machine
 shows both listings:
