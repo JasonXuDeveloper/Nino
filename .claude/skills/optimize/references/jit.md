@@ -553,6 +553,18 @@ where that is so, and its x64 sizes are listings, not throughput.
 - Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
   only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
   `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
+- Count what a loop keeps across its calls: x64 (SysV) has five registers for it, Arm64 ten. The owner, the element, the
+  count, the position and the room fill them; a sixth value sends the position through the stack for every element, and
+  each element then waits for the last one's store. So a loop's method takes the free bytes and the owner and returns
+  what is left (`NinoItemRuns.WriteItems`, `NinoRuns.WriteBodies`), never the caller's `ref Writer`, and a body that
+  steps the cursor before its stores takes its start from the new position (`start = end - size`, a temporary), not the
+  other way round. Evidence (#587, `Events` write, x64 Tier1): the loop went from 262 instructions with the position and
+  the room stored and loaded for each element to 158 with no stack access; the version with them took 1.03 and 1.15
+  times as long on two EPYCs, and was level on Neoverse-N2.
+- Keep the loop over a small base's values in a row inside the collection's write (`INinoWriteCases.IsSmall`: up to eight
+  raw bodies). One loop for all is right for its source, but a call to it is paid per list: 80 lists of one or two
+  commands (`LockstepFrames` write) took 1.10 to 1.20 times as long on EPYC and Neoverse-N2, a third of the time in that
+  loop. `NinoItemRuns` has the loop once, inlined by both ways into it.
 - Put the test that removes a branch in the `if` itself and make it ask about a type: `typeof(TFormatter) ==
   typeof(X)`, `typeof(T).IsValueType`, `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()`, in front of any test that
   is a property, a `static readonly` field or a local. Why: only these fold while the branch is imported, in shared
