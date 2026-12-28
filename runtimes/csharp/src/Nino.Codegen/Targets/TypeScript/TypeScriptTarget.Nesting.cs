@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Nino.Codegen.Model;
@@ -7,40 +6,8 @@ namespace Nino.Codegen.Targets
 {
     public sealed partial class TypeScriptTarget
     {
-        /// <summary>
-        /// The non-raw structs written behind a type id (for <c>object</c> or an interface) that
-        /// <paramref name="assignable"/> accepts.
-        /// </summary>
-        private List<TypeModel> BodyStructs(Func<TypeModel, bool> assignable) =>
-            _model.Types.Where(t => t.IsValueType && !t.Raw && t.TypeId != 0 && assignable(t)).ToList();
-
-        private readonly Dictionary<TypeModel, bool> _structOpens = new();
-
-        /// <summary>Whether a value of <paramref name="shape"/> may hold a class body, directly or in its structs.</summary>
-        private bool Opens(TsShape shape) => shape.Opens || shape.Reaches.Any(StructOpens);
-
-        private bool StructOpens(TypeModel type)
-        {
-            if (_structOpens.TryGetValue(type, out bool opens))
-                return opens;
-            // A struct that holds itself opens what its other members open.
-            _structOpens[type] = false;
-            opens = _supported.Contains(type) && Nests(type);
-            _structOpens[type] = opens;
-            return opens;
-        }
-
-        /// <summary>
-        /// Whether a class body may hold other class bodies (<c>NinoBodyTraits.Nests</c>): it counts the depth for
-        /// them, and at depth 0, ends with the bodies deferred below it. Saying so of one that does not changes no
-        /// byte.
-        /// </summary>
-        internal bool Nests(TypeModel type) => BodyValues(type).Any(v => Opens(ShapeIn(type, v)));
-
-        /// <summary>The values a type's body holds: its members, its elements, a union's cases.</summary>
-        private static IEnumerable<ValueModel> BodyValues(TypeModel type) =>
-            type.Members.Select(m => (ValueModel?)m.Value).Append(type.Elements)
-                .Concat(type.Cases.Select(c => c.Value)).Where(v => v != null).Select(v => v!);
+        /// <summary><see cref="CodegenModel.Nests"/>, among the types written.</summary>
+        internal bool Nests(TypeModel type) => _model.Nests(type, _supported.Contains);
 
         private readonly HashSet<TypeModel> _warnedDeferrable = new();
 

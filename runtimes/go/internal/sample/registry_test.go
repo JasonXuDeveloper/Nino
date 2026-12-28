@@ -72,6 +72,11 @@ var codecs = map[string]codec{
 	"Conformance.RawOptionals":      codecOf(ReadRawOptionals, WriteRawOptionals),
 	"Conformance.Label":             codecOf(ReadLabel, WriteLabel),
 	"Conformance.KeyedStruct":       codecOf(ReadKeyedStruct, WriteKeyedStruct),
+	"Conformance.Quad":              codecOf(ReadQuad, WriteQuad),
+	"Conformance.HoldsInline":       codecOf(ReadHoldsInline, WriteHoldsInline),
+	"Conformance.HoldsBuffers":      codecOf(ReadHoldsBuffers, WriteHoldsBuffers),
+	"Conformance.BufferedLabel":     codecOf(ReadBufferedLabel, WriteBufferedLabel),
+	"Conformance.KeyedBuffers":      codecOf(ReadKeyedBuffers, WriteKeyedBuffers),
 	"Conformance.EmptyStruct":       codecOf(ReadEmptyStruct, WriteEmptyStruct),
 
 	"Conformance.Targets.AnimalSlot":    targetOf(ReadAnimal, WriteAnimal),

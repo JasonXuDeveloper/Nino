@@ -40,8 +40,8 @@ namespace Nino.Core.CompilerServices
         bool SupportsCursorWrite => false;
 
         /// <summary>
-        /// The space that holds any value of the item, or zero where no constant bounds it (strings). A chain of
-        /// bounded items reserves once for all of them, and the cursor advances by what they wrote.
+        /// The space that holds any value of the item, or zero where no constant bounds it (strings): what the one room
+        /// check of a run's element counts for it (<see cref="INinoPart.WriteSpace"/>).
         /// </summary>
         int MaxCursorSize => 0;
 
@@ -87,6 +87,55 @@ namespace Nino.Core.CompilerServices
         /// 1.08 times their read time).
         /// </summary>
         bool Leaves { get; }
+    }
+
+    /// <summary>
+    /// An item that is a part of a generated chain, or a chain (generated code): <see cref="INinoItem"/>, with a read
+    /// and a write that move the position of the run it is in.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoPart : INinoItem
+    {
+        /// <summary>
+        /// The bytes of its raw parts (a constant; zero for a part that checks its own: a string, a slot, a nested body).
+        /// Whoever reads a chain checks them at once and sets them aside (<see cref="NinoReadCursor.Read"/>), so a raw
+        /// part only takes its bytes, and the others see the bytes left without them.
+        /// </summary>
+        int FixedBytes { get; }
+
+        /// <summary>
+        /// <see cref="INinoItem.ReadAt"/> at <paramref name="cursor"/>, moved past the bytes read. Unsafe: it does not
+        /// check <see cref="FixedBytes"/>, which must be set aside before; only a group, whose own count holds its
+        /// parts', calls it, everyone else <see cref="NinoReadCursor.Read"/>. False for an element its run leaves, with
+        /// the cursor anywhere in it (the run's element goes back, <see cref="NinoReadCursor.ReadBody"/>); a part that
+        /// never leaves (<see cref="INinoItem.Leaves"/>) returns true. No size: a sum of the parts' sizes would be one
+        /// value more to keep across the calls of an element, for a test of its sign.
+        /// </summary>
+        bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh);
+
+        /// <summary>Whether the part has the two members below; a nested body and UTF-8 text do not.</summary>
+        bool SupportsUnsafeWrite => false;
+
+        /// <summary>
+        /// The most bytes the part writes without asking for room (a constant): a raw part's own, a string's in its
+        /// longest short form (<see cref="NinoUtf16Item.ShortSpace"/>), a group's the sum. Whoever writes a chain finds
+        /// them for all its parts at once, so an element is checked once and only a longer string asks again, which is
+        /// a call anyway.
+        /// </summary>
+        int WriteSpace => throw new NotSupportedException();
+
+        /// <summary>
+        /// Writes the part <paramref name="at"/> bytes from <paramref name="cursor"/> and returns where the next one
+        /// begins, as a distance from the cursor (a constant): a raw part lies at a displacement and leaves the cursor
+        /// where it is; one whose size varies moves the cursor behind itself (0). Unsafe: the caller found
+        /// <paramref name="space"/> bytes free where the element begins, the <see cref="WriteSpace"/> of all its parts. A
+        /// string longer than its short form takes its own bytes and leaves <paramref name="space"/> free behind them,
+        /// more than the parts after it can need: with the sum of those the JIT inlined the size of every later part at
+        /// each part, a third of the locals it allows a method. Without that room it grows <paramref name="buffer"/> and
+        /// opens the cursor again in it.
+        /// </summary>
+        int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+            NinoArrayBufferWriter buffer) => throw new NotSupportedException();
     }
 
     /// <summary>
@@ -158,40 +207,51 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
+    /// The item itself as its member. An offset of zero (<see cref="NinoOffset"/>) is no constant where the JIT decides
+    /// which locals have their address taken: the string read into a property's local copy then went through the stack,
+    /// with a write barrier of its own before the property's.
+    /// </summary>
+    internal readonly struct NinoWhole : INinoMember
+    {
+        public int Size
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Ref(ref byte item) => ref item;
+    }
+
+    /// <summary>
     /// <typeparamref name="TItem"/> at <typeparamref name="TMember"/>'s memory in the composite: the last item of a chain.
     /// A chain ends at its last item rather than at an empty end node, whose byte (and padding) made a pair's chain
     /// 12 bytes built in memory, where two offsets are 8 bytes in one register (asm.py: a Dictionary&lt;string,
     /// string&gt;'s WriteEntries 38 to 44 stack accesses).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public readonly struct NinoItemAt<TMember, TItem> : INinoItem
+    public readonly struct NinoItemAt<TMember, TItem> : INinoPart
         where TMember : struct, INinoMember
         where TItem : struct, INinoItem
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public bool SupportsCursorWrite => false;
+
+        /// <inheritdoc/>
+        public bool SupportsUnsafeWrite => NinoFlatRuns.WriteSpace<TItem>() != 0;
+
+        /// <inheritdoc/>
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TItem).SupportsCursorWrite;
+            get => NinoFlatRuns.WriteSpace<TItem>();
         }
 
-        public int MaxCursorSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TItem).MaxCursorSize;
-        }
-
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            int size = MaxCursorSize;
-            if (size != 0)
-            {
-                ref byte destination = ref cursor.Room(size, ref writer);
-                cursor.Advance(default(TItem).WriteAt(ref destination, size, ref _member.Ref(ref item)));
-            }
-            else
-                default(TItem).WriteCursor(ref _member.Ref(ref item), ref cursor, ref writer);
-        }
+        public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+            NinoArrayBufferWriter buffer) =>
+            NinoFlatRuns.WriteItem<TItem>(ref _member.Ref(ref item), FixedBytes, ref cursor, at, space, buffer);
 
         /// <inheritdoc/>
         public bool Leaves
@@ -226,12 +286,49 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
         {
+            // A pair's item: its size as it is, not as the distance a cursor moved.
+            if (typeof(TItem) == typeof(NinoUtf16Item) || typeof(TItem) == typeof(NinoUtf16Item.Bounded) ||
+                typeof(TItem) == typeof(NinoUtf8Item))
+                return NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
+            return default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
+        }
+
+        /// <inheritdoc/>
+        public int FixedBytes
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => typeof(TItem) == typeof(NinoBoolItem) ? 1 : 0;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+        {
             // A string allocates while it is read: its item takes the member, not an address to keep meanwhile.
             if (typeof(TItem) == typeof(NinoUtf16Item) || typeof(TItem) == typeof(NinoUtf16Item.Bounded))
-                return NinoUtf16Item.ReadMember(ref source, available, _member, ref item, fresh, inlineReuse: false);
+            {
+                NinoUtf16Item.ReadMember(ref cursor, _member, ref item, fresh, inlineReuse: false);
+                return true;
+            }
+
             if (typeof(TItem) == typeof(NinoUtf8Item))
-                return NinoUtf8Item.ReadMember(ref source, available, _member, ref item, fresh);
-            return default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
+            {
+                NinoUtf8Item.ReadMember(ref cursor, _member, ref item, fresh);
+                return true;
+            }
+
+            if (typeof(TItem) == typeof(NinoBoolItem))
+            {
+                default(NinoBoolItem).ReadAt(ref cursor.Take(1), 1, ref _member.Ref(ref item), fresh);
+                return true;
+            }
+
+            ref byte source = ref cursor.Peek(out int available);
+            int size = default(TItem).ReadAt(ref source, available, ref _member.Ref(ref item), fresh);
+            if (size < 0 && default(TItem).Leaves)
+                return false;
+            cursor.Advance(size);
+            return true;
         }
     }
 
@@ -300,48 +397,117 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
-    /// <typeparamref name="TItem"/> (a nested flat body, the generated <c>Nested</c>) read and written out of line.
-    /// Sizing stays inline so the run can reserve space before writing. Where the generator gives a
-    /// nested body this item (FlatRules' locals budget, #456): a chain read whole in one method ran out of the JIT's
-    /// locals (the run's root, NinoFlatRuns.Read, past its limit) and left the rest of each element as calls (Comment,
-    /// two ShallowUsers each nesting BadgeCount: 12 "too many locals" failures at Tier1).
+    /// <typeparamref name="TPart"/> (consecutive members of a long body, or one nested body) read and written in a method
+    /// of its own. The JIT inlines into a method until it has 512 locals, those of every inlined one included, and leaves
+    /// the rest as calls. A run's loop passes its cursor by reference, so from the first such call on the position lay in
+    /// memory for every member of every element: a class of twelve strings was read in 1.2 times the time of a call
+    /// per member, a keyed one with three in 2.8 times. The generator puts what is past that budget here
+    /// (FlatRules.MaxLocals), and the position goes in and out by value. <typeparamref name="TOwner"/>: what holds the
+    /// members, the struct in place, or <see cref="NinoReference"/> for a class, whose reference goes by value too.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public readonly struct NinoReadCall<TItem> : INinoItem
-        where TItem : struct, INinoItem
+    public readonly struct NinoPartCall<TOwner, TPart> : INinoPart
+        where TOwner : struct
+        where TPart : struct, INinoPart
     {
         /// <inheritdoc/>
         public bool Leaves
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TItem).Leaves;
+            get => default(TPart).Leaves;
         }
 
         /// <inheritdoc/>
         public int RequiredWriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TItem).RequiredWriteSpace;
+            get => default(TPart).RequiredWriteSpace;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => default(TItem).MaxSize(ref item);
+        public long MaxSize(ref byte item) => default(TPart).MaxSize(ref item);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int WriteAt(ref byte destination, int available, ref byte item) =>
-            WriteNested(ref destination, available, ref item);
+            typeof(TOwner) == typeof(NinoReference)
+                ? WriteMembers(ref destination, available, Unsafe.As<byte, object>(ref item))
+                : WriteMembers(ref destination, available, ref item);
 
-        // The outlined body needs the payload only. An instance call also takes the address of a dummy item.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteNested(ref byte destination, int available, ref byte item) =>
-            default(TItem).WriteAt(ref destination, available, ref item);
+        private static int WriteMembers(ref byte destination, int available, object owner) =>
+            default(TPart).WriteAt(ref destination, available, ref Unsafe.As<object, byte>(ref owner));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteMembers(ref byte destination, int available, ref byte item) =>
+            default(TPart).WriteAt(ref destination, available, ref item);
 
         /// <inheritdoc/>
+        public bool SupportsUnsafeWrite => default(TPart).SupportsUnsafeWrite;
+
+        /// <inheritdoc/>
+        public int WriteSpace
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default(TPart).WriteSpace;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+            NinoArrayBufferWriter buffer)
+        {
+            cursor.Peek(out int available);
+            int position = buffer.Buffer.Length - available + at;
+            // The buffer may be another one after it.
+            cursor = NinoFlatRuns.CursorAt(buffer, typeof(TOwner) == typeof(NinoReference)
+                ? WriteMembers(buffer, position, space, Unsafe.As<byte, object>(ref item))
+                : WriteMembers(buffer, position, space, ref item));
+            return 0;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteMembers(NinoArrayBufferWriter buffer, int position, int space, object owner) =>
+            NinoFlatRuns.WritePart<TPart>(ref Unsafe.As<object, byte>(ref owner), buffer, position, space);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteMembers(NinoArrayBufferWriter buffer, int position, int space, scoped ref byte item) =>
+            NinoFlatRuns.WritePart<TPart>(ref item, buffer, position, space);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            default(TItem).ReadAt(ref source, available, ref item, fresh);
+            typeof(TOwner) == typeof(NinoReference)
+                ? ReadMembers(ref source, available, Unsafe.As<byte, object>(ref item), fresh)
+                : ReadMembers(ref source, available, ref item, fresh);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadMembers(ref byte source, int available, object owner, bool fresh) =>
+            NinoReadCursor.ReadAt(default(TPart), ref source, available, ref Unsafe.As<object, byte>(ref owner), fresh);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadMembers(ref byte source, int available, ref byte item, bool fresh) =>
+            NinoReadCursor.ReadAt(default(TPart), ref source, available, ref item, fresh);
+
+        /// <summary>Zero: the called part checks its own raw bytes.</summary>
+        public int FixedBytes
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => 0;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+        {
+            ref byte source = ref cursor.Peek(out int available);
+            int size = ReadAt(ref source, available, ref item, fresh);
+            if (size < 0 && default(TPart).Leaves)
+                return false;
+            cursor.Advance(size);
+            return true;
+        }
     }
 
     /// <summary>

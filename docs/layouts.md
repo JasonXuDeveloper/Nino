@@ -31,6 +31,9 @@ What the tables show:
 - **`Vector<T>`** is not in the tables: it is 16, 32 or 64 bytes, chosen by the CPU (spec §3 lists the hosts; CI run
   41280617045 and Unity's `BclLayoutTests` measured them), so Nino serializes no type that holds one (NINO029);
   [pitfalls.md](pitfalls.md#vectort-is-not-serializable) has the fixed-lane form that replaces it.
+- **Inline arrays** (`[InlineArray(N)]`) and **fixed-size buffers** (`fixed T X[N]`) are not in the tables: their
+  elements are one element's size apart on the runtimes measured (CoreCLR on Arm64, Mono on WebAssembly), so they
+  differ only where the element does. `BclStructs.cs` checks buffers on every runtime and inline arrays on .NET 8+.
 - **IL2CPP**: see the section after the tables.
 
 ### Each type: size, then the offset of each of its fields

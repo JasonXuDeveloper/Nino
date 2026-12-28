@@ -104,7 +104,7 @@ namespace Nino.UnitTests
         }
 
         /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or its twin.</summary>
-        private static Type Formatter<T>(string twin = null)
+        internal static Type Formatter<T>(string twin = null)
         {
             var type = typeof(T).Assembly.GetType($"NinoGen.{typeof(T).FullName!.Replace('.', '_')}Formatter", true);
             return twin == null ? type : type.GetNestedType(twin, BindingFlags.NonPublic | BindingFlags.Public);
@@ -143,12 +143,12 @@ namespace Nino.UnitTests
         }
 
         /// <summary>
-        /// The runs of flat classes go through the kernels, seen on the stack (their drivers are never inlined), which
-        /// costs the kernels nothing: equal bytes cannot tell, a run written element by element writes them too (a
-        /// branch placed after the one for formatters that write on a local writer once sent sealed flat classes
-        /// there). Writes are seen from the pool of a buffer that starts with one byte, reads from the exception of a
-        /// cut run. Through the generated formatter; runs through CachedFormatter, as this assembly's generated code
-        /// reaches the Subset's types, in FlatTests.Cached.cs.
+        /// The runs of flat classes go through the kernels, seen on the stack (the drivers of bodies of any size are
+        /// never inlined), which costs the kernels nothing: equal bytes cannot tell, a run written element by element
+        /// writes them too (a branch placed after the one for formatters that write on a local writer once sent sealed
+        /// flat classes there). Writes are seen from the pool of a buffer that starts with one byte, reads from the
+        /// exception of a cut run. Through the generated formatter; runs through CachedFormatter, as this assembly's
+        /// generated code reaches the Subset's types, in FlatTests.Cached.cs.
         /// </summary>
         [TestMethod]
         public void RunsGoThroughTheKernels()
@@ -455,6 +455,29 @@ namespace Nino.UnitTests
             }
         }
 
+        /// <summary>
+        /// A pool whose arrays are as long as asked for, with a check, at each growth of <see cref="Buffer"/>, that
+        /// nothing was written past the end of the last one.
+        /// </summary>
+        private sealed class ExactPool : ArrayPool<byte>
+        {
+            public NinoArrayBufferWriter Buffer;
+
+            public override byte[] Rent(int minimumLength)
+            {
+                if (Buffer != null)
+                    AssertInside();
+                return new byte[minimumLength];
+            }
+
+            public override void Return(byte[] array, bool clearArray = false)
+            {
+            }
+
+            public void AssertInside() => Assert.IsTrue(Buffer.WrittenCount <= Buffer.Capacity,
+                $"{Buffer.WrittenCount} bytes written into {Buffer.Capacity}");
+        }
+
         /// <summary>A flag of the startup check (__Check) of <typeparamref name="T"/>'s formatter.</summary>
         internal static bool Checked<T>(string flag) =>
             (bool)Formatter<T>("__Check").GetField(flag, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
@@ -651,6 +674,7 @@ namespace Nino.UnitTests
         {
             ReadsOverSlots((count, seed) => Manys(count, false, seed));
             ReadsOverSlots(Outers); // a subtype in one of its members leaves the run
+            ReadsOverSlots((count, seed) => Splits(count, seed));
         }
 
         private static void ReadsOverSlots<T>(Func<int, int, T[]> values) where T : class
@@ -684,6 +708,13 @@ namespace Nino.UnitTests
                 list = before.Take(count / 2).ToList();
                 before = list.Concat(new T[count - list.Count]).ToArray();
                 NinoDeserializer.Deserialize(data, ref list);
+                Check(list);
+                // A longer list keeps its object and lets go of what the data does not have.
+                before = Slots();
+                list = before.Concat(values(3, 4)).ToList();
+                var longer = list;
+                NinoDeserializer.Deserialize(data, ref list);
+                Assert.AreSame(longer, list, what);
                 Check(list);
 
                 for (int i = 0, end = 4; i < count && count < 100; i++)
@@ -729,6 +760,30 @@ namespace Nino.UnitTests
                 if (i < 6)
                     Assert.AreSame(previous[i], target[i].Name);
             }
+        }
+
+        /// <summary>
+        /// An automatic property that holds the data's string already is not stored again; a setter with a body runs
+        /// whatever the property held.
+        /// </summary>
+        [TestMethod]
+        public void SettersWithABodyRunForAStringThatIsHeld()
+        {
+            var source = Enumerable.Range(0, 20)
+                .Select(static i => new FlatCountedSets { Name = "name" + i, Text = "text" + i }).ToArray();
+            byte[] data = NinoSerializer.Serialize(source);
+            var target = NinoDeserializer.Deserialize<FlatCountedSets[]>(data);
+            var texts = target.Select(static value => value.Text).ToArray();
+            NinoDeserializer.Deserialize(data, ref target);
+            for (int i = 0; i < source.Length; i++)
+            {
+                Assert.AreEqual((source[i].Name, 2), (target[i].Name, target[i].Sets), $"element {i}");
+                Assert.AreSame(texts[i], target[i].Text, $"element {i}");
+            }
+
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(source[0]), ref target[0]);
+            Assert.AreEqual(3, target[0].Sets);
+            Assert.AreSame(texts[0], target[0].Text);
         }
 
         /// <summary>

@@ -47,18 +47,18 @@ internal static class DispatchEmitter
     private const int MaxInlinedRunLoop = 8;
 
     /// <summary>
-    /// The locals the cases of a run loop may take, in the units of <c>BodyEmitter.WindowLocals</c>: the JIT inlines
-    /// nothing more into a method with 512 locals, and what it leaves out last is a call that takes the cursor's
-    /// address, which keeps the cursor in memory for every element. Loops of eight kinds of bodies reached that at 120
-    /// units and more, counted with <see cref="TypeTestLocals"/> and <see cref="FixedBodyLocals"/>.
+    /// The locals the cases of a run loop may take (<see cref="FlatRules.WriteLocals"/>): past the JIT's limit for one
+    /// method (<c>FlatRules.MaxLocals</c>) what it leaves out last is a call that takes the cursor's address, which keeps
+    /// the cursor in memory for every element. Loops of eight kinds of bodies reached that at 480 and more, counted with
+    /// <see cref="TypeTestLocals"/> and <see cref="FixedBodyLocals"/>.
     /// </summary>
-    private const int MaxRunLocals = 112;
+    private const int MaxRunLocals = 448;
 
-    /// <summary>What a case of a chain takes for its type test: 88 units of bodies fit beside 24 of them, not beside 32.</summary>
-    private const int TypeTestLocals = 2;
+    /// <summary>What a case of a chain takes for its type test: bodies of 352 fit beside 96 of these, not beside 128.</summary>
+    private const int TypeTestLocals = 8;
 
     /// <summary>What a fixed-size body takes, which is always inlined.</summary>
-    private const int FixedBodyLocals = 4;
+    private const int FixedBodyLocals = 16;
 
     /// <summary>The fewest values of a flat root's run its run loop hands to the flat kernels (EmitWriteFlat).</summary>
     private const int FlatRunLength = 16;

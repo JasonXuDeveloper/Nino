@@ -1,11 +1,13 @@
 // deserializeInto over generated code (test/generated/Nino.Conformance.ts): objects read in place, arrays keeping
-// their storage, maps and sets cleared, polymorphic members reused only for the same class, failed reads.
+// their storage (those of a fixed length too, which are written with that length only), maps and sets cleared,
+// polymorphic members reused only for the same class, failed reads.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { deserialize, deserializeInto, NinoError, serialize } from "../src/nino.ts";
 import {
-  BlueLink, Inner, IntMap, IntMapCodec, Middle, Outer, OuterCodec, Point, PointList, PointListCodec, RedLink,
-  RedLinkCodec, TolerantChain, TolerantChainCodec,
+  BlueLink, BufferedLabel, BufferedLabelCodec, FixedBuffers, FixedBuffersCodec, Inner, IntMap, IntMapCodec, KeyedBuffers,
+  KeyedBuffersCodec, Middle, Outer, OuterCodec, Point, PointList, PointListCodec, RedLink, RedLinkCodec, TolerantChain,
+  TolerantChainCodec,
 } from "./generated/Nino.Conformance.ts";
 
 function point(x: number, y: number): Point {
@@ -45,6 +47,44 @@ describe("deserializeInto", () => {
     deserializeInto(PointListCodec, serialize(PointListCodec, list(10)), target);
     assert.deepEqual(target, list(10));
     assert.equal(target.Values, values);
+  });
+
+  it("fills an array of a fixed length, and makes a new one only for another length", () => {
+    const label = (values: number[], flags: boolean[]) =>
+      Object.assign(new BufferedLabel(), { Id: 1, Values: Int16Array.from(values), Name: "n", Flags: flags });
+    const data = serialize(BufferedLabelCodec, label([1, -2, 3], [true, false]));
+    const target = label([7, 8, 9], [false, true]);
+    const { Values, Flags } = target;
+    deserializeInto(BufferedLabelCodec, data, target);
+    assert.deepEqual(target, label([1, -2, 3], [true, false]));
+    assert.equal(target.Values, Values);
+    assert.equal(target.Flags, Flags);
+    Object.assign(target, { Values: new Int16Array(4), Flags: [] });
+    deserializeInto(BufferedLabelCodec, data, target);
+    assert.deepEqual(target, label([1, -2, 3], [true, false]));
+
+    const keyed = Object.assign(new KeyedBuffers(), { Values: Int32Array.of(4, 5, 6) });
+    const kept = new KeyedBuffers(), { Values: buffer } = kept;
+    deserializeInto(KeyedBuffersCodec, serialize(KeyedBuffersCodec, keyed), kept);
+    assert.deepEqual(kept, keyed);
+    assert.equal(kept.Values, buffer);
+  });
+
+  it("refuses to write an array of a fixed length with any other", () => {
+    const wrong: [RegExp, (v: FixedBuffers) => void][] = [
+      [/an array of 2 elements in a field that holds 3\./, (v) => { v.Label.Values = new Int16Array(2); }],
+      [/an array of 4 elements in a field that holds 3\./, (v) => { v.Raw.Values = new Int16Array(4); }],
+      [/an array of 0 elements in a field that holds 2\./, (v) => { v.Raw.Flags = []; }],
+      [/an array of 3 elements in a field that holds 2\./, (v) => { v.Label.Flags.push(true); }],
+      [/an array of 81 elements in a field that holds 80\./, (v) => { v.Long.Hash = new Uint8Array(81); }],
+      [/an array of 1 elements in a field that holds 3\./, (v) => { v.Keyed.Values = new Int32Array(1); }],
+    ];
+    for (const [message, change] of wrong) {
+      const value = new FixedBuffers();
+      serialize(FixedBuffersCodec, value);
+      change(value);
+      assert.throws(() => serialize(FixedBuffersCodec, value), (e) => e instanceof NinoError && message.test(e.message), String(message));
+    }
   });
 
   it("clears a map before filling it", () => {

@@ -169,8 +169,8 @@ ranges](#value-ranges).
   - Leave a value that already takes one load and one store alone. The five-field tuple (29 bytes on the wire, 32 in
     memory) is read with a load folded into one `vpand` and a store per value, the store count of the competitors'
     memmove: one cycle a value on Haswell, which stores once a cycle. The rest of the case is the allocation and where
-    the stores fall: every value of a multiple of 16 bytes lies as its array starts, so `FirstAligned` finds none on a
-    boundary. Bare loops of 1,000 on local Arm64, cycles with the allocation: the lane loop 2,591, its strides without
+    the stores fall: every value of a multiple of 16 bytes lies as its array starts, so a run has no value to start on
+    a boundary (`NinoBlockCollections.Aligns` is false). Bare loops of 1,000 on local Arm64, cycles with the allocation: the lane loop 2,591, its strides without
     the masks 2,549, those with the stores on 16-byte boundaries 2,148 and 8 bytes past them 2,579, memmove 2,019. The
     masks are free; the split stores are 17 %. Not built: lane groups that start inside a value, as the AVX-512 reads
     do (`NinoPhase8`) (#587).

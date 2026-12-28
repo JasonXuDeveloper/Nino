@@ -31,8 +31,10 @@ namespace Nino.Benchmark
                 return 0;
             }
 
+#if !NINO_BENCH_LEGACY // Leaves cases out, so not every message has its contract.
             foreach (var file in ProtoFile.All)
                 file.Check();
+#endif
 #endif
             if (args.Contains("--verify"))
                 return Verify.Run();

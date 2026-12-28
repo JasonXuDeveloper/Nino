@@ -49,10 +49,12 @@ internal static class FormatterEmitter
             iface += $", {CoreCompilerServices}INinoRawFormatter";
         if (m.RawBody || m.FixedBody)
             iface += $", {CoreCompilerServices}INinoRawBodyFormatter<{t}>";
-        iface += CursorBodyMarker(m);
+        iface += BodyMarkers(m);
 
-        // Partial where NinoGen.Dispatch.g.cs adds its dispatch: every class that dispatches its subtypes.
-        w.Open($"internal {(m.DispatchesSubtypes ? "partial " : "")}struct {self} : {iface}{m.FormatterConstraints}");
+        // Partial where NinoGen.Dispatch.g.cs adds its dispatch: every class that dispatches its subtypes. Unsafe where it
+        // names a fixed-size buffer, which its type's assembly must allow anyway.
+        string modifiers = m.DispatchesSubtypes ? "partial " : m.Members.Any(static x => x.BufferOf != null) ? "unsafe " : "";
+        w.Open($"internal {modifiers}struct {self} : {iface}{m.FormatterConstraints}");
         if (m.Kind == FormatterKind.Union)
         {
             EmitTypeId(w, m);
@@ -237,6 +239,7 @@ internal static class FormatterEmitter
         if (!m.IsGeneric)
             AccessorEmitter.EmitUnsafeAccessors(w, m, aliases);
         AccessorEmitter.EmitInterfaceAccessors(w, m);
+        AccessorEmitter.EmitBuffers(w, m);
 
         w.Close();
     }
@@ -358,9 +361,16 @@ internal static class FormatterEmitter
         }
         ForwardWriteBody(w, m, names, m.TopInline ? "__WriteBodyInline" : null);
         ForwardReadBody(w, m, names, m.ReadTopInline ? "__ReadBodyInline" : null);
-        if (m.Flat is { NestOnly: false })
+        if (m.HasFlatHooks)
             FlatEmitter.EmitHooks(w, m, names, top);
         EmitRawRun(w, m, names);
+        if (m.FixedSize)
+        {
+            // An array of them is written straight into its result (NinoFlatRuns.WriteSized).
+            w.Line($"public int FixedSize => default({m.Self}).FixedSize;");
+            w.Line(names.Inline);
+            w.Line($"public void WriteFixed(in {t} value, ref byte destination) => default({m.Self}).WriteFixed(in value, ref destination);");
+        }
         EmitPrefetch(w, m, names, twin: true);
         w.Close();
     }
@@ -371,13 +381,14 @@ internal static class FormatterEmitter
     /// </summary>
     private static void OpenTwin(CodeWriter w, TypeModel m, FormatterNames names, string name, string interfaces)
     {
-        w.Open($"internal struct {name} : {interfaces}{CursorBodyMarker(m)}");
+        w.Open($"internal struct {name} : {interfaces}{BodyMarkers(m)}");
         EmitTypeId(w, m);
         EmitDeferral(w, m, names, forwardCreate: true, cursorRow: name == TopTwinName && IsCursorRow(m));
     }
 
-    private static string CursorBodyMarker(TypeModel m) =>
-        m.CursorBody ? $", {CoreCompilerServices}INinoCursorBody" : "";
+    private static string BodyMarkers(TypeModel m) =>
+        (m.CursorBody ? $", {CoreCompilerServices}INinoCursorBody" : "") +
+        (m.FixedRunBody ? $", {CoreCompilerServices}INinoFixedBody" : "");
 
     private static bool IsCursorRow(TypeModel m) =>
         !m.TrackReferences && !m.Depth.Nests && !m.IsCollection && m.Inheritance.BaseMemberCount == 0 &&
@@ -458,9 +469,10 @@ internal static class FormatterEmitter
 
     internal static bool HasRawRun(TypeModel m) => m.Kind == FormatterKind.SealedClass && m.RawBodyFields;
 
+    /// <summary>The run hooks of a raw class without a chain (<see cref="TypeModel.Flat"/>), whose own are the flat ones.</summary>
     private static void EmitRawRun(CodeWriter w, TypeModel m, FormatterNames names)
     {
-        if (!HasRawRun(m))
+        if (!HasRawRun(m) || m.Flat != null)
             return;
 
         string run = $"{CoreCompilerServices}NinoRun";

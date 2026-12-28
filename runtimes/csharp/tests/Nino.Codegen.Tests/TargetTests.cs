@@ -45,6 +45,12 @@ namespace Nino.Codegen.Tests
             // The closed types slots do hold (MoreOpen<int> in OpenUse's slot of Open<int>) have codecs; Box<int> none.
             StringAssert.Contains(go, "typeV0 = newMoreOpenCodec(");
             Assert.IsFalse(GoClosedBoxCodec().IsMatch(go));
+            // Struct tags find a slot's types in the runtime's registry: the same types are registered.
+            string registered = go.Substring(go.IndexOf("func NinoRegisterTypes() error {", StringComparison.Ordinal));
+            StringAssert.Contains(registered, "\t\t(*MoreOpen[int32])(nil),\n");
+            StringAssert.Contains(registered, "\t\tThingStruct{},\n");
+            Assert.IsFalse(registered.Contains("Box[", StringComparison.Ordinal));
+            Assert.IsFalse(registered.Contains("\t\tRecursive{}", StringComparison.Ordinal), "a type no slot holds");
             var (ts, _) = Run("ts", "Nino.Codegen.Tests.ts");
             StringAssert.Contains(ts, "interface Box$Codecs<T> {\n  p0: NinoCodec<T>;\n  self: NinoCodec<Box<T> | null>;\n}");
             Assert.IsFalse(ts.Contains("= Box$codecs<", StringComparison.Ordinal));
@@ -87,7 +93,9 @@ namespace Nino.Codegen.Tests
             foreach (var (lang, file) in new[] { ("go", "nino_types.go"), ("rust", "nino_types.rs"), ("ts", "Nino.Codegen.Tests.ts") })
             {
                 var (text, output) = Run(lang, file);
-                StringAssert.Contains(output, "System.Runtime.Intrinsics.Vector256`1");
+                string language = lang == "go" ? "Go" : lang == "rust" ? "Rust" : "TypeScript";
+                StringAssert.Contains(output, $"NINOGEN002: Shapes.Simd is not written to {language}: " +
+                    $"System.Runtime.Intrinsics.Vector256<System.Int32> has no {language} form: it is a SIMD vector.");
                 Assert.IsFalse(text.Contains("Simd", StringComparison.Ordinal), lang);
             }
         }
@@ -126,17 +134,6 @@ namespace Nino.Codegen.Tests
             StringAssert.Contains(rust, "pub type MaybeLong = Option<i64>;");
             StringAssert.Contains(rust, "\"System.Collections.Generic.List<System.Int32>\" => f.visit::<Ints>(),");
 
-            // The other collections Nino.Core writes as a sequence or a map are roots too; a root whose formatter
-            // nino-gen does not model (a Stack, which .NET writes from its top) is left out with a warning.
-            var (others, output) = Run("go", "nino_types.go", "--roots",
-                "Queue=System.Collections.Generic.Queue<System.Int32>;" +
-                "Sorted=System.Collections.Generic.SortedDictionary<System.Int32,System.String>;" +
-                "Stack=System.Collections.Generic.Stack<System.Int32>");
-            StringAssert.Contains(others, "func ReadQueue(r *nino.Reader) []int32 {");
-            StringAssert.Contains(others, "func ReadSorted(r *nino.Reader) []nino.Entry[int32, *string] {");
-            StringAssert.Contains(output, "root Stack (System.Collections.Generic.Stack<System.Int32>) is not written to Go");
-            Assert.IsFalse(others.Contains("ReadStack", StringComparison.Ordinal));
-
             // A root met after the model is built gets the types its slots hold (Based<int>'s subtype).
             var (based, _) = Run("go", "nino_types.go", "--roots", "Baseds=Shapes.Generic.Based<System.Int32>[]");
             StringAssert.Contains(based, "func ReadBaseds(r *nino.Reader) []Based[int32] {");
@@ -144,6 +141,74 @@ namespace Nino.Codegen.Tests
 
             var (none, _) = Run("go", "nino_types.go");
             Assert.IsFalse(none.Contains("ReadInts", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// A root may be any type Nino.Core writes: what nothing with a layout holds is declared for it, in every
+        /// language. One it writes with a formatter nino-gen does not know is left out with its reason.
+        /// </summary>
+        [TestMethod]
+        public void EveryTargetWritesRootsOfTypesWithoutALayout()
+        {
+            const string roots =
+                "Vectors=System.Numerics.Vector4[];MaybeInts=System.Nullable<System.Int32>[,];" +
+                "Memory=System.Memory<System.Int32>;Stack=System.Collections.Generic.Stack<System.Int32>;" +
+                "Queue=System.Collections.Generic.Queue<System.Int32>;" +
+                "Sorted=System.Collections.Generic.SortedDictionary<System.Int32,System.String>;" +
+                "Spots=InspectSamples.Spot[];Root=InspectSamples.Folders;Odds=InspectSamples.Odd;" +
+                "Varints=InspectSamples.Varint[]";
+            foreach (var (lang, file, expected) in new[]
+                     {
+                         ("go", "nino_types.go", new[]
+                         {
+                             "func ReadVectors(r *nino.Reader) []Vector4 {",
+                             "func ReadMaybeInts(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {",
+                             "func ReadMemory(r *nino.Reader) []int32 {",
+                             "func ReadStack(r *nino.Reader) []int32 {",
+                             "func ReadQueue(r *nino.Reader) []int32 {",
+                             "func ReadSorted(r *nino.Reader) []nino.Entry[int32, *string] {",
+                             "func ReadSpots(r *nino.Reader) []Spot {", "type Side int16",
+                             "func ReadRoot(r *nino.Reader) []nino.Entry[string, Folders] {",
+                             "type Folders []nino.Entry[string, Folders]",
+                             "func ReadOdds(r *nino.Reader) [][]Odd {", "type Odd [][]Odd",
+                         }),
+                         ("rust", "nino_types.rs", new[]
+                         {
+                             "pub type Vectors = Option<Vec<Vector4>>;",
+                             "pub type MaybeInts = Option<nino::Grid<nino::NullableSlot<i32>, 2>>;",
+                             "pub type Memory = Option<Vec<i32>>;", "pub type Stack = Option<Vec<i32>>;",
+                             "pub type Queue = Option<Vec<i32>>;",
+                             "pub type Sorted = Option<indexmap::IndexMap<i32, Option<String>>>;",
+                             "pub type Spots = Option<Vec<Spot>>;", "pub struct Side;",
+                             "pub type Root = Option<indexmap::IndexMap<String, Option<Folders>>>;",
+                             "pub struct Folders(pub indexmap::IndexMap<String, Option<Folders>>);",
+                             "pub type Odds = Option<Vec<Option<Vec<Option<Odd>>>>>;",
+                             "pub struct Odd(pub Vec<Option<Vec<Option<Odd>>>>);",
+                         }),
+                         ("ts", "Nino.Codegen.Tests.ts", new[]
+                         {
+                             "export const VectorsCodec: NinoCodec<Vector4[] | null> = {",
+                             "export const MaybeIntsCodec: NinoCodec<NinoGrid$<NullableSlot<number>[]> | null> = {",
+                             "export const MemoryCodec: NinoCodec<number[] | null> = {",
+                             "export const StackCodec: NinoCodec<number[] | null> = {",
+                             "export const QueueCodec: NinoCodec<number[] | null> = {",
+                             "export const SortedCodec: NinoCodec<Map<number, string | null> | null> = {",
+                             "export const SpotsCodec: NinoCodec<Spot[] | null> = {", "export const Side = {",
+                             "export const RootCodec: NinoCodec<Map<string | null, Folders | null> | null> = {",
+                             "export type Folders = Map<string | null, Folders | null>;",
+                             "export const OddsCodec: NinoCodec<((Odd | null)[] | null)[] | null> = {",
+                             "export type Odd = ((Odd | null)[] | null)[];",
+                         }),
+                     })
+            {
+                var (text, output) = Run(lang, file, "--roots", roots);
+                foreach (string part in expected)
+                    StringAssert.Contains(text, part);
+                StringAssert.Contains(output, "NINOGEN002: root Varints (InspectSamples.Varint[]) is not written to ");
+                StringAssert.Contains(output, "InspectSamples.Varint is written by InspectSamples.VarintFormatter, a " +
+                                              "formatter whose bytes nino-gen does not know.");
+                Assert.IsFalse(text.Contains("Varint", StringComparison.Ordinal), lang);
+            }
         }
 
         /// <summary>A class and a generic class of one name and namespace (Twin, Twin&lt;T&gt;) get two names.</summary>
@@ -295,6 +360,29 @@ namespace Nino.Codegen.Tests
             foreach (string output in new[] { rustOutput, goOutput })
                 Assert.IsFalse(output.Contains("Nullable", StringComparison.Ordinal), output);
             Assert.IsFalse(tsOutput.Contains("NullableSlots", StringComparison.Ordinal), tsOutput);
+        }
+
+        /// <summary>
+        /// A field that always holds so many values is the language's own array of that length: an array type in Go and
+        /// Rust, and in TypeScript an array the class starts with, whose objects are not shared, refused when written
+        /// with another length. Only a value a language has no form for leaves its type out.
+        /// </summary>
+        [TestMethod]
+        public void RepeatedFieldsAreArraysOfTheirLengthInEveryLanguage()
+        {
+            var (go, _) = Run("go", "nino_types.go");
+            foreach (string field in new[] { "Item +\\[40\\]Gappy", "Item +\\[40\\]nino\\.DateTime", "Item +\\[40\\]nino\\.DateOnly", "Done +\\[80\\]bool" })
+                Assert.IsTrue(Regex.IsMatch(go, "\n\t" + field + " "), field);
+            var (rust, _) = Run("rust", "nino_types.rs");
+            foreach (string field in new[] { "item: [Gappy; 40]", "item: [nino::DateTime; 40]", "item: [nino::DateOnly; 40]", "done: [bool; 80]" })
+                StringAssert.Contains(rust, "\n    pub " + field + ",\n");
+            var (ts, output) = Run("ts", "Nino.Codegen.Tests.ts");
+            StringAssert.Contains(ts, "\n  item: Gappy[] = Array.from({ length: 40 }, () => new Gappy());\n");
+            StringAssert.Contains(ts, "\n  item: Date[] = Array.from({ length: 40 }, () => new Date(");
+            StringAssert.Contains(ts, "\n  done: boolean[] = new Array<boolean>(80).fill(false);\n");
+            StringAssert.Contains(ts, "\n  if (values.length !== 80) throw w.wrongLength(values.length, 80);\n");
+            StringAssert.Contains(output, "NINOGEN002: Shapes.DayFields is not written to TypeScript: System.DateOnly (raw(4)) has no TypeScript form");
+            Assert.IsFalse(output.Contains("LongFields", StringComparison.Ordinal), output);
         }
 
         [TestMethod]
@@ -495,17 +583,15 @@ namespace Nino.Codegen.Tests
                 File.Delete(path);
             }
         }
+
         [TestMethod]
-        public void EveryTargetLeavesOutGenericUnionsAndTupleCases()
+        public void EveryTargetLeavesOutGenericUnions()
         {
             foreach (var (lang, file) in new[] { ("go", "nino_types.go"), ("rust", "nino_types.rs"), ("ts", "Nino.Codegen.Tests.ts") })
             {
                 var (text, output) = Run(lang, file);
                 StringAssert.Contains(output, "NINOGEN002: Shapes.Either`1 is not written");
                 StringAssert.Contains(output, "a generic C# union is not supported");
-                StringAssert.Contains(output, "NINOGEN002: Shapes.TupleCase is not written");
-                StringAssert.Contains(output, "whose encoding in a union case is not published");
-                Assert.IsFalse(text.Contains("TupleCase", StringComparison.Ordinal), lang);
                 Assert.IsFalse(text.Contains("Either", StringComparison.Ordinal), lang);
             }
         }
@@ -532,9 +618,10 @@ namespace Nino.Codegen.Tests
             StringAssert.Contains(ts, "  switch (v.case) {");
             Assert.IsFalse(ts.Contains("PickObject", StringComparison.Ordinal), "no object member: no class for one");
             var (go, _) = Run("go", "nino_types.go");
-            StringAssert.Contains(go, "type Pick interface {\n\tisPick()\n}");
+            StringAssert.Contains(go, "\tNinoUnionCase() string\n\tisPick()\n}");
             // A generated class is the case itself; a byte and a raw struct are held by a struct of their own.
             StringAssert.Contains(go, "func (*Empty) isPick() {");
+            StringAssert.Contains(go, "func (*Empty) NinoUnionCase() string {\n\treturn \"Shapes.Empty\"\n}");
             StringAssert.Contains(go, "type PickByte struct {\n\tValue uint8");
             StringAssert.Contains(go, "func (PickByte) isPick() {");
             StringAssert.Contains(go, "func (*PickPickPair) isPick() {");

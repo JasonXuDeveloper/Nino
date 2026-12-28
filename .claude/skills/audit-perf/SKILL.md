@@ -3,6 +3,7 @@ name: audit-perf
 description: "Find the next performance win in Nino (.NET, Unity/Burst, Go, Rust, TypeScript) - gaps against MemoryPack, MessagePack, protobuf-net and each language's competitors per CPU, work that is not needed, SIMD beyond strings, and the plan to prove each; measuring is benchmark, the techniques and the diagnosis of a case that got slower than main are optimize and optimize-runtimes. Use for a performance round, when Nino trails a competitor in a case, or when asked to optimize further. Triggers: performance round, gap, MemoryPack, MessagePack, protobuf-net, rmp-serde, msgpackr, competitor, trails, beat, lead every case, 性能, 反超, 领先, 差距, 输给, 还能优化吗, 还能更快吗."
 metadata:
   internal: true
+  triggers: "还有什么慢, 慢的, 持平, 继续优化, 更快的做法, LuminPack, 超越, 比它们慢, 落后"
 ---
 
 # Performance
@@ -37,6 +38,17 @@ owns the search; measuring is `benchmark`, the code-level techniques are `optimi
    holding only that trick, taken when its condition holds and falling back to the shared path otherwise, never
    written into the shared loop and never a second copy of the whole path. Where the shared path does not exist yet,
    build it first (#355 before the rest of #305), so the extra layers have one base to sit on.
+   Look first where #355's gains came from (the techniques are `optimize`'s and
+   `storage-layer`'s):
+   - work done per element that a run needs once: length and room checks, reservations, layout and type tests, a
+     table's growth (#602, #604, #612, #613);
+   - the reader's or writer's position kept in registers across a run, not in the caller's struct (#603, #608);
+   - neighbouring fields moved as one block, and a check done inside the copy instead of a second pass (#593, #594,
+     #598);
+   - the final storage at its exact size, filled in place, without a buffer between (#606, #613);
+   - a call per element in code shared over classes, and bodies past the JIT's 512 locals, split (#612, #613).
+   **Prove that a gap is real before working on it**: the same case on several CPUs (one loss of 10 % existed on
+   Haswell alone, which no runner has), with payloads that change (`benchmark`), and in a process of its own.
 1. **Read first.** What does the code do now, what would change, which benchmark shows it, what did earlier attempts
    find (commit messages of reverted tries)? Look up the technique in `optimize` or
    `optimize-runtimes` before inventing one.

@@ -1121,13 +1121,9 @@ namespace Nino.Core.Internal
             WidenText(ref source, ref destination, n, ascii: false);
 
         /// <summary>
-        /// As <see cref="WidenVector"/> for bytes that must be ASCII (UTF-8 of a byte per char), in the same pass: false,
-        /// the chars then meaningless, where one is not.
+        /// As <see cref="WidenVector"/>, inline; with <paramref name="ascii"/> (a constant) false, the chars then
+        /// meaningless, where a byte is not ASCII (UTF-8 of a byte per char), found in the same pass.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool WidenAsciiVector(ref byte source, ref ushort destination, nuint n) =>
-            WidenText(ref source, ref destination, n, ascii: true);
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool WidenText(ref byte source, ref ushort destination, nuint n, bool ascii)
         {

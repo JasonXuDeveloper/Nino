@@ -2,6 +2,7 @@ package nino
 
 import (
 	"cmp"
+	"math"
 	"reflect"
 	"slices"
 	"unsafe"
@@ -43,7 +44,7 @@ func (b *builder) slice(c *codec) error {
 		return err
 	}
 	c.elem = e
-	if b.fast && littleEndian && (e.kind == kInt || e.kind == kUint || e.kind == kFloat32 || e.kind == kFloat64) {
+	if b.fast && littleEndian && e.isNumber() {
 		c.kind = kPrimSlice
 		size := e.size
 		c.read = func(r *Reader, v reflect.Value) {
@@ -139,17 +140,66 @@ func (b *builder) slice(c *codec) error {
 	return nil
 }
 
-// slotOf: the codec of the nino.NullableSlot[T] et, the element of the collection t (a slice, or a set's key), and
-// of its value.
-func (b *builder) slotOf(t, et reflect.Type) (slot, value *codec, err error) {
-	if value, err = b.codec(et.Field(1).Type, variantDefault, nil); err != nil {
-		return nil, nil, err
+// array: a [N]T, what an inline array's elements and a fixed-size buffer are: N raw values one after another, with no
+// length (spec §5.2). A T? among them is its slot, a nino.NullableSlot[T], as in a sequence.
+func (b *builder) array(c *codec) error {
+	t := c.typ
+	et, n := t.Elem(), t.Len()
+	var e *codec
+	var err error
+	if isNullableSlotType(et) {
+		e, err = b.slotOf(t, et)
+	} else {
+		e, err = b.codec(et, variantDefault, nil)
+	}
+	if err != nil {
+		return err
+	}
+	if e.align == 0 {
+		return typeErr(t, "an array holds raw values (numbers, dates, raw structs, nino.NullableSlot), not %s: use a slice", et)
+	}
+	if n == 0 || n > math.MaxInt32/e.size {
+		return typeErr(t, "%d values: an array holds at least one value and less than 2 GB", n)
+	}
+	size := n * e.size
+	c.kind, c.elem, c.size, c.align, c.min = kArray, e, size, e.align, size
+	if b.fast && littleEndian && e.isNumber() {
+		c.read = func(r *Reader, v reflect.Value) {
+			copy(unsafe.Slice((*byte)(unsafe.Pointer(v.UnsafeAddr())), size), r.Take(size))
+		}
+		c.write = func(w *Writer, v reflect.Value) {
+			copy(w.Extend(size), unsafe.Slice((*byte)(unsafe.Pointer(v.UnsafeAddr())), size))
+		}
+		return nil
+	}
+	c.read = func(r *Reader, v reflect.Value) {
+		if len(r.buf) < size {
+			r.eof()
+			return
+		}
+		for i := 0; i < n && r.err == nil; i++ {
+			e.read(r, v.Index(i))
+		}
+	}
+	c.write = func(w *Writer, v reflect.Value) {
+		for i := 0; i < n && w.err == nil; i++ {
+			e.write(w, v.Index(i))
+		}
+	}
+	return nil
+}
+
+// slotOf: the codec of the nino.NullableSlot[T] et, the element of the collection t (a slice, an array, or a set's
+// key).
+func (b *builder) slotOf(t, et reflect.Type) (*codec, error) {
+	value, err := b.codec(et.Field(1).Type, variantDefault, nil)
+	if err != nil {
+		return nil, err
 	}
 	if !value.rawCapable() || value.kind == kDTO {
-		return nil, nil, typeErr(t, "a NullableSlot holds a raw value (a number, a date, a raw struct), not %s", value.typ)
+		return nil, typeErr(t, "a NullableSlot holds a raw value (a number, a date, a raw struct), not %s", value.typ)
 	}
-	slot, err = b.slot(et, value)
-	return slot, value, err
+	return b.slot(et, value)
 }
 
 // stride: a sequence of T? of a raw T (spec §6.2: T?[], List<T?>, Queue<T?>, ...), a slice of
@@ -158,12 +208,12 @@ func (b *builder) slotOf(t, et reflect.Type) (slot, value *codec, err error) {
 func (b *builder) stride(c *codec) error {
 	t := c.typ
 	et := t.Elem()
-	e, value, err := b.slotOf(t, et)
+	e, err := b.slotOf(t, et)
 	if err != nil {
 		return err
 	}
 	stride := e.size
-	c.kind, c.elem, c.size, c.min = kStride, value, stride, 4
+	c.kind, c.elem, c.min = kStride, e, 4
 	if f, ok := blockSlices[et]; ok && b.fast {
 		// Slots of numbers on the unsafe path: one block, as generated code reads and writes them.
 		c.read, c.write = f()
@@ -205,7 +255,7 @@ func (b *builder) mapCodec(c *codec) error {
 	var err error
 	if set && isNullableSlotType(kt) {
 		// A set of T? of a raw T (HashSet<T?>): its elements are slots, as in every sequence.
-		kc, _, err = b.slotOf(t, kt)
+		kc, err = b.slotOf(t, kt)
 	} else {
 		kc, err = b.codec(kt, variantDefault, nil)
 	}

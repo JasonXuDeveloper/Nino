@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Nino.Core;
 
 // Raw positional classes use the same item and layout proof for their own body and when nested in a flat chain.
@@ -26,13 +28,82 @@ namespace Nino.UnitTests.Subset.FieldBlocks
         public bool B;
     }
 
-    /// <summary>Fields the runtime reorders (CoreCLR puts the long first): written field by field.</summary>
+    /// <summary>Fields the runtime reorders (CoreCLR puts the long first): B and C are a block, A is beside it.</summary>
     [NinoType]
     public sealed class FieldBlockReordered
     {
         public byte A;
         public long B;
         public int C;
+    }
+
+    /// <summary>
+    /// Each field larger than the one before it: CoreCLR lays no two out as the body does, so the body is written field
+    /// by field.
+    /// </summary>
+    [NinoType]
+    public sealed class FieldBlockAscending
+    {
+        public byte A;
+        public short B;
+        public int C;
+        public long D;
+    }
+
+    /// <summary>
+    /// A body CoreCLR splits: Id to Flag are a block that ends with a bool, Stamp and Last lie elsewhere, At and Key are
+    /// a block that starts with a value Untrusted mode checks.
+    /// </summary>
+    [NinoType]
+    public sealed class FieldBlockSplit
+    {
+        public int Id;
+        public float Scale;
+        public short Code;
+        public bool Flag;
+        public long Stamp;
+        public bool Last;
+        public DateTime At;
+        public Guid Key;
+    }
+
+    /// <summary><see cref="FieldBlockSplit"/> with a callback: no blocks, the same bytes.</summary>
+    [NinoType]
+    public sealed class FieldBlockSplitTwin
+    {
+        [NinoOnSerializing]
+        internal void Writing() { }
+
+        public int Id;
+        public float Scale;
+        public short Code;
+        public bool Flag;
+        public long Stamp;
+        public bool Last;
+        public DateTime At;
+        public Guid Key;
+    }
+
+    /// <summary>
+    /// Runs of raw classes as members, each level nested in the one before it. The data after a run holds its longest
+    /// form, though values in it are null.
+    /// </summary>
+    [NinoType]
+    public sealed class FieldBlockRuns
+    {
+        public FieldBlockSplit[] Items;
+        public List<FieldBlockSplit> List;
+        public long[] Tail;
+        public FieldBlockRuns Next;
+    }
+
+    [NinoType]
+    public sealed class FieldBlockRunsTwin
+    {
+        public FieldBlockSplitTwin[] Items;
+        public List<FieldBlockSplitTwin> List;
+        public long[] Tail;
+        public FieldBlockRunsTwin Next;
     }
 
     /// <summary>A raw struct with padding: its value is never copied as it lies in memory.</summary>
@@ -46,6 +117,15 @@ namespace Nino.UnitTests.Subset.FieldBlocks
     public sealed class FieldBlockHoldsPadded
     {
         public int Id;
+        public FieldBlockPadded Value;
+    }
+
+    /// <summary>A padded value beside a block (Id and Count): its padding is cleared, the block copied.</summary>
+    [NinoType]
+    public sealed class FieldBlockBesidePadded
+    {
+        public int Id;
+        public int Count;
         public FieldBlockPadded Value;
     }
 

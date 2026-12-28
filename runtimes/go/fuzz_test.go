@@ -157,7 +157,7 @@ func fuzzOp(t *testing.T, op byte, r *Reader, w *Writer) {
 			return len(readMap(b, 5, (*Reader).I32, (*Reader).String)) == len(v)
 		})
 	case 18:
-		s, ok := r.ReadShape(2+int(r.U8()%3), 4)
+		s, ok := r.ReadShape(2+int(r.U8()%31), 4)
 		if ok {
 			items := make([]int32, s.Total)
 			ReadPrimitivesInto(r, items)

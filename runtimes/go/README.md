@@ -82,8 +82,8 @@ tracked objects are read new. On a failure the value holds what was read before 
 | Primitives | `Bool`, `U8`...`I64`, `I128`, `U128`, `F32`, `F64`, `Char`, `Half` |
 | BCL values | `Decimal`, `Guid`, `DateTime`, `TimeSpan`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `BigInteger` (`*big.Int`), `Version` |
 | Strings | `String`, `NullableString`, `StringPtr` (default encoding); `UTF8`, `NullableUTF8`, `UTF8Ptr` (`[NinoUtf8]`); `UTF16` (code units) |
-| Raw runs | `Reader.Take(n)`, `Writer.Extend(n)` / `ExtendZero(n)`, `BoolAt` for a bool inside a raw struct |
-| Collections | `Length`, `ByteArray`, `ReadPrimitives` / `WritePrimitives` (one block copy), `WriteStrings` / `WriteStringPtrs`, `ReadBools`, `ReadBlock` (dates, decimals, Guids, 128-bit integers: one block copy, then checked), `ReadNullableSlots` / `WriteNullableSlots` (a sequence of `T?` of a number: one block), `ReadNinoNullables` / `WriteNinoNullables` (`NinoNullable<T>` of a number: one block), `CheckUniqueKeys`, `CheckUniqueValues` and `CheckUniqueStrings` (the duplicate check for the pairs or set elements read by your own loop, `CheckUniqueStrings` for a set of nullable strings: numbers and strings compared as .NET compares them, a NaN equal to every NaN, a `nino.NullableSlot` of a number as .NET's `Nullable<T>` (two nulls equal: `CheckUniqueValues` over the slots of a `HashSet<T?>`), in a seeded table of the reader's own, no map), `ReadPrimitiveEntries` (dictionaries of primitive keys and values: one block copy on little-endian hosts where a pair has no padding), `ReadPrimitiveMap` (the same into a Go map: one bounds check for the block, no call per pair), `ReadRaw` (raw structs whose Go memory is their bytes: one block copy on little-endian hosts), `ReadShape` (multi-dimensional arrays) and their writers. Other collections are loops of your own with a direct call per element, as nino-gen writes them (`internal/sample/loops.go`); the helpers that took each element's code as a function value (`ReadSlice`, `ReadMap`, `ReadEntries`, `ReadSet`, `ReadUnique`, `ReadUniqueEntries`, `ReadFixed` and their writers, `WritePrimitivesRaw`, `ReadPrimitivesInto`, `ReadSealedInto`) were removed in 4.0.0-rc.8 |
+| Raw runs | `Reader.Take(n)`, `Writer.Extend(n)` / `ExtendZero(n)`, `BoolAt` for a bool inside a raw struct, `PrimitivesAt` / `PutPrimitives` for an array of numbers inside one (one block copy) |
+| Collections | `Length`, `ByteArray`, `ReadPrimitives` / `WritePrimitives` (one block copy), `ReadPrimitivesInto` / `WritePrimitivesRaw` (the same without a length, for a member that is an array), `WriteStrings` / `WriteStringPtrs`, `ReadBools`, `ReadBlock` (dates, decimals, Guids, 128-bit integers: one block copy, then checked), `ReadNullableSlots` / `WriteNullableSlots` (a sequence of `T?` of a number: one block), `ReadNinoNullables` / `WriteNinoNullables` (`NinoNullable<T>` of a number: one block), `CheckUniqueKeys`, `CheckUniqueValues` and `CheckUniqueStrings` (the duplicate check for the pairs or set elements read by your own loop, `CheckUniqueStrings` for a set of nullable strings: numbers and strings compared as .NET compares them, a NaN equal to every NaN, a `nino.NullableSlot` of a number as .NET's `Nullable<T>` (two nulls equal: `CheckUniqueValues` over the slots of a `HashSet<T?>`), in a seeded table of the reader's own, no map), `ReadPrimitiveEntries` (dictionaries of primitive keys and values: one block copy on little-endian hosts where a pair has no padding), `ReadPrimitiveMap` (the same into a Go map: one bounds check for the block, no call per pair), `ReadRaw` (raw structs whose Go memory is their bytes: one block copy on little-endian hosts), `ReadShape` (multi-dimensional arrays) and their writers. Other collections are loops of your own with a direct call per element, as nino-gen writes them (`internal/sample/loops.go`); the helpers that took each element's code as a function value (`ReadSlice`, `ReadMap`, `ReadEntries`, `ReadSet`, `ReadUnique`, `ReadUniqueEntries`, `ReadFixed` and their writers, `ReadSealedInto`) were removed in 4.0.0-rc.8 |
 | Classes | `Class[T]`, `ReadClass`, `WriteClass`, `ReadSealed`, `WriteSealed` (depth and deferral, below); `EnterBody` / `ExitBody` on the reader and the writer, to call a body's code directly and fall back to `ReadClassInto` / `WriteClass` from 128 open bodies on, as generated code does |
 | Regions | `BeginRegion` / `EndRegion` (version-tolerant and keyed bodies), `More`, `BeginMember` / `EndMember` / `SkipMember`, `KeyedSeen` |
 | Polymorphism | `TypeID(name)`, `WriteTyped`, `UnknownType`; or `TypeSet`, `ClassType`, `StructType`, `ReadAny`, `WriteAny` |
@@ -193,10 +193,12 @@ string .NET publishes for it (spec §8), or any subset of its `key=value` parts:
 - `raw=true|false`, with `members=raw(n){f:T@off:E,...}` for a raw struct's offsets (`Pack`, `Size`, explicit
   layouts). Without them a struct whose fields are all fixed-size values is raw in the canonical layout (spec §5.2:
   natural alignment, CoreCLR 64-bit; `Int128` and `UInt128` aligned to 16, so `{ byte; Int128; int }` is 48 bytes and
-  an `Int128?` element 32); `raw=false` declares a `ValueTuple`, which is written item by item.
+  an `Int128?` element 32); `raw=false` declares a `ValueTuple`, which is written item by item. A field that stands
+  for several values has their number, `raw(4)*3` (spec §5.2), and is an array of that length here.
 - `members=...`: the published members. With them the plan is checked against the layout: the number of members
   (all for positional, a prefix for version-tolerant, any subset for keyed), each field's encoding against the
-  member's, and the keys and former keys (the published ones are used, as the spec requires).
+  member's (a raw value's down to its fields and their offsets), and the keys and former keys (the published ones are
+  used, as the spec requires).
 - `trackReferences=true` is an error (reference tracking is for generated code only).
 - `deferrable=false` (spec §7.10.1): a type .NET never defers (a record, a type built through its constructor), so it
   nests in place past 128 bodies and fails past 512. Without the part (layouts from an older .NET generator) a type
@@ -211,12 +213,13 @@ string .NET publishes for it (spec §8), or any subset of its `key=value` parts:
 | `nino.DateTimeOffset`, `*big.Int`, `*nino.Version` | `datetimeoffset`, `bigint`, `version` |
 | `string`, `*string` | `string` (or `utf8`); a `string` reads null as `""`, a `*string` keeps it |
 | `[]byte`, `[]T` | `seq(...)`; nil is null; numbers are one block copy |
-| `[]nino.NullableSlot[T]` of a fixed-size `T` | a sequence of `T?` (`T?[]`, `List<T?>`, `HashSet<T?>`, `Queue<T?>`, any other, also nested): a slot of a fixed size an element, `T`'s alignment plus its size (§6.2: `int?` 8 bytes, `long?` 16). A `[]*T` is one single `T?` per element (`seq(nullable(...))`: a `T` .NET does not write as raw memory), and a `nino.NullableSlot[T]` anywhere but as the element of a slice is a `*TagError` |
+| `[]nino.NullableSlot[T]` of a fixed-size `T` | a sequence of `T?` (`T?[]`, `List<T?>`, `HashSet<T?>`, `Queue<T?>`, any other, also nested): a slot of a fixed size an element, `T`'s alignment plus its size (§6.2: `int?` 8 bytes, `long?` 16). A `[]*T` is one single `T?` per element (`seq(nullable(...))`: a `T` .NET does not write as raw memory), and a `nino.NullableSlot[T]` anywhere but as the element of a slice or an array is a `*TagError` |
+| `[N]T` of a raw `T` (a number, a date, a raw struct, a `nino.NullableSlot`) | `raw(n)*N`: N values one after another, without a length. A `fixed int X[3]` buffer is a `[3]int32` field, an `[InlineArray(3)]` struct a struct whose one field is a `[3]T`; a .NET array is a slice |
 | `map[K]V`, `map[K]struct{}` | `map(K,V)`, a set `seq(K)`: written in key order, a repeated key fails on read. `map[nino.NullableSlot[T]]struct{}` is a `HashSet<T?>` of a fixed-size `T`: its slots, null first, and null or a value read twice fails |
 | `[]nino.Entry[K, V]` | `map(K,V)` in the order of the data (no check for repeated keys); a `nino.Entry` alone is a `pair` |
 | `*T` (struct) | a class: presence byte, or type id with `header=TypeId`; `Nullable<T>` when `T` is a struct (`header=None`) |
 | `*T` (anything else) | `Nullable<T>`: presence byte, then `T` |
-| `T` (struct) | a struct: raw (every field a fixed-size value, a `nino.NinoNullable` or a `*T` of one, which is then a slot at its offset), or member by member |
+| `T` (struct) | a struct: raw (every field a fixed-size value, an array of them, a `nino.NinoNullable` or a `*T` of one, which is then a slot at its offset), or member by member |
 | an interface (`any`, or one the allowed types implement) | `object`, an abstract class, an interface: a type id, then one of the **registered** types that implements the field's interface |
 
 .NET writes a nullable fixed-size `T` (a number, a date, a raw struct) in three ways, and the Go type says which:
@@ -234,7 +237,8 @@ value and whether there is one. Neither holds a pointer, so a slice of them is o
 
 Generated code declares the elements of every sequence of `T?` as `nino.NullableSlot[T]` (`[]nino.NullableSlot[int32]`
 for an `int?[]`, a `List<int?>` or a `HashSet<int?>`, `*NinoGrid[nino.NullableSlot[int32]]` for an `int?[,]`), and
-struct tags know the type as the element of a slice and as the key of a set (`map[nino.NullableSlot[T]]struct{}`). An `int?[] {5, null}` is
+struct tags know the type as the element of a slice or an array and as the key of a set
+(`map[nino.NullableSlot[T]]struct{}`). An `int?[] {5, null}` is
 `02000000 01000000 05000000 00000000 00000000`. A set of them (`HashSet<int?>`, `SortedSet<int?>`) is read with the
 check every set has: null twice or a value twice fails with `CodeDuplicateKey`. A slice of a number's slots is read and written as one block
 (`ReadNullableSlots` / `WriteNullableSlots`, copied as memory where Go lays the struct out as the wire does, with no
@@ -253,24 +257,26 @@ presence other than 0 or 1, a byte set above it and a value that is not zeros wh
 
 Polymorphic types are registered once, by a value: `nino.Register((*Dog)(nil), (*Cat)(nil), Circle{})` (a nil pointer
 for a class, a zero value for a struct; `nino.RegisterID(id, v)` for a closed generic type, whose layout publishes
-id 0). Reading an id that is not registered, or whose type does not implement the field's interface, fails with
-`CodeUnknownType`, and writing an unregistered type fails too. A `*T` field holds `T` only: data with a subtype
-there fails, so a slot with subtypes needs an interface field.
+id 0). The error joins those of the values it refused; the others are registered. nino-gen's `NinoRegisterTypes()`
+registers the types the slots of its package may hold. Reading an id that is not registered, or whose type does not
+implement the field's interface, fails with `CodeUnknownType`, and writing an unregistered type fails too. A `*T`
+field holds `T` only: data with a subtype there fails, so a slot with subtypes needs an interface field.
 
-Not supported (a `*TagError` when the plan is built): `int`, `uint` and `uintptr` (no fixed size), arrays, channels,
-functions, pointers to pointers, slices, maps or interfaces, multi-dimensional arrays (`grid`), groupings,
+Not supported (a `*TagError` when the plan is built): `int`, `uint` and `uintptr` (no fixed size), arrays of values
+that are not raw (`[3]string`), channels, functions, pointers to pointers, slices, maps or interfaces,
+multi-dimensional arrays (`grid`), groupings,
 `BitArray`, `TimeZoneInfo`, custom formatters, `[NinoType]` collections with members (`[elements]`), reference
-tracking, and a set of nullable strings (`map[string]struct{}` reads a null element as `""`).
+tracking, C# unions, and a set of nullable strings (`map[string]struct{}` reads a null element as `""`).
 
 ### Errors, guarantees, cost
 
 A type the tags cannot map returns a `*nino.TagError` (`Type`, `Field`, `Detail`) naming the field, from `Marshal`,
-`Unmarshal`, `Register` and `Check`, before a byte is read or written. Bad data returns a `*nino.Error`, as for
-generated code: each plan reads through the same `Reader` with the same checks (bounds, lengths before allocation,
-at least one byte an element, .NET's growth caps, depth counting, deferral and sections, `EnterStruct` for types
-that hold themselves through no class body, strict bools, dates and decimals). The tag path runs the whole
-conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written codecs) and is
-fuzzed (`FuzzTagged`, `FuzzTaggedDecode`).
+`Unmarshal`, `Register` (joined: `errors.As` finds the first) and `Check`, before a byte is read or written. Bad data
+returns a `*nino.Error`, as for generated code: each plan reads through the same `Reader` with the same checks (bounds,
+lengths before allocation, at least one byte an element, .NET's growth caps, depth counting, deferral and sections,
+`EnterStruct` for types that hold themselves through no class body, strict bools, dates and decimals). The tag path
+runs the whole conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written
+codecs) and is fuzzed (`FuzzTagged`, `FuzzTaggedDecode`).
 
 A plan is built once per type, under a lock, and cached in a `sync.Map` keyed by `reflect.Type`; after that a call
 walks the plan. Fields of numbers are read and written through their address (`unsafe`), which measured faster than
@@ -293,8 +299,11 @@ types and their codecs, interfaces for slots) is in the guide's
 [Options](https://nino.xgamedev.net/en/docs/v4/advanced/codegen#options). A closed generic type written by hand
 (layout `id=0`) implements `NinoTypeID()` returning `TypeID` of its .NET name.
 
-Reference tracking (`trackReferences`) and `[NinoType]` collections are read and written by generated code only: their
-layouts are an error for struct tags (`*TagError`), so the tagged path reads none of their data.
+Generated code dispatches a polymorphic slot itself; the tagged path looks its types up in the registry, so call the
+package's `NinoRegisterTypes()` once first. Its error names the types tags cannot map.
+
+Reference tracking (`trackReferences`), `[NinoType]` collections and C# unions are read and written by generated code
+only: their types are an error for struct tags (`*TagError`), so the tagged path reads none of their data.
 
 ### Reference tracking in generated code
 
@@ -315,6 +324,7 @@ construct `&ChoiceInt32{Value: 42}` and use `case *ChoiceInt32:` in type switche
 pointers. Cases such as strings and bytes keep their value wrapper because storing it in the interface requires
 no per-case allocation. A nil case pointer writes the empty union. Existing Nino bytes decode with the new
 bindings. Collections allocate fresh typed blocks for pointer cases, and retaining a pointer keeps its block alive.
+The union's interface has `NinoUnionCase()`, the .NET name of the case's type.
 
 ## Strings
 

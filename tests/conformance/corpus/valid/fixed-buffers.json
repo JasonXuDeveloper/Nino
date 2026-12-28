@@ -1,0 +1,473 @@
+{
+  "case": "fixed-buffers",
+  "description": "`fixed` buffers in raw structs, in a raw struct in another, and in structs that are not raw, as members and as elements.",
+  "type": "Conformance.FixedBuffers",
+  "features": [
+    "raw-struct",
+    "struct",
+    "keyed",
+    "repeated",
+    "seq"
+  ],
+  "size": 621,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.BufferedLabel": "format=Positional; header=None; trackReferences=false; raw=false; id=0x51F80B89; deferrable=false; members=Id:byte:raw(1);Values:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2",
+    "Conformance.FixedBuffers": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x251FF91B; deferrable=true; members=Raw:Conformance.HoldsBuffers:raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)};Long:Conformance.LongBuffers:raw(104){Text:char@0:raw(2)*4,Hash:byte@8:raw(1)*80,Weights:double@88:raw(8)*2};Both:Conformance.HoldsBoth:raw(56){Tag:byte@0:raw(1),Buffers:Conformance.HoldsBuffers@8:raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)},Inline:Conformance.HoldsInline@32:raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}};Label:Conformance.BufferedLabel:type(Conformance.BufferedLabel);Keyed:Conformance.KeyedBuffers:type(Conformance.KeyedBuffers);RawArray:Conformance.HoldsBuffers[]:seq(raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)});LongList:System.Collections.Generic.List<Conformance.LongBuffers>:seq(raw(104){Text:char@0:raw(2)*4,Hash:byte@8:raw(1)*80,Weights:double@88:raw(8)*2});Labels:Conformance.BufferedLabel[]:seq(type(Conformance.BufferedLabel));KeyedList:System.Collections.Generic.List<Conformance.KeyedBuffers>:seq(type(Conformance.KeyedBuffers))",
+    "Conformance.HoldsBuffers": "format=Positional; header=None; trackReferences=false; raw=true; id=0x883D0CC9; deferrable=false; members=raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)}",
+    "Conformance.HoldsInline": "format=Positional; header=None; trackReferences=false; raw=true; id=0x5DB12B13; deferrable=false; members=raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}",
+    "Conformance.KeyedBuffers": "format=Keyed; header=None; trackReferences=false; raw=false; id=0x1DC7A67B; deferrable=false; members=Values:int:raw(4)*3:key=0xBDA62C95;Name:string:string:key=0x3085B3E2"
+  },
+  "value": {
+    "$type": "Conformance.FixedBuffers",
+    "Raw": {
+      "$type": "Conformance.HoldsBuffers",
+      "Before": 1,
+      "Values": [
+        2,
+        3,
+        4
+      ],
+      "Flags": [
+        true,
+        true
+      ],
+      "After": 5
+    },
+    "Long": {
+      "$type": "Conformance.LongBuffers",
+      "Text": [
+        78,
+        105,
+        110,
+        111
+      ],
+      "Hash": [
+        6,
+        9,
+        12,
+        15,
+        18,
+        21,
+        24,
+        27,
+        30,
+        33,
+        36,
+        39,
+        42,
+        45,
+        48,
+        51,
+        54,
+        57,
+        60,
+        63,
+        66,
+        69,
+        72,
+        75,
+        78,
+        81,
+        84,
+        87,
+        90,
+        93,
+        96,
+        99,
+        102,
+        105,
+        108,
+        111,
+        114,
+        117,
+        120,
+        123,
+        126,
+        129,
+        132,
+        135,
+        138,
+        141,
+        144,
+        147,
+        150,
+        153,
+        156,
+        159,
+        162,
+        165,
+        168,
+        171,
+        174,
+        177,
+        180,
+        183,
+        186,
+        189,
+        192,
+        195,
+        198,
+        201,
+        204,
+        207,
+        210,
+        213,
+        216,
+        219,
+        222,
+        225,
+        228,
+        231,
+        234,
+        237,
+        240,
+        243
+      ],
+      "Weights": [
+        "0x3ff8000000000000",
+        "0xfff0000000000000"
+      ]
+    },
+    "Both": {
+      "$type": "Conformance.HoldsBoth",
+      "Tag": 7,
+      "Buffers": {
+        "$type": "Conformance.HoldsBuffers",
+        "Before": 8,
+        "Values": [
+          9,
+          10,
+          11
+        ],
+        "Flags": [
+          false,
+          true
+        ],
+        "After": -12
+      },
+      "Inline": {
+        "$type": "Conformance.HoldsInline",
+        "Before": 13,
+        "Values": {
+          "$type": "Conformance.ThreeInts",
+          "Item": [
+            14,
+            15,
+            -14
+          ]
+        },
+        "After": 15
+      }
+    },
+    "Label": {
+      "$type": "Conformance.BufferedLabel",
+      "Id": 16,
+      "Values": [
+        17,
+        18,
+        19
+      ],
+      "Name": "label",
+      "Flags": [
+        false,
+        true
+      ]
+    },
+    "Keyed": {
+      "$type": "Conformance.KeyedBuffers",
+      "Values": [
+        20,
+        21,
+        22
+      ],
+      "Name": "twenty"
+    },
+    "RawArray": [
+      {
+        "$type": "Conformance.HoldsBuffers",
+        "Before": 23,
+        "Values": [
+          24,
+          25,
+          26
+        ],
+        "Flags": [
+          true,
+          false
+        ],
+        "After": 27
+      },
+      {
+        "$type": "Conformance.HoldsBuffers",
+        "Before": 0,
+        "Values": [
+          0,
+          0,
+          0
+        ],
+        "Flags": [
+          false,
+          false
+        ],
+        "After": 0
+      },
+      {
+        "$type": "Conformance.HoldsBuffers",
+        "Before": 28,
+        "Values": [
+          29,
+          30,
+          31
+        ],
+        "Flags": [
+          true,
+          true
+        ],
+        "After": 32
+      }
+    ],
+    "LongList": [
+      {
+        "$type": "Conformance.LongBuffers",
+        "Text": [
+          55296,
+          0,
+          233,
+          65535
+        ],
+        "Hash": [
+          33,
+          36,
+          39,
+          42,
+          45,
+          48,
+          51,
+          54,
+          57,
+          60,
+          63,
+          66,
+          69,
+          72,
+          75,
+          78,
+          81,
+          84,
+          87,
+          90,
+          93,
+          96,
+          99,
+          102,
+          105,
+          108,
+          111,
+          114,
+          117,
+          120,
+          123,
+          126,
+          129,
+          132,
+          135,
+          138,
+          141,
+          144,
+          147,
+          150,
+          153,
+          156,
+          159,
+          162,
+          165,
+          168,
+          171,
+          174,
+          177,
+          180,
+          183,
+          186,
+          189,
+          192,
+          195,
+          198,
+          201,
+          204,
+          207,
+          210,
+          213,
+          216,
+          219,
+          222,
+          225,
+          228,
+          231,
+          234,
+          237,
+          240,
+          243,
+          246,
+          249,
+          252,
+          255,
+          2,
+          5,
+          8,
+          11,
+          14
+        ],
+        "Weights": [
+          "0x4020800000000000",
+          "0xfff0000000000000"
+        ]
+      },
+      {
+        "$type": "Conformance.LongBuffers",
+        "Text": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "Hash": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "Weights": [
+          "0x0000000000000000",
+          "0x0000000000000000"
+        ]
+      }
+    ],
+    "Labels": [
+      {
+        "$type": "Conformance.BufferedLabel",
+        "Id": 34,
+        "Values": [
+          35,
+          36,
+          37
+        ],
+        "Name": null,
+        "Flags": [
+          true,
+          true
+        ]
+      },
+      {
+        "$type": "Conformance.BufferedLabel",
+        "Id": 0,
+        "Values": [
+          0,
+          0,
+          0
+        ],
+        "Name": null,
+        "Flags": [
+          false,
+          false
+        ]
+      }
+    ],
+    "KeyedList": [
+      {
+        "$type": "Conformance.KeyedBuffers",
+        "Values": [
+          38,
+          39,
+          40
+        ],
+        "Name": ""
+      },
+      {
+        "$type": "Conformance.KeyedBuffers",
+        "Values": [
+          0,
+          0,
+          0
+        ],
+        "Name": null
+      }
+    ]
+  }
+}

@@ -9,6 +9,8 @@
         <LangVersion>preview</LangVersion>
         <ImplicitUsings>disable</ImplicitUsings>
         <Nullable>disable</Nullable>
+        <!-- The fixed-size buffers of Types.cs. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <InvariantGlobalization>true</InvariantGlobalization>
         <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
         <NoWarn>$(NoWarn);CS0649</NoWarn>

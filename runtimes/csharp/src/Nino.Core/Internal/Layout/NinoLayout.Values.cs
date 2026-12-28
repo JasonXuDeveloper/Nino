@@ -93,7 +93,7 @@ namespace Nino.Core.Internal
 
         private static class NullablePermutation
         {
-            internal static readonly bool Applies = !IsCanonical && !HoldsHostSizedVector && !HoldsIl2CppSplit &&
+            internal static readonly bool Applies = !IsCanonical && !HoldsHostSizedVector && !HoldsUnknown &&
                 typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(NinoNullable<>) &&
                 Info.Map != null && Info.Absent == null && Info.Resized == null &&
                 WireSize is > 0 and <= 64 && Unsafe.SizeOf<T>() <= 64;
@@ -129,8 +129,8 @@ namespace Nino.Core.Internal
         {
             if (HoldsHostSizedVector)
                 NinoReflection.RefuseHostSizedVector(typeof(T));
-            if (HoldsIl2CppSplit)
-                NinoThrow.Il2CppSplitLayout(typeof(T), Info.Il2CppSplit);
+            if (HoldsUnknown)
+                NinoThrow.UnknownLayout(typeof(T), Info.Unknown);
             NinoLayout.Convert(Info, ref Unsafe.As<T, byte>(ref Unsafe.AsRef(in value)), ref destination, true);
         }
 
@@ -158,8 +158,8 @@ namespace Nino.Core.Internal
         {
             if (HoldsHostSizedVector)
                 NinoReflection.RefuseHostSizedVector(typeof(T));
-            if (HoldsIl2CppSplit)
-                NinoThrow.Il2CppSplitLayout(typeof(T), Info.Il2CppSplit);
+            if (HoldsUnknown)
+                NinoThrow.UnknownLayout(typeof(T), Info.Unknown);
             T value = default;
             if (Info.Canonical)
                 value = NinoUnsafe.Read<T>(ref source);

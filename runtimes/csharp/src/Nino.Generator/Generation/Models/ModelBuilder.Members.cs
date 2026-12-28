@@ -31,8 +31,8 @@ internal static partial class ModelBuilder
         FormatterTraits traits;
         var custom = known.CustomFormatterOf(symbol);
         var customType = custom is { ConstructorArguments: { Length: > 0 } args } ? args[0].Value as INamedTypeSymbol : null;
-        if (customType != null && !known.IsCustomFormatterOf(customType, memberType))
-            return null; // NINO008, reported by the analyzer
+        if (customType != null && !known.IsCustomFormatterOf(customType, symbol))
+            return null; // NINO008, or NINO047 for a buffer, reported by the analyzer
         // Vector<T>, alone or inside: as wide as the CPU's vectors, so no bytes of it read on every host. Skipped (it
         // has no formatter either); a [NinoMemberFormatter] writes what it chooses, unless it is one of Nino.Core's
         // own formatters (UnmanagedFormatter<Vector<int>>), which refuse it.
@@ -41,9 +41,8 @@ internal static partial class ModelBuilder
             : customType == null ? null : facts.Raw.HostSizedVectorWrittenBy(customType, out holder);
         if (vector != null && holder != null)
         {
-            own?.Report(NinoDiagnostics.HostSizedVector, symbol,
-                $"Member '{symbol.Name}' of NinoType '{type.ToDisplayString()}'", holder.ToDisplayString(),
-                NinoDiagnostics.HoldsVector(holder, vector));
+            own?.Report(NinoDiagnostics.HostSizedVector, symbol, NinoDiagnostics.MemberOf(type, symbol),
+                holder.ToDisplayString(), NinoDiagnostics.HoldsVector(holder, vector));
             return null;
         }
 
@@ -75,16 +74,14 @@ internal static partial class ModelBuilder
 
         if (formatter == null)
         {
-            own?.Report(NinoDiagnostics.UnserializableMember, symbol, symbol.Name, memberType.ToDisplayString(),
-                type.ToDisplayString(), "", "the member is skipped");
+            ReportNoFormatter(own, type, symbol, memberType, "", "the member is skipped");
             return null;
         }
 
         // The member is written, but a generic [NinoType] in its type cannot write what it holds (Box<Action>): its
         // formatter takes CachedFormatter<Action>, which throws for every value. Only the analyzer asks.
         if (own != null && custom == null && ArgumentWithoutFormatter(memberType, facts) is var (argument, generic))
-            own.Report(NinoDiagnostics.UnserializableMember, symbol, symbol.Name, argument.ToDisplayString(),
-                type.ToDisplayString(), $", a type argument of '{generic.ToDisplayString()}',",
+            ReportNoFormatter(own, type, symbol, argument, $", a type argument of '{generic.ToDisplayString()}',",
                 "writing a value of it throws");
 
         var declaring = symbol.ContainingType;
@@ -94,6 +91,7 @@ internal static partial class ModelBuilder
         // An interface member the type implements explicitly (or by a default implementation): MemberCollector
         // collects the interface's own member, which only the interface names.
         bool viaInterface = declaring.TypeKind == TypeKind.Interface && type.TypeKind != TypeKind.Interface;
+        int bufferLength = symbol is IFieldSymbol { IsFixedSizeBuffer: true } buffer ? buffer.FixedSize : 0;
         MemberAccess access;
         if (facts.Visibility.IsDirectlyAccessible(symbol))
         {
@@ -103,7 +101,7 @@ internal static partial class ModelBuilder
                     ? MemberAccess.Cast
                     : MemberAccess.Direct;
         }
-        else if (UnsafeAccessorReaches(type, declaring, facts))
+        else if (bufferLength == 0 && UnsafeAccessorReaches(type, declaring, facts)) // an extern must name the field's type
         {
             access = MemberAccess.UnsafeAccessor;
         }
@@ -123,9 +121,7 @@ internal static partial class ModelBuilder
 
         // Members join unmanaged blocks when their layout is the same on every runtime; others (rare struct
         // shapes such as { int; long }) go through their formatter, which converts them where needed.
-        var raw = custom == null && facts.IsRawMember(memberType)
-            ? RawLayout.SizeOf(memberType) with { Layout = RawLayout.Describe(memberType) }
-            : null;
+        var raw = custom == null && facts.IsRawMember(memberType) ? RawLayout.OfMember(memberType, bufferLength) : null;
 
         // Only registered formatters: a member's custom formatter must not become the global one.
         int typeId = registered && raw == null ? facts.TypeId(memberType) : 0;
@@ -143,12 +139,21 @@ internal static partial class ModelBuilder
         // What the member starts as and what storing it does are the implementation's (an interface member's own
         // declaration says nothing about them).
         var implementation = viaInterface ? type.FindImplementationForInterfaceMember(symbol) : symbol;
+        string typeName = Global(memberType);
+        string? bufferOf = null;
+        if (bufferLength != 0)
+        {
+            bufferOf = typeName;
+            typeName = "__Buffer_" + name;
+            formatter = shallowFormatter = FormatterRef.Generic(Core + "UnmanagedFormatter", new[] { FormatterRef.Named(typeName) });
+        }
+
         return new MemberModel(
             Name: name,
             SourceName: symbol.Name,
             Key: key,
             FormerKeys: formerKeys,
-            TypeName: Global(memberType),
+            TypeName: typeName,
             Formatter: formatter,
             Traits: traits,
             OpensBodies: opensBodies,
@@ -176,6 +181,8 @@ internal static partial class ModelBuilder
                  formatter.Args[1].Generated &&
                  nullable.TypeArguments[0] is INamedTypeSymbol { IsGenericType: false } element &&
                  facts.IsFixedSize(element)),
+            BufferOf = bufferOf,
+            BufferLength = bufferLength,
         };
     }
 
@@ -210,6 +217,21 @@ internal static partial class ModelBuilder
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Nino has no formatter for <paramref name="unwritten"/>, of member <paramref name="symbol"/>: NINO047 when it is or
+    /// holds an inline array of managed values, else NINO007.
+    /// </summary>
+    private static void ReportNoFormatter(DiagnosticSink? own, INamedTypeSymbol type, ISymbol symbol,
+        ITypeSymbol unwritten, string where, string effect)
+    {
+        if (RawLayout.ManagedInlineArrayIn(unwritten) is { } array)
+            own?.Report(NinoDiagnostics.UnwrittenElements, symbol, NinoDiagnostics.MemberOf(type, symbol),
+                NinoDiagnostics.ManagedElements(array));
+        else
+            own?.Report(NinoDiagnostics.UnserializableMember, symbol, symbol.Name, unwritten.ToDisplayString(),
+                type.ToDisplayString(), where, effect);
     }
 
     /// <summary>

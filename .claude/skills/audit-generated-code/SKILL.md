@@ -3,6 +3,7 @@ name: audit-generated-code
 description: "Audit what the generators write - the C# formatters, registrations and interceptors Nino.Generator emits, and the TypeScript, Go and Rust nino-gen writes - for readable text (no dead locals, no repeated qualified names, values said once), for size (build time, package size), and for the machine code it compiles to (inlined to one method, no spills, block copies and vector paths taken). Use when changing an emitter or a template, when generated code is slow, large or hard to read, or when a type's serializer is slower than a hand-written one. Triggers: Generation/Emit, *.g.cs, EmitCompilerGeneratedFiles, generated code, generated formatter, global::, alias, IL, BodyEmitter, DispatchEmitter, FormatterTraitsOf, EndRegion, PatchLength, CodeWriter, WithAliases, Templates/*.sbn, nino_types.go, nino_types.rs, nino_types.ts, NINO_UPDATE_GENERATED, 生成代码, 生成的代码, 生成产物, 别名, 生成的读写路径."
 metadata:
   internal: true
+  triggers: "会生成什么, 生成什么样, 生成的 C#, 生成代码的大小"
 ---
 
 # Generated code audit
@@ -75,7 +76,7 @@ what you learn"), and its one-line rule here.
   that loop (285 copies) into Nino.Core (`NinoPrefetch`'s `Ahead` today), `INinoFormatter.PrefetchMembers(object value)` (then `INinoPrefetchFormatter`'s) per
   element, 2.6% of the unit tests' output (3,814,657 to 3,714,852 bytes) with `Ahead`'s listings unchanged (how the
   loop must be written for that: `optimize`, `references/jit.md`, "Locals"). A switch whose cases end the
-  same way ends it once after the switch (`default: continue;` for the keys it skips; the keyed fallback loop).
+  same way ends it once after the switch.
   One act is one member, taking a struct by reference: a block struct's collections and its top-level and member
   writes all call `WriteFixed(in T value, ref byte destination)` (the block members of `INinoFormatter<T>` reuse
   `FixedSize`/`WriteFixed`; round 101 merged `BlockSize`/`WriteBlock` into them). A by-value `WriteFixed` that the
@@ -169,8 +170,9 @@ read its [emit-text.md](../audit-generator/references/emit-text.md),
   - Omit `EndRegion` for a version-tolerant member region whose formatters all preserve read context: a formatter
     that queues and registers nothing, or a wrapper whose inner formatters do (not dictionaries in general).
   - Keep `EndRegion` for keyed bodies and for version-tolerant collection reads.
-  - Keyed members: `EndMember` only when not at EOF; per-case region reads in fallback switches of at most three
-    members; the constant header and raw value checked together (bools as validated bytes).
+  - Keyed members: one copy of each member's read, reached in order and out of order (`optimize`,
+    references/jit.md); `EndMember` only when not at EOF; the constant header and raw value checked together (bools as
+    validated bytes).
   - Give a single-use read body one method (the instance method, or the twin's no-inline `Read` with an early return
     on an absent value); keep the unchanged-string check at the field assignment.
   - Dispatch reads: inline a subtype's read into the base's switch only when its body opens no class body

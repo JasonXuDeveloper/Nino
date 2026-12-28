@@ -1,0 +1,342 @@
+{
+  "case": "inline-arrays",
+  "description": "Inline arrays as members and as elements: of elements with padding, of inline arrays, of structs with a bool, of nullables, of decimals, of enums and of elements whose size is not a multiple of their alignment.",
+  "type": "Conformance.InlineArrays",
+  "features": [
+    "raw-struct",
+    "repeated",
+    "nullable",
+    "seq",
+    "map"
+  ],
+  "size": 495,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.FiveSevens": "format=Positional; header=None; trackReferences=false; raw=true; id=0x110A5802; deferrable=false; members=raw(40){Item:Conformance.Seven@0:raw(7){A:int@0:raw(4)}*5}",
+    "Conformance.HoldsInline": "format=Positional; header=None; trackReferences=false; raw=true; id=0x5DB12B13; deferrable=false; members=raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}",
+    "Conformance.InlineArrays": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x289F720D; deferrable=true; members=Ints:Conformance.ThreeInts:raw(12){Item:int@0:raw(4)*3};One:Conformance.OneLong:raw(8){Item:long@0:raw(8)*1};Padded:Conformance.TwoPadded:raw(32){Item:Conformance.Padded@0:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}*2};Nested:Conformance.TwoThrees:raw(24){Item:Conformance.ThreeInts@0:raw(12){Item:int@0:raw(4)*3}*2};Flagged:Conformance.ThreeFlagged:raw(12){Item:Conformance.Flagged@0:raw(4){Id:short@0:raw(2),On:bool@2:raw(1)}*3};Maybe:Conformance.ThreeMaybe:raw(24){Item:System.Nullable<int>@0:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}*3};Prices:Conformance.TwoPrices:raw(32){Item:decimal@0:raw(16)*2};Kinds:Conformance.TwoKinds:raw(2){Item:Conformance.EU8@0:raw(1)*2};Sevens:Conformance.FiveSevens:raw(40){Item:Conformance.Seven@0:raw(7){A:int@0:raw(4)}*5};Quad:Conformance.Quad:raw(16){Item:float@0:raw(4)*4};Holds:Conformance.HoldsInline:raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)};IntsArray:Conformance.ThreeInts[]:seq(raw(12){Item:int@0:raw(4)*3});FlaggedArray:Conformance.ThreeFlagged[]:seq(raw(12){Item:Conformance.Flagged@0:raw(4){Id:short@0:raw(2),On:bool@2:raw(1)}*3});PaddedList:System.Collections.Generic.List<Conformance.TwoPadded>:seq(raw(32){Item:Conformance.Padded@0:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}*2});Quads:Conformance.Quad[]:seq(raw(16){Item:float@0:raw(4)*4});HoldsList:System.Collections.Generic.List<Conformance.HoldsInline>:seq(raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)});MaybeArray:System.Nullable<Conformance.ThreeInts>[]:seq(raw(16){hasValue:bool@0:raw(1),value:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3}});ByKey:System.Collections.Generic.Dictionary<int, Conformance.HoldsInline>:map(raw(4),raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)})",
+    "Conformance.Padded": "format=Positional; header=None; trackReferences=false; raw=true; id=0x2ACAE976; deferrable=false; members=raw(16){A:byte@0:raw(1),B:long@8:raw(8)}",
+    "Conformance.Quad": "format=Positional; header=None; trackReferences=false; raw=true; id=0x9AF26487; deferrable=false; members=raw(16){Item:float@0:raw(4)*4}",
+    "Conformance.Seven": "format=Positional; header=None; trackReferences=false; raw=true; id=0x20125FBD; deferrable=false; members=raw(7){A:int@0:raw(4)}"
+  },
+  "value": {
+    "$type": "Conformance.InlineArrays",
+    "Ints": {
+      "$type": "Conformance.ThreeInts",
+      "Item": [
+        1,
+        2,
+        3
+      ]
+    },
+    "One": {
+      "$type": "Conformance.OneLong",
+      "Item": [
+        "-9223372036854775808"
+      ]
+    },
+    "Padded": {
+      "$type": "Conformance.TwoPadded",
+      "Item": [
+        {
+          "$type": "Conformance.Padded",
+          "A": 4,
+          "B": -5
+        },
+        {
+          "$type": "Conformance.Padded",
+          "A": 6,
+          "B": 7
+        }
+      ]
+    },
+    "Nested": {
+      "$type": "Conformance.TwoThrees",
+      "Item": [
+        {
+          "$type": "Conformance.ThreeInts",
+          "Item": [
+            8,
+            9,
+            10
+          ]
+        },
+        {
+          "$type": "Conformance.ThreeInts",
+          "Item": [
+            11,
+            12,
+            13
+          ]
+        }
+      ]
+    },
+    "Flagged": {
+      "$type": "Conformance.ThreeFlagged",
+      "Item": [
+        {
+          "$type": "Conformance.Flagged",
+          "Id": -1,
+          "On": true
+        },
+        {
+          "$type": "Conformance.Flagged",
+          "Id": 14,
+          "On": false
+        },
+        {
+          "$type": "Conformance.Flagged",
+          "Id": 32767,
+          "On": true
+        }
+      ]
+    },
+    "Maybe": {
+      "$type": "Conformance.ThreeMaybe",
+      "Item": [
+        15,
+        null,
+        -16
+      ]
+    },
+    "Prices": {
+      "$type": "Conformance.TwoPrices",
+      "Item": [
+        "1.50",
+        "-79228162514264337593543950335"
+      ]
+    },
+    "Kinds": {
+      "$type": "Conformance.TwoKinds",
+      "Item": [
+        255,
+        0
+      ]
+    },
+    "Sevens": {
+      "$type": "Conformance.FiveSevens",
+      "Item": [
+        {
+          "$type": "Conformance.Seven",
+          "A": 17
+        },
+        {
+          "$type": "Conformance.Seven",
+          "A": -18
+        },
+        {
+          "$type": "Conformance.Seven",
+          "A": 19
+        },
+        {
+          "$type": "Conformance.Seven",
+          "A": 20
+        },
+        {
+          "$type": "Conformance.Seven",
+          "A": -21
+        }
+      ]
+    },
+    "Quad": {
+      "$type": "Conformance.Quad",
+      "Item": [
+        "0x3e800000",
+        "0x3f000000",
+        "0x3f400000",
+        "0x3f800000"
+      ]
+    },
+    "Holds": {
+      "$type": "Conformance.HoldsInline",
+      "Before": 20,
+      "Values": {
+        "$type": "Conformance.ThreeInts",
+        "Item": [
+          21,
+          22,
+          -21
+        ]
+      },
+      "After": 22
+    },
+    "IntsArray": [
+      {
+        "$type": "Conformance.ThreeInts",
+        "Item": [
+          23,
+          24,
+          25
+        ]
+      },
+      {
+        "$type": "Conformance.ThreeInts",
+        "Item": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "$type": "Conformance.ThreeInts",
+        "Item": [
+          26,
+          27,
+          28
+        ]
+      }
+    ],
+    "FlaggedArray": [
+      {
+        "$type": "Conformance.ThreeFlagged",
+        "Item": [
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 0,
+            "On": false
+          },
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 0,
+            "On": false
+          },
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 0,
+            "On": false
+          }
+        ]
+      },
+      {
+        "$type": "Conformance.ThreeFlagged",
+        "Item": [
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 29,
+            "On": false
+          },
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 30,
+            "On": true
+          },
+          {
+            "$type": "Conformance.Flagged",
+            "Id": 31,
+            "On": true
+          }
+        ]
+      }
+    ],
+    "PaddedList": [
+      {
+        "$type": "Conformance.TwoPadded",
+        "Item": [
+          {
+            "$type": "Conformance.Padded",
+            "A": 32,
+            "B": 33
+          },
+          {
+            "$type": "Conformance.Padded",
+            "A": 34,
+            "B": 35
+          }
+        ]
+      }
+    ],
+    "Quads": [
+      {
+        "$type": "Conformance.Quad",
+        "Item": [
+          "0xbf800000",
+          "0xc0000000",
+          "0xc0400000",
+          "0xc0800000"
+        ]
+      },
+      {
+        "$type": "Conformance.Quad",
+        "Item": [
+          "0x00000000",
+          "0x00000000",
+          "0x00000000",
+          "0x00000000"
+        ]
+      }
+    ],
+    "HoldsList": [
+      {
+        "$type": "Conformance.HoldsInline",
+        "Before": 36,
+        "Values": {
+          "$type": "Conformance.ThreeInts",
+          "Item": [
+            37,
+            38,
+            -37
+          ]
+        },
+        "After": 38
+      },
+      {
+        "$type": "Conformance.HoldsInline",
+        "Before": 39,
+        "Values": {
+          "$type": "Conformance.ThreeInts",
+          "Item": [
+            40,
+            41,
+            -40
+          ]
+        },
+        "After": 41
+      }
+    ],
+    "MaybeArray": [
+      {
+        "$type": "Conformance.ThreeInts",
+        "Item": [
+          42,
+          43,
+          44
+        ]
+      },
+      null
+    ],
+    "ByKey": [
+      [
+        45,
+        {
+          "$type": "Conformance.HoldsInline",
+          "Before": 46,
+          "Values": {
+            "$type": "Conformance.ThreeInts",
+            "Item": [
+              47,
+              48,
+              -47
+            ]
+          },
+          "After": 48
+        }
+      ],
+      [
+        49,
+        {
+          "$type": "Conformance.HoldsInline",
+          "Before": 0,
+          "Values": {
+            "$type": "Conformance.ThreeInts",
+            "Item": [
+              0,
+              0,
+              0
+            ]
+          },
+          "After": 0
+        }
+      ]
+    ]
+  }
+}

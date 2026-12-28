@@ -54,6 +54,8 @@ func gotype(s)
       ret "nino.Entry[" + join_types(s.items) + "]"
     end
     ret "NinoTuple" + s.items.size + "[" + join_types(s.items) + "]"
+  when "rawarray"
+    ret "[" + s.count + "]" + gotype(s.element)
   when "string", "utf8"
     ret "*string"
   when "keystring", "keyutf8"
@@ -180,6 +182,10 @@ end
 func read_into(s, x)
   if !s.field
     case s.kind
+    when "rawarray"
+      if s.element.block
+        ret "nino.ReadPrimitivesInto(r, " + x + "[:])"
+      end
     when "struct"
       ret "Read" + type_of(s.type).name + "Into(r, &" + x + ")"
     when "class", "slot"
@@ -275,6 +281,10 @@ func write(s, x)
     ret "w.StringPtr(" + x + ")"
   when "utf8"
     ret "w.UTF8Ptr(" + x + ")"
+  when "rawarray"
+    if s.element.block
+      ret "nino.WritePrimitivesRaw(w, " + x + "[:])"
+    end
   when "seq"
     if s.mode == "bytes"
       ret "w.ByteArray(" + x + ")"
@@ -357,9 +367,47 @@ func decode(s, o)
   end
 end
 
+# The statements (lines) decoding the raw value at offset `o` of `b` into `x`: an array of a few elements in place,
+# a longer one of numbers as a block, any other in a loop (`encode` writes them the same way).
+func decode_into(s, o, x)
+  if s.kind != "rawarray"
+    ret [x + " = " + decode(s, o)]
+  else if s.unrolled
+    $items = []
+    for $i in 0..(s.count - 1)
+      $items = array.add $items (decode(s.element, o + $i * s.element.size))
+    end
+    ret [x + " = " + gotype(s) + "{" + (array.join $items ", ") + "}"]
+  else if s.element.block
+    ret ["nino.PrimitivesAt(" + span(o, s.size) + ", " + x + "[:])"]
+  end
+  ret array_loop(s, o, x, [x + "[i] = " + decode(s.element, 0)])
+end
+
+# The lines of a loop over the elements of the array `x` at offset `o`: each at the start of a `b` of its own.
+func array_loop(s, o, x, each)
+  $z = s.element.size
+  $loop = ["for i, b := 0, " + span(o, s.size) + "; i < len(" + x + "); i, b = i+1, b[" + $z + ":] {", "\t_ = b[" + ($z - 1) + "]"]
+  for $l in each
+    $loop = array.add $loop ("\t" + $l)
+  end
+  ret array.add $loop "}"
+end
+
 # The statements (lines) encoding the raw value `x` at offset `o` of `b`, whose bytes are zero.
 func encode(s, o, x)
   case s.kind
+  when "rawarray"
+    if s.unrolled
+      $all = []
+      for $i in 0..(s.count - 1)
+        $all = array.concat $all (encode(s.element, o + $i * s.element.size, x + "[" + $i + "]"))
+      end
+      ret $all
+    else if s.element.block
+      ret ["nino.PutPrimitives(" + span(o, s.size) + ", " + x + "[:])"]
+    end
+    ret array_loop(s, o, x, encode(s.element, 0, x + "[i]"))
   when "enum"
     ret encode(s.inner, o, x)
   when "rawstruct", "rawnullable", "rawtuple"

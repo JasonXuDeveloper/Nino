@@ -22,9 +22,10 @@ namespace Nino.Codegen.Inspect
 
             node.AddNote(count == 1 ? "1 element" : $"{count} elements");
             bool unique = v.Collection is CollectionKind.HashSet or CollectionKind.SortedSet;
-            Elements(element, env, node, count, i => "[" + i.ToString(CultureInfo.InvariantCulture) + "]",
-                unique ? "element" : null, v.IsByteArray || v.IsSByteArray);
+            Elements(element, env, node, count, Index, unique ? "element" : null, v.IsByteArray || v.IsSByteArray);
         }
+
+        private static string Index(long i) => "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
 
         /// <summary>A count (§2.4), or the elements of a <c>[NinoType]</c> collection, which are never null.</summary>
         private int Count(int minimum, bool elements)
@@ -54,23 +55,10 @@ namespace Nino.Codegen.Inspect
                 {
                     var (hex, hexJson) = Scalars.Hex(block);
                     node.Set(hex, hexJson);
-                    return;
                 }
+                else
+                    Numbers(element, at, (int)count, node);
 
-                var texts = new StringBuilder("[");
-                var json = new StringBuilder("[");
-                var leaf = new InspectNode("", 0);
-                for (int i = 0; i < count; i++)
-                {
-                    Raw(element, at + i * element.Size, leaf);
-                    if (i < ShownElements)
-                        texts.Append(i == 0 ? "" : ", ").Append(leaf.Value);
-                    json.Append(i == 0 ? "" : ",").Append(leaf.Json);
-                }
-
-                if (count > ShownElements)
-                    texts.Append(", ... (").Append(count - ShownElements).Append(" more)");
-                node.Set(texts.Append(']').ToString(), json.Append(']').ToString());
                 return;
             }
 
@@ -88,6 +76,26 @@ namespace Nino.Codegen.Inspect
             }
         }
 
+        /// <summary><paramref name="count"/> numbers one after another at <paramref name="at"/>, as one value.</summary>
+        private void Numbers(ValueModel element, int at, int count, InspectNode node)
+        {
+            var texts = new StringBuilder("[");
+            var json = new StringBuilder("[");
+            var leaf = new InspectNode("", 0);
+            for (int i = 0; i < count; i++)
+            {
+                Raw(element, at + i * element.Size, leaf);
+                if (i < ShownElements)
+                    texts.Append(i == 0 ? "" : ", ").Append(leaf.Value);
+                json.Append(i == 0 ? "" : ",").Append(leaf.Json);
+            }
+
+            if (count > ShownElements)
+                texts.Append(", ... (").Append(count - ShownElements).Append(" more)");
+            string all = json.Append(']').ToString();
+            node.Set(texts.Append(']').ToString(), all, all);
+        }
+
         private void Map(ValueModel v, Env? env, InspectNode node, bool elements)
         {
             int count = Count(MinimumSize(v.Key!, env) + MinimumSize(v.Value!, env), elements);
@@ -103,7 +111,7 @@ namespace Nino.Codegen.Inspect
             {
                 var entry = node.Add("[" + i.ToString(CultureInfo.InvariantCulture) + "]", _r.Pos);
                 var key = entry.Add("key", _r.Pos);
-                key.Type = TypeNames.Runtime(v.Key!.Clr);
+                key.Type = v.Key!.ClrName;
                 Value(v.Key!, env, key);
                 string canonical = key.Canonical();
                 if (key.Json == "null")
@@ -111,7 +119,7 @@ namespace Nino.Codegen.Inspect
                 if (!seen.Add(canonical))
                     throw WireReader.Fail(key.Offset, $"key {key.Value ?? canonical} repeated");
                 var value = entry.Add("value", _r.Pos);
-                value.Type = TypeNames.Runtime(v.Value!.Clr);
+                value.Type = v.Value!.ClrName;
                 Value(v.Value!, env, value);
                 entry.Length = _r.Pos - entry.Offset;
             }
@@ -162,11 +170,9 @@ namespace Nino.Codegen.Inspect
         /// <summary>A collection of itself without a layout (<c>class Tree : List&lt;Tree&gt;</c>): each level counted (§9.9).</summary>
         private void Named(ValueModel v, InspectNode node)
         {
-            if (!_model.NamedCollections.TryGetValue(v.NamedTypeName ?? "", out var collection))
-                throw Fail($"cannot read {v.NamedTypeName}: it has no layout");
             if (++_structs + _depth > MaxDepth)
                 throw TooDeep(_r.Pos);
-            Value(collection, null, node);
+            Value(_model.NamedCollections[v.ClrName], null, node);
             _structs--;
         }
 

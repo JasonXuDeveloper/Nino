@@ -1,8 +1,9 @@
 ---
 name: benchmark-cases
-description: "One set of benchmark cases on every platform - the .NET suite's [BenchCase]s and adapters (BenchGen), the bytes and case list --write-data hands to Go, Rust, TypeScript and Unity, nino-gen's codecs looked up by .NET type, one adapter per competitor in each language, Broken cases, the case manifest, the report formats and the docs site's parsers that read them, and the checks that prove a case or a competitor. Use when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes. Triggers: BenchCase, BenchGen, bench-cases.json, cases.json, roots.txt, generics.txt, --write-data, Adapters/, adapter_*.go, Broken, Quick, Nino.Benchmark.Schema, NinoCodecOf, ninoCodecOf, with_nino_type, BenchCases.cs, new case, add a case, competitor, new serializer, sync-benchmarks.ts, 加用例, 加个用例, 新用例, 加竞品, 对比库, 加一个库, 用例清单, 各平台用例."
+description: "One set of benchmark cases on every platform - the .NET suite's [BenchCase]s and adapters (BenchGen), the bytes and case list --write-data hands to Go, Rust, TypeScript and Unity, nino-gen's codecs looked up by .NET type, one adapter per competitor in each language, Broken cases, the case manifest, the report formats and the docs site's parsers that read them, and the checks that prove a case or a competitor. Use when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes. Triggers: BenchCase, BenchGen, bench-cases.json, cases.json, roots.txt, generics.txt, --write-data, Adapters/, adapter_*.go, Broken, Quick, Nino.Benchmark.Schema, NinoCodecOf, ninoCodecOf, with_nino_type, BenchCases.cs, new case, add a case, competitor, new serializer, sync-benchmarks.ts, 加用例, 加个用例, 新用例, 加竞品, 对比库, 加一个库"
 metadata:
   internal: true
+  triggers: "用例清单, 各平台用例, 漏掉什么用例, 覆盖, 对比用例"
 ---
 
 # Benchmark cases
@@ -35,6 +36,14 @@ each harness                          -->  reads cases.json, looks the codec up 
   is not a `[NinoType]` reaches nino-gen through `roots.txt` (`--roots`), never by wrapping it in a class, which would
   change the .NET bytes. A closed generic `[NinoType]` a value holds is listed in `generics.txt`, which a reader that
   never writes it (Unity's IL2CPP player) registers first.
+- Name a Protocol Buffers message (`Proto`) on every case protobuf-net can express. Why: Google.Protobuf and the Go,
+  Rust and TypeScript libraries find the case's message by it, and without one all four leave the case out: 38 of the
+  136 exported cases had one until #381, 108 since, each a Protocol Buffers row more wherever it runs. Only two kinds
+  have none: the 21 cases without a protobuf-net row (the others read its bytes), and `BclTypesTest`'s `Uri` and
+  immutable collections, `object`s holding a .NET type no other platform has a form of, whose harnesses skip the whole
+  case. How to name one, and the empty message to add first: `runtimes/csharp/benchmarks/README.md`, "Google.Protobuf
+  and System.Text.Json". Then regenerate Go's committed messages (`runtimes/go/bench/generate.sh --proto`; its log says
+  "no message X in benchpb" until then): Rust and TypeScript compile the `.proto` files as they build.
 - Keep the models C# 9 on netstandard2.1's API in `Fixtures/` (and `Workloads/*Models.cs`). Why:
   `Nino.Benchmark.Schema` builds the same files for nino-gen and Unity, with the other libraries' attributes as
   stand-ins, and ci.yml's "Check the benchmark schema" fails when nino-gen writes other code for its types than for
@@ -64,13 +73,21 @@ each harness                          -->  reads cases.json, looks the codec up 
   four times larger). Compare IL with the renamed fields mapped back (a script that rewrites the old names), never by
   eye. A migration that moves where values or bytes are allocated is proven by one A/B on runners of the classes it
   touched, not by IL alone: allocation order alone moves timings (4K aliasing).
+- Keep a case whose type an A/B's base cannot serialize in a class of its own (`NonGenericCollectionsTest`). The data of a
+  class is made in its static constructor, so one unsupported type fails there and takes every case of the class with
+  it: main has no formatter for `ArrayList`, and one such case cost an A/B all of `CollectionsTest` (#608).
 - Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
   `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
   (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
   special call for a type with no overload. Check the IL when moving an existing timed method into an adapter.
+- Keep the .NET frame BenchGen writes around the adapters' bodies (fields, static constructor, setup, method shells:
+  `BenchClass.Write`) in C#, not in a Scriban template as nino-gen's are. Why: most of it decides which rows there are
+  and in what order, which stays C# either way. A prototype whose `--check` was byte-identical took 186 lines (a model
+  of 88, a loader of 23, a template of 75, half of them only tags) for today's 129, in two files and two languages
+  (#381). Reconsider it when the same frame gets a second output form, which would share the model.
 - .NET: a class in `runtimes/csharp/benchmarks/Nino.Benchmark` with Nino and every competitor that can express the case (MemoryPack,
-  MessagePack, protobuf-net; Google.Protobuf and System.Text.Json in `SimpleTest`, `PolymorphicTest`, `NullableTest`,
-  `CollectionsTest`'s nullable collections and the workloads), and its class in a chart group
+  MessagePack, protobuf-net and with it Google.Protobuf; System.Text.Json in `SimpleTest`, `PolymorphicTest`,
+  `NullableTest`, `CollectionsTest`'s nullable collections and the workloads), and its class in a chart group
   (`readme.py`'s `GROUPS`, the site's `dotnetGroups` in `src/lib/benchmarks.ts`; a class neither names lands in
   "Others"), its v3 call site where supported (`runtimes/csharp/benchmarks/AGENTS.md`, Rules), and the class in `shards.json` (the report and A/B shards): a report
   shard picked by the minutes each shard's "Run benchmarks" step took in the last report, and at most about 70 cases
@@ -97,11 +114,11 @@ each harness                          -->  reads cases.json, looks the codec up 
   instance `ToNullable()`. Google.Protobuf messages are deserialized via a same-named protobuf-net contract
   or the baseline model. A wrapping contract implements `IProtoWrapper.Content` to expose the value.
 - Generate the protobuf schema: `Workloads/workloads.proto` is protobuf-net's `GetSchema` of the models at
-  `CompatibilityLevel.Level300`, `Fixtures/cases.proto` that of SimpleTest's and PolymorphicTest's models at
-  protobuf-net's default (importing its `bcl.proto`, vendored in `Fixtures/protobuf-net/`; a top-level array named by a
-  list contract, `Formats/CaseFormats.cs`), both through `ProtoFile` (`--write-proto`; Program.Main checks for stale files before verification and timing; a case
-  that names a message the file lacks does not build, and `--write-proto` needs a build: append the new messages to
-  the `.proto` by hand, build, run `--write-proto`, build again), Google.Protobuf's data is parsed
+  `CompatibilityLevel.Level300`, `Fixtures/cases.proto` that of the other classes' models at protobuf-net's default
+  (importing its `bcl.proto`, vendored in `Fixtures/protobuf-net/`), both through `ProtoFile` (`--write-proto`;
+  Program.Main checks for stale files before verification and timing). Write no contract for a top-level collection:
+  BenchGen gives a `Proto` that names no contract class to the message protobuf-net writes the value as
+  (`TopLevelMessage<T>`, `Formats/CaseFormats.cs`), which replaced eight list contracts. Google.Protobuf's data is parsed
   from protobuf-net's bytes, and its result reads back through protobuf-net, so no converter is written by hand. Number
   a protobuf type's subtypes from 1 and its own members from 20: protobuf-net reads the subtype field before the
   base's, and Google.Protobuf writes fields in number order, so base fields first made protobuf-net create the
@@ -128,7 +145,8 @@ each harness                          -->  reads cases.json, looks the codec up 
   (Google.Protobuf would misread it), so a nullable enum stays bare with a zero member the data never uses. `GetSchema`
   writes the message of a wrapped scalar once for every kind of member that needs it (`Wrappedstring` for a Level300
   `decimal?` and again for a null-wrapped `string`), and protoc rejects the second definition ("already defined in
-  nino.cases"): `ProtoFile.Generate` keeps each identical top-level message once. A
+  nino.cases"): `ProtoFile.Generate` keeps each identical top-level message once, which is also what lets an `int[]`,
+  a `HashSet<int>` and a `Queue<int>` share `IntList`. A
   `Nullable<T>` of a message type cannot be wrapped in a repeated field at all ("No serializer for type
   System.Nullable`1[SimpleStruct]"): write an array of a contract with one optional field (`OptionalSimpleStruct`,
   the same bytes), made outside the timed region; a top-level null is such a contract with the field absent. A
@@ -139,11 +157,11 @@ each harness                          -->  reads cases.json, looks the codec up 
 
 ## Adding a case on the other platforms
 
-- Go, Rust, TypeScript: the same data in each `bench` against that language's competitors. Every column ends with
-  the same value: where a competitor has no such type (protobuf, MessagePack and JSON have no set), its deserialize
-  timing makes what it read into the case's type (Rust `formats!`'s `$from_proto`, TypeScript's `Revive`), and where
-  Nino's own form is a slice (Go's sets) the others read the same slices. A TypeScript scenario whose codec the
-  generated code lacks is skipped, so runtime-ab can run the head's `bench.ts` on an older base.
+- Go, Rust, TypeScript: the same data in each `bench` against that language's competitors, each timed between bytes
+  and the value its users keep, with no conversion inside the timing: Go's and Rust's other formats the generated
+  types, Protocol Buffers its own messages (as Google.Protobuf in .NET), TypeScript's MessagePack and JSON plain data
+  (sets as arrays, `bigint`s in JSON as strings). A TypeScript scenario whose codec the generated code lacks is
+  skipped, so runtime-ab can run the head's `bench.ts` on an older base.
 - In `runtimes/*/bench` ([references/runtime-inputs.md](references/runtime-inputs.md), before adding or changing such a case, or when
   a TypeScript number moves without a code change): rotate the inputs of any microbenchmark that parses (K variants,
   round robin, made outside the timed region); keep only the running serializer's data live; read a runtime API newer
@@ -219,12 +237,15 @@ Run what the change reaches before pushing:
 dotnet run --project runtimes/csharp/tools/BenchGen -- --check          # generated cases and bench-cases.json current
 dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify   # every case reads back right
 NINO_BENCH_V3=true dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release    # the v3 build (then --verify on bin/v3)
+dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release -p:NinoBenchLegacy=true  # the build ab-bench.yml runs on an older release (then --verify)
 (cd runtimes/go/bench && ./generate.sh --data && go test -run TestCases .)                # Go: each case and adapter checked
 (cd runtimes/rust && bench/generate.sh --data && cargo test -p nino-bench --bench compare) # Rust: each benchmark once
 NINO_BENCH_TIME=1 runtimes/typescript/bench/run.sh '<Case>'                               # TypeScript: the case runs
 python3 runtimes/csharp/benchmarks/reports/test_release_body.py                           # a report format changed
 ```
 
+Run the v3 and legacy builds too when a case, a model or an adapter changes. Why: no push builds the legacy one, and it
+had stopped compiling unseen (`GenericPolymorphicBenchmarkData.cs` closed its `#if` before its namespace, #381).
 ci.yml runs the first two and the schema check, runtimes.yml the Go, Rust and TypeScript benches on every case, and
 unity.yml's benchmark run (dispatched with `benchmark: true`) the Unity player; a case missing from a report there is
 the harness's reason on stderr, never silence.

@@ -170,11 +170,9 @@ impl NinoSerdeVisit<Result<Codecs, String>> for SerdeCodecs<'_> {
             encode: Box::new(move |out| nino::serialize_into(black_box(&*v), out).unwrap()),
             decode: Box::new(|b| drop(black_box(nino::deserialize::<T>(b).unwrap()))),
         });
-        if let Some(proto) = &case.proto {
-            match protobuf(case, proto) {
-                Ok(codec) => codecs.push(codec),
-                Err(why) => skipped.push(("prost", why)),
-            }
+        match protobuf(case) {
+            Ok(codec) => codecs.push(codec),
+            Err(why) => skipped.push(("prost", why)),
         }
         for f in formats::<T>() {
             let checked = guarded(|| {
@@ -211,7 +209,7 @@ impl NinoSerdeVisit<Result<Codecs, String>> for SerdeCodecs<'_> {
 
 /// prost on the message of the case's protobuf-net contract, parsed from protobuf-net's bytes once, as an
 /// application that keeps its data in generated prost structs would.
-fn protobuf(case: &Case, proto: &str) -> Result<Codec, String> {
+fn protobuf(case: &Case) -> Result<Codec, String> {
     struct Prost(Vec<u8>);
     impl ProtoVisit<Result<Codec, String>> for Prost {
         fn visit<M: prost::Message + Default + PartialEq + 'static>(self) -> Result<Codec, String> {
@@ -228,6 +226,7 @@ fn protobuf(case: &Case, proto: &str) -> Result<Codec, String> {
             })
         }
     }
+    let proto = case.proto.as_deref().ok_or("no Protocol Buffers message: protobuf-net cannot express the case")?;
     let data = bytes(case, "protobuf").ok_or("no protobuf-net bytes")?;
     with_message(proto, Prost(data)).unwrap_or_else(|| Err(format!("no message {proto} in the .proto files")))
 }

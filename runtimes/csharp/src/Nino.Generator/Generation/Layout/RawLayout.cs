@@ -35,11 +35,12 @@ internal static class RawLayout
         var narrow = new List<NinoLayoutCore.Leaf>();
         var unpacked = new List<NinoLayoutCore.Leaf>();
         var view = new SymbolView(type, canonical: false);
+        var laid = new Laid(type);
         // IL2CPP ignores [StructLayout(Pack)] (a Pack = 4 struct of an int and a DateTime is 16 bytes there, 12 on
         // CoreCLR and Mono: unity.yml run 44063778182, #378): a struct Pack changes is laid out apart on it.
-        return NinoLayoutCore.Measure(view, type, new NinoLayoutModel(8, 8, 8), 0, wide, out int wideSize, out _) &&
-               NinoLayoutCore.Measure(view, type, new NinoLayoutModel(4, 4, 4), 0, narrow, out int narrowSize, out _) &&
-               NinoLayoutCore.Measure(new SymbolView(type, canonical: false, ignorePack: true), type,
+        return NinoLayoutCore.Measure(view, laid, new NinoLayoutModel(8, 8, 8), 0, wide, out int wideSize, out _) &&
+               NinoLayoutCore.Measure(view, laid, new NinoLayoutModel(4, 4, 4), 0, narrow, out int narrowSize, out _) &&
+               NinoLayoutCore.Measure(new SymbolView(type, canonical: false, ignorePack: true), laid,
                    new NinoLayoutModel(8, 8, 8), 0, unpacked, out int unpackedSize, out _) &&
                wideSize == narrowSize && wideSize == unpackedSize &&
                wide.Select(l => l.Offset).SequenceEqual(narrow.Select(l => l.Offset)) &&
@@ -77,7 +78,7 @@ internal static class RawLayout
     {
         var leaves = new List<NinoLayoutCore.Leaf>();
         padded = false;
-        if (!NinoLayoutCore.Measure(new SymbolView(type, canonical: true), type, NinoLayoutModel.Canonical, 0, leaves,
+        if (!NinoLayoutCore.Measure(new SymbolView(type, canonical: true), new Laid(type), NinoLayoutModel.Canonical, 0, leaves,
                 out size, out align))
             return false;
         int end = 0;
@@ -96,13 +97,13 @@ internal static class RawLayout
         var offsets = new List<int>();
         // Auto-layout structs (value tuples, DateTimeOffset) placed as 64-bit CoreCLR places them: the canonical layout.
         var view = new SymbolView(type, canonical: true);
-        if (!NinoLayoutCore.Measure(view, type, NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
+        if (!NinoLayoutCore.Measure(view, new Laid(type), NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
                 out int size, out _, offsets))
             return false;
         sb.Append("raw(").Append(size.ToString(CultureInfo.InvariantCulture)).Append(')');
         // Int128 is a leaf of its own alignment (16) but still published as its two halves, as it always was.
         bool int128 = IsInt128(type);
-        if (view.Leaf(type) != NinoLeaf.None && !int128)
+        if (view.Leaf(new Laid(type)) != NinoLeaf.None && !int128)
             return true;
 
         var fields = Fields(type)!;
@@ -124,6 +125,8 @@ internal static class RawLayout
                 .Append(offsets[i].ToString(CultureInfo.InvariantCulture)).Append(':');
             if (!Describe(field.Type, sb))
                 return false;
+            if (field.Count != 0)
+                sb.Append(Repeated(field.Count));
         }
 
         sb.Append('}');
@@ -205,6 +208,27 @@ internal static class RawLayout
         return size with { Read = ReadOf(type, size) };
     }
 
+    /// <summary>
+    /// The size of a member of <paramref name="type"/>, with its layout text (<see cref="Describe(ITypeSymbol)"/>); of a
+    /// <c>fixed</c> buffer, <paramref name="count"/> values of it back to back.
+    /// </summary>
+    public static RawSize OfMember(ITypeSymbol type, int count)
+    {
+        var size = SizeOf(type) with { Layout = Describe(type) };
+        return count == 0 ? size : RawSize.Constant(size.Bytes * count) with
+        {
+            Layout = size.Layout + Repeated(count),
+            Read = size.Read == RawRead.Bool ? RawRead.Bools : size.Read,
+        };
+    }
+
+    /// <summary>Whether a <c>fixed</c> buffer is longer than a layout repeats a value (<see cref="NinoLayoutCore.MaxRepeated"/>).</summary>
+    public static bool IsTooLong(IFieldSymbol buffer) =>
+        buffer.FixedSize > NinoLayoutCore.MaxRepeated / SizeOf(MemberCollector.MemberType(buffer)!).Bytes;
+
+    /// <summary>What follows the encoding of a value written <paramref name="count"/> times, one after the other.</summary>
+    private static string Repeated(int count) => "*" + count.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>How a raw member of <paramref name="type"/>, of <paramref name="size"/>, is read (<see cref="RawRead"/>).</summary>
     private static RawRead ReadOf(ITypeSymbol type, RawSize size)
     {
@@ -219,8 +243,17 @@ internal static class RawLayout
             : RawRead.Plain;
     }
 
-    /// <summary>A struct's field as laid out: its name (its property's for a backing field), type and symbol.</summary>
-    private readonly record struct Field(string Name, ITypeSymbol Type, IFieldSymbol? Symbol);
+    /// <summary>
+    /// A struct's field as laid out: its name (its property's for a backing field), type and symbol, and for the field
+    /// of an <c>[InlineArray]</c> and a <c>fixed</c> buffer (of its element type) how many values it is; 0 for any other.
+    /// </summary>
+    private readonly record struct Field(string Name, ITypeSymbol Type, IFieldSymbol? Symbol, int Count = 0);
+
+    /// <summary>
+    /// A type to lay out: a symbol, or, with a <paramref name="Count"/>, that many of it back to back: the struct the
+    /// compiler makes for a <c>fixed</c> buffer, which the buffer's symbol, a pointer, does not name.
+    /// </summary>
+    private readonly record struct Laid(ITypeSymbol Type, int Count = 0);
 
     /// <summary>
     /// The instance fields of a struct, in declaration (metadata) order, or null when they are not known: a struct
@@ -231,6 +264,7 @@ internal static class RawLayout
         if (Known(type) is { } known)
             return known;
         var fields = new List<Field>();
+        int length = InlineArrayLength(type);
         foreach (var member in type.GetMembers())
         {
             if (member is not IFieldSymbol { IsStatic: false, IsConst: false } field)
@@ -238,10 +272,56 @@ internal static class RawLayout
             if (field.Name is "_dummyPrimitive" or "_dummy" && field.DeclaredAccessibility == Accessibility.Private &&
                 !field.Locations.Any(static l => l.IsInSource))
                 return null;
-            fields.Add(new Field((field.AssociatedMember() ?? field).Name, field.Type, field));
+            fields.Add(field is { IsFixedSizeBuffer: true, Type: IPointerTypeSymbol buffer }
+                ? new Field(field.Name, buffer.PointedAtType, field, field.FixedSize)
+                : new Field((field.AssociatedMember() ?? field).Name, field.Type, field, length));
         }
 
         return fields;
+    }
+
+    /// <summary>The length of an <c>[InlineArray]</c> struct, whose one field stands for that many values; 0 for any other type.</summary>
+    public static int InlineArrayLength(ITypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Struct)
+            return 0;
+        foreach (var attribute in type.OriginalDefinition.GetAttributes())
+        {
+            // The name first: Value throws for the array a `params` attribute takes.
+            if (attribute.AttributeClass is { } cls &&
+                TypeNames.HasMetadataName(cls, NinoLayoutCore.InlineArrayAttribute) &&
+                attribute.ConstructorArguments is { Length: 1 } arguments &&
+                arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is int length)
+                return length;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The inline array of managed values that <paramref name="type"/> is or holds, as an element or a type argument, or null.
+    /// Elements are written as the memory they are, which a managed one is not, so without a formatter of the user's
+    /// Nino refuses the type (NINO047).
+    /// </summary>
+    public static INamedTypeSymbol? ManagedInlineArrayIn(ITypeSymbol type)
+    {
+        switch (type)
+        {
+            case IArrayTypeSymbol array:
+                return ManagedInlineArrayIn(array.ElementType);
+            case INamedTypeSymbol named:
+                if (!named.IsUnmanagedType && InlineArrayLength(named) != 0)
+                    return named;
+                foreach (var argument in named.TypeArguments)
+                {
+                    if (ManagedInlineArrayIn(argument) is { } found)
+                        return found;
+                }
+
+                return null;
+            default:
+                return null;
+        }
     }
 
     /// <summary>
@@ -399,10 +479,13 @@ internal static class RawLayout
     /// later (spec §5.2). With <paramref name="ignorePack"/>, every <c>Pack</c> is left out, as IL2CPP leaves it out.
     /// </summary>
     private readonly struct SymbolView(ITypeSymbol top, bool canonical, bool ignorePack = false)
-        : INinoLayoutView<ITypeSymbol>
+        : INinoLayoutView<Laid>
     {
-        public NinoLeaf Leaf(ITypeSymbol type)
+        public NinoLeaf Leaf(Laid laid)
         {
+            var type = laid.Type;
+            if (laid.Count != 0)
+                return NinoLeaf.None;
             if (canonical)
             {
                 if (type.SpecialType == SpecialType.System_IntPtr)
@@ -421,21 +504,33 @@ internal static class RawLayout
         // For the canonical layout Describe publishes (a struct with several fields of an auto layout is never portable).
         // SIMD vectors are aligned per runtime (Vector256 at 16 on Arm64): never portable, and their canonical layout is
         // Nino.Core's (NinoLayout), which nino-gen does not express.
-        public bool TryGetVector(ITypeSymbol type, out int size, out int align)
+        public bool TryGetVector(Laid type, out int size, out int align)
         {
             size = align = 0;
             return false;
         }
 
-        public bool IsAutoPrimitive(ITypeSymbol type) =>
-            type.TypeKind is TypeKind.Enum or TypeKind.Pointer or TypeKind.FunctionPointer ||
-            type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64 or
-                SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or
-                SpecialType.System_UIntPtr;
+        public bool IsAutoPrimitive(Laid laid) =>
+            laid.Count == 0 &&
+            (laid.Type.TypeKind is TypeKind.Enum or TypeKind.Pointer or TypeKind.FunctionPointer ||
+             laid.Type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64 or
+                 SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or
+                 SpecialType.System_UIntPtr);
 
-        public bool TryGetFields(ITypeSymbol type, List<KeyValuePair<ITypeSymbol, int>> fields, out LayoutKind kind,
-            out int pack, out int minSize)
+        public bool TryGetFields(Laid laid, List<KeyValuePair<Laid, int>> fields, out LayoutKind kind,
+            out int pack, out int minSize, out int repeats)
         {
+            var type = laid.Type;
+            repeats = 1;
+            if (laid.Count != 0)
+            {
+                fields.Add(new KeyValuePair<Laid, int>(new Laid(type), -1));
+                kind = LayoutKind.Sequential;
+                pack = minSize = 0;
+                repeats = laid.Count;
+                return true;
+            }
+
             // A known layout is sequential, without Pack or Size; the value tuples are auto-layout, which reference
             // assemblies do not show (they declare them sequential).
             var metadata = ReadLayout(type, out kind, out pack, out minSize);
@@ -452,7 +547,10 @@ internal static class RawLayout
                 return false;
             foreach (var field in own)
             {
-                fields.Add(new KeyValuePair<ITypeSymbol, int>(field.Type,
+                bool buffer = field.Symbol is { IsFixedSizeBuffer: true };
+                if (field.Count != 0 && !buffer)
+                    repeats = field.Count;
+                fields.Add(new KeyValuePair<Laid, int>(new Laid(field.Type, buffer ? field.Count : 0),
                     field.Symbol == null ? -1 : Offset(field.Symbol, metadata)));
             }
 

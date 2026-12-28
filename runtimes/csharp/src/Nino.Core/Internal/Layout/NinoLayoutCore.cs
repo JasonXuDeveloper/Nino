@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -74,10 +75,12 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The instance fields of a struct, in declaration order, each with its explicit offset (or -1), and its
-        /// layout. False when the type is not a struct this view can describe.
+        /// layout. <paramref name="repeats"/> is how many values, one after the other, its one field stands for: the length of
+        /// an <c>[InlineArray]</c>, the elements of a <c>fixed</c> buffer (a struct the compiler makes for the field), 1 for
+        /// every other struct. False when the type is not a struct this view can describe.
         /// </summary>
         bool TryGetFields(TType type, List<KeyValuePair<TType, int>> fields, out LayoutKind kind, out int pack,
-            out int minSize);
+            out int minSize, out int repeats);
 
         /// <summary>
         /// Whether a field of the type is placed as a primitive by an auto layout (a primitive, an enum or a
@@ -143,6 +146,54 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoLayoutCore
     {
+        /// <summary>
+        /// The most bytes a field may repeat over (1 MiB): what .NET loads an inline array with. A buffer has the same
+        /// limit, so that the generator, which lays out code while it is typed, never lists a billion elements.
+        /// </summary>
+        public const int MaxRepeated = 1 << 20;
+
+        /// <summary>The attribute of an inline array, by the name the runtime finds it by: a library may declare its own.</summary>
+        public const string InlineArrayAttribute = "System.Runtime.CompilerServices.InlineArrayAttribute";
+
+        /// <summary>
+        /// The end of the name of the struct the compiler makes for a <c>fixed</c> buffer, <c>&lt;X&gt;e__FixedBuffer</c> for
+        /// the field <c>X</c>, which C# cannot write.
+        /// </summary>
+        public const string BufferSuffix = ">e__FixedBuffer";
+
+        /// <summary>
+        /// How many values the one field of <paramref name="type"/> stands for, back to back
+        /// (<see cref="INinoLayoutView{TType}.TryGetFields"/>), as reflection tells it: the length of an
+        /// <c>[InlineArray]</c>, or the elements of the struct the compiler makes for a <c>fixed</c> buffer, which only
+        /// its size gives. 1 for every other struct; 0 for a buffer whose field reflection does not show, whose bytes
+        /// would pass for padding. <paramref name="field"/> is the field's type, null unless the struct has one field;
+        /// without <paramref name="inlineArrays"/> the runtime has none, and the attribute changes nothing.
+        /// </summary>
+        public static int RepeatsOf(Type type, Type? field, bool inlineArrays = true)
+        {
+            if (type.Name.EndsWith(BufferSuffix, StringComparison.Ordinal))
+                return field == null ? 0 : type.StructLayoutAttribute!.Size / Type.GetTypeCode(field) switch
+                {
+                    TypeCode.Boolean or TypeCode.SByte or TypeCode.Byte => 1,
+                    TypeCode.Char or TypeCode.Int16 or TypeCode.UInt16 => 2,
+                    TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Single => 4,
+                    _ => 8,
+                };
+            return field != null && inlineArrays && InlineArrayLength(type) is > 0 and var length ? length : 1;
+        }
+
+        /// <summary>The length of an <c>[InlineArray]</c> struct; 0 for any other type.</summary>
+        public static int InlineArrayLength(Type type)
+        {
+            foreach (var attribute in type.GetCustomAttributesData())
+            {
+                if (attribute.AttributeType.FullName == InlineArrayAttribute)
+                    return (int)attribute.ConstructorArguments[0].Value!;
+            }
+
+            return 0;
+        }
+
         /// <summary>A leaf of a laid out type: offset and size.</summary>
         public struct Leaf
         {
@@ -191,9 +242,11 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Lays out <paramref name="type"/> at <paramref name="baseOffset"/> under <paramref name="model"/>, collecting its
         /// leaves in field order, and optionally the offsets of its own fields in <paramref name="fieldOffsets"/>.
-        /// An empty <paramref name="placedFields"/> receives the field types with their resolved offsets. An
+        /// An empty <paramref name="placedFields"/> receives the field types with their resolved offsets, a field that
+        /// repeats (<see cref="INinoLayoutView{TType}.TryGetFields"/>) once per element, as the leaves are. An
         /// auto-layout struct with more than one field is laid out by the rule of 64-bit CoreCLR (<see cref="PlaceAuto"/>)
-        /// when <see cref="NinoLayoutModel.AutoPointerSize"/> gives its pointer size, and not at all (false) when it is 0.
+        /// when <see cref="NinoLayoutModel.AutoPointerSize"/> gives its pointer size, and not at all (false) when it is 0;
+        /// neither is a field that repeats over more than <see cref="MaxRepeated"/> bytes.
         /// </summary>
         public static bool Measure<TType, TView>(TView view, TType type, in NinoLayoutModel model, int baseOffset,
             List<Leaf> leaves, out int size, out int align, List<int>? fieldOffsets = null,
@@ -234,7 +287,7 @@ namespace Nino.Core.Internal
 
             size = align = 0;
             var fields = placedFields ?? new List<KeyValuePair<TType, int>>();
-            if (!view.TryGetFields(type, fields, out var kind, out int pack, out int minSize))
+            if (!view.TryGetFields(type, fields, out var kind, out int pack, out int minSize, out int repeats))
                 return false;
             if (kind == LayoutKind.Auto && fields.Count > 1)
                 return model.AutoPointerSize > 0 &&
@@ -242,7 +295,7 @@ namespace Nino.Core.Internal
             if (pack <= 0)
                 pack = int.MaxValue;
 
-            int end = 0;
+            int end = 0, first = leaves.Count;
             align = 1;
             for (int index = 0; index < fields.Count; index++)
             {
@@ -281,6 +334,30 @@ namespace Nino.Core.Internal
             }
 
             size = (end + align - 1) / align * align;
+            if (repeats > 1)
+            {
+                if (size > MaxRepeated / repeats)
+                    return false;
+                // CoreCLR's rule: the elements lie as far apart as one is long, in a struct as long as it is with one
+                // element, times their number. The two differ for an element whose explicit Size is no multiple of its
+                // alignment (7 bytes around an int: at 0, 7 and 14 of 24).
+                int count = leaves.Count;
+                for (int i = 1; i < repeats; i++)
+                {
+                    int offset = i * end;
+                    for (int j = first; j < count; j++)
+                    {
+                        var leaf = leaves[j];
+                        leaf.Offset += offset;
+                        leaves.Add(leaf);
+                    }
+
+                    placedFields?.Add(new KeyValuePair<TType, int>(fields[0].Key, offset));
+                }
+
+                size *= repeats;
+            }
+
             if (minSize > size)
                 size = minSize;
             return size > 0;

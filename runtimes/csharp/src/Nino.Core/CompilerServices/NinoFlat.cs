@@ -10,6 +10,17 @@ namespace Nino.Core.CompilerServices
     {
     }
 
+    /// <summary>
+    /// Marker for generated formatters of sealed classes whose runs are blocks of one size: a run is read in its
+    /// caller's loop (<see cref="NinoFlat{TLayout,TBody}.ReadSealedRow{T,TFormatter}"/>), so one value takes it too. A
+    /// type and not a trait, as <see cref="INinoCursorBody"/> is: the test is a constant in code shared over every class
+    /// and for NativeAOT.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoFixedBody
+    {
+    }
+
     // The generator seam of #355: a class whose generated body is flat (raw members, bools, strings and the flat bodies
     // of other generated types) is a chain of items at its members (NinoItemChain.cs, the one chain every composite is), moved by the run
     // kernels. The generator emits a member accessor per member, a layout struct (INinoFlatLayout: construction, the
@@ -35,37 +46,44 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Whether the closed layout's flat chain writes a fixed number of bytes per body.</summary>
         bool HasFixedRunBody => false;
-
-        /// <summary>Whether this layout supplies a bounded write of a short record.</summary>
-        bool HasShortRecord => false;
-
-        /// <summary>Writes a non-null short record and its presence byte, or returns zero without writing.</summary>
-        int TryWriteShortRecord(object value, ref byte destination, int available) => 0;
     }
 
     /// <summary>
     /// What a generated formatter of a flat class calls, over its layout and its chain of items (a generated class
     /// derives this one to name both once): the runs of a collection (<see cref="INinoFormatter.WriteFlat"/>,
     /// <see cref="INinoFormatter.ReadFlat"/>) and one body's write (the formatter's <c>WriteBody</c>, a base's
-    /// <c>WriteMembers</c>). Framed single reads use the same member items within a checked reader region.
+    /// <c>WriteMembers</c>). One body is read by the formatter's own code, member by member, except in a base's run
+    /// (<see cref="ReadDispatchBody{T,TFormatter}"/>).
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public abstract class NinoFlat<TLayout, TBody>
         where TLayout : struct, INinoFlatLayout
-        where TBody : struct, INinoItem
+        where TBody : struct, INinoPart
     {
-        /// <summary>The keyed dispatcher found no member for the entry's key.</summary>
-        public const int UnknownKey = -1;
-
         private static readonly bool FixedRunBody =
 #if !NET8_0_OR_GREATER
             typeof(TBody).IsGenericType && typeof(TBody).GetGenericTypeDefinition() == typeof(NinoBlockAt<,>) ||
 #endif
             default(TLayout).HasFixedRunBody;
 
-        // Read once: calling an interface's default member on a struct boxes it, and the JIT does not inline the call
-        // (an element of IdleSave took 20 ns more).
-        private static readonly bool ShortRecord = default(TLayout).HasShortRecord;
+        // Whether every body takes the same number of bytes. The JIT knows the block type even when its layout class
+        // has not been initialized.
+        private static bool HasFixedBody
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get =>
+#if NET8_0_OR_GREATER
+                typeof(INinoFixedFlatBlock).IsAssignableFrom(typeof(TBody)) ||
+#endif
+                FixedRunBody;
+        }
+
+        // Whether the body's parts move one write position (a nested body or UTF-8 text does not). Read once: calling an
+        // interface's default member on a struct boxes it, and the JIT does not inline the call.
+        private static readonly bool PartsWrite = default(TBody).SupportsUnsafeWrite;
+
+        /// <summary>Whether <see cref="WriteSealedRow{T,TFormatter}"/> writes this body.</summary>
+        public static bool WritesRows => HasFixedBody || PartsWrite;
 
         /// <summary>
         /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) of a
@@ -83,20 +101,76 @@ namespace Nino.Core.CompilerServices
                 NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer, flat: true))
                 return;
 
-            // The JIT knows the block type even when its layout class has not been initialized.
-            bool fixedRunBody =
-#if NET8_0_OR_GREATER
-                typeof(INinoFixedFlatBlock).IsAssignableFrom(typeof(TBody)) ||
-#endif
-                FixedRunBody;
-            if (fixedRunBody && run.Stride == IntPtr.Size && run.Key == NinoRun.NoKey && run.InUse == NinoRun.AllInUse &&
-                writer.Depth + depth <= NinoDepth.Inline)
+            if (run.Key == NinoRun.NoKey && writer.Depth + depth <= NinoDepth.Inline)
             {
-                NinoFlatRuns.WriteSealedBlock<TBody>(in run, ref writer);
-                return;
+                if ((HasFixedBody || PartsWrite) && run.Stride == IntPtr.Size && run.InUse == NinoRun.AllInUse)
+                {
+                    writer.UnsafeSetPosition(WriteRow(ref NinoRun.Slot<object>(ref run.First), run.Count,
+                        writer.UnsafeBuffer, writer.Position));
+                    return;
+                }
+
+                if (PartsWrite)
+                {
+                    writer.UnsafeSetPosition(NinoFlatRuns.WriteEntries<Sealed>(in run, writer.UnsafeBuffer,
+                        writer.Position));
+                    return;
+                }
             }
 
             NinoFlatRuns.WriteRun<T, TFormatter, Sealed>(in run, ref writer, depth);
+        }
+
+        /// <summary>
+        /// Writes <paramref name="count"/> values in a row (at least one; the count is the caller's) of a sealed class
+        /// whose bodies all take the same number of bytes, in its caller: one check for the longest form of them all,
+        /// then stores, so that a run of one costs no call and the writer stays in registers. A run the free bytes may
+        /// not hold is written out of line, which grows the buffer. <paramref name="depth"/> as in
+        /// <see cref="WriteSealed{T,TFormatter}"/>, or 0 in a top-level write, where no body is open.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteSealedRow<T, TFormatter>(ref byte first, int count, ref Writer writer, int depth)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (depth != 0 && writer.Depth + depth > NinoDepth.Inline)
+            {
+                NinoRun.WriteDeepRow<T, TFormatter>(ref first, count, ref writer);
+                return;
+            }
+
+            if (count > NinoKind<TFormatter>.PrefetchThreshold)
+            {
+                writer.UnsafeSetPosition(WriteLongRow<T, TFormatter>(ref first, count, writer.UnsafeBuffer,
+                    writer.Position));
+                return;
+            }
+
+            ref byte destination = ref writer.FreeSpace(out int available);
+            if (HasFixedBody && (ulong)(uint)count * (uint)(default(TBody).RequiredWriteSpace + 1) <= (uint)available)
+                writer.Commit(NinoFlatRuns.WriteSealedBlocks<TBody>(ref NinoRun.Slot<object>(ref first), count,
+                    ref destination));
+            else
+                writer.UnsafeSetPosition(WriteRow(ref NinoRun.Slot<object>(ref first), count, writer.UnsafeBuffer,
+                    writer.Position));
+        }
+
+        // Values in a row from `position` of `buffer`, which grows; returns the position after them.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteRow(scoped ref object first, int count, NinoArrayBufferWriter buffer, int position) =>
+            HasFixedBody
+                ? NinoFlatRuns.WriteSealedBlocks<TBody>(ref first, count, buffer, position)
+                : NinoFlatRuns.WriteRow<nint, Sealed>(ref Unsafe.As<object, nint>(ref first), count, buffer, position);
+
+        // A long row: scattered objects are warmed ahead (NinoPrefetch).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteLongRow<T, TFormatter>(ref byte first, int count, NinoArrayBufferWriter buffer,
+            int position)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int end = NinoRuns.WriteScattered<T, TFormatter>(ref first, count, buffer, position);
+            return end >= 0 ? end : WriteRow(ref NinoRun.Slot<object>(ref first), count, buffer, position);
         }
 
         /// <summary>As <see cref="WriteSealed{T,TFormatter}"/>, a class that is not sealed: each its type id, then its
@@ -156,14 +230,46 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, values in a row) of a sealed class in place: empty
-        /// slots get their objects in <see cref="Made"/>'s loop, held objects are read into in <see cref="Held"/>'s. Null
-        /// data over a held object goes through <typeparamref name="TFormatter"/>.
+        /// slots get their objects in <see cref="Made"/>'s loop, held objects are read into in <see cref="Held"/>'s;
+        /// bodies of one size in a loop that checks the data once for all of them. Null data over a held object goes
+        /// through <typeparamref name="TFormatter"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ReadSealed<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : class
-            where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, Held, Made>(in run, ref reader, depth);
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (HasFixedBody && run.Stride == IntPtr.Size && reader.Depth + depth <= NinoDepth.Inline)
+                NinoFlatRuns.ReadSealedBlocks<T, TFormatter, TLayout, TBody>(in run, ref reader);
+            else
+                NinoFlatRuns.ReadRun<T, TFormatter, Held, Made>(in run, ref reader, depth);
+        }
+
+        /// <summary>
+        /// <see cref="ReadSealed{T,TFormatter}"/> of a class whose bodies all take the same number of bytes, in its
+        /// caller, so that a run of one costs no call more: values in a row whose longest form the data holds, up to
+        /// null data over a held object. Every other run, and the rest of this one, is read out of line.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadSealedRow<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
+            where T : class
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int left = run.Count;
+            ref byte end = ref Unsafe.Add(ref run.First, (nint)left * run.Stride);
+            if (HasFixedBody && run.Stride == IntPtr.Size && reader.Depth + depth <= NinoDepth.Inline &&
+                (ulong)(uint)left * (uint)(default(TBody).RequiredWriteSpace + 1) <= (uint)reader.Remaining)
+            {
+                left = NinoFlatRuns.ReadSealedBlocks<TLayout, TBody>(ref NinoRun.Slot<object>(ref run.First),
+                    ref NinoRun.Slot<object>(ref end), ref reader);
+                if (left == 0)
+                    return;
+            }
+
+            var rest = new NinoRun(ref Unsafe.Subtract(ref end, (nint)left * run.Stride), left, run.Stride, run.Key,
+                run.InUse);
+            ReadSealed<T, TFormatter>(in rest, ref reader, depth);
+        }
 
         /// <summary>Reads a run of sealed values through their formatter's generated body.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -204,46 +310,60 @@ namespace Nino.Core.CompilerServices
         /// once so a reference that became non-null cannot overrun the reservation through fixed items.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Sealed : INinoItem
+        public readonly struct Sealed : INinoPart
         {
-            public bool SupportsCursorWrite
+            /// <inheritdoc/>
+            public bool SupportsCursorWrite => false;
+
+            /// <inheritdoc/>
+            public bool SupportsUnsafeWrite => PartsWrite;
+
+            /// <inheritdoc/>
+            public int WriteSpace
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => default(TBody).SupportsCursorWrite;
+                get => 1 + default(TBody).WriteSpace;
             }
 
-            public int MaxCursorSize
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => default(TBody).MaxCursorSize is var size && size == 0 ? 0 : size + 1;
-            }
-
+            /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+            public int UnsafeWrite(scoped ref byte item, scoped ref NinoWriteCursor cursor, int at, int space,
+                NinoArrayBufferWriter buffer)
             {
-                int size = MaxCursorSize;
-                if (size != 0)
+                object value = Unsafe.As<byte, object>(ref item);
+                ref byte flag = ref Unsafe.Add(ref cursor.Peek(out _), at);
+                if (value == null)
                 {
-                    ref byte destination = ref cursor.Room(size, ref writer);
-                    cursor.Advance(WriteAt(ref destination, size, ref item));
-                    return;
+                    flag = NinoWire.Null;
+                    cursor.Advance(at + 1);
+                    return 0;
                 }
 
-                object value = Unsafe.As<byte, object>(ref item);
-                if (ShortRecord && value != null)
-                {
-                    ref byte destination = ref cursor.Peek(out int available);
-                    int written = default(TLayout).TryWriteShortRecord(value, ref destination, available);
-                    if (written != 0)
-                    {
-                        cursor.Advance(written);
-                        return;
-                    }
-                }
-                cursor.Room(1, ref writer) = value == null ? NinoWire.Null : NinoWire.NotNull;
-                cursor.Advance(1);
-                if (value != null)
-                    default(TBody).WriteCursor(ref Unsafe.As<object, byte>(ref value), ref cursor, ref writer);
+                flag = NinoWire.NotNull;
+                int end = default(TBody).UnsafeWrite(ref Unsafe.As<object, byte>(ref value), ref cursor, at + 1, space,
+                    buffer);
+                if (end != 0)
+                    cursor.Advance(end);
+                return 0;
+            }
+
+            /// <inheritdoc/>
+            public int FixedBytes
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
+                int size = ReadFreshAt(ref source, available, ref item, fresh);
+                if (size < 0)
+                    return false;
+                cursor.Advance(size);
+                return true;
             }
 
             /// <inheritdoc/>
@@ -316,29 +436,35 @@ namespace Nino.Core.CompilerServices
                 }
 
                 object value = fresh ? null : Unsafe.As<byte, object>(ref item);
-                if (value == null)
+                if (HasFixedBody)
                 {
-                    // A few raw values are fewer instructions than the call that reads them.
-                    int size = default(TBody).MaxCursorSize;
-                    return size > 0 && size <= MaxInlineNew
-                        ? MakeNew(ref source, available, ref item)
-                        : ReadNew(ref source, available, ref item);
+                    // One check for all its parts, and small enough to be made here: a call per value and a check per
+                    // part took 32 instructions more in a new dictionary.
+                    int bodySize = default(TBody).RequiredWriteSpace;
+                    if (available - 1 < bodySize)
+                        NinoThrow.EndOfData();
+                    if (value == null)
+                        value = default(TLayout).Create();
+                    NinoReadCursor.ReadAt(default(TBody), ref Unsafe.Add(ref source, 1), bodySize,
+                        ref Unsafe.As<object, byte>(ref value), fresh || Unsafe.As<byte, object>(ref item) == null);
+                    if (fresh || Unsafe.As<byte, object>(ref item) != value)
+                        Unsafe.As<byte, object>(ref item) = value;
+                    return bodySize + 1;
                 }
-                return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+
+                // fresh first: where it is a constant the JIT then never imports the read into a held object, whose parts
+                // took a new dictionary's loop past what one method may inline (its hash steps stayed calls).
+                if (fresh || value == null)
+                    return ReadNew(ref source, available, ref item);
+                return 1 + NinoReadCursor.ReadAt(default(TBody), ref Unsafe.Add(ref source, 1), available - 1,
                     ref Unsafe.As<object, byte>(ref value), fresh: false);
             }
 
-            private const int MaxInlineNew = 32;
-
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private static int ReadNew(ref byte source, int available, ref byte item) =>
-                MakeNew(ref source, available, ref item);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static int MakeNew(ref byte source, int available, ref byte item)
+            private static int ReadNew(ref byte source, int available, ref byte item)
             {
                 object value = default(TLayout).Create();
-                int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
+                int size = NinoReadCursor.ReadAt(default(TBody), ref Unsafe.Add(ref source, 1), available - 1,
                     ref Unsafe.As<object, byte>(ref value), fresh: true);
                 if (size >= 0 || !default(TBody).Leaves)
                     Unsafe.As<byte, object>(ref item) = value;
@@ -350,7 +476,7 @@ namespace Nino.Core.CompilerServices
         /// An element of <see cref="ReadSealed{T,TFormatter}"/> that holds an object, read into it as
         /// <see cref="Sealed"/> does. An empty slot leaves the loop for <see cref="Made"/>'s.
         /// </summary>
-        private readonly struct Held : INinoItem
+        private readonly struct Held : INinoPart
         {
             public bool Leaves
             {
@@ -365,8 +491,19 @@ namespace Nino.Core.CompilerServices
                 default(Sealed).WriteAt(ref destination, available, ref item);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
+
+            public int FixedBytes
             {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
                 if (available < 1)
                     NinoThrow.EndOfData();
                 object value = Unsafe.As<byte, object>(ref item);
@@ -375,13 +512,17 @@ namespace Nino.Core.CompilerServices
                 {
                     if (flag != NinoWire.Null)
                         NinoThrow.InvalidPresence(flag);
-                    return value == null ? 1 : NinoFlatRuns.Left;
+                    if (value != null)
+                        return false;
+                    cursor.Advance(1);
+                    return true;
                 }
 
                 if (value == null)
-                    return NinoFlatRuns.Left;
-                return 1 + default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
-                    ref Unsafe.As<object, byte>(ref value), fresh: false);
+                    return false;
+                NinoReadCursor start = cursor;
+                cursor.Advance(1);
+                return cursor.ReadBody(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: false, start);
             }
         }
 
@@ -391,7 +532,7 @@ namespace Nino.Core.CompilerServices
         /// 20 stack accesses an order on x64. A slot that holds an object leaves the loop for <see cref="Held"/>'s: one
         /// loop with both bodies kept its state on the stack.
         /// </summary>
-        private readonly struct Made : INinoItem
+        private readonly struct Made : INinoPart
         {
             public bool Leaves
             {
@@ -406,27 +547,39 @@ namespace Nino.Core.CompilerServices
                 default(Sealed).WriteAt(ref destination, available, ref item);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
+
+            public int FixedBytes
             {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
                 if (available < 1)
                     NinoThrow.EndOfData();
                 if (Unsafe.As<byte, object>(ref item) != null)
-                    return NinoFlatRuns.Left;
+                    return false;
                 byte flag = source;
+                NinoReadCursor start = cursor;
+                cursor.Advance(1);
                 if (flag != NinoWire.NotNull)
                 {
                     if (flag != NinoWire.Null)
                         NinoThrow.InvalidPresence(flag);
-                    return 1;
+                    return true;
                 }
 
                 object value = default(TLayout).Create();
-                int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 1), available - 1,
-                    ref Unsafe.As<object, byte>(ref value), fresh: true);
-                // After the read: a rejected or left one leaves no new object.
-                if (size >= 0 || !default(TBody).Leaves)
-                    Unsafe.As<byte, object>(ref item) = value;
-                return size + 1;
+                // Stored after the read: a rejected or left one leaves no new object.
+                if (!cursor.ReadBody(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: true, start))
+                    return false;
+                Unsafe.As<byte, object>(ref item) = value;
+                return true;
             }
         }
 
@@ -436,7 +589,7 @@ namespace Nino.Core.CompilerServices
         /// On write, recheck the loaded reference before using the layout so a replacement subtype is rejected.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Typed : INinoItem
+        public readonly struct Typed : INinoPart
         {
             /// <inheritdoc/>
             public bool Leaves
@@ -488,26 +641,55 @@ namespace Nino.Core.CompilerServices
             /// holding a subtype or null data, which the formatter reads.
             /// </summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
+                NinoReadCursor.ReadAt(this, ref source, available, ref item, fresh);
+
+            /// <inheritdoc/>
+            public int FixedBytes
             {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh)
+            {
+                ref byte source = ref cursor.Peek(out int available);
                 if (available < 4)
                     NinoThrow.EndOfData();
                 int id = Unsafe.ReadUnaligned<int>(ref source);
                 object value = Unsafe.As<byte, object>(ref item);
                 if (id != default(TLayout).TypeId)
-                    return id == NinoWire.NullTypeId && value == null ? 4 : NinoFlatRuns.Left;
+                {
+                    if (id != NinoWire.NullTypeId || value != null)
+                        return false;
+                    cursor.Advance(4);
+                    return true;
+                }
+
                 bool made = value == null;
                 if (made)
                     value = default(TLayout).Create();
                 else if (!default(TLayout).IsExact(value))
-                    return NinoFlatRuns.Left;
-                int size = default(TBody).ReadAt(ref Unsafe.Add(ref source, 4), available - 4,
-                    ref Unsafe.As<object, byte>(ref value), made);
-                // After the read: a rejected or left one leaves no new object (the size tested only for a body that may
-                // leave: a test after every body read a flat class's runs in 1.05 times their time).
-                if (made && (!default(TBody).Leaves || size >= 0))
+                    return false;
+                NinoReadCursor start = cursor;
+                cursor.Advance(4);
+                // Stored after the read: a rejected or left one leaves no new object (the result tested only for a body
+                // that may leave: a test after every body read a flat class's runs in 1.05 times their time).
+                // Written out instead of NinoReadCursor.ReadBody: a class in a class in a class takes the path to its
+                // parts three times, and the JIT inlines at most 20 levels.
+                cursor.Hold(default(TBody).FixedBytes);
+                if (!default(TBody).UnsafeRead(ref cursor, ref Unsafe.As<object, byte>(ref value), made) &&
+                    default(TBody).Leaves)
+                {
+                    cursor = start;
+                    return false;
+                }
+
+                if (made)
                     Unsafe.As<byte, object>(ref item) = value;
-                return size + 4;
+                return true;
             }
         }
 
@@ -610,103 +792,23 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoBodyFormatter<T>
         {
+            // The next item is where the cursor stopped: from a difference of the bytes left its address waited for three
+            // stores and loads of them an item (class-tuple reads 1.05 of the time on x64).
+            var cursor = new NinoReadCursor(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int));
             object value = slot;
-            int size;
             if (value == null)
             {
                 value = default(TLayout).Create();
-                size = default(TBody).ReadAt(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int),
-                    ref Unsafe.As<object, byte>(ref value), fresh: true);
-                if (default(TBody).Leaves && size < 0)
+                if (!cursor.Read(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: true))
                     goto Left;
                 slot = value;   // After the read: a rejected or left item leaves no new object.
             }
-            else
-            {
-                size = default(TBody).ReadAt(ref Unsafe.Add(ref item, sizeof(int)), available - sizeof(int),
-                    ref Unsafe.As<object, byte>(ref value), fresh: false);
-                if (default(TBody).Leaves && size < 0)
-                    goto Left;
-            }
-            return ref Unsafe.Add(ref item, size + sizeof(int));
+            else if (!cursor.Read(default(TBody), ref Unsafe.As<object, byte>(ref value), fresh: false))
+                goto Left;
+            return ref cursor.Peek(out _);
 
         Left:
             return ref NinoObject.ReadLeftItem<T, TFormatter>(ref item, available, ref slot, ref reader);
-        }
-
-        /// <summary>Reads a keyed body through its member items, including former keys and entries in any order.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadKeyedInline<T, TKeys>(ref Reader reader, ref T value)
-            where T : class
-            where TKeys : struct, INinoKeyedRead
-        {
-            var instance = value ??= (T)default(TLayout).Create();
-            var region = reader.ReadRegion();
-            ref byte item = ref Unsafe.As<T, byte>(ref instance);
-            ref byte source = ref region.Peek();
-            int available = region.Remaining;
-            const int header = NinoWire.KeySize + NinoWire.LengthSize;
-            while (available != 0)
-            {
-                if (available < header)
-                    NinoThrow.EndOfData();
-                int key = NinoUnsafe.Read<int>(ref source);
-                int length = NinoUnsafe.Read<int>(ref source, NinoWire.KeySize);
-                // Entries are nested regions, so none can contain a deferred section (a negative length).
-                if ((uint)length > (uint)(available - header))
-                    NinoThrow.InvalidLength(length);
-                ref byte payload = ref Unsafe.Add(ref source, header);
-                int size = default(TKeys).ReadKey(key, ref payload, length, ref item);
-                if (size != UnknownKey)
-                {
-                    if (size < 0)
-                        NinoThrow.InvalidData("invalid keyed member.");
-                    if (size != length)
-                        NinoThrow.InvalidData("bytes left over at the end of a keyed member.");
-                }
-                source = ref Unsafe.Add(ref payload, length);
-                available -= header + length;
-            }
-
-            // EndRegion needs the region's end and context, both unchanged by the cursor-only reads.
-            reader.EndRegion(in region);
-        }
-    }
-
-    /// <summary>The generated dispatch from current and former keys to the member items of a flat keyed body.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public interface INinoKeyedRead
-    {
-        /// <summary>Reads the member's payload, returning bytes consumed, -1 for an unknown key, or the item's
-        /// negative result for a known member whose payload the item did not read.</summary>
-        int ReadKey(int key, ref byte source, int available, ref byte item);
-    }
-
-    /// <summary>A flat class whose version-tolerant members can be read without changing the reader's context.</summary>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public abstract class NinoFlatRegion<TLayout, TMembers> : NinoFlat<TLayout, NinoRegionItem<TMembers>>
-        where TLayout : struct, INinoFlatLayout
-        where TMembers : struct, INinoItem
-    {
-        /// <summary>Reads one body, validating its region and preserving members absent from older data.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadInline<T>(ref Reader reader, ref T value) where T : class
-        {
-            var instance = value ??= (T)default(TLayout).Create();
-            var region = reader.ReadRegion();
-            ReadMembersInline(ref region, instance);
-            reader.EndRegion(in region);
-        }
-
-        /// <summary>Reads the unframed members, including when a derived formatter owns the region.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadMembersInline(ref Reader reader, object value)
-        {
-            ref byte item = ref Unsafe.As<object, byte>(ref value);
-            int size = default(TMembers).ReadAt(ref reader.Peek(), reader.Remaining, ref item, fresh: false);
-            if (size < 0)
-                NinoThrow.InvalidData("invalid version-tolerant member.");
-            reader.Advance(size);
         }
     }
 
@@ -718,12 +820,32 @@ namespace Nino.Core.CompilerServices
     /// One value is written and read member by member.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public abstract class NinoFlatValues<TBody> where TBody : struct, INinoItem
+    public abstract class NinoFlatValues<TBody> where TBody : struct, INinoPart
     {
-        /// <summary>The body as a member of another flat type (#355: a generated chain nests it, the member in place):
-        /// <typeparamref name="TBody"/>.</summary>
+        // As NinoFlat's.
+        private static readonly bool PartsWrite = default(TBody).SupportsUnsafeWrite;
+
+        /// <summary>Whether <see cref="WriteRow{T}"/> writes this body.</summary>
+        public static bool WritesRows => PartsWrite;
+
+        /// <summary>Writes <paramref name="count"/> values in a row (at least one; the count is the caller's).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteRow<T>(ref byte first, int count, ref Writer writer) where T : struct =>
+            writer.UnsafeSetPosition(NinoFlatRuns.WriteRow<T, TBody>(ref Unsafe.As<byte, T>(ref first), count,
+                writer.UnsafeBuffer, writer.Position));
+
+        /// <summary>The body itself, for the generated formatter's own item: one level of inlining less than through
+        /// <see cref="Item"/> (<see cref="NinoReadCursor.ReadAt"/>).</summary>
+        public static TBody Body
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => default;
+        }
+
+        /// <summary>The body as one item, in place: a member of another flat type (#355: a generated chain nests it), or
+        /// an element of a run it may leave.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Item : INinoItem
+        public readonly struct Item : INinoPart
         {
             /// <inheritdoc/>
             public bool Leaves
@@ -751,7 +873,19 @@ namespace Nino.Core.CompilerServices
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-                default(TBody).ReadAt(ref source, available, ref item, fresh);
+                NinoReadCursor.ReadAt(default(TBody), ref source, available, ref item, fresh);
+
+            /// <inheritdoc/>
+            public int FixedBytes
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool UnsafeRead(scoped ref NinoReadCursor cursor, scoped ref byte item, bool fresh) =>
+                cursor.ReadBody(default(TBody), ref item, fresh, start: cursor);
         }
 
         /// <summary>Writes the values of <paramref name="run"/> (not empty; free entries skipped);
@@ -761,10 +895,16 @@ namespace Nino.Core.CompilerServices
             where T : struct
             where TFormatter : struct, INinoFormatter<T>
         {
-            // A chain no element leaves (a positional struct's, no class nested): the string kernels' write, which has
-            // no stop (through the flat kernels' loop ManagedStruct's runs wrote in 1.1 times step B's time). Here,
-            // not in NinoFlatRuns: its IL there kept the class runs' driver from inlining into their hooks (asm.py,
-            // TC=0: "too many il bytes", a call more per run).
+            if (PartsWrite && run.Key == NinoRun.NoKey)
+            {
+                writer.UnsafeSetPosition(NinoFlatRuns.WriteEntries<TBody>(in run, writer.UnsafeBuffer,
+                    writer.Position));
+                return;
+            }
+
+            // A chain no element leaves whose parts do not move one position (UTF-8 text), or keyed values: the string
+            // kernels' write, which has no stop. Here, not in NinoFlatRuns: its IL there kept the class runs' driver
+            // from inlining into their hooks (asm.py, TC=0: "too many il bytes", a call more per run).
             if (default(TBody).Leaves || depth != 0)
                 NinoFlatRuns.WriteRun<T, TFormatter, TBody>(in run, ref writer, depth);
             else
@@ -795,6 +935,6 @@ namespace Nino.Core.CompilerServices
         private static void ReadLeaving<T, TFormatter>(in NinoRun run, ref Reader reader, int depth)
             where T : struct
             where TFormatter : struct, INinoFormatter<T> =>
-            NinoFlatRuns.ReadRun<T, TFormatter, TBody, TBody>(in run, ref reader, depth);
+            NinoFlatRuns.ReadRun<T, TFormatter, Item, Item>(in run, ref reader, depth);
     }
 }

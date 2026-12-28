@@ -33,6 +33,7 @@ var (
 	typeVersionValue   = reflect.TypeFor[Version]()
 	typeLayouted       = reflect.TypeFor[Layouted]()
 	typeTyped          = reflect.TypeFor[Typed]()
+	typeUnionCase      = reflect.TypeFor[interface{ NinoUnionCase() string }]() // what nino-gen writes for a union
 	ninoPkg            = reflect.TypeFor[Decimal]().PkgPath()
 )
 
@@ -157,7 +158,7 @@ func (b *builder) fill(c *codec, variant uint8) error {
 			return b.ninoNullable(c)
 		}
 		if isNullableSlotType(t) {
-			// Only b.slice builds its codec: the type has no bytes of its own anywhere else.
+			// Only b.slotOf builds its codec: the type has no bytes of its own anywhere else.
 			return typeErr(t, "a NullableSlot is the element of a sequence of T? ([]nino.NullableSlot[T]): a single T? is a *T")
 		}
 		p, err := b.plan(t)
@@ -168,7 +169,7 @@ func (b *builder) fill(c *codec, variant uint8) error {
 	case reflect.Interface:
 		return b.iface(c)
 	case reflect.Array:
-		return typeErr(t, "arrays have no encoding: use a slice")
+		return b.array(c)
 	}
 	return typeErr(t, "%s has no encoding in the wire format", t.Kind())
 }
@@ -615,9 +616,13 @@ func headerName(h int) string {
 	return "auto"
 }
 
-// iface: a polymorphic slot (object, an abstract class, an interface): a type id, then a registered type.
+// iface: a polymorphic slot (object, an abstract class, an interface): a type id, then a registered type. A union is
+// no slot: its cases' ids are its own, and a case's value keeps its header behind them.
 func (b *builder) iface(c *codec) error {
 	t := c.typ
+	if t.Implements(typeUnionCase) {
+		return typeErr(t, "a C# union is not supported by struct tags")
+	}
 	c.kind, c.min = kIface, 4
 	c.read = func(r *Reader, v reflect.Value) {
 		id := r.I32()
@@ -663,7 +668,7 @@ func (b *builder) iface(c *codec) error {
 		dyn := v.Elem()
 		e := lookupRegisteredType(dyn.Type())
 		if e == nil {
-			w.Fail(CodeUnknownType, "Go type "+dyn.Type().String()+" is not registered (nino.Register)")
+			w.Fail(CodeUnknownType, notRegistered(dyn.Type()))
 			return
 		}
 		sc, err := e.codec()
@@ -690,4 +695,12 @@ func (b *builder) iface(c *codec) error {
 		w.ExitStruct()
 	}
 	return nil
+}
+
+// notRegistered says why t is not registered: its own error when the tags cannot map it, so Register refused it.
+func notRegistered(t reflect.Type) string {
+	if _, err := codecOf(t, variantDefault); err != nil {
+		return err.Error()
+	}
+	return "Go type " + t.String() + " is not registered (nino.Register)"
 }

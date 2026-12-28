@@ -28,5 +28,8 @@ internal static class GoogleProtobufAdapter
         return buffer.WrittenCount;
     }
 
+    // [BenchClass(Serialize = "array")]: to a new byte[], the API's own size.
+    public static byte[] SerializeToArray(Message value) => value.ToByteArray();
+
     public static Message Deserialize(byte[] bytes) => Message.Parser.ParseFrom(new ReadOnlySpan<byte>(bytes));
 }

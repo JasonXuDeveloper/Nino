@@ -17,6 +17,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.Enum:
                 case ValueKind.RawStruct:
                 case ValueKind.RawNullable:
+                case ValueKind.RawArray:
                     return Raw(value);
                 case ValueKind.RawTuple:
                 {
@@ -43,13 +44,12 @@ namespace Nino.Codegen.Targets
                     return new RustShape(key ? "keyutf8" : "utf8") { Hashable = true };
                 case ValueKind.Object:
                     _usesObject = true;
-                    return new RustShape("object") { MayDefer = true };
+                    return new RustShape("object");
                 case ValueKind.Type:
                     return TypeShape(value.Type!);
                 case ValueKind.Parameter:
-                    // A type parameter: its argument's NinoRead decides (read_member asks it whether it may defer); a
-                    // parameter a map key or set element holds is bound by Eq + Hash, and checked where it is closed.
-                    return new RustShape("param") { Parameter = value.ParameterName, MayDefer = true, Hashable = true };
+                    // A parameter a map key or set element holds is bound by Eq + Hash, and checked where it is closed.
+                    return new RustShape("param") { Parameter = value.ParameterName, Hashable = true };
                 case ValueKind.Generic:
                 {
                     var definition = value.Type!;
@@ -60,24 +60,11 @@ namespace Nino.Codegen.Targets
                     return GenericShape(value);
                 }
                 case ValueKind.Named:
-                {
-                    if (!_model.NamedCollections.TryGetValue(value.NamedTypeName ?? "", out var collection))
-                        throw new UnsupportedException($"{value.ClrName} is not written to Rust");
-                    var named = _namedCollections.FirstOrDefault(n => n.FullName == value.NamedTypeName);
-                    if (named == null)
-                    {
-                        named = new RustNamed(TypeNames.Joined(TypeNames.WithoutArity(
-                            value.NamedTypeName!.Split('.', '+').Last())), value.NamedTypeName!);
-                        _namedCollections.Add(named);
-                        named.Value = Shape(collection, false);
-                    }
-
-                    return new RustShape("named") { Named = named, MayDefer = true };
-                }
+                    return new RustShape("named") { Named = Named(value) };
                 case ValueKind.Nullable:
                 {
                     var inner = Shape(value.Element!, false);
-                    return new RustShape("nullable") { Inner = inner, MayDefer = inner.MayDefer, Hashable = inner.Hashable };
+                    return new RustShape("nullable") { Inner = inner, Hashable = inner.Hashable };
                 }
                 case ValueKind.Sequence:
                 {
@@ -89,7 +76,7 @@ namespace Nino.Codegen.Targets
                     if (set && !element.Hashable)
                         throw new UnsupportedException(
                             $"{value.ClrName}: a set of values Rust cannot hash (a set needs Eq and Hash)");
-                    return new RustShape("seq") { Element = element, Mode = set ? "set" : "vec", MayDefer = element.MayDefer };
+                    return new RustShape("seq") { Element = element, Mode = set ? "set" : "vec" };
                 }
                 case ValueKind.Map:
                 {
@@ -97,19 +84,15 @@ namespace Nino.Codegen.Targets
                     if (!k.Hashable)
                         throw new UnsupportedException(
                             $"{value.ClrName}: keys Rust cannot hash (a map needs Eq and Hash)");
-                    return new RustShape("map") { Key = k, Value = v, MayDefer = k.MayDefer || v.MayDefer };
+                    return new RustShape("map") { Key = k, Value = v };
                 }
                 case ValueKind.Tuple:
                 {
                     var items = value.Items.Select(i => Shape(i, false)).ToList();
-                    return new RustShape("tuple")
-                        { Items = items, MayDefer = items.Any(i => i.MayDefer), Hashable = items.All(i => i.Hashable) };
+                    return new RustShape("tuple") { Items = items, Hashable = items.All(i => i.Hashable) };
                 }
                 case ValueKind.Grid:
-                {
-                    var element = Element(value.Element!);
-                    return new RustShape("grid") { Element = element, Rank = value.Rank, MayDefer = element.MayDefer };
-                }
+                    return new RustShape("grid") { Element = Element(value.Element!), Rank = value.Rank };
                 case ValueKind.BigInteger:
                     return new RustShape("bigint") { Hashable = true };
                 case ValueKind.Version:
@@ -186,11 +169,10 @@ namespace Nino.Codegen.Targets
             foreach (int i in HashedParameters(definition))
                 if (!arguments[i].Hashable)
                     throw new UnsupportedException(
-                        $"{TypeNames.Runtime(value.Clr)}: {definition.TypeParameters[i]} is a key or set element, which Rust cannot hash");
+                        $"{value.ClrName}: {definition.TypeParameters[i]} is a key or set element, which Rust cannot hash");
             return new RustShape(definition.IsValueType ? "generic" : "genericclass")
             {
-                Type = definition, Items = arguments, MayDefer = true,
-                Slots = value.SlotArguments.Select(SlotShape).ToList(),
+                Type = definition, Items = arguments, Slots = value.SlotArguments.Select(SlotShape).ToList(),
             };
         }
 
@@ -206,8 +188,8 @@ namespace Nino.Codegen.Targets
                 // closed use binds to the enum of its closed slot.
                 int index = _context?.SlotParameters.FindIndex(p => p.TypeKey == value.TypeKey) ?? -1;
                 if (index < 0)
-                    throw new UnsupportedException($"{TypeNames.Runtime(value.Clr)} is a slot no type parameter names");
-                return new RustShape("genslot") { RefName = SlotParameterNames(_context!)[index], MayDefer = true };
+                    throw new UnsupportedException($"{value.ClrName} is a slot no type parameter names");
+                return new RustShape("genslot") { RefName = SlotParameterNames(_context!)[index] };
             }
 
             if (!_slotNames.TryGetValue(slot, out var name))
@@ -216,7 +198,7 @@ namespace Nino.Codegen.Targets
                 _slotNames[slot] = name;
             }
 
-            return new RustShape("genslot") { RefName = name, MayDefer = true };
+            return new RustShape("genslot") { RefName = name };
         }
 
         /// <summary>A <c>[NinoType]</c> member, with the header of its kind.</summary>
@@ -226,14 +208,12 @@ namespace Nino.Codegen.Targets
                 throw new UnsupportedException($"{type.FullName} is not written to Rust");
             if (type.Raw)
                 return Raw(type.RawValue!);
-            return type.Header switch
+            return new RustShape(type.Header switch
             {
-                // A union whose cases may hold a class body is read through read_member, which places what it defers.
-                HeaderKind.None => new RustShape("struct") { Type = type, MayDefer = type.UnionNests },
-                HeaderKind.Presence when type.TrackReferences => new RustShape("shared") { Type = type, MayDefer = true },
-                HeaderKind.Presence => new RustShape("class") { Type = type, MayDefer = true },
-                _ => new RustShape("slot") { Type = type, MayDefer = true },
-            };
+                HeaderKind.None => "struct",
+                HeaderKind.Presence => type.TrackReferences ? "shared" : "class",
+                _ => "slot",
+            }) { Type = type };
         }
 
         /// <summary>A value copied as raw memory: a number, a BCL value, an enum's integer or a raw struct.</summary>
@@ -266,7 +246,7 @@ namespace Nino.Codegen.Targets
                 {
                     var model = value.Struct!;
                     var fields = model.Fields.Select(f => f.Value.Kind is ValueKind.Primitive or ValueKind.Enum or ValueKind.RawStruct
-                            or ValueKind.RawTuple or ValueKind.RawNullable
+                            or ValueKind.RawTuple or ValueKind.RawNullable or ValueKind.RawArray
                         ? Raw(f.Value)
                         : throw new UnsupportedException(
                             $"{model.FullName}.{f.Name} ({f.Value.Encoding}) has no Rust form inside a raw struct")).ToList();
@@ -300,6 +280,15 @@ namespace Nino.Codegen.Targets
                     return new RustShape("rawnullable")
                     {
                         Inner = inner, Size = value.Size, Align = inner.Align, Hashable = inner.Hashable,
+                    };
+                }
+                case ValueKind.RawArray:
+                {
+                    var element = Raw(value.Element!);
+                    return new RustShape("rawarray")
+                    {
+                        Element = element, Count = value.Count, Size = value.Size, Align = element.Align,
+                        Hashable = element.Hashable,
                     };
                 }
                 case ValueKind.RawTuple when value.Fallback != null:

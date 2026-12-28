@@ -36,7 +36,7 @@
 - **一切在编译期完成。** 生成的格式化器直接读写成员，不对成员做反射，没有 IL emit，也无需注册；IL2CPP、Native AOT 和 HybridCLR 热更都能直接用。[平台](https://nino.xgamedev.net/zh/docs/v4/platforms)
 - **处处字节一致。** 不论哪种运行时、哪种 CPU，写出的字节都相同；Go、Rust 和 TypeScript 通过 `nino-gen` 生成的代码读写同样的数据，写出的字节也完全一致。[其他语言](https://nino.xgamedev.net/zh/docs/v4/advanced/codegen)
 - **类型丰富，数据可演进。** 多态无需标签，支持版本容错和键控类型、引用追踪、序列化回调，以及全部 BCL 集合。[支持的类型](https://nino.xgamedev.net/zh/docs/v4/types)
-- **写代码时就发现错误。** 44 条分析器诊断，许多带一键修复；有了[布局基线](https://nino.xgamedev.net/zh/docs/v4/evolving-data#layout-baseline)，存档或消息类型一旦改得让旧数据、旧版本读不了，马上就会标出来。[分析器](https://nino.xgamedev.net/zh/docs/v4/analyzers)
+- **写代码时就发现错误。** 46 条分析器诊断，许多带一键修复；有了[布局基线](https://nino.xgamedev.net/zh/docs/v4/evolving-data#layout-baseline)，存档或消息类型一旦改得让旧数据、旧版本读不了，马上就会标出来。[分析器](https://nino.xgamedev.net/zh/docs/v4/analyzers)
 
 ## 安装
 

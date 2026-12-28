@@ -267,11 +267,13 @@ namespace Nino.Core.Internal
             public bool HostSizedVector;
 
             /// <summary>
-            /// On IL2CPP, the generic struct the type is or holds whose fields IL2CPP places in two ways and whose
-            /// compiled offsets no generated registry registered (<see cref="UnregisteredSplit"/>): not canonical, and
-            /// <see cref="NinoLayout{T}"/> refuses to write or read it. Null otherwise.
+            /// The struct the type is or holds whose layout is not known: on IL2CPP, a generic one whose fields IL2CPP
+            /// places in two ways and whose compiled offsets no generated registry registered
+            /// (<see cref="UnregisteredSplit"/>); anywhere, one with more in it than the fields reflection shows
+            /// (<see cref="LongerThanItsFields"/>). Not canonical, and <see cref="NinoLayout{T}"/> refuses to write or read
+            /// it. Null otherwise.
             /// </summary>
-            public Type Il2CppSplit;
+            public Type Unknown;
         }
 
         /// <summary>Layout info for <paramref name="type"/>; <paramref name="runtimeSize"/> validates the model.</summary>
@@ -290,9 +292,14 @@ namespace Nino.Core.Internal
                 return new Info { Canonical = false, HostSizedVector = true };
             try
             {
-                if (UnregisteredSplit(type) is { } split)
-                    return new Info { Canonical = false, Il2CppSplit = split };
-                return Compute(type, runtimeSize, Runtime, !KeepsDeclarationOrder || HoldsTabled(type));
+                bool measured = !KeepsDeclarationOrder || HoldsTabled(type);
+                var unknown = UnregisteredSplit(type);
+                var info = unknown == null ? Compute(type, runtimeSize, Runtime, measured) : null;
+                // Where a field takes every byte, and where the sizes are not this runtime's own rule, nothing is hidden.
+                if (info != null && !measured && (info.Mask != null || !info.Canonical || info.Align == 0))
+                    unknown = LongerThanItsFields(type, runtimeSize);
+                // With a size: a collection's length is checked against it before its memory is taken.
+                return unknown == null ? info : new Info { Canonical = false, Size = runtimeSize, Unknown = unknown };
             }
             catch
             {
@@ -383,25 +390,41 @@ namespace Nino.Core.Internal
             if (view.Leaf(type) != NinoLeaf.None)
                 return true;
             var fields = new List<KeyValuePair<Type, int>>();
-            var offsets = new List<int>();
-            if (!view.TryGetFields(type, fields, out _, out _, out _) ||
-                !NinoLayoutCore.Measure(view, type, NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
-                    out _, out _, offsets) || offsets.Count != fields.Count)
+            if (!NinoLayoutCore.Measure(view, type, NinoLayoutModel.Canonical, 0, new List<NinoLayoutCore.Leaf>(),
+                    out _, out _, placedFields: fields))
                 return false;
             if (Nullable.GetUnderlyingType(type) is { } underlying)
             {
                 if (fields.Count != 2 || !NinoLayoutCore.Measure(view, underlying, NinoLayoutModel.Canonical, 0,
                         new List<NinoLayoutCore.Leaf>(), out int size, out _))
                     return false;
-                absent.Add(baseOffset + offsets[0]);
-                absent.Add(baseOffset + offsets[1]);
+                absent.Add(baseOffset + fields[0].Value);
+                absent.Add(baseOffset + fields[1].Value);
                 absent.Add(size);
             }
 
-            for (int i = 0; i < fields.Count; i++)
-                if (!AbsentValues(fields[i].Key, baseOffset + offsets[i], absent))
+            for (int i = 0, last = 0; i < fields.Count; i++)
+            {
+                int start = absent.Count;
+                if (i > 0 && fields[i].Key == fields[i - 1].Key)
+                    AddMoved(absent, last, 3, fields[i].Value - fields[i - 1].Value);
+                else if (!AbsentValues(fields[i].Key, baseOffset + fields[i].Value, absent))
                     return false;
+                last = start;
+            }
+
             return true;
+        }
+
+        /// <summary>
+        /// Adds the entries of <paramref name="entries"/> from <paramref name="start"/> on again, <paramref name="delta"/>
+        /// bytes further: those of a field of the same type as the one before it, which an array of thousands of elements
+        /// has as many of. An entry is <paramref name="width"/> numbers, all but the last of them offsets.
+        /// </summary>
+        private static void AddMoved(List<int> entries, int start, int width, int delta)
+        {
+            for (int i = 0, count = entries.Count - start; i < count; i++)
+                entries.Add(entries[start + i] + (i % width == width - 1 ? 0 : delta));
         }
 
         /// <summary>Zeroes the values <paramref name="absent"/> (<see cref="Info.Absent"/>) lists whose flag is 0.</summary>
@@ -482,16 +505,20 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The runtime's view of a type for <see cref="NinoLayoutCore"/>; with <see cref="Canonical"/>, the canonical
-        /// layout's: <c>DateTimeOffset</c> as the fields of .NET 10, whatever this runtime declares.
+        /// layout's: <c>DateTimeOffset</c> as the fields of .NET 10, whatever this runtime declares. With
+        /// <see cref="FieldsOf"/>, of that struct only: every struct it holds is one block, as long and as aligned as this
+        /// runtime has it (<see cref="LongerThanItsFields"/>).
         /// </summary>
         private struct RuntimeView : INinoLayoutView<Type>
         {
             public bool Canonical;
+            public Type FieldsOf;
 
             public bool IsAutoPrimitive(Type type) => type.IsPrimitive || type.IsEnum || type.IsPointer;
 
             public bool TryGetVector(Type type, out int size, out int align) =>
-                VectorLayout(type, Canonical, out size, out align);
+                VectorIndex(type) < 0 ? RuntimeLayout(type, out size, out align)
+                : VectorLayout(type, Canonical, out size, out align);
 
             public NinoLeaf Leaf(Type type)
             {
@@ -536,13 +563,15 @@ namespace Nino.Core.Internal
                         return NinoLeaf.Size8;
                 }
 
-                return type.IsValueType && !type.IsPrimitive ? NinoLeaf.None : NinoLeaf.Unsupported;
+                return !type.IsValueType || type.IsPrimitive ? NinoLeaf.Unsupported
+                    : FieldsOf == null || FieldsOf == type ? NinoLeaf.None : NinoLeaf.Vector;
             }
 
             [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = FieldsJustification)]
             public bool TryGetFields(Type type, List<KeyValuePair<Type, int>> fields, out LayoutKind kind, out int pack,
-                out int minSize)
+                out int minSize, out int repeats)
             {
+                repeats = 1;
                 if (Canonical && type == typeof(DateTimeOffset))
                 {
                     // .NET 10's fields (.NET 8, .NET Framework and Mono have a short for the minutes).
@@ -557,12 +586,43 @@ namespace Nino.Core.Internal
                 kind = layout?.Value ?? LayoutKind.Sequential;
                 pack = layout != null && layout.Pack > 0 ? layout.Pack : 0;
                 minSize = layout?.Size ?? 0;
-                foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                var declared = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var field in declared)
                     fields.Add(new KeyValuePair<Type, int>(NinoReflection.LayoutFieldType(field),
                         kind == LayoutKind.Explicit ? (int)Marshal.OffsetOf(type, field.Name) : -1));
-                return true;
+                if (declared.Length == 0 && BufferElement(type) is { } element)
+                    fields.Add(new KeyValuePair<Type, int>(element, -1));
+                repeats = RepeatsOf(type, fields.Count == 1 ? fields[0].Key : null);
+                return repeats > 0;
             }
         }
+
+#if NET8_0_OR_GREATER
+        private const bool HasInlineArrays = true;
+#else
+        /// <summary>
+        /// Whether this runtime has inline arrays (.NET 8 and later): a library may declare the attribute for itself, and
+        /// elsewhere it changes nothing.
+        /// </summary>
+        private static readonly bool HasInlineArrays =
+            typeof(object).Assembly.GetType(NinoLayoutCore.InlineArrayAttribute) != null;
+#endif
+
+        /// <summary><see cref="NinoLayoutCore.RepeatsOf"/> on this runtime.</summary>
+        private static int RepeatsOf(Type type, Type field) => NinoLayoutCore.RepeatsOf(type, field, HasInlineArrays);
+
+        /// <summary>
+        /// The element type of a <c>fixed</c> buffer from the struct the compiler made for it, where reflection shows no
+        /// field of that struct: NativeAOT keeps those of the types generated code names, and C# has no name for this one.
+        /// The attribute of the field it was made for tells it too. Null for every other type.
+        /// </summary>
+        [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = FieldsJustification)]
+        internal static Type BufferElement(Type type) =>
+            type.Name.EndsWith(NinoLayoutCore.BufferSuffix, StringComparison.Ordinal)
+                ? type.DeclaringType?.GetField(type.Name.Substring(1, type.Name.Length - NinoLayoutCore.BufferSuffix.Length - 1),
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    ?.GetCustomAttribute<FixedBufferAttribute>()?.ElementType
+                : null;
     }
 
     /// <summary>
@@ -588,11 +648,10 @@ namespace Nino.Core.Internal
         private static readonly bool HoldsHostSizedVector = Info.HostSizedVector;
 
         /// <summary>
-        /// Whether <typeparamref name="T"/> holds a generic struct IL2CPP lays out in two ways whose offsets were not
-        /// registered (<see cref="NinoLayout.Info.Il2CppSplit"/>): its converted paths throw, as
-        /// <see cref="HoldsHostSizedVector"/>'s.
+        /// Whether <typeparamref name="T"/> is or holds a struct whose layout is not known
+        /// (<see cref="NinoLayout.Info.Unknown"/>): its converted paths throw, as <see cref="HoldsHostSizedVector"/>'s.
         /// </summary>
-        private static readonly bool HoldsIl2CppSplit = Info.Il2CppSplit != null;
+        private static readonly bool HoldsUnknown = Info.Unknown != null;
 
         /// <summary>
         /// In <see cref="NinoSettings.Untrusted"/> mode, the fields of <typeparamref name="T"/> with invalid values

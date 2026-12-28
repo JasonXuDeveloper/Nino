@@ -21,6 +21,15 @@ them is deliberate, complete in one landing, and called out.
   so it is refused (NINO029, `NotSupportedException`) and the fixed-lane form is in docs/pitfalls.md
   (`runtimes/csharp/tests/Nino.UnitTests.Subset/VectorLanes.cs`). How to test each width is `platforms`'.
 
+- Take what a struct holds from its memory, never from its declared fields alone. Why: an `[InlineArray(N)]` struct and a
+  `fixed` buffer declare one field for N values, and every element after the first was lost without an error up to rc.10
+  (#617). `NinoLayout.LongerThanItsFields` refuses a struct longer than the fields found in it; keep that guard when
+  .NET adds another such feature, and teach the one view of the fields (`NinoLayoutCore`) instead of a caller.
+- Make every parser of the layout text refuse what it does not know. A new form reaches, in this order,
+  `RawLayout.Describe`, spec §8, `WireEncoding`, `CanonicalLayout`, Go's `layout.go` and tag plan, Rust's derive, `gen.py`
+  and the three targets, as one kind of the IR. Why: nino-gen's parser stepped over an unknown suffix, so an older
+  one reads `raw(4)*3` as one value and misreads the data without an error.
+
 ## Everything that changes with it
 
 | Place | What |

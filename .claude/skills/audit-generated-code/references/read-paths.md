@@ -1,7 +1,7 @@
 # Generated read paths
 
 Part of the `audit-generated-code` skill. The measured rules for what Nino.Generator emits on the read side (raw
-groups, regions and `EndRegion`, context-preserving formatter traits, keyed members and their fallback switch, the
+groups, regions and `EndRegion`, context-preserving formatter traits, keyed members in order and out of order, the
 read body's methods, reuse of strings), each with its evidence and the attempts that lost. Read it before changing
 `BodyEmitter`'s read paths, `FormatterTraitsOf` or a built-in formatter's traits, or when a generated deserializer
 got slower or larger. How the JIT inlines and folds these paths is `optimize`, references/jit.md.
@@ -113,16 +113,18 @@ candidates; a published claim still needs runner numbers (`benchmark`).
   regression fell to about 1% (157.85–158.34 to 159.00–159.59 ns in four rounds); the 1,000-item reordered case also
   slowed slightly. Removing the call saved 39 source bytes, 8 IL bytes, 92 Arm64 Tier 1 bytes and 167 offline x64
   bytes, and all 30 wire comparisons passed. The omission stays an experiment, not landed.
-- **For a context-preserving member on the keyed in-order path, call `EndMember` only when its reader is not at EOF;
-  use the same guard on the shared switch exit only when every member in that switch preserves context.** This
-  retains the exact-length error and skips copying the read context on success.
+- **For a context-preserving keyed member, call `EndMember` only when its reader is not at EOF.** This retains the
+  exact-length error and skips copying the read context on success.
   - The member guard: the `KeyedStruct` fixture gained 14 source bytes and 12 IL bytes but shrank from 1,444 to 1,372
     Arm64 Tier 1 bytes and from 1,338 to 1,251 offline x64 bytes. Four local timings overlapped the A/A spread. All 15
     wire comparisons matched.
-  - The switch exit: another 14 source and 12 IL bytes, but the reordered body's Arm64 Tier 1 size fell from 1,440 to
+  - The same guard at the exit of the switch that read keys out of order (before #587): another 14 source and 12 IL
+    bytes, but the reordered body's Arm64 Tier 1 size fell from 1,440 to
     1,356 bytes and offline x64 from 1,251 to 1,141. After a longer warmup, four local 1,000-item reordered reads took
     9.24–9.39 µs against 9.46–9.47 µs, at zero steady allocation.
-- **On keyed fallback switches with at most three members, open the member reader in each known case and discard
+- Earlier form, kept for its measurements: since #587 a key out of order jumps to the one read of its member
+  (`optimize`, references/jit.md, "Give a keyed body one copy of each member's read").
+  **On keyed fallback switches with at most three members, open the member reader in each known case and discard
   the validated region on the unknown path; keep one shared region read for larger switches** to bound code growth.
   Discarding the region lets the JIT omit the unused child Reader. On `KeyedStruct` with one unknown key per value,
   1,000 reused items went from 8.43–8.49 to 7.35–7.56 µs in four local rounds, at zero steady allocation. Known

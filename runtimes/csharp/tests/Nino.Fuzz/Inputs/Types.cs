@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Nino.Core;
 
@@ -17,6 +18,14 @@ namespace Nino.Fuzz
     [NinoType] public struct Pair2 { public byte A; public int B; }
     [NinoType] public struct Empty { }
     public struct PlainBlock { public long A; public int B; public short C; public byte D; }
+
+    // An [InlineArray] and a fixed buffer, written element by element (spec §5.2): of numbers, of structs with padding,
+    // nested, inside a raw struct and as members of one that is not raw. RawRepeatedChecked: elements that only
+    // Untrusted mode checks.
+    [InlineArray(3)] public struct Three<T> { private T _element; }
+    public unsafe struct RawRepeated { public byte A; public fixed short Numbers[5]; public Three<Pair2> Pairs; public Three<Three<long>> Nested; }
+    public unsafe struct RawRepeatedChecked { public byte A; public fixed bool Flags[3]; public Three<long?> Maybe; public Three<DateTime> Dates; public Three<decimal> Decimals; }
+    [NinoType] public unsafe struct RepeatedMembers { public string Name; public fixed bool Flags[3]; public fixed long Numbers[2]; public RawRepeated Raw; public int Last; }
 
     // BCL structs inside a raw struct, in the canonical layout (spec §5.2): tuples and pairs by 64-bit CoreCLR's
     // auto-layout rule, DateTimeOffset's int minutes, nint and nuint as 8 bytes, Int128 and the vectors aligned to
@@ -42,6 +51,7 @@ namespace Nino.Fuzz
     {
         public RawFlags One; public RawFlags[] Many; public List<RawFlags> List; public Dictionary<int, RawFlags> ById;
         public RawBcl Bcl; public RawBcl[] Bcls; public Dictionary<(int, long), RawBcl> ByTuple;
+        public RawRepeatedChecked Repeated; public RawRepeatedChecked[] Repeats; public Three<RawFlags>? MaybeFlags;
         // Last, so that the input ends with it: raw pairs whose values the vector checks read (a run that ends a key
         // short of a whole pair).
         public Dictionary<long, DateTime> Dates;
@@ -56,6 +66,8 @@ namespace Nino.Fuzz
         public RawBcl Bcl; public RawBcl[] Bcls; public List<RawBcl> BclList; public RawBcl? MaybeBcl;
         public (byte, DateTimeOffset)[] DtoTuples; public KeyValuePair<long, (int, long)>[] PairArray;
         public Dictionary<(int, long), RawBcl> ByTuple;
+        public RawRepeated Repeated; public RawRepeated[] Repeats; public List<Three<Pair2>> Threes; public Three<long>? MaybeThree;
+        public RepeatedMembers Members; public RepeatedMembers[] ManyMembers;
     }
 
     // Deep nesting: positional, version tolerant and keyed chains.
@@ -181,6 +193,10 @@ namespace Nino.Fuzz
     [NinoType]
     public sealed class FlatUserFuzz { public int? Id; public FlatRawFuzz R; public string S; public int W; public FlatRawFuzz Q; }
 
+    // A struct with a class between its raw fields: a run sets the fields' bytes aside before it reads the class, which
+    // leaves the element for null data over a held object.
+    [NinoType] public struct FlatWrapFuzz { public short N; public FlatRawFuzz R; public int X; }
+
     [NinoType]
     public sealed class FlatRoot
     {
@@ -188,7 +204,7 @@ namespace Nino.Fuzz
         public FlatProps[] Props; public List<FlatBareFuzz> Bares; public FlatStructFuzz[] Structs;
         public List<FlatGeneric<int>> Generics;
         public List<FlatKeyedFuzz> Keyeds; public FlatTolerantFuzz[] Tolerants; public FlatTolerantStruct[] TolerantStructs;
-        public FlatNest[] Nests; public List<FlatBlockFuzz> Blocks; public List<FlatUserFuzz> Users;
+        public FlatNest[] Nests; public List<FlatBlockFuzz> Blocks; public List<FlatUserFuzz> Users; public FlatWrapFuzz[] Wraps;
     }
 
     // #587: sealed classes whose body reads only the data and the position (INinoCursorBody), in runs on a local reader

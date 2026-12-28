@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using Nino.Codegen.Layouts;
 
 namespace Nino.Codegen.Model
@@ -48,7 +47,7 @@ namespace Nino.Codegen.Model
             _ => 8,
         };
 
-        private static string? Generic(Type type) => type.IsGenericType ? type.GetGenericTypeDefinition().FullName : null;
+        internal static string? Generic(Type type) => type.IsGenericType ? type.GetGenericTypeDefinition().FullName : null;
 
         internal static Type? Implements(Type type, string definition)
         {
@@ -56,21 +55,6 @@ namespace Nino.Codegen.Model
                 return type;
             return type.GetInterfaces().FirstOrDefault(i =>
                 i.IsGenericType && i.GetGenericTypeDefinition().FullName == definition);
-        }
-
-        private static Type? FieldType(Type type, string name)
-        {
-            // DateTimeOffset's layout publishes its canonical fields (spec §5.2: .NET 10's, the minutes an int at 0, the
-            // UTC ticks at 8), which a runtime declares its own way (.NET 8 holds a short, Mono puts it at 8).
-            if (type.FullName == "System.DateTimeOffset")
-                return name switch
-                {
-                    "offsetMinutes" => type.Assembly.GetType("System.Int32"),
-                    "dateTime" => type.Assembly.GetType("System.DateTime"),
-                    _ => null,
-                };
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            return (type.GetField(name, flags) ?? type.GetField($"<{name}>k__BackingField", flags))?.FieldType;
         }
     }
 }

@@ -348,9 +348,8 @@ namespace Nino.Core.Internal
             // AVX-512BW+VL keeps the scalar string path small. On Arm64, inlining the same short spans
             // grew the collection bodies and slowed the MediaContent Quick run (26.90 to 28.82 ns).
             if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
-                count <= NinoRuns.ShortRunLimit && !typeof(T).IsValueType &&
-                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
-                 NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0))
+                count <= NinoRuns.ShortRunLimit &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter)))
             {
                 NinoRuns.WriteLoop<T, TFormatter>(
                     ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), count, Unsafe.SizeOf<T>(),

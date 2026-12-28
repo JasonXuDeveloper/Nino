@@ -479,7 +479,7 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   subtypes are raw and the second item has 4 or 8 bytes: 1,000 pairs in 0.56 (`int`) and 0.62 (`long`) of the time,
   `MixedPairsPolymorphicKey` 9,562 to 4,519 (LuminPack 5,988), but `Guid`s 3.2 times as long. With a string in one
   subtype `int` values took 0.63 to 0.89 where half the objects are of it and up to 1.17 where none is, `long` and
-  string values 1.4. Only the generator knows which hierarchy it is (`rawBodies` in `DispatchEmitter.EmitWriteRun`);
+  string values 1.4. Only the generator knows which hierarchy it is (`DispatchEntry.RawBody` of every case);
   telling the loops, by a flag of `BodyTraits`, is still open.
 - Keep two loops that one run-time test chooses between in two methods, and share no inlined helper between them whose
   branch goes the other way. Why: Tier1 lays out as cold code the one that had not run when the profile was taken.
@@ -824,8 +824,9 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
 - Make such a loop generic over structs only, its values `object`s, and its stride an `nint`. With the base as a type
   argument it is shared code that looks the class up for each value (0.95 to 0.97); an `int` stride is widened for each
   (`PolymorphicFooShuffled` 0.95).
-- Count the locals the bodies bring into a run loop and call the heaviest ones (`DispatchEmitter.CallBodies`: 112 units
-  a loop, two of them a type test and four a fixed-size body, which is never called; the lightest others inline first).
+- Count the locals the bodies bring into a run loop and call the heaviest ones (`DispatchEmitter.CallBodies`: 448
+  locals a loop, counted from the table the flat chains use, `FlatRules.WriteLocals`; a type test is 8 and a fixed-size
+  body, which is never called, 16; the lightest others inline first).
   Past 512 locals the JIT stops inlining without a word: the last bodies become calls that take the cursor's address,
   and the cursor stays in memory for all of them. Kept below it, PolymorphicFooBase's int-keyed loop went from 819
   instructions and 281 stack accesses to 503 and 23 on x64, and its sorted, concurrent and immutable dictionaries wrote
@@ -853,10 +854,11 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   `PolymorphicClass` 25,322 / 24,849 / 23,470.
 - Set the reader from the item where a case needs it (`NinoObject.ReadRunItem`), never step it from its own fields: a
   load of two fields that were just stored one by one waits for both stores (8 to 21 % of generic leaves' reads).
-- Allocate a nested object with a fixed body of at most 32 bytes inline (`NinoFlat`'s `MaxInlineNew`): a subtype that
-  nests costs the run's case a call already, and its small object's own call was a second frame (class-tuple reads
-  261.8k to 239.0k instructions). What is left against a hand-written loop there is 26 to 32 instructions an item: one
-  bound check per item of the chain instead of one per body, the running rest, two sign tests and six saved registers.
+- Make a nested sealed object whose body has one size in the loop, behind one length check (`NinoFlat`'s
+  `HasFixedBody`): a subtype that nests costs the run's case a call already, and its small object's own call was a
+  second frame (class-tuple reads 261.8k to 239.0k instructions, with the check still per item of the chain). What was
+  left there against a hand-written loop was 26 to 32 instructions an item: those checks, the running rest, two sign
+  tests and six saved registers.
 - Two forms of the read loop that did not pay: collecting the new objects in a stack buffer and storing them in one
   copy (no gain; the barrier per object is cheap), and a small loop per type entered at each change of type (15 %
   faster on runs of one type, 99 against 117 instructions an item, but a second path per type; not taken).

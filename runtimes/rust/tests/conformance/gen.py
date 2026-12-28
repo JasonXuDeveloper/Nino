@@ -112,6 +112,10 @@ def split_top(s, sep=","):
 
 def parse_enc(e):
     """An encoding as (kind, args)."""
+    # A field that stands for several values, `raw(4)*3` (the specification, 5.2).
+    m = re.fullmatch(r"(raw\(\d+\)(?:\{.*\})?)\*(\d+)", e, re.S)
+    if m:
+        return ("repeat", int(m.group(2)), parse_enc(m.group(1)))
     m = re.fullmatch(r"raw(?:\((\d+)\))?(\{.*\})?", e, re.S)
     if m:
         return ("raw", int(m.group(1)) if m.group(1) else None, m.group(2))
@@ -127,6 +131,11 @@ def parse_enc(e):
     if kind in ("map", "pair", "tuple"):
         return (kind, [parse_enc(x) for x in split_top(inner)])
     return (kind,)
+
+
+def slot_value(enc):
+    """The encoding of the value in a T? slot's, `raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}`."""
+    return parse_enc(split_top(enc[2][1:-1])[1].split(":", 2)[2])
 
 
 def parse_cs(t):
@@ -226,6 +235,8 @@ class Gen:
         c = parse_cs(cs) if isinstance(cs, str) else cs
         name = cs_name(c)
         kind = enc[0]
+        if kind == "repeat":
+            return f"[{self.rust(c, enc[2])}; {enc[1]}]"
         if kind == "raw":
             if name in PRIMS:
                 return PRIMS[name]
@@ -235,7 +246,10 @@ class Gen:
                 return f"nino::NinoNullable<{self.rust(c[1][0], ('raw', None, None))}>"
             if name.startswith(NULLABLE):
                 # A T? field of a raw struct: its slot there (the specification, 6.2), `Raw for Option<T>`.
-                return f"Option<{self.rust(c[1][0], ('raw', None, None))}>"
+                return f"Option<{self.rust(c[1][0], slot_value(enc))}>"
+            if name not in self.layouts and enc[2]:
+                # A plain struct (no [NinoType]) has no layout of its own: the member that holds it says its fields.
+                self.layouts[name] = {"raw": "true", "header": "None", "members": f"raw({enc[1]}){enc[2]}"}
             return self.raw_struct(name)
         if kind == "string":
             return "Option<nino::WideString>" if (owner, member) in WIDE_STRINGS else "Option<String>"
@@ -294,7 +308,7 @@ class Gen:
         """nino::NullableSlot<T> for a sequence's or a grid's element that is a T? of a raw T, else None."""
         if el is None or not cs_name(el).startswith(NULLABLE) or enc[0] != "raw":
             return None
-        return f"nino::NullableSlot<{self.rust(el[1][0], ('raw', None, None))}>"
+        return f"nino::NullableSlot<{self.rust(el[1][0], slot_value(enc))}>"
 
     def key(self, c, enc):
         """A dictionary key: never null (.NET throws on a null key)."""
@@ -333,6 +347,8 @@ class Gen:
         return rust
 
     def leaf_align(self, ftype, fenc):
+        if fenc[0] == "repeat":
+            return self.leaf_align(ftype, fenc[2])
         if ftype in self.layouts and self.layouts[ftype]["raw"] == "true":
             return self.struct_align(ftype)
         if re.match(r"System\.(ValueTuple|Collections\.Generic\.KeyValuePair|DateTimeOffset)\b", ftype):
@@ -360,12 +376,27 @@ class Gen:
         rust = ident(name)
         o = self.out
         o.append(f"/// `{name}`: raw, {size} bytes.")
-        o.append("#[derive(Debug, Default, Clone, Copy, PartialEq)]")
+        # Default and serde end at arrays of 32 values.
+        long = {fname for fname, _, _, fenc in fields if fenc[0] == "repeat" and fenc[1] > 32}
+        o.append(f"#[derive(Debug, {'' if long else 'Default, '}Clone, Copy, PartialEq)]")
         o.append(f"pub struct {rust} {{")
         for fname, ftype, off, fenc in fields:
+            if fname in long:
+                o.append('    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]')
             o.append(f"    pub {snake(fname)}: {self.rust(ftype, fenc)},")
         o.append("}")
         o.append("")
+        if long:
+            o.append(f"impl Default for {rust} {{")
+            o.append("    fn default() -> Self {")
+            o.append("        Self {")
+            for fname, ftype, off, fenc in fields:
+                value = "core::array::from_fn(|_| Default::default())" if fname in long else "Default::default()"
+                o.append(f"            {snake(fname)}: {value},")
+            o.append("        }")
+            o.append("    }")
+            o.append("}")
+            o.append("")
         o.append(f"impl nino::Raw for {rust} {{")
         o.append(f"    const SIZE: usize = {size};")
         o.append(f"    const ALIGN: usize = {self.struct_align(name)};")
@@ -420,6 +451,8 @@ class Gen:
         o.append("")
 
     def raw_size(self, ftype, fenc):
+        if fenc[0] == "repeat":
+            return fenc[1] * self.raw_size(ftype, fenc[2])
         if fenc[0] == "raw" and fenc[1] is not None and ftype not in ("System.Half", "System.Int128",
                                                                       "System.UInt128", "System.TimeOnly"):
             return fenc[1]

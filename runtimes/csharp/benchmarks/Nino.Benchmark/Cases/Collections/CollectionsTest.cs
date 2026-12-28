@@ -20,7 +20,8 @@ namespace Nino.Benchmark;
 /// Collections of the base class library with 1,000 elements each, serialized to a reused buffer writer and
 /// deserialized into new instances: a list of tuples (packed by Nino, copied with padding by MemoryPack), an array
 /// of key-value pairs, a dictionary of ints, and the hashed, queued, linked, sorted and concurrent collections, whose fast paths depend on
-/// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack and protobuf-net. Also a list that
+/// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack, protobuf-net and Google.Protobuf
+/// (whose messages know sequences and maps only, so a set, a queue and a list are one message). Also a list that
 /// holds itself (<see cref="SelfTree"/>, 5,461 lists), which counts the depth at every level: against MemoryPack only
 /// (MessagePack fails to read it back, protobuf-net has no list of lists). And nullable values with every fifth one null
 /// (<c>long?[]</c>, <c>List&lt;int?&gt;</c>, <c>decimal?[]</c> and <c>Vec3?[]</c>, a user's struct of three floats: 16
@@ -46,22 +47,22 @@ namespace Nino.Benchmark;
     Json = "NullableDecimalArray")]
 [BenchCase("NullableVec3s", Quick = true, MemoryPackValue = "{Case}AsSafeNullable", ProtobufValue = "{Case}Protobuf",
     NinoNullableValue = "{Case}AsNinoNullable", NullableForms = true, Proto = "OptionalVec3List", Json = "NullableVec3Array")]
-[BenchCase("TupleList")]
+[BenchCase("TupleList", Proto = "IntLongPairList")]
 [BenchCase("DateTimeOffsetTupleList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("DateTimeOffsetTupleArray", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("DateTimeOffsetTupleDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("KeyValuePairsOfBlocks", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
-[BenchCase("KeyValuePairs")]
-[BenchCase("HashSet", Quick = true)]
-[BenchCase("RandomIntSet")]
-[BenchCase("StringSet", Quick = true)]
-[BenchCase("IntDictionary", Quick = true)]
-[BenchCase("Queue")]
-[BenchCase("LinkedList")]
-[BenchCase("SortedSet")]
-[BenchCase("SortedDictionary")]
-[BenchCase("SortedList")]
-[BenchCase("ConcurrentDictionary")]
+[BenchCase("KeyValuePairs", Proto = "IntPairList")]
+[BenchCase("HashSet", Quick = true, Proto = "IntList")]
+[BenchCase("RandomIntSet", Proto = "IntList")]
+[BenchCase("StringSet", Quick = true, Proto = "StringList")]
+[BenchCase("IntDictionary", Quick = true, Proto = "IntMap")]
+[BenchCase("Queue", Proto = "IntList")]
+[BenchCase("LinkedList", Proto = "IntList")]
+[BenchCase("SortedSet", Proto = "IntList")]
+[BenchCase("SortedDictionary", Proto = "IntMap")]
+[BenchCase("SortedList", Proto = "IntMap")]
+[BenchCase("ConcurrentDictionary", Proto = "IntMap")]
 [BenchCase("ImmutableArrayStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ImmutableArrayPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("ConcurrentStackRaw", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]

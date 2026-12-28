@@ -72,6 +72,49 @@ public unsafe struct Callbacks
     public nint N;
 }
 
+/// <summary>
+/// A raw struct with fixed-size buffers and an inline array: how often their one field repeats is told by reflection
+/// (the size of the buffer's own struct, an attribute), which NativeAOT keeps only for what is asked of it.
+/// </summary>
+public unsafe struct Repeated
+{
+    public byte A;
+    public fixed short Numbers[3];
+    public fixed bool Flags[2];
+    public Three<long?> Optional;
+    public Three<Inner> Inners;
+}
+
+[InlineArray(3)]
+public struct Three<T>
+{
+    private T _element;
+}
+
+public unsafe struct RepeatedIn<T> where T : unmanaged
+{
+    public byte A;
+    private fixed int _numbers[2];
+    public T Last;
+
+    public static RepeatedIn<T> Of(int second, T last)
+    {
+        RepeatedIn<T> value;
+        Unsafe.InitBlock(&value, 0xCC, (uint)sizeof(RepeatedIn<T>));
+        (value.A, value._numbers[0], value._numbers[1], value.Last) = (1, 2, second, last);
+        return value;
+    }
+}
+
+[NinoType]
+public unsafe struct RepeatedMembers
+{
+    public string Name;
+    public fixed int Numbers[3];
+    public Repeated Raw;
+    public Three<int>[] Many;
+}
+
 public struct Vec2
 {
     public int A;
@@ -388,6 +431,39 @@ public static class Program
             var cbBack = NinoDeserializer.Deserialize<Callbacks>(cb);
             Check(Convert.ToHexString(cb) == "01000000000000002143658700000000FEFFFFFFFFFFFFFF" &&
                   (nuint)cbBack.F == 0x87654321u && cbBack.N == -2, "raw struct with a function pointer");
+        }
+
+        unsafe
+        {
+            // Memory that is no zero before the fields are set: the padding, between the elements too, is written as zeros.
+            Repeated repeated;
+            Unsafe.InitBlock(&repeated, 0xCC, (uint)sizeof(Repeated));
+            repeated.A = 1;
+            for (int i = 0; i < 3; i++)
+            {
+                repeated.Numbers[i] = (short)(2 + i);
+                repeated.Optional[i] = i == 1 ? null : 5 - i;
+                repeated.Inners[i].S = (short)(6 + i);
+                repeated.Inners[i].L = -1 - i;
+            }
+
+            repeated.Flags[0] = true;
+            repeated.Flags[1] = false;
+            const string Hex = "0100" + "020003000400" + "0100" + "000000000000" +
+                "01000000000000000500000000000000" + "00000000000000000000000000000000" + "01000000000000000300000000000000" +
+                "0600000000000000FFFFFFFFFFFFFFFF" + "0700000000000000FEFFFFFFFFFFFFFF" + "0800000000000000FDFFFFFFFFFFFFFF";
+            Check(Convert.ToHexString(Ser(repeated)) == Hex &&
+                  Convert.ToHexString(Ser(NinoDeserializer.Deserialize<Repeated>(Convert.FromHexString(Hex)))) == Hex,
+                "raw struct with fixed-size buffers and inline arrays");
+            Check(Convert.ToHexString(Ser(RepeatedIn<short>.Of(3, 4))) == "01000000" + "0200000003000000" + "04000000",
+                "generic raw struct with a private fixed-size buffer");
+
+            var members = new RepeatedMembers { Name = "r", Raw = repeated, Many = new Three<int>[2] };
+            members.Numbers[2] = 7;
+            members.Many[1][2] = 8;
+            var membersBack = NinoDeserializer.Deserialize<RepeatedMembers>(Ser(members));
+            Check(membersBack.Name == "r" && membersBack.Numbers[2] == 7 && membersBack.Many[1][2] == 8 &&
+                  Convert.ToHexString(Ser(membersBack.Raw)) == Hex, "fixed-size buffer and inline arrays as members");
         }
 
         var fr = new Frozen

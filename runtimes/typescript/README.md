@@ -50,9 +50,10 @@ when bytes follow the value (Go's `DeserializeExact`, Rust's `deserialize_exact`
 value)` does in .NET, and returns the value read (`value` itself, unless the data holds null or another class): nested
 objects are read in place, arrays keep their storage and read each element into the old one at its index, maps and
 sets are cleared and refilled, and a member declared as a class with subtypes or an interface is read into only when
-the data holds its own class. Tracked objects and typed arrays are read new. If it throws, `value` holds what was read
-before the error and the rest as it was. Generated codecs implement it as `NinoCodec.readInto`; a hand-written codec
-without it is read new.
+the data holds its own class. Tracked objects and typed arrays are read new, except a member's array of a
+[fixed length](#arrays-of-a-fixed-length), which is filled. If it throws, `value` holds what was read before the error
+and the rest as it was. Generated codecs implement it as `NinoCodec.readInto`; a hand-written codec without it is read
+new.
 
 `serialize` returns a view of a 64 KiB (or larger) buffer that later results never overwrite, so each value costs no
 `ArrayBuffer` of its own, but a new buffer every 64 KiB or so. Code that writes each value out before the next one (to
@@ -93,10 +94,18 @@ different sign or payload when read into a plain array.
 
 ## Rectangular arrays
 
-A .NET rectangular array of rank 2 to 4 is a `NinoGrid<TData> | null`. Its `lengths` hold the dimensions in order,
-and its `data` is flat, with the last index varying fastest. An `int[,]` uses `NinoGrid<Int32Array>`, and an
+A .NET rectangular array (`T[,]`, any rank) is a `NinoGrid<TData> | null`. Its `lengths` hold the dimensions in
+order, and its `data` is flat, with the last index varying fastest. An `int[,]` uses `NinoGrid<Int32Array>`, and an
 `int?[,]` uses `NinoGrid<NullableSlot<number>[]>`. Numeric grid elements use typed storage in either numeric-array
 mode. The writer checks that the product of the dimensions equals the length of `data`.
+
+## Arrays of a fixed length
+
+The one field of an `[InlineArray(N)]` struct and a `fixed T X[N]` buffer hold exactly N values, with no length on the
+wire. Neither is ever null: `fixed int X[3]` is `x: Int32Array = new Int32Array(3)`, a typed array for fixed-size
+numbers in either numeric-array mode, and anything else is a plain array of N default values (`boolean[]`, `string[]`
+for `char`, `NullableSlot<number>[]`, raw structs). The inline array itself is a class with that one field. Set the
+elements or assign an array of N: writing one of any other length throws a `NinoError`.
 
 ## Guarantees
 

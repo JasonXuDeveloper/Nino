@@ -121,6 +121,7 @@ namespace Nino.Codegen.Inspect
                     case ValueKind.RawStruct:
                     case ValueKind.RawNullable:
                     case ValueKind.RawTuple:
+                    case ValueKind.RawArray:
                     {
                         int at = _r.Pos;
                         _r.Take(v.Size);
@@ -210,7 +211,7 @@ namespace Nino.Codegen.Inspect
         private static InspectNode Item(InspectNode node, ValueModel tuple, int index, int offset)
         {
             var child = node.Add(tuple.IsPair ? index == 0 ? "Key" : "Value" : "Item" + (index + 1), offset);
-            child.Type = TypeNames.Runtime(tuple.Items[index].Clr);
+            child.Type = tuple.Items[index].ClrName;
             return child;
         }
 

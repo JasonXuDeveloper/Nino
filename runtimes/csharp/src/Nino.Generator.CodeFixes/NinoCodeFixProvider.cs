@@ -76,6 +76,12 @@ public sealed class NinoCodeFixProvider : CodeFixProvider
         [NinoDiagnostics.SubtypeWithoutNinoType.Id] = new[] { new Fix("Add [NinoType]", "AddNinoType", (e, n) => AddAttribute(e, Type(n), NinoType)) },
         [NinoDiagnostics.ReadOnlyMember.Id] = new[] { AddIgnoreFix() },
         [NinoDiagnostics.UnserializableMember.Id] = new[] { AddIgnoreFix() },
+        // On the type, which its [NinoType] has written as one element; a member's or a call's has no fix of its own.
+        [NinoDiagnostics.UnwrittenElements.Id] = new[]
+        {
+            new Fix("Remove [NinoType]", "RemoveNinoType", (e, n) => RemoveAttribute(e, n, NinoType),
+                n => Member(n) is TypeDeclarationSyntax),
+        },
         [NinoDiagnostics.PrivateMember.Id] = new[]
         {
             RemoveAttributeFix(NinoMember),

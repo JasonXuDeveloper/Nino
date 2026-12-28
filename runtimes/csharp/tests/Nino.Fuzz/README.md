@@ -133,8 +133,9 @@ A value whose bytes only `NinoSettings.Untrusted` checks goes into an Untrusted 
 default-mode one. The default mode copies raw structs as one block, so a `bool` or `Nullable` flag other than 0 or 1
 inside one reaches the caller unchecked by design, and that is undefined behavior to the JIT: a struct whose `long?`
 has a flag of 2 compared unequal to itself once its code was recompiled, and the `Raws` target's dictionary invariant
-reported it (round 104). `RawsUntrusted` holds such nullables and bools (`RawFlags`) and the BCL structs inside raw
-structs (`RawBcl`), whose dates and decimals Untrusted mode checks too; `Raws` keeps `RawBcl` without nullables.
+reported it (round 104). `RawsUntrusted` holds such nullables and bools (`RawFlags`, `RawRepeatedChecked`) and the
+BCL structs inside raw structs (`RawBcl`), whose dates and decimals Untrusted mode checks too; `Raws` keeps `RawBcl`
+without nullables.
 Run the targets that cover a layout conversion on the runtime that makes it: `-f net8.0` converts `DateTimeOffset`
 (its minutes are a `short` there).
 
