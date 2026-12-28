@@ -78,7 +78,7 @@ jobs:
     name: Plan
     if: github.event_name == 'push'
     runs-on: >-
-      ${{ vars.NINO_MAPLE != 'false' && github.actor != 'dependabot[bot]' &&
+      ${{ vars.NINO_MAPLE != 'false' &&
           fromJSON('["self-hosted", "Linux", "X64", "maple"]') || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
