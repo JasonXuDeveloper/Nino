@@ -166,6 +166,8 @@ internal static partial class DispatchEmitter
         w.Open("private readonly struct __WriteCases : " + (tested ? $"{services}INinoWriteCases" : "") +
                (tested && mapped ? ", " : "") + (mapped ? $"{services}INinoMappedCases" : ""));
         EmitWriteSpace(w, cases, services);
+        if (tested)
+            w.Line($"public bool IsSmall => {(IsSmall(cases) ? "true" : "false")};");
         string parameters = $"object value, ref {services}NinoWriteCursor cursor, int at, ref {Core}Writer writer";
         const string arguments = "value, ref cursor, at, ref writer";
         string other = $"{services}NinoDispatch.WriteOther<{t}>({arguments})";
@@ -243,6 +245,17 @@ internal static partial class DispatchEmitter
             w.Close();
         }
     }
+
+    /// <summary>
+    /// Whether the loop over a base's values in a row is part of the collection's write (<c>INinoWriteCases.IsSmall</c>):
+    /// up to eight raw bodies, a few instructions each. Behind a call, 80 lists of one or two of four such types took
+    /// 1.10 to 1.21 times as long on x64. More cases, or bodies of a chain, take the registers of the method around the
+    /// loop (20 subtypes: 25 to 116 stack accesses, #477).
+    /// </summary>
+    private static bool IsSmall(DispatchEntry[] cases) =>
+        cases.Length <= MaxCasesInRow && cases.All(static s => s.SizedBody && s.WriteChain.Length == 0 && !s.Called);
+
+    private const int MaxCasesInRow = 8;
 
     // The room the longest case takes, in a field: in the loop the sums of all cases came first in what the JIT
     // inlines.

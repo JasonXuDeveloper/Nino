@@ -96,6 +96,9 @@ namespace Nino.Core.CompilerServices
             public int WriteSpace => Math.Max(default(TCases).WriteSpace, _map.LongestCopy);
 
             /// <inheritdoc/>
+            public bool IsSmall => false;
+
+            /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Write(object value, ref NinoWriteCursor cursor, int at, ref Writer writer)
             {

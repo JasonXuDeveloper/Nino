@@ -21,6 +21,12 @@ namespace Nino.Core.CompilerServices
         int WriteSpace { get; }
 
         /// <summary>
+        /// Whether the cases are few and copy raw bodies alone (a literal): the loop over values in a row is then part of
+        /// the collection's write. A list of one to five of them paid for a call to it (#587).
+        /// </summary>
+        bool IsSmall { get; }
+
+        /// <summary>
         /// Writes <paramref name="value"/>, not null, <paramref name="at"/> bytes after the cursor, and returns what
         /// <see cref="INinoWriteItem.UnsafeWrite"/> does. A value is the last part of its element: a case promises no
         /// room behind it.

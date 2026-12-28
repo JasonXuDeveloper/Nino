@@ -72,6 +72,13 @@ namespace Nino.Core.Internal
         private static Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
             NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
             where TShape : struct, INinoRunShape
+            where TItem : struct, INinoWriteItem =>
+            WriteItemsInline(ref element, count, free, owner, ref writer, item, shape);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Span<byte> WriteItemsInline<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
+            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
+            where TShape : struct, INinoRunShape
             where TItem : struct, INinoWriteItem
         {
             int space = item.WriteSpace;
@@ -110,7 +117,7 @@ namespace Nino.Core.Internal
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
-            bool counted, ref Writer writer)
+            bool counted, ref Writer writer, bool inline = false)
             where TShape : struct, INinoRunShape
             where TItem : struct, INinoWriteItem
         {
@@ -119,6 +126,12 @@ namespace Nino.Core.Internal
                 free = WriteLength(count, free, writer.UnsafeBuffer);
             // The writer itself only for an item that hands it to a formatter: its address in a call keeps a top-level
             // write's in memory.
+            if (inline)
+            {
+                writer.UnsafeSetFree(WriteItemsInline(ref first, count, free, writer.UnsafeBuffer, ref writer, item, shape));
+                return;
+            }
+
             writer.UnsafeSetFree(Calls<TItem>.Formatters
                 ? WriteItems(ref first, count, free, writer.UnsafeBuffer, ref writer, item, shape)
                 : WriteItems(ref first, count, free, writer.UnsafeBuffer, ref Writer.None, item, shape));

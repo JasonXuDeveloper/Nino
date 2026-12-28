@@ -35,7 +35,8 @@ namespace Nino.Core.CompilerServices
         {
             var item = new Values<TCases>(cases);
             if (stride == IntPtr.Size)
-                NinoItemRuns.Write(default(NinoItemRuns.Packed<nint>), item, ref first, count, counted, ref writer);
+                NinoItemRuns.Write(default(NinoItemRuns.Packed<nint>), item, ref first, count, counted, ref writer,
+                    cases.IsSmall);
             else
                 NinoItemRuns.Write(new NinoItemRuns.Spaced(stride), item, ref first, count, counted, ref writer);
         }
@@ -269,6 +270,8 @@ namespace Nino.Core.CompilerServices
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
                 get => sizeof(int);
             }
+
+            public bool IsSmall => false;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Write(object value, ref NinoWriteCursor cursor, int at, ref Writer writer) =>
