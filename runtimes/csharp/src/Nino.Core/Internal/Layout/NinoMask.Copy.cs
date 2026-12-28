@@ -226,13 +226,14 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Vector copy with aligned stores (usually aligned loads on Arm64, <see cref="AlignedSide"/>): the destination
-        /// follows a 4-byte length, and unaligned vector stores can straddle cache lines. The first vector and the last
-        /// round are unaligned and overlap the aligned rounds between them. A round is a whole number of elements, so
-        /// its vectors have the same masks in every round, which <typeparamref name="TRound"/> keeps in registers: with
-        /// the mask loaded and its offset wrapped per vector, 1,000 structs of 40 bytes took 26,100 instructions
-        /// against 7,600 (Arm64). The run is a whole number of elements too, so the last round starts where an element
-        /// does: at the first byte of <paramref name="mask"/>, which is repeated over a round and one vector.
+        /// Vector copy with aligned stores: the destination follows a 4-byte length, and unaligned vector stores can
+        /// straddle cache lines (on an Apple M4, 8,000 bytes took a third more cycles with the loads aligned instead).
+        /// The first vector and the last round are unaligned and overlap the aligned rounds between them. A round is a
+        /// whole number of elements, so its vectors have the same masks in every round, which
+        /// <typeparamref name="TRound"/> keeps in registers: with the mask loaded and its offset wrapped per vector,
+        /// 1,000 structs of 40 bytes took 26,100 instructions against 7,600 (Arm64). The run is a whole number of
+        /// elements too, so the last round starts where an element does: at the first byte of <paramref name="mask"/>,
+        /// which is repeated over a round and one vector.
         /// <typeparamref name="TVector"/> is <see cref="Vector{T}"/> of bytes, or a 64-byte vector where those are
         /// accelerated (not on CPUs that slow down for them): measured on an AVX-512 Xeon, structs of 8 bytes with a
         /// padding byte, source and destination of different alignments, 8,000 bytes in 66 ns (97 ns with 32-byte
@@ -260,8 +261,7 @@ namespace Nino.Core.Internal
             if (last > round)
             {
                 ops.Store(ops.And(ops.Load(ref source, 0), ops.Load(ref mask, 0)), ref destination, 0);
-                ref byte aligned = ref AlignedSide(ref destination, ref source);
-                nuint i = width - ((nuint)Unsafe.AsPointer(ref aligned) & (width - 1));
+                nuint i = width - ((nuint)Unsafe.AsPointer(ref destination) & (width - 1));
                 ref byte stop = ref Unsafe.Add(ref source, last);
                 ref byte from = ref Unsafe.Add(ref source, i);
                 ref byte to = ref Unsafe.Add(ref destination, i);
@@ -400,22 +400,6 @@ namespace Nino.Core.Internal
         private readonly struct Round7 : IMaskRound
         {
             public int Vectors => 7;
-        }
-
-        /// <summary>
-        /// The side <see cref="CopyRounds{TVector, TOps, TRound}"/> aligns: the destination (unaligned vector stores
-        /// straddle cache lines), but the source on Arm64, where aligned loads beat aligned stores: on GitHub's Arm64
-        /// runners (Neoverse N2, .NET 10) a 16-byte vector copy took 0.76 to 1.00 of memcpy's time for 8,000 bytes with
-        /// its loads aligned, and up to 1.31 times with its stores aligned.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte AlignedSide(ref byte destination, ref byte source)
-        {
-#if NET8_0_OR_GREATER
-            if (AdvSimd.Arm64.IsSupported)
-                return ref source;
-#endif
-            return ref destination;
         }
     }
 }
