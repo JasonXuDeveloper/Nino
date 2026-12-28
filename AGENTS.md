@@ -229,7 +229,8 @@ reusing is written down before the task ends, in the same series of commits as t
   Conventional subject whose summary starts with `WIP:`, a body that says what is done, measured and left, and a tree
   that builds. A WIP commit lands on `main` only after the work is finished and its branch passes `verify`.
 - **Shell**: never bare `git stash`, `pkill -f` or `pgrep -f`; heavy commands (builds, tests, benchmarks, cargo) run
-  under `flock -o /tmp/nino-heavy.lock` when agents share the machine; scratch files stay out of the repository.
+  under `flock -o /tmp/nino-heavy.lock` when agents share the machine (macOS has no `flock`: `lockf -k
+  /tmp/nino-heavy.lock <command>`), and none starts while another agent's timing runs, which it would spoil; scratch files stay out of the repository.
   Remove each experiment's worktree and temporary builds once its timing is done (keep uncommitted source changes,
   live processes and inputs other runs still use), then check the paths are gone; branches go when their pull request
   has merged (`housekeeping`). In
