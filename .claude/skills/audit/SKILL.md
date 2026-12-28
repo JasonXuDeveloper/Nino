@@ -19,6 +19,7 @@ One round = parallel audits, each in its own worktree and branch off `origin/mai
 | `audit-security` | every read path (.NET and the runtimes), `runtimes/csharp/tests/Nino.Fuzz`, the malicious corpus | hostile input that crashes, over-allocates, recurses or reads outside |
 | `audit-perf` | no files: research, prototypes, A/B on runners | the next win, gaps against MemoryPack and each runtime's competitors |
 | `optimize` | .NET and Unity read and write paths' machine code (with the owners of the files) | budget overruns, spills, calls in loops, per-ISA problems |
+| `storage-layer` | the collections' loops in `Nino.Core` and `Nino.Immutable` (with `audit-core`) | a loop, a kind test or an `Add` per element that belongs to the shared layer |
 | `optimize-runtimes` | the Go, Rust and TypeScript hot paths and nino-gen's generated loops (with the owners) | calls through func values or closures, bounds checks, GC and allocation, kernels per target |
 | `audit-generator` | `runtimes/csharp/src/Nino.Generator` pipeline, models, `runtimes/csharp/src/Nino.Generator.Roslyn*` | incremental rules, IDE cost, shapes that do not compile |
 | `audit-generated-code` | the templates and emitters of `runtimes/csharp/src/Nino.Generator/Generation/Emit`, nino-gen's templates | generated text and its machine code |
@@ -27,6 +28,7 @@ One round = parallel audits, each in its own worktree and branch off `origin/mai
 | `benchmark-cases` | the cases and adapters of every platform's benchmark: `Nino.Benchmark` (`Cases/`, `Adapters/`, `Fixtures/`), `runtimes/csharp/tools/BenchGen`, `runtimes/*/bench` | a case or a competitor one platform lacks, a case left out without its reason, adapters that drift |
 | `audit-ci` | `.github/workflows`, `.github/actions` | slow or serial jobs, red risks, pinning |
 | `audit-redundancy` | no files of its own: the sweep across every layer; fixes go to the owners | duplicated or dead code, unused files, overlapping stages, rules, APIs, generated code, skills and docs |
+| `debug` | no files: the way from a failure to its cause | a fix without its cause or its regression test |
 | `track-work`, `housekeeping` | no files: the issues and milestones, the branches and worktrees a round leaves | follow-ups without an issue, issues that are done, branches and builds nobody needs |
 | `audit-naming` | every name: a report; internal renames in their own commit | ambiguous or inconsistent names, Chinese terms |
 | `audit-docs` | README, README.zh.md, `docs/`, .github/CONTRIBUTING.md, runtime READMEs, `skills/nino-serialization`, nino.docs | docs that disagree with the code or each other, duplication, gaps |
@@ -66,8 +68,10 @@ What held over the many tasks of #355, whichever agent or CLI does the work:
 - **The brief states the goal, what the owner decided, what was already tried, the files, the gates and the shape of
   the report**, and names paths instead of copying text. It asks for a map first (every loop or path of the area, with
   merge, keep or delete and why), then steps, each with a patch and a note, so a stopped task loses nothing.
-- **Name the skills to load in the brief, and check that the agent can load them** (`copilot skill list`; Codex and
-  Copilot read `.agents/skills`). The rules have to be there while the code is written; found at review, they cost a
+- **Give the agent its skills.** `python3 .claude/hooks/skill-hint.py --brief <task file>` prints the skills and the
+  `AGENTS.md` files the task's words and paths call for: put that at the top of the brief. Copilot's CLI picks skills by
+  their descriptions, and runs this hook only in a folder its user trusts; in any other it skips it with one warning.
+  Check that it can load them all (`copilot skill list`). The rules have to be there while the code is written; found at review, they cost a
   second round. A skill that is not in that list is read as a file.
 - **A delegated agent never commits, pushes or posts.** The session that wrote the brief reads the whole diff against
   the skills, runs the gates itself, measures on runners (`benchmark`) and commits; a report is a claim until then.

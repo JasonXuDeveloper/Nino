@@ -95,12 +95,14 @@ links to the same files for other agents, and anyone can follow them as checklis
 | [`audit`](.claude/skills/audit/SKILL.md) | Run an audit round of Nino with parallel agents in worktrees | when asked to review the whole codebase, to clean up everything, to find what is left, or to "do another round"; a review of one area is that area's audit skill |
 | [`benchmark-cases`](.claude/skills/benchmark-cases/SKILL.md) | One set of benchmark cases on every platform | when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes |
 | [`benchmark`](.claude/skills/benchmark/SKILL.md) | How to measure Nino and what may be published | when running or reading a benchmark, deciding whether a change is faster, or touching a number in README, docs or a release |
+| [`debug`](.claude/skills/debug/SKILL.md) | Finding the cause of a Nino failure | when a test or CI job fails, when a value reads back wrong, when the process ends, or when something fails only sometimes or only on one machine |
 | [`feature`](.claude/skills/feature/SKILL.md) | The definition of done for a Nino change | when building, fixing or reviewing any change before it lands; a fresh session working on a new request follows it |
 | [`housekeeping`](.claude/skills/housekeeping/SKILL.md) | Cleaning up after Nino work | when a branch has landed, when an experiment is over, when the disk is full, or when asked to delete or clean up branches, worktrees or files under a temporary directory |
 | [`optimize-runtimes`](.claude/skills/optimize-runtimes/SKILL.md) | Nino's optimization techniques in Go, Rust and TypeScript, measured and kept | when writing or reviewing a hot path in runtimes/ or in nino-gen's templates, when a Go, Rust or TypeScript case got slower, or when a new trick is found there (record it here) |
 | [`optimize`](.claude/skills/optimize/SKILL.md) | Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code | when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here) |
 | [`platforms`](.claude/skills/platforms/SKILL.md) | Every platform Nino runs on and how to test each locally | when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path |
 | [`runtime-internals`](.claude/skills/runtime-internals/SKILL.md) | How Nino reads and builds a runtime's own objects through their fields instead of the public API | when adding or changing such a path, when a collection reads or writes wrong on Mono, IL2CPP or 32-bit, or when a startup check fails |
+| [`storage-layer`](.claude/skills/storage-layer/SKILL.md) | How Nino.Core reads and writes every collection through one layer | when adding or changing a collection or its formatter, when a collection is read or written element by element, when a type is about to get a loop or a path of its own, or when two loops do one job |
 | [`track-work`](.claude/skills/track-work/SKILL.md) | How Nino's follow-ups are kept on GitHub | when creating, extending, labeling, moving or closing an issue or milestone, when something found in passing is not fixed now, or when an issue landed in the wrong milestone |
 | [`verify`](.claude/skills/verify/SKILL.md) | The full Nino gate before anything reaches main or the test branch | before opening a pull request to main or pushing to the test branch, after landing other branches, and before a release |
 | [`wire-format`](.claude/skills/wire-format/SKILL.md) | Everything a change to Nino's bytes must update | when a change alters what Nino writes or accepts for any type, or when a golden-bytes or conformance test fails |
@@ -138,7 +140,8 @@ reusing is written down before the task ends, in the same series of commits as t
   missing trigger (the prompt hook `.claude/hooks/skill-hint.py` matches an English word or phrase as whole
   words, so `NINO0xx` never matched `NINO029`: end a prefix with `*`, `NINO0*`). A description holds at most 1,024
   characters: GitHub Copilot's CLI silently leaves out a skill with a longer one, and `optimize` (1,040) was missing
-  from every task delegated to it until this was found. More trigger words go to `metadata.triggers`, which the
+  from every task delegated to it until this was found. That CLI runs the hook too, in a trusted folder, with the
+  prompt's skills named at the first command or edit. More trigger words go to `metadata.triggers`, which the
   hook reads as well; `tools/agents.sh --check` counts.
 - **Split, never shrink.** A skill that has grown past one concern is split by concern (every line moves, the old
   skill keeps a pointer, `audit` gains the scope, `tools/agents.sh` the index). A SKILL.md is loaded whole each time it
@@ -166,7 +169,8 @@ reusing is written down before the task ends, in the same series of commits as t
    one only where a platform gains a lot from it, measured. Whatever can be done in bulk is done in bulk (copies, checks,
    tables, trees, node chains). The standard is stated in `audit-code`; for
    collections it is one storage layer and one devirtualized loop per element kind over `<T, TFormatter>`, reads and
-   writes, a composite (a pair, a tuple, a generic struct) composed from its items, never a loop shape of its own (`optimize`).
+   writes, a composite (a pair, a tuple, a generic struct) composed from its items, never a loop shape of its own
+   (`storage-layer`).
    Generated code only composes calls of those kernels: unifying or simplifying it never changes which kernels run or
    in what order, and speed comes from three places only, a cheaper composition, faster kernels, and generated code the
    JIT compiles well (everything inlined, state in registers, no per-element `static readonly`, one length check, cold

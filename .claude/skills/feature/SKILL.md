@@ -21,6 +21,8 @@ that skill when the part applies, not only this list.
   is checked with `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` and every method it lists is explained or fixed.
 - Every check of the data throws `NinoDataException`; lengths are checked before allocating; recursion counts depth;
   hash tables Nino fills count collisions (`audit-security`).
+- A collection, an element kind or a loop over elements goes through `storage-layer`: no loop, kind test or per-element
+  `Add` of its own.
 - A path through a runtime's internals follows `runtime-internals` (startup check, public API fallback, a
   `FastPaths` row in `runtimes/csharp/tests/Nino.RuntimeTests`).
 - Public API: XML docs, trim/AOT annotations where reflection is involved, no break without the owner.

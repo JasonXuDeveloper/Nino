@@ -73,6 +73,9 @@ each harness                          -->  reads cases.json, looks the codec up 
   four times larger). Compare IL with the renamed fields mapped back (a script that rewrites the old names), never by
   eye. A migration that moves where values or bytes are allocated is proven by one A/B on runners of the classes it
   touched, not by IL alone: allocation order alone moves timings (4K aliasing).
+- Keep a case whose type an A/B's base cannot serialize in a class of its own (`NonGenericCollectionsTest`). The data of a
+  class is made in its static constructor, so one unsupported type fails there and takes every case of the class with
+  it: main has no formatter for `ArrayList`, and one such case cost an A/B all of `CollectionsTest` (#608).
 - Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
   `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
   (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's

@@ -32,6 +32,15 @@ skills fix what it finds in their files (the `audit` scopes table says who owns 
 
 ## Fixing
 
+- **Map before merging.** List every loop, entry and helper of the area with what it does, who calls it, and "keep",
+  "merge into X" or "delete", with the reason; then merge the family that repeats most. Reading one file at a time finds
+  twins, a map finds families: "fill a table, then link it" existed seven times under seven names, and the copies for
+  aligned groups once per instruction set.
+- **Simplify in this order**: delete what nothing calls; move what differs only by data into that data (a size, a
+  stride, an offset); turn what differs by platform into a small transform inside one loop; last, let types say what
+  flags said. Lines saved are the result, not the aim: fewer places to be wrong is.
+- **Move code out of what is generated into Nino.Core when it is the same for every type.** The generated file keeps the
+  declarations and the order of the members (#612, `audit-generated-code`).
 - Keep the better copy (faster, clearer, better tested), move every caller to it, delete the rest in the same change;
   a merged public API or attribute needs the owner and a migration note.
 - Merging must not cost speed: hot paths keep their inlining (`optimize`), with runner numbers when in doubt.

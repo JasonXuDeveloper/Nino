@@ -50,8 +50,7 @@ projects or languages.
   loop, size and fill a table, a tree or a node chain whole and link it afterwards, raise one change notification for
   a batch. An `Add` per element, an enumerator, a check or a growth per element is a finding, with the reason
   written beside it where it has to stay (a user's comparer, a collection only its public API can fill). There is
-  no threshold on the count unless a measurement shows the crossing. Techniques: `optimize`; filling a runtime's own
-  objects: `runtime-internals`.
+  no threshold on the count unless a measurement shows the crossing. How, for .NET's collections: `storage-layer`.
 - **Read what the user's code already declares** (an attribute, `[InlineArray(N)]`, `[FixedBuffer]`, a field's type) in
   the one place that describes a type, and let every path follow from it, before adding a case per feature. Something
   Nino cannot describe is refused at build and at run time, never written in part. Evidence: #617, where only the
