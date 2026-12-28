@@ -548,7 +548,8 @@ namespace Nino.UnitTests
             Long<Thousand<int>>(4000, 4000);
             Long<Thousand<Padded>>(12_000, 6000);
             Long<Thousand<int?>>(8000, 5000);
-            Long<Between<Thousand<Ten<Between<short>>>>>(60_004, 40_002);
+            // Every call copies the value to its frame, several times in a Debug build: a test thread's stack was too short.
+            Rt.OnSmallStack(() => Long<Between<Thousand<Ten<Between<short>>>>>(60_004, 40_002), 16 * 1024 * 1024);
         }
 
         private static void Long<T>(int size, int values) where T : struct
