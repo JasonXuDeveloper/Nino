@@ -249,7 +249,7 @@ func read_members(c)
       else
         $o = $o + "\tif b := r.Take(" + $run.size + "); len(b) == " + $run.size + " {\n"
         for $item in $run.items
-          $o = $o + "\t\tv." + $item.member.name + " = " + decode($item.member.shape, $item.offset) + "\n"
+          $o = $o + lines(decode_into($item.member.shape, $item.offset, "v." + $item.member.name), "\t\t")
         end
         $o = $o + "\t}\n"
       end
@@ -352,6 +352,8 @@ func helper_body(h)
       ret $o + "\treturn " + name($s.enum) + "(r." + $s.inner.primitive + "())\n}\n"
     when "rawnullable", "rawtuple"
       ret $o + "\tvar v " + $t + "\n\tif b := r.Take(" + $s.size + "); len(b) == " + $s.size + " {\n\t\tv = " + decode_fn($s) + "(r, b)\n\t}\n\treturn v\n}\n"
+    when "rawarray"
+      ret $o + "\tvar v " + $t + "\n\tif b := r.Take(" + $s.size + "); len(b) == " + $s.size + " {\n" + lines(decode_into($s, 0, "v"), "\t\t") + "\t}\n\treturn v\n}\n"
     when "nullable"
       ret $o + "\tif !r.Present() {\n\t\treturn nil\n\t}\n\tx := " + read($s.inner) + "\n\treturn &x\n}\n"
     when "tuple"
@@ -420,6 +422,8 @@ func helper_body(h)
     ret $o + "\tw." + $s.inner.primitive + "(" + gotype($s.inner) + "(v))\n}\n"
   when "rawnullable", "rawtuple"
     ret $o + "\tif b := w.ExtendZero(" + $s.size + "); len(b) == " + $s.size + " {\n\t\t" + encode_fn($s) + "(b, v)\n\t}\n}\n"
+  when "rawarray"
+    ret $o + "\tif b := w.ExtendZero(" + $s.size + "); len(b) == " + $s.size + " {\n" + lines(encode($s, 0, "v"), "\t\t") + "\t}\n}\n"
   when "nullable"
     ret $o + "\tw.Present(v != nil)\n\tif v != nil {\n\t\t" + write($s.inner, "*v") + "\n\t}\n}\n"
   when "tuple"
@@ -906,7 +910,7 @@ for s in raw_structs
     # Decoded from and encoded into exactly its bytes; the writer's are zero first, so padding is written as zeros.
     "\nfunc decode" + s.name + "(r *nino.Reader, b []byte) " + s.name + " {\n\t_ = b[" + ($model.size - 1) + "]\n\tvar v " + s.name + "\n"
     for $f in s.fields
-      "\tv." + $f.name + " = " + decode($f.shape, $f.offset) + "\n"
+      lines(decode_into($f.shape, $f.offset, "v." + $f.name), "\t")
     end
     "\treturn v\n}\n"
     "\nfunc encode" + s.name + "(b []byte, v " + s.name + ") {\n\t_ = b[" + ($model.size - 1) + "]\n"

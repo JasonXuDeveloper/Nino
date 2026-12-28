@@ -75,6 +75,13 @@ namespace Nino.Codegen.Inspect
                         RawChild(node, v.IsPair ? i == 0 ? "Key" : "Value" : "Item" + (i + 1), v.Items[i],
                             at + v.Offsets[i]);
                     break;
+                case ValueKind.RawArray when v.Element!.Kind is ValueKind.Primitive or ValueKind.Enum:
+                    Numbers(v.Element, at, v.Count, node);
+                    break;
+                case ValueKind.RawArray:
+                    for (int i = 0; i < v.Count; i++)
+                        RawChild(node, Index(i), v.Element!, at + i * v.Element!.Size);
+                    break;
                 default:
                 {
                     // A field no layout describes: its bytes, when its size is known.

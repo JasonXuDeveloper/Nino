@@ -22,6 +22,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.RawStruct:
                 case ValueKind.RawNullable:
                 case ValueKind.RawTuple:
+                case ValueKind.RawArray:
                     return Raw(value);
                 case ValueKind.String:
                     return new GoShape(key ? "keystring" : "string") { MinSize = 1 };
@@ -214,6 +215,7 @@ namespace Nino.Codegen.Targets
             "generic" or "genslot" => s.Kind + ":" + s.Type!.FullName + "[" + string.Join(",", s.Items.Select(GoTypeKey)) + "]",
             "named" => "named:" + s.Named!.FullName,
             "seq" => "[]" + GoTypeKey(s.Element!),
+            "rawarray" => "[" + s.Count + "]" + GoTypeKey(s.Element!),
             "map" => "[]entry[" + GoTypeKey(s.Key!) + "," + GoTypeKey(s.Value!) + "]",
             "grid" => "grid[" + GoTypeKey(s.Element!) + "]",
             _ => s.Kind,
@@ -406,6 +408,15 @@ namespace Nino.Codegen.Targets
                         MinSize = value.Size,
                     };
                 }
+                case ValueKind.RawArray:
+                {
+                    var element = Element(value.Element!);
+                    return new GoShape("rawarray")
+                    {
+                        Element = element, Count = value.Count, Size = value.Size, MinSize = value.Size,
+                        Runnable = element.Runnable,
+                    };
+                }
                 case ValueKind.Unsupported:
                     throw new UnsupportedException(value.Problem!.Replace("{lang}", "Go"));
                 default:
@@ -437,6 +448,9 @@ namespace Nino.Codegen.Targets
             return block;
         }
 
+        /// <summary>The most bools and padding bytes of an array that a block lists.</summary>
+        private const int MaxListedOffsets = 64;
+
         private bool BlockField(GoRawBlock block, ValueModel value, int offset)
         {
             switch (value.Kind)
@@ -461,6 +475,25 @@ namespace Nino.Codegen.Targets
                     block.BoolOffsets.AddRange(inner.BoolOffsets.Select(o => o + offset));
                     block.Filled.UnionWith(inner.Filled.Select(o => o + offset));
                     block.Nested.Add(inner);
+                    return true;
+                }
+                case ValueKind.RawArray:
+                {
+                    var element = new GoRawBlock(this, block.Model);
+                    int size = value.Element!.Size;
+                    if (!BlockField(element, value.Element, 0))
+                        return false;
+                    // Bools and padding are listed one by one: a long array of elements with them is read in a loop.
+                    if ((element.BoolOffsets.Count + size - element.Filled.Count) * value.Count > MaxListedOffsets)
+                        return false;
+                    for (int at = offset; at < offset + value.Size; at += size)
+                    {
+                        int start = at;
+                        block.BoolOffsets.AddRange(element.BoolOffsets.Select(o => o + start));
+                        block.Filled.UnionWith(element.Filled.Select(o => o + start));
+                    }
+
+                    block.Nested.AddRange(element.Nested);
                     return true;
                 }
                 default:

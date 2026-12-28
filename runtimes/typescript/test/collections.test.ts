@@ -122,6 +122,19 @@ describe("collections", () => {
       }
   });
 
+  it("copies a block of numbers at an offset, into and out of a part of a buffer", () => {
+    const part = Int16Array.from({ length: 50 }, (_, i) => 7 * i - 100).subarray(5, 45);
+    const bytes = write((w) => {
+      const at = w.reserve(3 + part.byteLength);
+      w.view.setUint8(at, 1);
+      w.numbersAt(at + 3, part);
+    });
+    assert.deepEqual([...bytes.subarray(3)], [...new Uint8Array(part.slice().buffer)]);
+    const reader = new NinoReader(bytes), around = new Int16Array(42).fill(-1);
+    reader.numbersAt(reader.take(bytes.length) + 3, around.subarray(1, 41));
+    assert.deepEqual([...around], [-1, ...part, -1]);
+  });
+
   it("reads typed arrays that share a buffer without overlapping, also from a Node Buffer", () => {
     const one = Float64Array.from({ length: 100 }, (_, i) => i / 3), two = Int16Array.from({ length: 99 }, (_, i) => -i);
     const data = Buffer.from(write((w) => {

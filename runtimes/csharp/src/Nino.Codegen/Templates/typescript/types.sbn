@@ -105,7 +105,7 @@ func body(c)
         $o = $o + "  " + $decl + " = r.take(" + $run.size + ");\n"
         $decl = "at"
         for $item in $run.items
-          $o = $o + "  v." + $item.member.name + " = " + read_at($item.member.shape, $item.offset) + ";\n"
+          $o = $o + "  v." + $item.member.name + " = " + read_at_into($item.member.shape, $item.offset, "v." + $item.member.name) + ";\n"
         end
       end
     end
@@ -413,11 +413,29 @@ func grid_helper(h)
   ret $o + "}\n"
 end
 
+# A field that always holds `count` values, back to back at `at` (taken or reserved): read into the array it holds, which
+# is replaced only when it has another length.
+func array_helper(h)
+  $s = h.shape
+  $t = seq_ts($s)
+  $new = "new " + ($s.array_type ? $s.array_type : "Array<" + ts($s.element) + ">") + "(" + $s.count + ")"
+  $block = $s.array_type && $s.count > $s.inline_length
+  $loop = "  for (let i = 0; i < " + $s.count + "; i++, at += " + $s.element.size + ") "
+  if h.mode == "read"
+    $o = "function " + h.name + "(r: NinoReader, at: number, values: " + $t + "): " + $t + " {\n  if (values?.length !== " + $s.count + ") values = " + $new + ";\n"
+    ret $o + ($block ? "  r.numbersAt(at, values);\n" : $loop + "values[i] = " + read_at($s.element, 0) + ";\n") + "  return values;\n}\n"
+  end
+  $o = "function " + h.name + "(w: NinoWriter, at: number, values: " + ($s.array_type ? "" : "readonly ") + $t + "): void {\n  if (values.length !== " + $s.count + ") throw w.wrongLength(values.length, " + $s.count + ");\n"
+  ret $o + ($block ? "  w.numbersAt(at, values);\n" : $loop + "{\n    const value = values[i];\n    " + stmt(write_at($s.element, 0, "value")) + "\n  }\n") + "}\n"
+end
+
 # A function shared by every value of one shape.
 func helper_body(h)
   $s = h.shape
   if $s.kind == "grid"
     ret grid_helper(h)
+  else if $s.kind == "rawarray"
+    ret array_helper(h)
   end
   $n = h.name
   $o = ""
@@ -572,7 +590,7 @@ for s in raw_structs
   # Each field at its offset of the bytes the caller took (zeroed, if the struct has padding).
   "function read" + s.name + "(r: NinoReader, at: number): " + s.name + " {\n  const v = new " + s.name + "();\n"
   for $f in s.fields
-    "  v." + $f.name + " = " + read_at($f.shape, $f.offset) + ";\n"
+    "  v." + $f.name + " = " + read_at_into($f.shape, $f.offset, "v." + $f.name) + ";\n"
   end
   "  return v;\n}\n\n"
   "function write" + s.name + "(w: NinoWriter, at: number, v: " + s.name + "): void {\n"

@@ -276,10 +276,12 @@ namespace Nino.Codegen.Layouts
                 {
                     Name = entry.Substring(0, colon),
                     TypeName = entry.Substring(colon + 1, typeEnd - colon - 1),
-                    Encoding = WireEncoding.Parse(entry, ref pos),
+                    Encoding = WireEncoding.ParseField(entry, ref pos),
                 };
                 while (pos < entry.Length)
                 {
+                    if (entry[pos] != ':')
+                        throw WireEncoding.Unexpected(entry, pos);
                     int next = entry.IndexOf(':', pos + 1);
                     string suffix = entry.Substring(pos + 1, (next < 0 ? entry.Length : next) - pos - 1);
                     pos = next < 0 ? entry.Length : next;

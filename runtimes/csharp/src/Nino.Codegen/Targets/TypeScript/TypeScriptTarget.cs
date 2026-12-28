@@ -343,6 +343,7 @@ namespace Nino.Codegen.Targets
                 case "map":
                 case "grid":
                 case "rawnullable":
+                case "rawarray":
                 case "fixedtuple":
                     Helper(shape, mode);
                     break;

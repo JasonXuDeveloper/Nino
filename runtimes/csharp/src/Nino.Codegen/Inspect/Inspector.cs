@@ -121,6 +121,7 @@ namespace Nino.Codegen.Inspect
                     case ValueKind.RawStruct:
                     case ValueKind.RawNullable:
                     case ValueKind.RawTuple:
+                    case ValueKind.RawArray:
                     {
                         int at = _r.Pos;
                         _r.Take(v.Size);

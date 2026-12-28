@@ -589,6 +589,115 @@ func TestTagRaw(t *testing.T) {
 	})
 }
 
+// A repeated field (spec §5.2) is a [N]T: the elements of an [InlineArray(N)] struct, and a fixed-size buffer.
+type (
+	tagThree struct {
+		Item [3]int32
+	}
+	// tagTwoMixed holds elements with padding, 12 bytes each.
+	tagTwoMixed struct {
+		Item [2]tagMixed
+	}
+	tagTwoMaybe struct {
+		Item [2]NullableSlot[int32]
+	}
+	// tagRepeated: A at 0, B at 2, C at 8, D at 12 (12 bytes), E at 24 (24), F at 48 (16), G at 64, 72 bytes.
+	tagRepeated struct {
+		A uint8       `nino:"0"`
+		B [3]int16    `nino:"1"`
+		C [2]bool     `nino:"2"`
+		D tagThree    `nino:"3"`
+		E tagTwoMixed `nino:"4"`
+		F tagTwoMaybe `nino:"5"`
+		G int64       `nino:"6"`
+	}
+	tagRepeatedLaidOut tagRepeated
+	// tagBufferLabel is not raw: its arrays lie between the members around them, without padding.
+	tagBufferLabel struct {
+		Id    uint8    `nino:"0"`
+		Ints  [3]int16 `nino:"1"`
+		Name  string   `nino:"2"`
+		Flags [2]bool  `nino:"3"`
+	}
+	tagBufferLabelLaidOut tagBufferLabel
+	tagBufferKeyed        struct {
+		Ints [3]int16 `nino:"Ints"`
+	}
+)
+
+const (
+	tagThreeRaw    = "raw(12){Item:int@0:raw(4)*3}"
+	tagTwoMixedRaw = "raw(24){Item:Test.Mixed@0:raw(12){A:byte@0:raw(1),B:short@2:raw(2),C:int@4:raw(4),D:byte@8:raw(1)}*2}"
+	tagTwoMaybeRaw = "raw(16){Item:System.Nullable<int>@0:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}*2}"
+)
+
+func (tagRepeatedLaidOut) NinoLayout() string {
+	return "header=None; raw=true; members=raw(72){A:byte@0:raw(1),B:short@2:raw(2)*3,C:bool@8:raw(1)*2,D:Test.Three@12:" + tagThreeRaw +
+		",E:Test.TwoMixed@24:" + tagTwoMixedRaw + ",F:Test.TwoMaybe@48:" + tagTwoMaybeRaw + ",G:long@64:raw(8)}"
+}
+
+func (tagBufferLabelLaidOut) NinoLayout() string {
+	return "header=None; raw=false; members=Id:byte:raw(1);Ints:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2"
+}
+
+func (tagBufferKeyed) NinoLayout() string {
+	return "format=Keyed; header=None; members=Ints:short:raw(2)*3:key=0x11111111"
+}
+
+func TestTagRepeated(t *testing.T) {
+	const (
+		repeated = "01 00 0200 0300 0400 01 01 0000 05000000 06000000 07000000" +
+			" 01 00 0200 03000000 04 000000 05 00 0600 07000000 08 000000" +
+			" 01 000000 09000000 00000000 00000000 0A00000000000000"
+		label = "01 0200 0300 0400 0378 01 01"
+	)
+	three := [3]int16{2, 3, 4}
+	bothModes(t, func(t *testing.T) {
+		full := tagRepeated{A: 1, B: three, C: [2]bool{true, true}, D: tagThree{[3]int32{5, 6, 7}},
+			E: tagTwoMixed{[2]tagMixed{{1, 2, 3, 4}, {5, 6, 7, 8}}},
+			F: tagTwoMaybe{[2]NullableSlot[int32]{NullableSlotOf[int32](9), {}}}, G: 10}
+		named := tagBufferLabel{Id: 1, Ints: three, Name: "x", Flags: [2]bool{true, true}}
+		for _, c := range []struct {
+			v    any
+			want string
+			bad  []int // where a byte of 2 is a bad bool or presence, in the last element of each array
+		}{
+			{full, repeated, []int{8, 9, 48, 56}},
+			{tagRepeatedLaidOut(full), repeated, []int{8, 9, 48, 56}},
+			{[]tagRepeatedLaidOut{{}, tagRepeatedLaidOut(full)}, "02000000" + strings.Repeat("00", 72) + repeated, []int{4 + 9, 76 + 9, 76 + 56}},
+			{named, label, []int{9, 10}},
+			{tagBufferLabelLaidOut(named), label, []int{9, 10}},
+			{tagBufferKeyed{three}, "0E000000 11111111 06000000 0200 0300 0400", nil},
+		} {
+			want := mustHex(t, c.want)
+			got, err := Marshal(c.v)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("%T: got %X, %v\nwant %X", c.v, got, err, want)
+			}
+			read := func(b []byte) (any, error) {
+				back := reflect.New(reflect.TypeOf(c.v))
+				err := UnmarshalExact(b, back.Interface())
+				return back.Elem().Interface(), err
+			}
+			if back, err := read(got); err != nil || !reflect.DeepEqual(back, c.v) {
+				t.Fatalf("%T read back: %v, %+v", c.v, err, back)
+			}
+			for _, at := range c.bad {
+				b := bytes.Clone(got)
+				b[at] = 2
+				if _, err := read(b); !errors.Is(err, ErrInvalidData) {
+					t.Fatalf("%T: a flag of 2 at %d: %v", c.v, at, err)
+				}
+			}
+			for n := range got {
+				if _, err := read(got[:n]); err == nil {
+					t.Fatalf("%T: read from its first %d bytes", c.v, n)
+				}
+			}
+		}
+	})
+}
+
 // Tag validation: each error names the field.
 type (
 	badDupPos struct {
@@ -631,7 +740,7 @@ type (
 		B int32 `nino:"B,former=A"`
 	}
 	badArray struct {
-		A [4]int32 `nino:"0"`
+		A [4]string `nino:"0"`
 	}
 	badChan struct {
 		C chan int `nino:"0"`
@@ -936,6 +1045,63 @@ type (
 	}
 )
 
+// A [N]T is a repeated field of N values, no more: another count, another shape and a T that is not raw are refused.
+type (
+	badArrayEmpty struct {
+		A [0]int32 `nino:"0"`
+	}
+	badArrayPointer struct {
+		A [2]*int32 `nino:"0"`
+	}
+	badArrayOffset struct {
+		A [2]DateTimeOffset `nino:"0"`
+	}
+	badArraySelf struct {
+		A [][2]badArraySelf `nino:"0"`
+	}
+	badArrayCount struct {
+		A [4]int32 `nino:"0"`
+	}
+	badArrayWhole struct {
+		A [3]int32 `nino:"0"`
+	}
+	badArrayItems struct {
+		A [][3]int32 `nino:"0"`
+	}
+	badArrayScalar struct {
+		A int32 `nino:"0"`
+	}
+	badArrayNullable struct {
+		A [2]NullableSlot[int32] `nino:"0"`
+	}
+	badArrayInRaw struct {
+		A [2]int16 `nino:"0"`
+	}
+	badRepeatZero struct {
+		A [1]int32 `nino:"0"`
+	}
+	badRepeatText struct {
+		A [1]string `nino:"0"`
+	}
+	badRepeatItems struct {
+		A []int32 `nino:"0"`
+	}
+)
+
+func (badArrayCount) NinoLayout() string  { return "members=A:int:raw(4)*3" }
+func (badArrayWhole) NinoLayout() string  { return "members=A:Test.Three:" + tagThreeRaw }
+func (badArrayItems) NinoLayout() string  { return "members=A:Test.Three[]:seq(" + tagThreeRaw + ")" }
+func (badArrayScalar) NinoLayout() string { return "members=A:int:raw(4)*1" }
+func (badArrayNullable) NinoLayout() string {
+	return "members=A:Nino.Core.NinoNullable<int>:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}*2"
+}
+func (badArrayInRaw) NinoLayout() string {
+	return "header=None; raw=true; members=raw(6){A:short@0:raw(2)*3}"
+}
+func (badRepeatZero) NinoLayout() string  { return "members=A:int:raw(4)*0" }
+func (badRepeatText) NinoLayout() string  { return "members=A:string:string*1" }
+func (badRepeatItems) NinoLayout() string { return "members=A:int[]:seq(raw(4)*3)" }
+
 func TestTagErrors(t *testing.T) {
 	for _, c := range []struct {
 		v     any
@@ -978,6 +1144,19 @@ func TestTagErrors(t *testing.T) {
 		{badSlotCount{}, "Run", "1 fields, the Go type has a presence and a value"},
 		{badRawWithoutFields{}, "", "1 fields for the 0 fields of the raw layout"},
 		{badUnion{}, "U", "a C# union"},
+		{badArrayEmpty{}, "A", "at least one value"},
+		{badArrayPointer{}, "A", "nino.NullableSlot"},
+		{badArrayOffset{}, "A", "use a slice"},
+		{badArraySelf{}, "", "use a slice"},
+		{badArrayCount{}, "A", "3 values, the Go type has 4"},
+		{badArrayWhole{}, "A", "does not write raw(12)"},
+		{badArrayItems{}, "A", "does not write raw(12)"},
+		{badArrayScalar{}, "A", "does not write raw(4)*1"},
+		{badArrayNullable{}, "A", "is a nino.NinoNullable[T]"},
+		{badArrayInRaw{}, "A", "3 values, the Go type has 2"},
+		{badRepeatZero{}, "", "bad count"},
+		{badRepeatText{}, "", "without a fixed size"},
+		{badRepeatItems{}, "", "unbalanced"},
 	} {
 		err := Check(reflect.TypeOf(c.v))
 		var te *TagError

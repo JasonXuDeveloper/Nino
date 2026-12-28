@@ -158,7 +158,7 @@ func (b *builder) fill(c *codec, variant uint8) error {
 			return b.ninoNullable(c)
 		}
 		if isNullableSlotType(t) {
-			// Only b.slice builds its codec: the type has no bytes of its own anywhere else.
+			// Only b.slotOf builds its codec: the type has no bytes of its own anywhere else.
 			return typeErr(t, "a NullableSlot is the element of a sequence of T? ([]nino.NullableSlot[T]): a single T? is a *T")
 		}
 		p, err := b.plan(t)
@@ -169,7 +169,7 @@ func (b *builder) fill(c *codec, variant uint8) error {
 	case reflect.Interface:
 		return b.iface(c)
 	case reflect.Array:
-		return typeErr(t, "arrays have no encoding: use a slice")
+		return b.array(c)
 	}
 	return typeErr(t, "%s has no encoding in the wire format", t.Kind())
 }

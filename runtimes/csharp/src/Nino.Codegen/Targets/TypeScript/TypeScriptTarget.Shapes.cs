@@ -142,6 +142,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.RawStruct:
                 case ValueKind.RawNullable:
                 case ValueKind.RawTuple:
+                case ValueKind.RawArray:
                     return RawShape(value);
                 case ValueKind.String:
                     return new TsShape("string");
@@ -195,14 +196,7 @@ namespace Nino.Codegen.Targets
                 {
                     var element = Shape(value.Element!);
                     element.SlotElement = element is { Kind: "rawnullable", Clean: false };
-                    string? array = null;
-                    if (element.Kind == "prim")
-                        NumberArrays.TryGetValue(element.Primitive!, out array);
-                    return InContext(value, new TsShape("grid")
-                    {
-                        Element = element, Rank = value.Rank, ArrayType = array,
-                        InlineLength = array == null ? 0 : 64 / element.Size,
-                    });
+                    return InContext(value, Typed(new TsShape("grid") { Element = element, Rank = value.Rank }));
                 }
                 case ValueKind.Tuple:
                 {
@@ -312,6 +306,15 @@ namespace Nino.Codegen.Targets
                     var items = value.Items.Select(RawShape).ToList();
                     return Tuple(items, value.Offsets.ToList(), value.Size, !value.Packed || items.Any(i => i.Zeroed));
                 }
+                case ValueKind.RawArray:
+                {
+                    var element = RawShape(value.Element!);
+                    element.SlotElement = element is { Kind: "rawnullable", Clean: false };
+                    return Typed(new TsShape("rawarray")
+                    {
+                        Element = element, Count = value.Count, Size = value.Size, Zeroed = element.Zeroed,
+                    });
+                }
                 case ValueKind.RawStruct:
                 {
                     var model = value.Struct!;
@@ -349,6 +352,21 @@ namespace Nino.Codegen.Targets
             ["i32"] = "Int32Array", ["u32"] = "Uint32Array", ["i64"] = "BigInt64Array", ["u64"] = "BigUint64Array",
             ["f32"] = "Float32Array", ["f64"] = "Float64Array",
         };
+
+        /// <summary>
+        /// Numbers in the typed array of their type, with <c>--numeric-arrays plain</c> too: what holds them
+        /// (a grid, a field of so many values) is a form of its own, not an array of the project's choice.
+        /// </summary>
+        private static TsShape Typed(TsShape shape)
+        {
+            if (shape.Element is { Kind: "prim" } element && NumberArrays.TryGetValue(element.Primitive!, out var array))
+            {
+                shape.ArrayType = array;
+                shape.InlineLength = 64 / element.Size;
+            }
+
+            return shape;
+        }
 
         /// <summary>The primitives TypeScript reads and writes alone, and at an offset of a view.</summary>
         private static TsShape? Primitive(PrimitiveKind kind)

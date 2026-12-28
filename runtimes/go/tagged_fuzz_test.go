@@ -21,6 +21,8 @@ var fuzzTargets = []reflect.Type{
 	reflect.TypeFor[map[string][]*tagKeyed](),
 	reflect.TypeFor[*tagNinoNullables](),
 	reflect.TypeFor[tagSlotSetLaidOut](),
+	reflect.TypeFor[[]tagRepeatedLaidOut](),
+	reflect.TypeFor[*tagBufferLabel](),
 }
 
 // FuzzTagged reads arbitrary bytes into tag-mapped types (the first byte picks one). Reading must never panic, must
@@ -60,6 +62,8 @@ func FuzzTagged(f *testing.F) {
 	})
 	f.Add(append([]byte{10}, hx("02000000 0000000000000000 0000000007000000")...))
 	f.Add(append([]byte{10}, hx("02000000 0100000007000000 0100000007000000")...))
+	seed(11, []tagRepeatedLaidOut{{}, {C: [2]bool{false, true}, F: tagTwoMaybe{[2]NullableSlot[int32]{{}, NullableSlotOf[int32](1)}}}})
+	seed(12, &tagBufferLabel{Ints: [3]int16{1, 2, 3}, Name: "n", Flags: [2]bool{true, false}})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) == 0 {
 			return

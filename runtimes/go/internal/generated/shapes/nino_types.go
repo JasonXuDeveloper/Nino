@@ -44,6 +44,45 @@ const (
 	ShapesRightSuitHearts ShapesRightSuit = -1
 )
 
+// Checklist is `Shapes.Checklist`, copied as raw memory (80 bytes).
+type Checklist struct {
+	Done [80]bool `nino:"0" json:"done" yaml:"done"`
+}
+
+func decodeChecklist(r *nino.Reader, b []byte) Checklist {
+	_ = b[79]
+	var v Checklist
+	for i, b := 0, b[0:80]; i < len(v.Done); i, b = i+1, b[1:] {
+		_ = b[0]
+		v.Done[i] = r.BoolAt(b[0])
+	}
+	return v
+}
+
+func encodeChecklist(b []byte, v Checklist) {
+	_ = b[79]
+	for i, b := 0, b[0:80]; i < len(v.Done); i, b = i+1, b[1:] {
+		_ = b[0]
+		if v.Done[i] {
+			b[0] = 1
+		}
+	}
+}
+
+func readChecklist(r *nino.Reader) Checklist {
+	var v Checklist
+	if b := r.Take(80); len(b) == 80 {
+		v = decodeChecklist(r, b)
+	}
+	return v
+}
+
+func writeChecklist(w *nino.Writer, v Checklist) {
+	if b := w.ExtendZero(80); len(b) == 80 {
+		encodeChecklist(b, v)
+	}
+}
+
 // DateTimeOffset is `System.DateTimeOffset`, copied as raw memory (16 bytes).
 type DateTimeOffset struct {
 	DateTime      nino.DateTime `nino:"0" json:"dateTime" yaml:"dateTime"`
@@ -75,6 +114,117 @@ func readDateTimeOffset(r *nino.Reader) DateTimeOffset {
 func writeDateTimeOffset(w *nino.Writer, v DateTimeOffset) {
 	if b := w.ExtendZero(16); len(b) == 16 {
 		encodeDateTimeOffset(b, v)
+	}
+}
+
+// FortyDateOnly is `Shapes.Forty<System.DateOnly>`, copied as raw memory (160 bytes).
+type FortyDateOnly struct {
+	Item [40]nino.DateOnly `nino:"0" json:"item" yaml:"item"`
+}
+
+func decodeFortyDateOnly(r *nino.Reader, b []byte) FortyDateOnly {
+	_ = b[159]
+	var v FortyDateOnly
+	for i, b := 0, b[0:160]; i < len(v.Item); i, b = i+1, b[4:] {
+		_ = b[3]
+		v.Item[i] = dateOnlyAt(r, b)
+	}
+	return v
+}
+
+func encodeFortyDateOnly(b []byte, v FortyDateOnly) {
+	_ = b[159]
+	for i, b := 0, b[0:160]; i < len(v.Item); i, b = i+1, b[4:] {
+		_ = b[3]
+		le.PutUint32(b, uint32(v.Item[i]))
+	}
+}
+
+func readFortyDateOnly(r *nino.Reader) FortyDateOnly {
+	var v FortyDateOnly
+	if b := r.Take(160); len(b) == 160 {
+		v = decodeFortyDateOnly(r, b)
+	}
+	return v
+}
+
+func writeFortyDateOnly(w *nino.Writer, v FortyDateOnly) {
+	if b := w.ExtendZero(160); len(b) == 160 {
+		encodeFortyDateOnly(b, v)
+	}
+}
+
+// FortyDateTime is `Shapes.Forty<System.DateTime>`, copied as raw memory (320 bytes).
+type FortyDateTime struct {
+	Item [40]nino.DateTime `nino:"0" json:"item" yaml:"item"`
+}
+
+func decodeFortyDateTime(r *nino.Reader, b []byte) FortyDateTime {
+	_ = b[319]
+	var v FortyDateTime
+	for i, b := 0, b[0:320]; i < len(v.Item); i, b = i+1, b[8:] {
+		_ = b[7]
+		v.Item[i] = dateTimeAt(r, b)
+	}
+	return v
+}
+
+func encodeFortyDateTime(b []byte, v FortyDateTime) {
+	_ = b[319]
+	for i, b := 0, b[0:320]; i < len(v.Item); i, b = i+1, b[8:] {
+		_ = b[7]
+		le.PutUint64(b, uint64(v.Item[i]))
+	}
+}
+
+func readFortyDateTime(r *nino.Reader) FortyDateTime {
+	var v FortyDateTime
+	if b := r.Take(320); len(b) == 320 {
+		v = decodeFortyDateTime(r, b)
+	}
+	return v
+}
+
+func writeFortyDateTime(w *nino.Writer, v FortyDateTime) {
+	if b := w.ExtendZero(320); len(b) == 320 {
+		encodeFortyDateTime(b, v)
+	}
+}
+
+// FortyGappy is `Shapes.Forty<Shapes.Gappy>`, copied as raw memory (320 bytes).
+type FortyGappy struct {
+	Item [40]Gappy `nino:"0" json:"item" yaml:"item"`
+}
+
+func decodeFortyGappy(r *nino.Reader, b []byte) FortyGappy {
+	_ = b[319]
+	var v FortyGappy
+	for i, b := 0, b[0:320]; i < len(v.Item); i, b = i+1, b[8:] {
+		_ = b[7]
+		v.Item[i] = decodeGappy(r, b[0:8])
+	}
+	return v
+}
+
+func encodeFortyGappy(b []byte, v FortyGappy) {
+	_ = b[319]
+	for i, b := 0, b[0:320]; i < len(v.Item); i, b = i+1, b[8:] {
+		_ = b[7]
+		encodeGappy(b[0:8], v.Item[i])
+	}
+}
+
+func readFortyGappy(r *nino.Reader) FortyGappy {
+	var v FortyGappy
+	if b := r.Take(320); len(b) == 320 {
+		v = decodeFortyGappy(r, b)
+	}
+	return v
+}
+
+func writeFortyGappy(w *nino.Writer, v FortyGappy) {
+	if b := w.ExtendZero(320); len(b) == 320 {
+		encodeFortyGappy(b, v)
 	}
 }
 
@@ -572,6 +722,7 @@ func writeForest(w *nino.Writer, v Forest) {
 var (
 	assortedHolderClass          nino.Class[AssortedHolder]
 	basedIntClass                nino.Class[BasedInt]
+	dayFieldsClass               nino.Class[DayFields]
 	emptyClass                   nino.Class[Empty]
 	fixedCollectionsClass        nino.Class[FixedCollections]
 	floatKeysClass               nino.Class[FloatKeys]
@@ -579,6 +730,7 @@ var (
 	holderClass                  nino.Class[Holder]
 	hostHolderClass              nino.Class[HostHolder]
 	keywordsClass                nino.Class[Keywords]
+	longFieldsClass              nino.Class[LongFields]
 	ninoGridTypeClass            nino.Class[NinoGridType]
 	ninoNullableArgsTypeClass    nino.Class[NinoNullableArgsType]
 	ninoNullableRawTypeClass     nino.Class[NinoNullableRawType]
@@ -639,6 +791,7 @@ var (
 func init() {
 	assortedHolderClass = nino.Class[AssortedHolder]{Read: readAssortedHolderBody, Write: writeAssortedHolderBody, Deferrable: true}
 	basedIntClass = nino.Class[BasedInt]{Read: readBasedIntBody, Write: writeBasedIntBody, Deferrable: true}
+	dayFieldsClass = nino.Class[DayFields]{Read: readDayFieldsBody, Write: writeDayFieldsBody, Deferrable: true}
 	emptyClass = nino.Class[Empty]{Read: readEmptyBody, Write: writeEmptyBody, Deferrable: true}
 	fixedCollectionsClass = nino.Class[FixedCollections]{Read: readFixedCollectionsBody, Write: writeFixedCollectionsBody, Deferrable: true}
 	floatKeysClass = nino.Class[FloatKeys]{Read: readFloatKeysBody, Write: writeFloatKeysBody, Deferrable: true}
@@ -646,6 +799,7 @@ func init() {
 	holderClass = nino.Class[Holder]{Read: readHolderBody, Write: writeHolderBody, Deferrable: true}
 	hostHolderClass = nino.Class[HostHolder]{Read: readHostHolderBody, Write: writeHostHolderBody, Deferrable: true}
 	keywordsClass = nino.Class[Keywords]{Read: readKeywordsBody, Write: writeKeywordsBody, Deferrable: true}
+	longFieldsClass = nino.Class[LongFields]{Read: readLongFieldsBody, Write: writeLongFieldsBody, Deferrable: true}
 	ninoGridTypeClass = nino.Class[NinoGridType]{Read: readNinoGridTypeBody, Write: writeNinoGridTypeBody, Deferrable: true}
 	ninoNullableArgsTypeClass = nino.Class[NinoNullableArgsType]{Read: readNinoNullableArgsTypeBody, Write: writeNinoNullableArgsTypeBody, Deferrable: true}
 	ninoNullableRawTypeClass = nino.Class[NinoNullableRawType]{Read: readNinoNullableRawTypeBody, Write: writeNinoNullableRawTypeBody, Deferrable: true}
@@ -1333,6 +1487,98 @@ func (c *boxCodec[T]) readBody(r *nino.Reader, v *Box[T]) {
 
 func (c *boxCodec[T]) writeBody(w *nino.Writer, v *Box[T]) {
 	c.p0.Write(w, v.Value)
+}
+
+// DayFields is `Shapes.DayFields`.
+type DayFields struct {
+	Days FortyDateOnly `nino:"0" json:"days" yaml:"days"`
+}
+
+func (DayFields) NinoLayout() string {
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xFDB90E7A; deferrable=true; members=Days:Shapes.Forty<System.DateOnly>:raw(160){Item:System.DateOnly@0:raw(4)*40}"
+}
+
+func (DayFields) NinoTypeName() string {
+	return "Shapes.DayFields"
+}
+
+func (*DayFields) NinoTypeID() int32 {
+	return -38203782
+}
+
+func ReadDayFields(r *nino.Reader) *DayFields {
+	if !r.Present() {
+		return nil
+	}
+	v := new(DayFields)
+	if d, ok := r.EnterBody(); ok {
+		readDayFieldsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &dayFieldsClass)
+	}
+	return v
+}
+
+func WriteDayFields(w *nino.Writer, v *DayFields) {
+	if v == nil {
+		w.U8(0)
+		return
+	}
+	w.U8(1)
+	if d, ok := w.EnterBody(); ok {
+		writeDayFieldsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &dayFieldsClass)
+	}
+}
+
+// ReadDayFieldsInto reads a value into *v, the object it points to read in place (DeserializeInto).
+func ReadDayFieldsInto(r *nino.Reader, v **DayFields) {
+	if !r.Present() {
+		*v = nil
+		return
+	}
+	if *v == nil {
+		*v = new(DayFields)
+	}
+	if d, ok := r.EnterBody(); ok {
+		readDayFieldsBody(r, *v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, *v, &dayFieldsClass)
+	}
+}
+
+// readDayFieldsClass reads the body of a DayFields (after its type id) into a new instance.
+func readDayFieldsClass(r *nino.Reader) *DayFields {
+	v := new(DayFields)
+	if d, ok := r.EnterBody(); ok {
+		readDayFieldsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &dayFieldsClass)
+	}
+	return v
+}
+
+// writeDayFieldsClass writes the body of v (not nil, after its type id).
+func writeDayFieldsClass(w *nino.Writer, v *DayFields) {
+	if d, ok := w.EnterBody(); ok {
+		writeDayFieldsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &dayFieldsClass)
+	}
+}
+
+func readDayFieldsBody(r *nino.Reader, v *DayFields) {
+	v.Days = readFortyDateOnly(r)
+}
+
+func writeDayFieldsBody(w *nino.Writer, v *DayFields) {
+	writeFortyDateOnly(w, v.Days)
 }
 
 // Empty is `Shapes.Empty`.
@@ -2270,6 +2516,107 @@ func writeKeywordsBody(w *nino.Writer, v *Keywords) {
 	}
 }
 
+// LongFields is `Shapes.LongFields`.
+type LongFields struct {
+	Gaps       FortyGappy    `nino:"0" json:"gaps" yaml:"gaps"`
+	Dates      FortyDateTime `nino:"1" json:"dates" yaml:"dates"`
+	Checklist  Checklist     `nino:"2" json:"checklist" yaml:"checklist"`
+	Checklists []Checklist   `nino:"3" json:"checklists" yaml:"checklists"`
+}
+
+func (LongFields) NinoLayout() string {
+	return "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x6DE68B0C; deferrable=true; members=Gaps:Shapes.Forty<Shapes.Gappy>:raw(320){Item:Shapes.Gappy@0:raw(8){Small:byte@0:raw(1),Large:int@4:raw(4)}*40};Dates:Shapes.Forty<System.DateTime>:raw(320){Item:System.DateTime@0:raw(8)*40};Checklist:Shapes.Checklist:raw(80){Done:bool@0:raw(1)*80};Checklists:Shapes.Checklist[]:seq(raw(80){Done:bool@0:raw(1)*80})"
+}
+
+func (LongFields) NinoTypeName() string {
+	return "Shapes.LongFields"
+}
+
+func (*LongFields) NinoTypeID() int32 {
+	return 1843825420
+}
+
+func ReadLongFields(r *nino.Reader) *LongFields {
+	if !r.Present() {
+		return nil
+	}
+	v := new(LongFields)
+	if d, ok := r.EnterBody(); ok {
+		readLongFieldsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &longFieldsClass)
+	}
+	return v
+}
+
+func WriteLongFields(w *nino.Writer, v *LongFields) {
+	if v == nil {
+		w.U8(0)
+		return
+	}
+	w.U8(1)
+	if d, ok := w.EnterBody(); ok {
+		writeLongFieldsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &longFieldsClass)
+	}
+}
+
+// ReadLongFieldsInto reads a value into *v, the object it points to read in place (DeserializeInto).
+func ReadLongFieldsInto(r *nino.Reader, v **LongFields) {
+	if !r.Present() {
+		*v = nil
+		return
+	}
+	if *v == nil {
+		*v = new(LongFields)
+	}
+	if d, ok := r.EnterBody(); ok {
+		readLongFieldsBody(r, *v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, *v, &longFieldsClass)
+	}
+}
+
+// readLongFieldsClass reads the body of a LongFields (after its type id) into a new instance.
+func readLongFieldsClass(r *nino.Reader) *LongFields {
+	v := new(LongFields)
+	if d, ok := r.EnterBody(); ok {
+		readLongFieldsBody(r, v)
+		r.ExitBody(d)
+	} else {
+		nino.ReadClassInto(r, v, &longFieldsClass)
+	}
+	return v
+}
+
+// writeLongFieldsClass writes the body of v (not nil, after its type id).
+func writeLongFieldsClass(w *nino.Writer, v *LongFields) {
+	if d, ok := w.EnterBody(); ok {
+		writeLongFieldsBody(w, v)
+		w.ExitBody(d)
+	} else {
+		nino.WriteClass(w, v, &longFieldsClass)
+	}
+}
+
+func readLongFieldsBody(r *nino.Reader, v *LongFields) {
+	v.Gaps = readFortyGappy(r)
+	v.Dates = readFortyDateTime(r)
+	v.Checklist = readChecklist(r)
+	v.Checklists = readV28(r)
+}
+
+func writeLongFieldsBody(w *nino.Writer, v *LongFields) {
+	writeFortyGappy(w, v.Gaps)
+	writeFortyDateTime(w, v.Dates)
+	writeChecklist(w, v.Checklist)
+	writeV28(w, v.Checklists)
+}
+
 func (Marked) NinoLayout() string {
 	return "format=Positional; header=None; trackReferences=false; raw=true; id=0xA8246323; deferrable=false; members=raw(8){Id:int@0:raw(4),On:bool@4:raw(1),Kind:byte@5:raw(1),Code:short@6:raw(2)}"
 }
@@ -2404,7 +2751,7 @@ func readMeasureSlab(r *nino.Reader, slabs *ninoMeasureSlabs) Measure {
 			r.Fail(nino.CodeInvalidData, "a union case without a value")
 		}
 	case -1803246716:
-		if value := readV28(r); value != nil {
+		if value := readV29(r); value != nil {
 			var p *MeasureListString
 			if slabs == nil {
 				p = new(MeasureListString)
@@ -2474,7 +2821,7 @@ func WriteMeasure(w *nino.Writer, v Measure) {
 		if !w.EnterStruct() {
 			return
 		}
-		writeV28(w, v.Value)
+		writeV29(w, v.Value)
 		w.ExitStruct()
 		return
 	}
@@ -2734,29 +3081,29 @@ func writeNinoNullableArgsTypeClass(w *nino.Writer, v *NinoNullableArgsType) {
 }
 
 func readNinoNullableArgsTypeBody(r *nino.Reader, v *NinoNullableArgsType) {
-	v.Enum = readV29(r)
+	v.Enum = readV30(r)
 	v.Enums = nino.ReadNinoNullables[Flags](r)
-	v.Cell = readV30(r)
+	v.Cell = readV31(r)
 	v.One = codecV4.Read(r)
 	v.Wide = codecV5.Read(r)
 	v.Array = codecV6.Read(r)
 	v.List = codecV7.Read(r)
 	v.Set = nino.ReadNinoNullables[int32](r)
-	v.Map = readV31(r)
-	v.Tuple = readV32(r)
+	v.Map = readV32(r)
+	v.Tuple = readV33(r)
 }
 
 func writeNinoNullableArgsTypeBody(w *nino.Writer, v *NinoNullableArgsType) {
-	writeV29(w, v.Enum)
+	writeV30(w, v.Enum)
 	nino.WriteNinoNullables[Flags](w, v.Enums)
-	writeV30(w, v.Cell)
+	writeV31(w, v.Cell)
 	codecV4.Write(w, v.One)
 	codecV5.Write(w, v.Wide)
 	codecV6.Write(w, v.Array)
 	codecV7.Write(w, v.List)
 	nino.WriteNinoNullables[int32](w, v.Set)
-	writeV31(w, v.Map)
-	writeV32(w, v.Tuple)
+	writeV32(w, v.Map)
+	writeV33(w, v.Tuple)
 }
 
 // NinoNullableRawType is `Shapes.NinoNullableRaw`.
@@ -2846,12 +3193,12 @@ func writeNinoNullableRawTypeClass(w *nino.Writer, v *NinoNullableRawType) {
 
 func readNinoNullableRawTypeBody(r *nino.Reader, v *NinoNullableRawType) {
 	v.One = readHoldsNinoNullable(r)
-	v.Many = readV33(r)
+	v.Many = readV34(r)
 }
 
 func writeNinoNullableRawTypeBody(w *nino.Writer, v *NinoNullableRawType) {
 	writeHoldsNinoNullable(w, v.One)
-	writeV33(w, v.Many)
+	writeV34(w, v.Many)
 }
 
 // NinoNullableRawWideType is `Shapes.NinoNullableRawWide`.
@@ -2941,12 +3288,12 @@ func writeNinoNullableRawWideTypeClass(w *nino.Writer, v *NinoNullableRawWideTyp
 
 func readNinoNullableRawWideTypeBody(r *nino.Reader, v *NinoNullableRawWideType) {
 	v.One = readHoldsWideNinoNullable(r)
-	v.Many = readV34(r)
+	v.Many = readV35(r)
 }
 
 func writeNinoNullableRawWideTypeBody(w *nino.Writer, v *NinoNullableRawWideType) {
 	writeHoldsWideNinoNullable(w, v.One)
-	writeV34(w, v.Many)
+	writeV35(w, v.Many)
 }
 
 // Node is `Shapes.Generic.Node<T>`.
@@ -3109,15 +3456,15 @@ func writeNullableGridsClass(w *nino.Writer, v *NullableGrids) {
 }
 
 func readNullableGridsBody(r *nino.Reader, v *NullableGrids) {
-	v.Grid = readV35(r)
-	v.Cube = readV36(r)
-	v.Cells = readV37(r)
+	v.Grid = readV36(r)
+	v.Cube = readV37(r)
+	v.Cells = readV38(r)
 }
 
 func writeNullableGridsBody(w *nino.Writer, v *NullableGrids) {
-	writeV35(w, v.Grid)
-	writeV36(w, v.Cube)
-	writeV37(w, v.Cells)
+	writeV36(w, v.Grid)
+	writeV37(w, v.Cube)
+	writeV38(w, v.Cells)
 }
 
 // NullableSlots is `Shapes.NullableSlots`.
@@ -3220,12 +3567,12 @@ func readNullableSlotsBody(r *nino.Reader, v *NullableSlots) {
 	v.Linked = nino.ReadNullableSlots[uint8](r)
 	v.Sorted = readV5(r)
 	v.ReadOnly = readV4(r)
-	readintoV38(r, &v.Nested)
+	readintoV39(r, &v.Nested)
 	v.BoxedSet = codecV1.Read(r)
 	v.BoxedNested = codecV2.Read(r)
 	v.Map = readV7(r)
 	v.BoxedMap = codecV3.Read(r)
-	readintoV39(r, &v.Tuples)
+	readintoV40(r, &v.Tuples)
 }
 
 func writeNullableSlotsBody(w *nino.Writer, v *NullableSlots) {
@@ -3234,12 +3581,12 @@ func writeNullableSlotsBody(w *nino.Writer, v *NullableSlots) {
 	nino.WriteNullableSlots[uint8](w, v.Linked)
 	nino.WriteNullableSlots[int32](w, v.Sorted)
 	writeV4(w, v.ReadOnly)
-	writeV38(w, v.Nested)
+	writeV39(w, v.Nested)
 	codecV1.Write(w, v.BoxedSet)
 	codecV2.Write(w, v.BoxedNested)
 	writeV7(w, v.Map)
 	codecV3.Write(w, v.BoxedMap)
-	writeV39(w, v.Tuples)
+	writeV40(w, v.Tuples)
 }
 
 // OffsetHolder is `Shapes.OffsetHolder`.
@@ -4067,18 +4414,18 @@ func writePicksClass(w *nino.Writer, v *Picks) {
 
 func readPicksBody(r *nino.Reader, v *Picks) {
 	ReadPickInto(r, &v.Pick)
-	readintoV40(r, &v.Many)
+	readintoV41(r, &v.Many)
 	ReadMeasureInto(r, &v.Measure)
-	v.ByNumber = readV41(r)
-	v.Grid = readV42(r)
+	v.ByNumber = readV42(r)
+	v.Grid = readV43(r)
 }
 
 func writePicksBody(w *nino.Writer, v *Picks) {
 	WritePick(w, v.Pick)
-	writeV40(w, v.Many)
+	writeV41(w, v.Many)
 	WriteMeasure(w, v.Measure)
-	writeV41(w, v.ByNumber)
-	writeV42(w, v.Grid)
+	writeV42(w, v.ByNumber)
+	writeV43(w, v.Grid)
 }
 
 // RawPair is `Shapes.Generic.RawPair<T>`.
@@ -4157,7 +4504,7 @@ func ReadRecursiveInto(r *nino.Reader, v *Recursive) {
 		return
 	}
 	v.Value = r.I32()
-	readintoV43(r, &v.Children)
+	readintoV44(r, &v.Children)
 	r.ExitStruct()
 }
 
@@ -4166,7 +4513,7 @@ func WriteRecursive(w *nino.Writer, v Recursive) {
 		return
 	}
 	w.I32(v.Value)
-	writeV43(w, v.Children)
+	writeV44(w, v.Children)
 	w.ExitStruct()
 }
 
@@ -4675,7 +5022,7 @@ func readStampsBody(r *nino.Reader, v *Stamps) {
 	v.Ids = nino.ReadBlock[nino.Guid](r)
 	v.Signed = nino.ReadBlock[nino.Int128](r)
 	v.Unsigned = nino.ReadBlock[nino.UInt128](r)
-	v.Marks = readV44(r)
+	v.Marks = readV45(r)
 }
 
 func writeStampsBody(w *nino.Writer, v *Stamps) {
@@ -4686,7 +5033,7 @@ func writeStampsBody(w *nino.Writer, v *Stamps) {
 	nino.WriteBlock[nino.Guid](w, v.Ids)
 	nino.WriteBlock[nino.Int128](w, v.Signed)
 	nino.WriteBlock[nino.UInt128](w, v.Unsigned)
-	writeV44(w, v.Marks)
+	writeV45(w, v.Marks)
 }
 
 // Strides is `Shapes.Strides`.
@@ -5275,13 +5622,13 @@ func readUsesBody(r *nino.Reader, v *Uses) {
 	v.Pair = codecV12.Read(r)
 	v.Nested = codecV13.Read(r)
 	v.Mixed = codecV15.Read(r)
-	readintoV45(r, &v.Boxes)
+	readintoV46(r, &v.Boxes)
 	v.Bag = codecV16.Read(r)
 	v.Chain = codecV17.Read(r)
 	v.Thing = codecV18.Read(r)
 	v.Array = codecV19.Read(r)
 	v.Complex = codecV20.Read(r)
-	v.Pairs = readV46(r)
+	v.Pairs = readV47(r)
 	v.Raw = codecV22.Read(r)
 	v.Tuple = codecV23.Read(r)
 	v.Maybe = codecV24.Read(r)
@@ -5297,13 +5644,13 @@ func writeUsesBody(w *nino.Writer, v *Uses) {
 	codecV12.Write(w, v.Pair)
 	codecV13.Write(w, v.Nested)
 	codecV15.Write(w, v.Mixed)
-	writeV45(w, v.Boxes)
+	writeV46(w, v.Boxes)
 	codecV16.Write(w, v.Bag)
 	codecV17.Write(w, v.Chain)
 	codecV18.Write(w, v.Thing)
 	codecV19.Write(w, v.Array)
 	codecV20.Write(w, v.Complex)
-	writeV46(w, v.Pairs)
+	writeV47(w, v.Pairs)
 	codecV22.Write(w, v.Raw)
 	codecV23.Write(w, v.Tuple)
 	codecV24.Write(w, v.Maybe)
@@ -5492,7 +5839,7 @@ func readV4(r *nino.Reader) []nino.NullableSlot[TupleCell] {
 	var e nino.NullableSlot[TupleCell]
 	v := make([]nino.NullableSlot[TupleCell], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 16 {
-		e = decodeV47(r, b[0:16])
+		e = decodeV48(r, b[0:16])
 		if r.Failed() {
 			return nil
 		}
@@ -5514,7 +5861,7 @@ func writeV4(w *nino.Writer, v []nino.NullableSlot[TupleCell]) {
 	}
 	for _, e := range v {
 		_ = b[15]
-		encodeV47(b[0:16], e)
+		encodeV48(b[0:16], e)
 		b = b[16:]
 	}
 }
@@ -5548,7 +5895,7 @@ func readV7(r *nino.Reader) []nino.Entry[int32, *int64] {
 	v := make([]nino.Entry[int32, *int64], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for range n {
 		k := r.I32()
-		e = nino.Entry[int32, *int64]{Key: k, Value: readV48(r)}
+		e = nino.Entry[int32, *int64]{Key: k, Value: readV49(r)}
 		if r.Failed() {
 			return nil
 		}
@@ -5565,7 +5912,7 @@ func writeV7(w *nino.Writer, v []nino.Entry[int32, *int64]) {
 	w.Length(len(v))
 	for _, e := range v {
 		w.I32(e.Key)
-		writeV48(w, e.Value)
+		writeV49(w, e.Value)
 	}
 }
 
@@ -5609,7 +5956,7 @@ func readV8(r *nino.Reader) []nino.NinoNullable[TupleCell] {
 	var e nino.NinoNullable[TupleCell]
 	v := make([]nino.NinoNullable[TupleCell], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 24 {
-		e = decodeV30(r, b[0:24])
+		e = decodeV31(r, b[0:24])
 		if r.Failed() {
 			return nil
 		}
@@ -5631,7 +5978,7 @@ func writeV8(w *nino.Writer, v []nino.NinoNullable[TupleCell]) {
 	}
 	for _, e := range v {
 		_ = b[23]
-		encodeV30(b[0:24], e)
+		encodeV31(b[0:24], e)
 		b = b[24:]
 	}
 }
@@ -5756,7 +6103,7 @@ func readV15(r *nino.Reader) *NinoGrid[ShapesRightMark] {
 func readV16(r *nino.Reader) nino.Entry[uint8, ShapesRightSuit] {
 	var v nino.Entry[uint8, ShapesRightSuit]
 	v.Key = r.U8()
-	v.Value = readV49(r)
+	v.Value = readV50(r)
 	return v
 }
 
@@ -5782,7 +6129,7 @@ func writeV15(w *nino.Writer, v *NinoGrid[ShapesRightMark]) {
 
 func writeV16(w *nino.Writer, v nino.Entry[uint8, ShapesRightSuit]) {
 	w.U8(v.Key)
-	writeV49(w, v.Value)
+	writeV50(w, v.Value)
 }
 
 func readintoV17(r *nino.Reader, p *[]Assorted) {
@@ -6103,7 +6450,7 @@ func readV27(r *nino.Reader) []nino.NullableSlot[nino.Int128] {
 	var e nino.NullableSlot[nino.Int128]
 	v := make([]nino.NullableSlot[nino.Int128], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 32 {
-		e = decodeV50(r, b[0:32])
+		e = decodeV51(r, b[0:32])
 		if r.Failed() {
 			return nil
 		}
@@ -6125,37 +6472,76 @@ func writeV27(w *nino.Writer, v []nino.NullableSlot[nino.Int128]) {
 	}
 	for _, e := range v {
 		_ = b[31]
-		encodeV50(b[0:32], e)
+		encodeV51(b[0:32], e)
 		b = b[32:]
 	}
 }
 
-func readV28(r *nino.Reader) (v []*string) {
-	readintoV28(r, &v)
-	return v
-}
-
-func writeV28(w *nino.Writer, v []*string) {
-	nino.WriteStringPtrs(w, v)
-}
-
-func readV29(r *nino.Reader) nino.NinoNullable[Flags] {
-	var v nino.NinoNullable[Flags]
-	if b := r.Take(16); len(b) == 16 {
-		v = decodeV29(r, b)
+func readV28(r *nino.Reader) []Checklist {
+	n := r.Length(80)
+	if n < 0 {
+		return nil
+	}
+	b := r.Take(n * 80)
+	if r.Failed() {
+		return nil
+	}
+	var e Checklist
+	v := make([]Checklist, 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
+	for len(b) >= 80 {
+		e = decodeChecklist(r, b[0:80])
+		if r.Failed() {
+			return nil
+		}
+		v = append(v, e)
+		b = b[80:]
 	}
 	return v
 }
 
-func readV30(r *nino.Reader) nino.NinoNullable[TupleCell] {
-	var v nino.NinoNullable[TupleCell]
-	if b := r.Take(24); len(b) == 24 {
+func writeV28(w *nino.Writer, v []Checklist) {
+	if v == nil {
+		w.NullLength()
+		return
+	}
+	w.Length(len(v))
+	b := w.ExtendFixed(len(v), 80, true)
+	if b == nil {
+		return
+	}
+	for _, e := range v {
+		_ = b[79]
+		encodeChecklist(b[0:80], e)
+		b = b[80:]
+	}
+}
+
+func readV29(r *nino.Reader) (v []*string) {
+	readintoV29(r, &v)
+	return v
+}
+
+func writeV29(w *nino.Writer, v []*string) {
+	nino.WriteStringPtrs(w, v)
+}
+
+func readV30(r *nino.Reader) nino.NinoNullable[Flags] {
+	var v nino.NinoNullable[Flags]
+	if b := r.Take(16); len(b) == 16 {
 		v = decodeV30(r, b)
 	}
 	return v
 }
 
-func readV31(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[float64]] {
+func readV31(r *nino.Reader) nino.NinoNullable[TupleCell] {
+	var v nino.NinoNullable[TupleCell]
+	if b := r.Take(24); len(b) == 24 {
+		v = decodeV31(r, b)
+	}
+	return v
+}
+
+func readV32(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[float64]] {
 	n := r.Length(20)
 	if n < 0 {
 		return nil
@@ -6167,7 +6553,7 @@ func readV31(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[float64]] {
 	var e nino.Entry[int32, nino.NinoNullable[float64]]
 	v := make([]nino.Entry[int32, nino.NinoNullable[float64]], 0, r.SliceCap(n, int(unsafe.Sizeof(e))))
 	for len(b) >= 20 {
-		e = nino.Entry[int32, nino.NinoNullable[float64]]{Key: int32(le.Uint32(b)), Value: decodeV51(r, b[4:20])}
+		e = nino.Entry[int32, nino.NinoNullable[float64]]{Key: int32(le.Uint32(b)), Value: decodeV52(r, b[4:20])}
 		if r.Failed() {
 			return nil
 		}
@@ -6177,26 +6563,26 @@ func readV31(r *nino.Reader) []nino.Entry[int32, nino.NinoNullable[float64]] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck2)
 }
 
-func readV32(r *nino.Reader) NinoTuple2[uint8, nino.NinoNullable[nino.Guid]] {
+func readV33(r *nino.Reader) NinoTuple2[uint8, nino.NinoNullable[nino.Guid]] {
 	var v NinoTuple2[uint8, nino.NinoNullable[nino.Guid]]
 	v.Item1 = r.U8()
-	v.Item2 = readV52(r)
+	v.Item2 = readV53(r)
 	return v
 }
 
-func writeV29(w *nino.Writer, v nino.NinoNullable[Flags]) {
+func writeV30(w *nino.Writer, v nino.NinoNullable[Flags]) {
 	if b := w.ExtendZero(16); len(b) == 16 {
-		encodeV29(b, v)
-	}
-}
-
-func writeV30(w *nino.Writer, v nino.NinoNullable[TupleCell]) {
-	if b := w.ExtendZero(24); len(b) == 24 {
 		encodeV30(b, v)
 	}
 }
 
-func writeV31(w *nino.Writer, v []nino.Entry[int32, nino.NinoNullable[float64]]) {
+func writeV31(w *nino.Writer, v nino.NinoNullable[TupleCell]) {
+	if b := w.ExtendZero(24); len(b) == 24 {
+		encodeV31(b, v)
+	}
+}
+
+func writeV32(w *nino.Writer, v []nino.Entry[int32, nino.NinoNullable[float64]]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6210,17 +6596,17 @@ func writeV31(w *nino.Writer, v []nino.Entry[int32, nino.NinoNullable[float64]])
 		e := &v[i]
 		_ = b[19]
 		le.PutUint32(b, uint32(e.Key))
-		encodeV51(b[4:20], e.Value)
+		encodeV52(b[4:20], e.Value)
 		b = b[20:]
 	}
 }
 
-func writeV32(w *nino.Writer, v NinoTuple2[uint8, nino.NinoNullable[nino.Guid]]) {
+func writeV33(w *nino.Writer, v NinoTuple2[uint8, nino.NinoNullable[nino.Guid]]) {
 	w.U8(v.Item1)
-	writeV52(w, v.Item2)
+	writeV53(w, v.Item2)
 }
 
-func readV33(r *nino.Reader) []HoldsNinoNullable {
+func readV34(r *nino.Reader) []HoldsNinoNullable {
 	n := r.Length(12)
 	if n < 0 {
 		return nil
@@ -6242,7 +6628,7 @@ func readV33(r *nino.Reader) []HoldsNinoNullable {
 	return v
 }
 
-func writeV33(w *nino.Writer, v []HoldsNinoNullable) {
+func writeV34(w *nino.Writer, v []HoldsNinoNullable) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6259,7 +6645,7 @@ func writeV33(w *nino.Writer, v []HoldsNinoNullable) {
 	}
 }
 
-func readV34(r *nino.Reader) []HoldsWideNinoNullable {
+func readV35(r *nino.Reader) []HoldsWideNinoNullable {
 	n := r.Length(40)
 	if n < 0 {
 		return nil
@@ -6281,7 +6667,7 @@ func readV34(r *nino.Reader) []HoldsWideNinoNullable {
 	return v
 }
 
-func writeV34(w *nino.Writer, v []HoldsWideNinoNullable) {
+func writeV35(w *nino.Writer, v []HoldsWideNinoNullable) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6298,7 +6684,7 @@ func writeV34(w *nino.Writer, v []HoldsWideNinoNullable) {
 	}
 }
 
-func readV35(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {
+func readV36(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {
 	g := readGrid[nino.NullableSlot[int32]](r, 2, 8)
 	if g == nil {
 		return nil
@@ -6309,7 +6695,7 @@ func readV35(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {
 	}
 	for i := range g.Items {
 		_ = b[7]
-		g.Items[i] = decodeV53(r, b[0:8])
+		g.Items[i] = decodeV54(r, b[0:8])
 		if r.Failed() {
 			return nil
 		}
@@ -6318,7 +6704,7 @@ func readV35(r *nino.Reader) *NinoGrid[nino.NullableSlot[int32]] {
 	return g
 }
 
-func readV36(r *nino.Reader) *NinoGrid[nino.NullableSlot[int64]] {
+func readV37(r *nino.Reader) *NinoGrid[nino.NullableSlot[int64]] {
 	g := readGrid[nino.NullableSlot[int64]](r, 3, 16)
 	if g == nil {
 		return nil
@@ -6329,7 +6715,7 @@ func readV36(r *nino.Reader) *NinoGrid[nino.NullableSlot[int64]] {
 	}
 	for i := range g.Items {
 		_ = b[15]
-		g.Items[i] = decodeV54(r, b[0:16])
+		g.Items[i] = decodeV55(r, b[0:16])
 		if r.Failed() {
 			return nil
 		}
@@ -6338,7 +6724,7 @@ func readV36(r *nino.Reader) *NinoGrid[nino.NullableSlot[int64]] {
 	return g
 }
 
-func readV37(r *nino.Reader) *NinoGrid[nino.NullableSlot[TupleCell]] {
+func readV38(r *nino.Reader) *NinoGrid[nino.NullableSlot[TupleCell]] {
 	g := readGrid[nino.NullableSlot[TupleCell]](r, 2, 16)
 	if g == nil {
 		return nil
@@ -6349,7 +6735,7 @@ func readV37(r *nino.Reader) *NinoGrid[nino.NullableSlot[TupleCell]] {
 	}
 	for i := range g.Items {
 		_ = b[15]
-		g.Items[i] = decodeV47(r, b[0:16])
+		g.Items[i] = decodeV48(r, b[0:16])
 		if r.Failed() {
 			return nil
 		}
@@ -6358,7 +6744,7 @@ func readV37(r *nino.Reader) *NinoGrid[nino.NullableSlot[TupleCell]] {
 	return g
 }
 
-func writeV35(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int32]]) {
+func writeV36(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int32]]) {
 	if !writeGrid(w, v, 2) {
 		return
 	}
@@ -6368,12 +6754,12 @@ func writeV35(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int32]]) {
 	}
 	for _, e := range v.Items {
 		_ = b[7]
-		encodeV53(b[0:8], e)
+		encodeV54(b[0:8], e)
 		b = b[8:]
 	}
 }
 
-func writeV36(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int64]]) {
+func writeV37(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int64]]) {
 	if !writeGrid(w, v, 3) {
 		return
 	}
@@ -6383,12 +6769,12 @@ func writeV36(w *nino.Writer, v *NinoGrid[nino.NullableSlot[int64]]) {
 	}
 	for _, e := range v.Items {
 		_ = b[15]
-		encodeV54(b[0:16], e)
+		encodeV55(b[0:16], e)
 		b = b[16:]
 	}
 }
 
-func writeV37(w *nino.Writer, v *NinoGrid[nino.NullableSlot[TupleCell]]) {
+func writeV38(w *nino.Writer, v *NinoGrid[nino.NullableSlot[TupleCell]]) {
 	if !writeGrid(w, v, 2) {
 		return
 	}
@@ -6398,12 +6784,12 @@ func writeV37(w *nino.Writer, v *NinoGrid[nino.NullableSlot[TupleCell]]) {
 	}
 	for _, e := range v.Items {
 		_ = b[15]
-		encodeV47(b[0:16], e)
+		encodeV48(b[0:16], e)
 		b = b[16:]
 	}
 }
 
-func readintoV38(r *nino.Reader, p *[][]nino.NullableSlot[int32]) {
+func readintoV39(r *nino.Reader, p *[][]nino.NullableSlot[int32]) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -6427,7 +6813,7 @@ func readintoV38(r *nino.Reader, p *[][]nino.NullableSlot[int32]) {
 	*p = v
 }
 
-func readintoV39(r *nino.Reader, p *[]NinoTuple2[int32, *int32]) {
+func readintoV40(r *nino.Reader, p *[]NinoTuple2[int32, *int32]) {
 	n := r.Length(5)
 	if n < 0 {
 		*p = nil
@@ -6441,7 +6827,7 @@ func readintoV39(r *nino.Reader, p *[]NinoTuple2[int32, *int32]) {
 	}
 	var e NinoTuple2[int32, *int32]
 	for range n {
-		e = readV55(r)
+		e = readV56(r)
 		if r.Failed() {
 			*p = nil
 			return
@@ -6451,7 +6837,7 @@ func readintoV39(r *nino.Reader, p *[]NinoTuple2[int32, *int32]) {
 	*p = v
 }
 
-func writeV38(w *nino.Writer, v [][]nino.NullableSlot[int32]) {
+func writeV39(w *nino.Writer, v [][]nino.NullableSlot[int32]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6462,18 +6848,18 @@ func writeV38(w *nino.Writer, v [][]nino.NullableSlot[int32]) {
 	}
 }
 
-func writeV39(w *nino.Writer, v []NinoTuple2[int32, *int32]) {
+func writeV40(w *nino.Writer, v []NinoTuple2[int32, *int32]) {
 	if v == nil {
 		w.NullLength()
 		return
 	}
 	w.Length(len(v))
 	for _, e := range v {
-		writeV55(w, e)
+		writeV56(w, e)
 	}
 }
 
-func readintoV40(r *nino.Reader, p *[]Pick) {
+func readintoV41(r *nino.Reader, p *[]Pick) {
 	n := r.Length(4)
 	if n < 0 {
 		*p = nil
@@ -6498,7 +6884,7 @@ func readintoV40(r *nino.Reader, p *[]Pick) {
 	*p = v
 }
 
-func readV41(r *nino.Reader) []nino.Entry[int32, Pick] {
+func readV42(r *nino.Reader) []nino.Entry[int32, Pick] {
 	n := r.Length(8)
 	if n < 0 {
 		return nil
@@ -6517,7 +6903,7 @@ func readV41(r *nino.Reader) []nino.Entry[int32, Pick] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck2)
 }
 
-func readV42(r *nino.Reader) *NinoGrid[Pick] {
+func readV43(r *nino.Reader) *NinoGrid[Pick] {
 	g := readGrid[Pick](r, 2, 4)
 	if g == nil {
 		return nil
@@ -6532,7 +6918,7 @@ func readV42(r *nino.Reader) *NinoGrid[Pick] {
 	return g
 }
 
-func writeV40(w *nino.Writer, v []Pick) {
+func writeV41(w *nino.Writer, v []Pick) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6543,7 +6929,7 @@ func writeV40(w *nino.Writer, v []Pick) {
 	}
 }
 
-func writeV41(w *nino.Writer, v []nino.Entry[int32, Pick]) {
+func writeV42(w *nino.Writer, v []nino.Entry[int32, Pick]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6555,7 +6941,7 @@ func writeV41(w *nino.Writer, v []nino.Entry[int32, Pick]) {
 	}
 }
 
-func writeV42(w *nino.Writer, v *NinoGrid[Pick]) {
+func writeV43(w *nino.Writer, v *NinoGrid[Pick]) {
 	if !writeGrid(w, v, 2) {
 		return
 	}
@@ -6564,7 +6950,7 @@ func writeV42(w *nino.Writer, v *NinoGrid[Pick]) {
 	}
 }
 
-func readintoV43(r *nino.Reader, p *[]Recursive) {
+func readintoV44(r *nino.Reader, p *[]Recursive) {
 	n := r.Length(8)
 	if n < 0 {
 		*p = nil
@@ -6591,7 +6977,7 @@ func readintoV43(r *nino.Reader, p *[]Recursive) {
 	*p = v
 }
 
-func writeV43(w *nino.Writer, v []Recursive) {
+func writeV44(w *nino.Writer, v []Recursive) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6602,7 +6988,7 @@ func writeV43(w *nino.Writer, v []Recursive) {
 	}
 }
 
-func readV44(r *nino.Reader) []Marked {
+func readV45(r *nino.Reader) []Marked {
 	if v, ok := nino.TryReadRaw[Marked](r, 8, asIsMarked, []int{4}); ok {
 		return v
 	}
@@ -6627,7 +7013,7 @@ func readV44(r *nino.Reader) []Marked {
 	return v
 }
 
-func writeV44(w *nino.Writer, v []Marked) {
+func writeV45(w *nino.Writer, v []Marked) {
 	if nino.TryWriteRaw(w, v, 8, asIsMarked, []int{4}, nil) {
 		return
 	}
@@ -6647,7 +7033,7 @@ func writeV44(w *nino.Writer, v []Marked) {
 	}
 }
 
-func readintoV45(r *nino.Reader, p *[]*Box[int32]) {
+func readintoV46(r *nino.Reader, p *[]*Box[int32]) {
 	n := r.Length(1)
 	if n < 0 {
 		*p = nil
@@ -6671,7 +7057,7 @@ func readintoV45(r *nino.Reader, p *[]*Box[int32]) {
 	*p = v
 }
 
-func readV46(r *nino.Reader) []nino.Entry[string, Pair[int32, int32]] {
+func readV47(r *nino.Reader) []nino.Entry[string, Pair[int32, int32]] {
 	n := r.Length(9)
 	if n < 0 {
 		return nil
@@ -6689,7 +7075,7 @@ func readV46(r *nino.Reader) []nino.Entry[string, Pair[int32, int32]] {
 	return nino.CheckUniqueKeysWith(r, v, &keyCheck0)
 }
 
-func writeV45(w *nino.Writer, v []*Box[int32]) {
+func writeV46(w *nino.Writer, v []*Box[int32]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6700,7 +7086,7 @@ func writeV45(w *nino.Writer, v []*Box[int32]) {
 	}
 }
 
-func writeV46(w *nino.Writer, v []nino.Entry[string, Pair[int32, int32]]) {
+func writeV47(w *nino.Writer, v []nino.Entry[string, Pair[int32, int32]]) {
 	if v == nil {
 		w.NullLength()
 		return
@@ -6712,7 +7098,7 @@ func writeV46(w *nino.Writer, v []nino.Entry[string, Pair[int32, int32]]) {
 	}
 }
 
-func decodeV47(r *nino.Reader, b []byte) nino.NullableSlot[TupleCell] {
+func decodeV48(r *nino.Reader, b []byte) nino.NullableSlot[TupleCell] {
 	_ = b[15]
 	if !r.NinoNullableAt(b[0:4], b[4:16]) {
 		return nino.NullableSlot[TupleCell]{}
@@ -6720,7 +7106,7 @@ func decodeV47(r *nino.Reader, b []byte) nino.NullableSlot[TupleCell] {
 	return nino.NullableSlot[TupleCell]{HasValue: true, Value: decodeTupleCell(r, b[4:16])}
 }
 
-func encodeV47(b []byte, v nino.NullableSlot[TupleCell]) {
+func encodeV48(b []byte, v nino.NullableSlot[TupleCell]) {
 	_ = b[15]
 	if v.HasValue {
 		b[0] = 1
@@ -6743,7 +7129,7 @@ func readintoV6(r *nino.Reader, p *[][]nino.NullableSlot[int64]) {
 	}
 	var e []nino.NullableSlot[int64]
 	for range n {
-		e = readV56(r)
+		e = readV57(r)
 		if r.Failed() {
 			*p = nil
 			return
@@ -6753,7 +7139,7 @@ func readintoV6(r *nino.Reader, p *[][]nino.NullableSlot[int64]) {
 	*p = v
 }
 
-func readV48(r *nino.Reader) *int64 {
+func readV49(r *nino.Reader) *int64 {
 	if !r.Present() {
 		return nil
 	}
@@ -6761,14 +7147,14 @@ func readV48(r *nino.Reader) *int64 {
 	return &x
 }
 
-func writeV48(w *nino.Writer, v *int64) {
+func writeV49(w *nino.Writer, v *int64) {
 	w.Present(v != nil)
 	if v != nil {
 		w.I64(*v)
 	}
 }
 
-func decodeV30(r *nino.Reader, b []byte) nino.NinoNullable[TupleCell] {
+func decodeV31(r *nino.Reader, b []byte) nino.NinoNullable[TupleCell] {
 	_ = b[23]
 	if !r.NinoNullableAt(b[0:12], b[12:24]) {
 		return nino.NinoNullable[TupleCell]{}
@@ -6776,7 +7162,7 @@ func decodeV30(r *nino.Reader, b []byte) nino.NinoNullable[TupleCell] {
 	return nino.NinoNullable[TupleCell]{HasValue: true, Value: decodeTupleCell(r, b[12:24])}
 }
 
-func encodeV30(b []byte, v nino.NinoNullable[TupleCell]) {
+func encodeV31(b []byte, v nino.NinoNullable[TupleCell]) {
 	_ = b[23]
 	if v.HasValue {
 		b[0] = 1
@@ -6785,15 +7171,15 @@ func encodeV30(b []byte, v nino.NinoNullable[TupleCell]) {
 	}
 }
 
-func readV49(r *nino.Reader) ShapesRightSuit {
+func readV50(r *nino.Reader) ShapesRightSuit {
 	return ShapesRightSuit(r.I16())
 }
 
-func writeV49(w *nino.Writer, v ShapesRightSuit) {
+func writeV50(w *nino.Writer, v ShapesRightSuit) {
 	w.I16(int16(v))
 }
 
-func decodeV50(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
+func decodeV51(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
 	_ = b[31]
 	if !r.NinoNullableAt(b[0:16], b[16:32]) {
 		return nino.NullableSlot[nino.Int128]{}
@@ -6801,7 +7187,7 @@ func decodeV50(r *nino.Reader, b []byte) nino.NullableSlot[nino.Int128] {
 	return nino.NullableSlot[nino.Int128]{HasValue: true, Value: nino.Int128{Lo: le.Uint64(b[16:]), Hi: le.Uint64(b[24:])}}
 }
 
-func encodeV50(b []byte, v nino.NullableSlot[nino.Int128]) {
+func encodeV51(b []byte, v nino.NullableSlot[nino.Int128]) {
 	_ = b[31]
 	if v.HasValue {
 		b[0] = 1
@@ -6811,7 +7197,7 @@ func encodeV50(b []byte, v nino.NullableSlot[nino.Int128]) {
 	}
 }
 
-func readintoV28(r *nino.Reader, p *[]*string) {
+func readintoV29(r *nino.Reader, p *[]*string) {
 	n := r.Length(1)
 	if n < 0 {
 		*p = nil
@@ -6835,7 +7221,7 @@ func readintoV28(r *nino.Reader, p *[]*string) {
 	*p = v
 }
 
-func decodeV29(r *nino.Reader, b []byte) nino.NinoNullable[Flags] {
+func decodeV30(r *nino.Reader, b []byte) nino.NinoNullable[Flags] {
 	_ = b[15]
 	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nino.NinoNullable[Flags]{}
@@ -6843,7 +7229,7 @@ func decodeV29(r *nino.Reader, b []byte) nino.NinoNullable[Flags] {
 	return nino.NinoNullable[Flags]{HasValue: true, Value: Flags(int64(le.Uint64(b[8:])))}
 }
 
-func decodeV51(r *nino.Reader, b []byte) nino.NinoNullable[float64] {
+func decodeV52(r *nino.Reader, b []byte) nino.NinoNullable[float64] {
 	_ = b[15]
 	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nino.NinoNullable[float64]{}
@@ -6851,15 +7237,15 @@ func decodeV51(r *nino.Reader, b []byte) nino.NinoNullable[float64] {
 	return nino.NinoNullable[float64]{HasValue: true, Value: math.Float64frombits(le.Uint64(b[8:]))}
 }
 
-func readV52(r *nino.Reader) nino.NinoNullable[nino.Guid] {
+func readV53(r *nino.Reader) nino.NinoNullable[nino.Guid] {
 	var v nino.NinoNullable[nino.Guid]
 	if b := r.Take(32); len(b) == 32 {
-		v = decodeV52(r, b)
+		v = decodeV53(r, b)
 	}
 	return v
 }
 
-func encodeV29(b []byte, v nino.NinoNullable[Flags]) {
+func encodeV30(b []byte, v nino.NinoNullable[Flags]) {
 	_ = b[15]
 	if v.HasValue {
 		b[0] = 1
@@ -6868,7 +7254,7 @@ func encodeV29(b []byte, v nino.NinoNullable[Flags]) {
 	}
 }
 
-func encodeV51(b []byte, v nino.NinoNullable[float64]) {
+func encodeV52(b []byte, v nino.NinoNullable[float64]) {
 	_ = b[15]
 	if v.HasValue {
 		b[0] = 1
@@ -6877,13 +7263,13 @@ func encodeV51(b []byte, v nino.NinoNullable[float64]) {
 	}
 }
 
-func writeV52(w *nino.Writer, v nino.NinoNullable[nino.Guid]) {
+func writeV53(w *nino.Writer, v nino.NinoNullable[nino.Guid]) {
 	if b := w.ExtendZero(32); len(b) == 32 {
-		encodeV52(b, v)
+		encodeV53(b, v)
 	}
 }
 
-func decodeV53(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
+func decodeV54(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 	_ = b[7]
 	if !r.NinoNullableAt(b[0:4], b[4:8]) {
 		return nino.NullableSlot[int32]{}
@@ -6891,7 +7277,7 @@ func decodeV53(r *nino.Reader, b []byte) nino.NullableSlot[int32] {
 	return nino.NullableSlot[int32]{HasValue: true, Value: int32(le.Uint32(b[4:]))}
 }
 
-func decodeV54(r *nino.Reader, b []byte) nino.NullableSlot[int64] {
+func decodeV55(r *nino.Reader, b []byte) nino.NullableSlot[int64] {
 	_ = b[15]
 	if !r.NinoNullableAt(b[0:8], b[8:16]) {
 		return nino.NullableSlot[int64]{}
@@ -6899,7 +7285,7 @@ func decodeV54(r *nino.Reader, b []byte) nino.NullableSlot[int64] {
 	return nino.NullableSlot[int64]{HasValue: true, Value: int64(le.Uint64(b[8:]))}
 }
 
-func encodeV53(b []byte, v nino.NullableSlot[int32]) {
+func encodeV54(b []byte, v nino.NullableSlot[int32]) {
 	_ = b[7]
 	if v.HasValue {
 		b[0] = 1
@@ -6908,7 +7294,7 @@ func encodeV53(b []byte, v nino.NullableSlot[int32]) {
 	}
 }
 
-func encodeV54(b []byte, v nino.NullableSlot[int64]) {
+func encodeV55(b []byte, v nino.NullableSlot[int64]) {
 	_ = b[15]
 	if v.HasValue {
 		b[0] = 1
@@ -6917,23 +7303,23 @@ func encodeV54(b []byte, v nino.NullableSlot[int64]) {
 	}
 }
 
-func readV55(r *nino.Reader) NinoTuple2[int32, *int32] {
+func readV56(r *nino.Reader) NinoTuple2[int32, *int32] {
 	var v NinoTuple2[int32, *int32]
 	v.Item1 = r.I32()
 	v.Item2 = readV11(r)
 	return v
 }
 
-func writeV55(w *nino.Writer, v NinoTuple2[int32, *int32]) {
+func writeV56(w *nino.Writer, v NinoTuple2[int32, *int32]) {
 	w.I32(v.Item1)
 	writeV11(w, v.Item2)
 }
 
-func readV56(r *nino.Reader) []nino.NullableSlot[int64] {
+func readV57(r *nino.Reader) []nino.NullableSlot[int64] {
 	return keyCheck4.Values(r, nino.ReadNullableSlots[int64](r))
 }
 
-func decodeV52(r *nino.Reader, b []byte) nino.NinoNullable[nino.Guid] {
+func decodeV53(r *nino.Reader, b []byte) nino.NinoNullable[nino.Guid] {
 	_ = b[31]
 	if !r.NinoNullableAt(b[0:16], b[16:32]) {
 		return nino.NinoNullable[nino.Guid]{}
@@ -6941,7 +7327,7 @@ func decodeV52(r *nino.Reader, b []byte) nino.NinoNullable[nino.Guid] {
 	return nino.NinoNullable[nino.Guid]{HasValue: true, Value: nino.Guid(b[16:32])}
 }
 
-func encodeV52(b []byte, v nino.NinoNullable[nino.Guid]) {
+func encodeV53(b []byte, v nino.NinoNullable[nino.Guid]) {
 	_ = b[31]
 	if v.HasValue {
 		b[0] = 1
@@ -7103,6 +7489,8 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		return codecOf(ReadAssortedHolder, ReadAssortedHolderInto, WriteAssortedHolder), true
 	case "Shapes.Generic.BasedInt":
 		return codecOf(ReadBasedInt, ReadBasedIntInto, WriteBasedInt), true
+	case "Shapes.DayFields":
+		return codecOf(ReadDayFields, ReadDayFieldsInto, WriteDayFields), true
 	case "Shapes.Empty":
 		return codecOf(ReadEmpty, ReadEmptyInto, WriteEmpty), true
 	case "Shapes.FixedCollections":
@@ -7121,6 +7509,8 @@ func NinoCodecOf(name string) (NinoCodec, bool) {
 		return codecOf(ReadIThing, ReadIThingInto, WriteIThing), true
 	case "Shapes.Keywords":
 		return codecOf(ReadKeywords, ReadKeywordsInto, WriteKeywords), true
+	case "Shapes.LongFields":
+		return codecOf(ReadLongFields, ReadLongFieldsInto, WriteLongFields), true
 	case "Shapes.Marked":
 		return codecOf(ReadMarked, ReadMarkedInto, WriteMarked), true
 	case "Shapes.Measure":

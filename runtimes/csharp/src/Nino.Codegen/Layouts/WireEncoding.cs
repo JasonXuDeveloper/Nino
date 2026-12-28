@@ -9,7 +9,8 @@ namespace Nino.Codegen.Layouts
     /// <see cref="Kind"/> is the name before the parentheses (<c>seq</c>, <c>raw</c>, <c>type</c>...);
     /// <see cref="Arguments"/> the encodings inside them, except for <c>raw</c>, <c>type</c>, <c>grid</c> and
     /// <c>formatter</c>, whose argument is <see cref="Text"/>. A raw struct has <see cref="Size"/> and
-    /// <see cref="Fields"/>.
+    /// <see cref="Fields"/>. A member or a field that stands for several values (<see cref="ParseField"/>) is a
+    /// <c>repeat</c> of <see cref="Count"/> times its one argument.
     /// </summary>
     internal sealed class WireEncoding
     {
@@ -18,6 +19,9 @@ namespace Nino.Codegen.Layouts
         public List<WireEncoding> Arguments { get; } = new();
         public int Size { get; private set; } = -1;
         public List<RawField> Fields { get; } = new();
+
+        /// <summary>How many values a <c>repeat</c> stands for; 0 otherwise.</summary>
+        public int Count { get; private set; }
 
         /// <summary>A field of a raw struct: <c>name:type@offset:encoding</c>.</summary>
         public sealed record RawField(string Name, string Type, int Offset, WireEncoding Encoding);
@@ -34,11 +38,38 @@ namespace Nino.Codegen.Layouts
             int pos = 0;
             var encoding = Parse(text, ref pos);
             if (pos != text.Length)
-                throw new FormatException($"Unexpected '{text[pos]}' at {pos} in encoding \"{text}\".");
+                throw Unexpected(text, pos);
             return encoding;
         }
 
-        /// <summary>Parses an encoding at <paramref name="pos"/>, which ends at a top-level , ) } or ;.</summary>
+        internal static FormatException Unexpected(string text, int pos) =>
+            new($"Unexpected '{text[pos]}' at {pos} in encoding \"{text}\".");
+
+        /// <summary>
+        /// The encoding of a member or of a raw struct's field at <paramref name="pos"/>, the two places where a raw
+        /// one may have a count: <c>raw(4)*3</c>, the values of an inline array or a fixed-size buffer, one after the
+        /// other (wire-format spec 5.2, 8.1).
+        /// </summary>
+        public static WireEncoding ParseField(string text, ref int pos)
+        {
+            int start = pos;
+            var element = Parse(text, ref pos);
+            if (pos == text.Length || text[pos] != '*')
+                return element;
+            int digits = ++pos;
+            while (pos < text.Length && char.IsAsciiDigit(text[pos]))
+                pos++;
+            string source = text.Substring(start, pos - start);
+            if (element.Size <= 0 || !int.TryParse(text.AsSpan(digits, pos - digits), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out int count) || count == 0 || (long)element.Size * count > int.MaxValue)
+                throw new FormatException($"Expected raw values of one size times their number, not \"{source}\".");
+            return new WireEncoding
+            {
+                Kind = "repeat", Arguments = { element }, Count = count, Size = element.Size * count, Source = source,
+            };
+        }
+
+        /// <summary>Parses one encoding at <paramref name="pos"/> and leaves <paramref name="pos"/> behind it.</summary>
         public static WireEncoding Parse(string text, ref int pos)
         {
             int start = pos;
@@ -74,7 +105,7 @@ namespace Nino.Codegen.Layouts
                                 int offset = int.Parse(text.AsSpan(at + 1, colon2 - at - 1),
                                     CultureInfo.InvariantCulture);
                                 pos = colon2 + 1;
-                                result.Fields.Add(new RawField(name, type, offset, Parse(text, ref pos)));
+                                result.Fields.Add(new RawField(name, type, offset, ParseField(text, ref pos)));
                                 if (text[pos] == ',')
                                     pos++;
                             }
@@ -99,7 +130,9 @@ namespace Nino.Codegen.Layouts
                             result.Arguments.Add(Parse(text, ref pos));
                             if (text[pos] == ')')
                                 break;
-                            pos++; // ','
+                            if (text[pos] != ',')
+                                throw Unexpected(text, pos);
+                            pos++;
                         }
 
                         pos++;

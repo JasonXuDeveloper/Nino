@@ -1073,6 +1073,95 @@ func encodeRawOptional(b []byte, v RawOptional) {
 	encodeNinoNullableInt32(b[48:56], v.Count)
 }
 
+// A repeated field (spec §5.2) is its values one after another, without a length: an array.
+
+func decodeThreeInts(_ *nino.Reader, b []byte) ThreeInts {
+	_ = b[11]
+	return ThreeInts{[3]int32{int32(le.Uint32(b)), int32(le.Uint32(b[4:])), int32(le.Uint32(b[8:]))}}
+}
+
+func encodeThreeInts(b []byte, v ThreeInts) {
+	_ = b[11]
+	le.PutUint32(b, uint32(v.Item[0]))
+	le.PutUint32(b[4:], uint32(v.Item[1]))
+	le.PutUint32(b[8:], uint32(v.Item[2]))
+}
+
+func decodeHoldsInline(r *nino.Reader, b []byte) HoldsInline {
+	_ = b[19]
+	return HoldsInline{Before: b[0], Values: decodeThreeInts(r, b[4:16]), After: int32(le.Uint32(b[16:]))}
+}
+
+func encodeHoldsInline(b []byte, v HoldsInline) {
+	_ = b[19]
+	b[0] = v.Before
+	encodeThreeInts(b[4:16], v.Values)
+	le.PutUint32(b[16:], uint32(v.After))
+}
+
+func decodeThreeShorts(b []byte) [3]int16 {
+	_ = b[5]
+	return [3]int16{int16(le.Uint16(b)), int16(le.Uint16(b[2:])), int16(le.Uint16(b[4:]))}
+}
+
+func encodeThreeShorts(b []byte, v [3]int16) {
+	_ = b[5]
+	le.PutUint16(b, uint16(v[0]))
+	le.PutUint16(b[2:], uint16(v[1]))
+	le.PutUint16(b[4:], uint16(v[2]))
+}
+
+// decodeTwoBools checks each of them, as every bool of a raw value.
+func decodeTwoBools(r *nino.Reader, b []byte) [2]bool {
+	_ = b[1]
+	return [2]bool{r.BoolAt(b[0]), r.BoolAt(b[1])}
+}
+
+func encodeTwoBools(b []byte, v [2]bool) {
+	_ = b[1]
+	for i, flag := range v {
+		if flag {
+			b[i] = 1
+		}
+	}
+}
+
+func decodeHoldsBuffers(r *nino.Reader, b []byte) HoldsBuffers {
+	_ = b[23]
+	return HoldsBuffers{Before: b[0], Values: decodeThreeShorts(b[2:8]), Flags: decodeTwoBools(r, b[8:10]), After: int64(le.Uint64(b[16:]))}
+}
+
+func encodeHoldsBuffers(b []byte, v HoldsBuffers) {
+	_ = b[23]
+	b[0] = v.Before
+	encodeThreeShorts(b[2:8], v.Values)
+	encodeTwoBools(b[8:10], v.Flags)
+	le.PutUint64(b[16:], uint64(v.After))
+}
+
+func readBufferedLabel(r *nino.Reader) (v BufferedLabel) {
+	if b := r.Take(7); len(b) == 7 {
+		v.Id = b[0]
+		v.Values = decodeThreeShorts(b[1:])
+	}
+	v.Name = r.StringPtr()
+	if b := r.Take(2); len(b) == 2 {
+		v.Flags = decodeTwoBools(r, b)
+	}
+	return v
+}
+
+func writeBufferedLabel(w *nino.Writer, v BufferedLabel) {
+	if b := w.Extend(7); len(b) == 7 {
+		b[0] = v.Id
+		encodeThreeShorts(b[1:], v.Values)
+	}
+	w.StringPtr(v.Name)
+	if b := w.ExtendZero(2); len(b) == 2 {
+		encodeTwoBools(b, v.Flags)
+	}
+}
+
 func readRawOptionalsBody(r *nino.Reader, v *RawOptionals) {
 	v.One = readRawOptional(r)
 	v.Array = readRawOptionalSlice(r)
@@ -1182,3 +1271,15 @@ func ReadLabel(r *nino.Reader) Label                 { return readLabel(r) }
 func WriteLabel(w *nino.Writer, v Label)             { writeLabel(w, v) }
 func ReadEmptyStruct(r *nino.Reader) EmptyStruct     { return readEmptyStruct(r) }
 func WriteEmptyStruct(w *nino.Writer, v EmptyStruct) { writeEmptyStruct(w, v) }
+
+func ReadQuad(r *nino.Reader) (v Quad) {
+	nino.ReadPrimitivesInto(r, v.Item[:])
+	return v
+}
+func WriteQuad(w *nino.Writer, v Quad)                   { nino.WritePrimitivesRaw(w, v.Item[:]) }
+func ReadHoldsInline(r *nino.Reader) HoldsInline         { return readHoldsInline(r) }
+func WriteHoldsInline(w *nino.Writer, v HoldsInline)     { writeHoldsInline(w, v) }
+func ReadHoldsBuffers(r *nino.Reader) HoldsBuffers       { return readHoldsBuffers(r) }
+func WriteHoldsBuffers(w *nino.Writer, v HoldsBuffers)   { writeHoldsBuffers(w, v) }
+func ReadBufferedLabel(r *nino.Reader) BufferedLabel     { return readBufferedLabel(r) }
+func WriteBufferedLabel(w *nino.Writer, v BufferedLabel) { writeBufferedLabel(w, v) }

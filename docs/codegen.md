@@ -35,8 +35,9 @@ code.
 
 1. **Layouts** (`Layouts/`): `LayoutReader` reads the `NinoTypeLayout` attributes, and `WireEncoding` parses each
    member's encoding (`raw(4)`, `seq(string)`, `map(K,V)`, `type(T)`, ...; only `raw`, `type`, `formatter` and `grid`
-   take text rather than encodings as arguments). `ClosedTypeScan` reads the closed generic types the assembly's
-   metadata names ([Closed generic types](#closed-generic-types)).
+   take text rather than encodings as arguments; a member and a raw struct's field may repeat a raw one, `raw(4)*3`).
+   `ClosedTypeScan` reads the closed generic types the assembly's metadata names
+   ([Closed generic types](#closed-generic-types)).
 2. **The IR** (`Model/`): `CodegenModel` turns the layouts into a language-neutral model: each type's kind (raw
    struct, struct, sealed or open class, interface or abstract slot), format (positional, version-tolerant, keyed),
    header, deferral, members with their `ValueModel`s, the subtypes a slot allows (`Slots`), enums, and the generic
@@ -98,6 +99,20 @@ The generated API of each language is on the site; these are the decisions behin
   and Rust; TypeScript leaves it out with NINOGEN002, since a `Date` holds milliseconds as UTC and cannot give back
   the ticks and kind. `Vector64<T>` to `Vector512<T>` (the bare `raw`) and layouts from an older build that hold a
   `System.Numerics.Vector<T>` (`IsHostSizedVector`) are NINOGEN002 too.
+- **Fields that hold more than one value** (the field of an `[InlineArray(N)]` struct, a `fixed T X[N]` buffer; spec
+  §5.2, published as `raw(4)*3`): one kind in the IR whichever of the two declared it, `ValueKind.RawArray`, with an
+  `Element` and a `Count`. It is only ever a member or a raw struct's field, never an element or an argument, so no
+  language has to spell an array of arrays. Go has `[3]int32` and Rust `[i32; 3]`. TypeScript has no array of a fixed
+  length: the field is a typed array for fixed-size numbers (in either `--numeric-arrays` mode, as for a grid), a
+  plain one for everything else, and the writer throws for any other length (`NinoWriter.wrongLength`). An
+  `[InlineArray]` struct stays a struct that holds the array, so the generated type has every name and offset of the
+  layout. NINOGEN002 is left for an element the language has no form for (`DateOnly` in TypeScript).
+  - Many numbers are one block copy, `nino.PrimitivesAt` / `PutPrimitives` in Go (up to four are written out) and
+    `NinoReader.numbersAt` / `NinoWriter.numbersAt` in TypeScript (more than 64 bytes); every other element is read
+    and checked in a loop.
+  - The Rust crate implements `nino::Raw` for `[T; N]`, so a raw struct with one is read like any other. std's
+    `Default` and serde stop at 32 elements: a type with a longer array gets a written `Default`, and the field
+    `#[serde(with = "nino::serde_array")]`.
 
 ### Values no layout describes
 
@@ -107,8 +122,7 @@ time. The IR works the encoding out by the same rules in the same order, as the 
 (`CodegenModel.ArgumentEncoding`, `Model/CodegenModel.Formatters.cs`), with the fields of a raw struct from Nino.Core's
 own layout algorithm (`CanonicalLayout.Describe`). A value tuple and a `KeyValuePair` are written item by item there,
 although a member whose items are all raw is one block. What the rules leave open is `Unsupported` with its reason: a
-type with a formatter of its own in another assembly, a class Nino.Core cannot create to read into, a SIMD vector, an
-inline array, a fixed-size buffer.
+type with a formatter of its own in another assembly, a class Nino.Core cannot create to read into, a SIMD vector.
 
 A class that is a collection of itself (`class Tree : List<Tree>`) needs no `[NinoType]` and is published as
 `seq(type(Tree))`. The IR gives it a name (`ValueKind.Named`, `CodegenModel.NamedCollections`) and each language declares

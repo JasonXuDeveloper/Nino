@@ -22,6 +22,12 @@ namespace Nino.Codegen.Model
         /// <summary>A <c>ValueTuple</c> or <c>KeyValuePair</c> copied as raw memory: each item at its offset.</summary>
         RawTuple,
 
+        /// <summary>
+        /// The values of an inline array or a fixed-size buffer (<c>raw(n)*c</c>), a field of a raw struct or a member:
+        /// <see cref="ValueModel.Element"/>, <see cref="ValueModel.Count"/> times, back to back and with no length.
+        /// </summary>
+        RawArray,
+
         /// <summary>A string, Latin-1 or UTF-16 (<c>string</c>).</summary>
         String,
 
@@ -203,8 +209,11 @@ namespace Nino.Codegen.Model
         /// </summary>
         public bool Clean { get; internal set; }
 
-        /// <summary>The element (sequence, grid), the value of a nullable or raw nullable.</summary>
+        /// <summary>The element (sequence, grid, raw array), the value of a nullable or raw nullable.</summary>
         public ValueModel? Element { get; internal set; }
+
+        /// <summary>How many values a <see cref="ValueKind.RawArray"/> has.</summary>
+        public int Count { get; internal set; }
 
         public ValueModel? Key { get; internal set; }
 

@@ -63,6 +63,11 @@ and with the derive alike: the bytes of a slot only for a `T` as large as its al
 `[NinoType]` struct lies in the struct's memory as the same slot, at its offset: there it is an `Option<T>` field
 (`Raw for Option<T>`), in the code nino-gen writes and in a derived `kind = "raw"` struct.
 
+The one field of an `[InlineArray(N)]` struct and a `fixed T X[N]` buffer are an array of `N` raw values, `[T; N]`: one
+after another, without a length (`fixed short X[3]` of 1, 2, 3 is `0100 0200 0300`), each checked as a `T` is. The inline
+array stays a struct with that field, as in C#: `struct ThreeInts { item: [i32; 3] }`. A .NET array or list has a length
+of its own and is a `Vec<T>`.
+
 A polymorphic declared type (an abstract class, an interface, or a class that is not sealed) becomes a Rust enum with
 one variant per concrete type. The reader rejects any type id that is not one of the variants
 (`ErrorKind::UnknownTypeId`).
@@ -202,10 +207,10 @@ Type attributes:
 | Attribute | Meaning |
 | --- | --- |
 | `format = "positional" \| "version_tolerant" \| "keyed"` | `NinoFormat.Positional`, `VersionTolerant` or `Keyed`. The default is positional. |
-| `kind = "class" \| "open" \| "struct" \| "raw"` | The type's header (defaults to `class`): <ul><li>`class`: a sealed class, written behind a presence byte.</li><li>`open`: a class that is not sealed, written behind its type id.</li><li>`struct`: no header.</li><li>`raw`: an unmanaged struct written as its memory, in the canonical layout. It takes `pack = n` and `size = n`, as `[StructLayout]` does. Its fields are numbers (`i128`/`u128` aligned to 16, as .NET does), other raw structs, and `Option<T>` of a raw `T`, which is .NET's `T?`: the presence byte, zeros up to `T`'s alignment, then `T` (zero when absent).</li></ul> |
+| `kind = "class" \| "open" \| "struct" \| "raw"` | The type's header (defaults to `class`): <ul><li>`class`: a sealed class, written behind a presence byte.</li><li>`open`: a class that is not sealed, written behind its type id.</li><li>`struct`: no header.</li><li>`raw`: an unmanaged struct written as its memory, in the canonical layout. It takes `pack = n` and `size = n`, as `[StructLayout]` does. Its fields are numbers (`i128`/`u128` aligned to 16, as .NET does), other raw structs, and `Option<T>` of a raw `T`, which is .NET's `T?`: the presence byte, zeros up to `T`'s alignment, then `T` (zero when absent), and arrays of these (`[i32; 3]`: an `[InlineArray(3)]` struct's field, a `fixed int X[3]` buffer).</li></ul> |
 | `id = "Full.Name"` or `id = 0x…` | The type id: a .NET full name, hashed at compile time, or the number itself. 0 is rejected. |
 | `deferrable = false` | Marks a type .NET never defers (a record, a type built through a constructor taking its members). Taken from the layout's `deferrable=` when not given. |
-| `layout = "…"` | The type's published `[NinoTypeLayout]` string, checked at compile time. Format, kind, type id and deferrability come from it when not given. It checks member names and order, keys and former keys, `[NinoUtf8]`, and raw sizes and offsets (through const asserts). |
+| `layout = "…"` | The type's published `[NinoTypeLayout]` string, checked at compile time. Format, kind, type id and deferrability come from it when not given. It checks member names and order, keys and former keys, `[NinoUtf8]`, and raw sizes, offsets and the lengths of arrays (through const asserts). |
 | `crate = "path"` | Where the runtime is, when it is not `nino`. |
 
 Field attributes:
@@ -266,6 +271,10 @@ The value types take these forms:
 | `BitArray` | an array of booleans |
 | `WideString` | a string, or its code units when it holds an unpaired surrogate |
 | `Grid` | `{ "lengths": [..], "items": [.. row-major] }` |
+
+serde takes arrays of up to 32 values itself. On a field with a longer one, nino-gen writes
+`serde(with = "nino::serde_array")`, a sequence of exactly as many values; a derived struct adds it by hand. (std's
+`Default` ends at 32 too: write it for such a struct.)
 
 Deserializing checks the same ranges the Nino reader checks. Without the feature, `Decimal`, `Guid` and `BigInteger`
 still parse from these strings (`FromStr`) and print to them (`Display`).

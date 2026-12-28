@@ -60,6 +60,7 @@ namespace Nino.Codegen.Model
             switch (e.Kind)
             {
                 case "raw":
+                case "repeat":
                     return Raw(e, clr);
                 case "string":
                     return clr.FullName == "System.String"
@@ -210,6 +211,19 @@ namespace Nino.Codegen.Model
         {
             if (IsHostSizedVector(clr))
                 return HostSizedVector(clr, e.Source);
+            if (e.Kind == "repeat")
+            {
+                var elementType = CanonicalLayout.ElementOf(clr);
+                var element = Raw(e.Arguments[0], elementType);
+                return new ValueModel(ValueKind.RawArray, elementType.MakeArrayType(), e.Source)
+                {
+                    Element = element,
+                    Count = e.Count,
+                    Size = e.Size,
+                    Packed = element.Packed,
+                };
+            }
+
             if (clr.IsEnum)
             {
                 var model = EnumOf(clr);

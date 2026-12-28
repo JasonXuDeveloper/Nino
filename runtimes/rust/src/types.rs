@@ -941,36 +941,76 @@ impl<T: Raw> Raw for NinoNullable<T> {
     }
 }
 
-// `raw_read!` and `raw_write!` take a block of a constant size, which a generic `T` cannot give on stable Rust.
-impl<T: Raw> NinoRead for NinoNullable<T> {
-    const MIN_SIZE: usize = <Self as Raw>::SIZE;
-    const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+/// `N` values of a raw `T` one after another, without a length (the specification, 5.2): the one field of an
+/// `[InlineArray(N)]` struct, and a `fixed T X[N]` buffer. A .NET array is a `Vec<T>`. Reading checks each value as it
+/// checks a `T` alone. .NET has no such array of no values, and one here does not build:
+///
+/// ```compile_fail
+/// let none: [i32; 0] = nino::deserialize(&[]).unwrap();
+/// ```
+impl<T: Raw + Default, const N: usize> Raw for [T; N] {
+    const SIZE: usize = {
+        assert!(N > 0, "an array of raw values holds at least one");
+        T::SIZE.saturating_mul(N)
+    };
+    const ALIGN: usize = T::ALIGN;
 
     #[inline]
-    fn decode_fixed(b: &[u8]) -> Result<Self> {
-        Self::decode_raw(b)
+    fn decode_raw(bytes: &[u8]) -> Result<Self> {
+        let bytes = bytes.get(..<Self as Raw>::SIZE).ok_or_else(Error::end)?;
+        let mut values = core::array::from_fn(|_| T::default());
+        for (value, b) in values.iter_mut().zip(bytes.chunks_exact(T::SIZE.max(1))) {
+            *value = T::decode_raw(b)?;
+        }
+        Ok(values)
     }
 
     #[inline]
-    fn read(r: &mut Reader<'_>) -> Result<Self> {
-        Self::decode_raw(r.take(<Self as Raw>::SIZE)?)
+    fn encode_raw(&self, out: &mut [u8]) {
+        for (value, b) in self.iter().zip(out.chunks_exact_mut(T::SIZE.max(1))) {
+            value.encode_raw(b);
+        }
     }
 }
 
-impl<T: Raw> NinoWrite for NinoNullable<T> {
-    const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+/// [`NinoRead`] and [`NinoWrite`] of a generic [`Raw`] type: `raw_read!` and `raw_write!` take a block of a constant
+/// size, which a generic `T` cannot give on stable Rust.
+macro_rules! generic_raw {
+    ([$($params:tt)*] $t:ty) => {
+        impl<$($params)*> NinoRead for $t {
+            const MIN_SIZE: usize = <Self as Raw>::SIZE;
+            const FIXED_SIZE: usize = <Self as Raw>::SIZE;
 
-    #[inline]
-    fn encode_fixed(&self, out: &mut [u8]) {
-        self.encode_raw(out);
-    }
+            #[inline]
+            fn decode_fixed(b: &[u8]) -> Result<Self> {
+                Self::decode_raw(b)
+            }
 
-    #[inline]
-    fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
-        self.encode_raw(w.reserve(<Self as Raw>::SIZE));
-        Ok(())
-    }
+            #[inline]
+            fn read(r: &mut Reader<'_>) -> Result<Self> {
+                Self::decode_raw(r.take(<Self as Raw>::SIZE)?)
+            }
+        }
+
+        impl<$($params)*> NinoWrite for $t {
+            const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+
+            #[inline]
+            fn encode_fixed(&self, out: &mut [u8]) {
+                self.encode_raw(out);
+            }
+
+            #[inline]
+            fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+                self.encode_raw(w.reserve(<Self as Raw>::SIZE));
+                Ok(())
+            }
+        }
+    };
 }
+
+generic_raw!([T: Raw] NinoNullable<T>);
+generic_raw!([T: Raw + Default, const N: usize] [T; N]);
 
 // ---------------------------------------------------------------------- arrays
 

@@ -151,7 +151,7 @@ func nullablesIn(t reflect.Type, depth int) (value, pointer bool) {
 		return av || bv, ap || bp
 	}
 	switch t.Kind() {
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		return nullablesIn(t.Elem(), depth-1)
 	case reflect.Map:
 		return both(t.Key(), t.Elem())
@@ -622,11 +622,19 @@ func checkEncoding(c *codec, e *encoding) error {
 			if c.kind == kRawStruct && len(c.plan.fields) == 0 {
 				return nil // an empty struct
 			}
+		case c.kind == kArray: // one value in the layout
 		case c.rawCapable() || c.kind == kSlot:
 			if e.size != c.size {
 				return fmt.Errorf("%d bytes, the Go type takes %d", e.size, c.size)
 			}
 			return checkRawFields(c, e)
+		}
+	case "repeat":
+		if c.kind == kArray {
+			if n := c.typ.Len(); n != e.size {
+				return fmt.Errorf("%d values, the Go type has %d", e.size, n)
+			}
+			return checkEncoding(c.elem, e.args[0])
 		}
 	case "string":
 		if (c.kind == kString || c.kind == kStringPtr) && !c.utf8 {
