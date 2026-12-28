@@ -59,7 +59,7 @@ namespace Nino.Core.CompilerServices
             public void Write(T value, NinoArrayBufferWriter buffer) => Write<T, TFormatter>(value, buffer);
         }
 
-        /// <summary>Writes with the <c>__Top</c> twin <typeparamref name="TFormatter"/> (<see cref="NinoScratch"/>).</summary>
+        /// <summary>Writes with <typeparamref name="TFormatter"/>, which creates the writer (<see cref="NinoScratch"/>).</summary>
         private readonly struct TopWriter<T, TFormatter> : INinoScratchWriter<T>
             where TFormatter : struct, INinoTopFormatter<T>
         {
@@ -125,7 +125,7 @@ namespace Nino.Core.CompilerServices
             NinoSerializer.Serialize(value, bufferWriter);
 
         /// <summary>
-        /// <see cref="Serialize{T,TFormatter}(in T)"/> with a <c>__Top</c> twin that creates its own writer
+        /// <see cref="Serialize{T,TFormatter}(in T)"/> with a formatter that creates the writer
         /// (<see cref="INinoTopFormatter{T}"/>). The bytes are the same.
         /// </summary>
         // Inlined: the caller calls the out-of-line scratch write directly.
@@ -134,8 +134,8 @@ namespace Nino.Core.CompilerServices
             NinoScratch.ToArray(value, default(TopWriter<T, TFormatter>));
 
         /// <summary>
-        /// <see cref="Serialize{T,TFormatter}(in T, IBufferWriter{byte})"/> with a <c>__Top</c> twin that creates its own
-        /// writer (<see cref="INinoTopFormatter{T}"/>). The bytes are the same.
+        /// <see cref="Serialize{T,TFormatter}(in T, IBufferWriter{byte})"/> with a formatter that creates the writer
+        /// (<see cref="INinoTopFormatter{T}"/>). The bytes are the same.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SerializeTop<T, TFormatter>(in T value, IBufferWriter<byte> bufferWriter)
@@ -154,8 +154,8 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Writes a null class with a presence byte as a whole payload into <paramref name="buffer"/>: the byte alone,
-        /// where a generated <c>__Top</c> twin's <c>Write</c> finds the value null, without calling its writer (a
-        /// writer created and flushed out of line took longer than v3's inlined null, 3.5 ns against 2.6 in
+        /// where a formatter's <see cref="INinoTopFormatter{T}.Write"/> finds the value null, without a writer (one
+        /// created and flushed out of line took longer than v3's inlined null, 3.5 ns against 2.6 in
         /// v4.0.0-rc.10's NullableTest.NinoSerializeNullableObject). Out of line: inlined, its reservation (and the
         /// buffer's growth) nearly doubled every top-level call of such a class (SimpleClass's 88 to 161 bytes).
         /// </summary>
@@ -163,9 +163,10 @@ namespace Nino.Core.CompilerServices
         public static void WriteNull(NinoArrayBufferWriter buffer) => buffer.Reserve(1) = NinoWire.Null;
 
         /// <summary>
-        /// Whether the payload <paramref name="data"/> is a null value (its presence byte 0), where a generated
-        /// <c>__Top</c> twin's <c>Read</c> returns null inline. A method, not the span's indexer in generated code:
-        /// a .NET Framework build of the C# compiler reports the indexer's <c>ref readonly</c> as unsupported (CS0570).
+        /// Whether the payload <paramref name="data"/> is a null value (its presence byte 0), where a formatter's
+        /// <see cref="INinoTopFormatter{T}.Read"/> returns null inline. A method, not the span's indexer in generated
+        /// code: a .NET Framework build of the C# compiler reports the indexer's <c>ref readonly</c> as unsupported
+        /// (CS0570).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool ReadsNull(ReadOnlySpan<byte> data) =>
@@ -183,6 +184,32 @@ namespace Nino.Core.CompilerServices
             default(TFormatter).Serialize(value, ref writer);
             writer.Flush();
             writer.ReleaseReferences();
+        }
+
+        /// <summary>
+        /// <see cref="Write{T,TFormatter}"/> of a sealed class whose body opens no class body, without a depth test:
+        /// the writer is new, so no body is open around it (<see cref="INinoTopFormatter{T}.Write"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteTop<T, TFormatter>(T value, NinoArrayBufferWriter buffer)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            var writer = new Writer(buffer);
+            NinoObject.SerializeTop<T, TFormatter>(value, ref writer);
+            writer.Flush();
+            writer.ReleaseReferences();
+        }
+
+        /// <summary><see cref="WriteTop{T,TFormatter}"/> of a class whose bodies take the same bytes each.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteTopRaw<T, TFormatter>(T value, NinoArrayBufferWriter buffer)
+            where T : class
+            where TFormatter : struct, INinoRawBodyFormatter<T>
+        {
+            var writer = new Writer(buffer);
+            NinoObject.SerializeTopRaw<T, TFormatter>(value, ref writer);
+            writer.Flush();
         }
 
         // Compatibility entry points for older generated interceptors. The ordinary run selects prefetch.
@@ -250,13 +277,52 @@ namespace Nino.Core.CompilerServices
 #endif
 
         /// <summary>
-        /// <see cref="Deserialize{T,TFormatter}(ReadOnlySpan{byte})"/> with a <c>__Top</c> twin that creates its own
-        /// reader (<see cref="INinoTopFormatter{T}.Read"/>).
+        /// <see cref="Deserialize{T,TFormatter}(ReadOnlySpan{byte})"/> with a formatter that creates the reader
+        /// (<see cref="INinoTopFormatter{T}.Read"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T DeserializeTop<T, TFormatter>(ReadOnlySpan<byte> data)
             where TFormatter : struct, INinoTopFormatter<T> =>
             NinoLimits.Untrusted ? NinoUntrusted.Read<T, TFormatter>(data) : default(TFormatter).Read(data);
+
+        /// <summary>
+        /// <see cref="Deserialize{T,TFormatter}(ReadOnlySpan{byte}, ref T)"/> of a sealed class whose body opens no
+        /// class body, without a depth test: the reader is new, so no body is open around it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void DeserializeTop<T, TFormatter>(ReadOnlySpan<byte> data, ref T value)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            if (NinoLimits.Untrusted)
+                NinoUntrusted.Read<T, TFormatter>(data, ref value);
+            else
+                ReadTop<T, TFormatter>(data, ref value);
+        }
+
+        /// <summary>
+        /// Reads a whole payload into a new value, as <see cref="DeserializeTop{T,TFormatter}(ReadOnlySpan{byte},ref T)"/>
+        /// (<see cref="INinoTopFormatter{T}.Read"/>, whose callers tested <see cref="NinoSettings.Untrusted"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T ReadTop<T, TFormatter>(ReadOnlySpan<byte> data)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            T value = null;
+            ReadTop<T, TFormatter>(data, ref value);
+            return value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadTop<T, TFormatter>(ReadOnlySpan<byte> data, ref T value)
+            where T : class
+            where TFormatter : struct, INinoBodyFormatter<T>
+        {
+            var reader = new Reader(data);
+            NinoObject.DeserializeTop<T, TFormatter>(ref reader, ref value);
+            reader.ReleaseReferences();
+        }
 
         /// <summary>
         /// <see cref="NinoDeserializer.Deserialize{T}(ReadOnlySpan{byte})"/> of a value the generator found is copied
@@ -483,7 +549,7 @@ namespace Nino.Core.CompilerServices
             public void Read(ReadOnlySpan<byte> data, ref T value) => Deserialize<T, TFormatter>(data, ref value);
         }
 
-        /// <summary>Reads a new value with the <c>__Top</c> twin <typeparamref name="TFormatter"/> (<see cref="NinoStreams"/>).</summary>
+        /// <summary>Reads a new value with <typeparamref name="TFormatter"/>, which creates the reader (<see cref="NinoStreams"/>).</summary>
         private readonly struct TopReader<T, TFormatter> : INinoStreamReader<T>
             where TFormatter : struct, INinoTopFormatter<T>
         {

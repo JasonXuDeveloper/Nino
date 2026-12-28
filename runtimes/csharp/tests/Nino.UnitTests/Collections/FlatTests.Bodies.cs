@@ -107,7 +107,7 @@ namespace Nino.UnitTests
         }
 
         /// <summary>
-        /// <paramref name="bytes"/> read as <typeparamref name="T"/>[] (the flat kernels) and as
+        /// <paramref name="bytes"/> read as <typeparamref name="T"/>[] (the item loops) and as
         /// <typeparamref name="TTwin"/>[] (generated bodies): both rejected (<see cref="NinoDataException"/>), or both
         /// read to values that write the same bytes. Hostile data reads the same way either way.
         /// </summary>
@@ -178,7 +178,7 @@ namespace Nino.UnitTests
                               news[i].Big == null && news[i].Tag == null, $"new {i}");
 
             var (writes, reads) = Stacks(keyeds);
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatKeyed[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatKeyed[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatKeyed[] read");
             MutationsReadAlike<FlatKeyed, FlatKeyedTwin>(NinoSerializer.Serialize(Keyeds(20)), "keyed");
             MutationsReadAlike<FlatKeyedPoint, FlatKeyedPointTwin>(NinoSerializer.Serialize(Enumerable.Range(0, 20)
@@ -215,7 +215,7 @@ namespace Nino.UnitTests
                 Assert.IsTrue(back[i].Id == olds[i].Id && back[i].Name == olds[i].Name, $"old {i}");
 
             var (writes, reads) = Stacks(tolerants);
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatTolerant[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatTolerant[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatTolerant[] read");
             MutationsReadAlike<FlatTolerant, FlatTolerantTwin>(NinoSerializer.Serialize(Tolerants(20)), "tolerant");
         }
@@ -465,7 +465,7 @@ namespace Nino.UnitTests
 
             var outers = Outers(60).Where(static v => v != null).ToArray();
             var (writes, reads) = Stacks(outers);
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatOuter[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatOuter[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatOuter[] read");
 
             // Into existing elements: nested objects kept where the data has them, a held one dropped for null data.
@@ -491,7 +491,7 @@ namespace Nino.UnitTests
             FlatOuterNodeTwin twin = null;
             for (int i = 0; i < depth; i++)
             {
-                var items = Outers(NinoFlatRuns.MinRun + 1, i).Select(static o => o ?? new FlatOuter()).ToArray();
+                var items = Outers(NinoItemRuns.MinRun + 1, i).Select(static o => o ?? new FlatOuter()).ToArray();
                 node = new FlatOuterNode { Items = items, Next = node };
                 twin = new FlatOuterNodeTwin { Items = items.Select(Twin).ToArray(), Next = twin };
             }

@@ -17,28 +17,31 @@ namespace Nino.Core.CompilerServices
         public static int At(object member) => NinoPrefetch.At(member);
 
 #if NET8_0_OR_GREATER
-        /// <summary>Only generated dispatch entries with eligible cases ask for lookahead.</summary>
+        /// <summary>
+        /// Writes a long run whose objects are scattered with lookahead; false where the caller's own loop writes it.
+        /// Only a base with eligible cases asks. By value, and a call only behind the count's test: a run whose address
+        /// is taken stays in memory in its caller.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryWrite<T, TFormatter>(in NinoRun run, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            run.Count > NinoKind<TFormatter>.DispatchPrefetchThreshold &&
-            NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer);
+            run.Count > NinoKind<TFormatter>.DispatchPrefetchThreshold && TryWriteLong<T, TFormatter>(run, ref writer);
 
-        /// <summary>The dense entry keeps its first reference and count separate for short runs.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, ref Writer writer)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryWriteLong<T, TFormatter>(in NinoRun run, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
-            TryWriteRow<T, TFormatter>(ref first, count, System.IntPtr.Size, ref writer);
+            NinoPrefetch.TryWrite<T, TFormatter>(in run, ref writer);
 
-        /// <summary>Keep the dense run's fields in registers until the long path needs the run.</summary>
+        /// <summary>As <see cref="TryWrite"/> for values in a row, whose run is made only past the count's
+        /// test.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, int stride, ref Writer writer)
+        public static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, bool counted, ref Writer writer)
             where T : class
             where TFormatter : struct, INinoFormatter<T> =>
             count > NinoKind<TFormatter>.DispatchPrefetchThreshold &&
-            NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, stride, ref writer);
+            NinoPrefetch.TryWriteRow<T, TFormatter>(ref first, count, System.IntPtr.Size, counted, ref writer);
 #endif
     }
 }

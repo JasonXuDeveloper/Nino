@@ -12,6 +12,10 @@ namespace Nino.Core
     {
         public NinoDeferrals Deferrals;
 
+        /// <summary>Open bodies of structs and collections that can hold themselves (<see cref="Reader.EnterStruct"/>,
+        /// <see cref="Writer.EnterStruct"/>), which the depth of class bodies adds to.</summary>
+        public int Structs;
+
         // The lowest address the runtime called sufficient, or all ones: before the first, and always without a JIT
         // (Asks). It stays true for the life of the thread, and contexts are cached per thread: only a body deeper
         // than any before asks the runtime again.
@@ -70,6 +74,16 @@ namespace Nino.Core
             return (nuint)(&here);
         }
 
+        /// <summary>
+        /// Whether a class body that cannot be deferred may open below <paramref name="depth"/> open ones where one that
+        /// can would be: up to <see cref="NinoSettings.MaxDepth"/>, <see cref="Structs"/> counted, and where the stack
+        /// has room (this many bodies of a large type take more than a small one has). By value, so that the reader's or
+        /// writer's address reaches no call.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static bool Allows(NinoCallContext context, int depth) =>
+            depth + (context?.Structs ?? 0) < NinoLimits.MaxDepth && NinoDepth.StackLeft();
+
         /// <summary>Hands <see cref="Deferrals"/> back to their cache.</summary>
         protected void ReturnDeferrals()
         {
@@ -90,9 +104,6 @@ namespace Nino.Core
         [ThreadStatic] private static NinoReadContext t_cached;
 
         public NinoReferenceReadTable Refs;
-
-        /// <summary>Open bodies of structs that can hold themselves (<see cref="Reader.EnterStruct"/>).</summary>
-        public int Structs;
 
         public static NinoReadContext Rent() => NinoThreadCache.Take(ref t_cached) ?? new NinoReadContext();
 
@@ -145,9 +156,6 @@ namespace Nino.Core
         [ThreadStatic] private static NinoWriteContext t_cached;
 
         public NinoReferenceWriteTable Refs;
-
-        /// <summary>Open bodies of structs and collections that can hold themselves (<see cref="Writer.EnterStruct"/>).</summary>
-        public int Structs;
 
         public static NinoWriteContext Rent() => NinoThreadCache.Take(ref t_cached) ?? new NinoWriteContext();
 

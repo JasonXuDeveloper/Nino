@@ -37,8 +37,9 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// <see cref="Register{T,TFormatter}"/> for a formatter with a <c>__Top</c> twin, which the regular top-level
-        /// calls write through (see <see cref="INinoTopFormatter{T}"/>).
+        /// <see cref="Register{T,TFormatter}"/> for a formatter whose whole payloads <typeparamref name="TTop"/> writes
+        /// and reads with a writer and a reader of its own (<see cref="INinoTopFormatter{T}"/>; generated code passes
+        /// the formatter itself).
         /// </summary>
         public static void RegisterTop<T, TFormatter, TTop>(int id)
             where TFormatter : struct, INinoBodyFormatter<T>

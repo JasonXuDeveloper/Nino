@@ -123,7 +123,7 @@ internal sealed record MemberModel(
     // Runtime type id of the member type when its built-in formatter is registered for top-level use, else 0.
     int TypeId,
     // The formatter with the generated formatters it is composed of replaced by their shallow twins (see
-    // TypeFacts.ShallowTwin), for shallow bodies; the formatter itself when none has one.
+    // TypeFacts.HasShallow), for shallow bodies; the formatter itself when none has one.
     FormatterRef ShallowFormatter,
     // Whether a new instance (TypeModel.FreshRead) holds null in this member, which a Nino.Core formatter then reads
     // from a null local rather than from the member, and a string is read without (no reuse of an equal string to
@@ -185,7 +185,11 @@ internal sealed record InheritanceModel(
     EquatableArray<string> NinoInterfaces,
     // The closed generic ones among them that generated code can name, with their definitions: a generic base of this
     // assembly dispatches to this type when its type arguments are these (DispatchEmitter).
-    EquatableArray<GenericAncestor> NinoGenericAncestors);
+    EquatableArray<GenericAncestor> NinoGenericAncestors)
+{
+    /// <summary>Whether the type has a <c>[NinoType]</c> base class or interface, which may dispatch to it.</summary>
+    public bool HasNinoBase => NinoBaseClasses.Length + NinoInterfaces.Length != 0;
+}
 
 /// <summary>How the type's bodies nest, and what that lets its formatter skip (see <c>NinoDepth</c>).</summary>
 internal sealed record DepthModel(
@@ -197,8 +201,7 @@ internal sealed record DepthModel(
     // How deep below its own check a value can check the depth (TypeFacts.DepthBound): -1 if it opens no class
     // body, TypeFacts.Unbounded when not known.
     int Bound,
-    // Whether the formatter has a __Shallow twin (TypeFacts.HasShallow; a sealed class whose body nests nothing uses
-    // its __Top twin as that, TypeFacts.ShallowTwin).
+    // Whether the formatter has a __Shallow twin (TypeFacts.HasShallow).
     bool Shallow);
 
 /// <summary>The generated partial of the type itself (accessor class, pool hooks).</summary>
@@ -341,25 +344,11 @@ internal sealed record TypeModel(
     public bool OutOfLineBody => Members.Any(static x => x.Raw == null) || IsCollection;
 
     /// <summary>
-    /// Whether the formatter has a <c>__Top</c> twin for the intercepted top-level calls, whose body is inlined into
-    /// the caller: the caller then owns the reader or writer, which the JIT keeps in registers (passed to the
-    /// out-of-line body, its address keeps every field in memory, zeroed in the prolog and reloaded after each
-    /// store). Only for sealed classes whose small body (at most two members that call formatters) opens no class
-    /// body (one that does passes the reader to that body's call anyway): a large body inlined into every call site
-    /// would use up the JIT's inlining budget there.
-    /// </summary>
-    public bool TopInline => HasTop && InlineBody && Flat is null or { NestOnly: true };
-
-    /// <summary>
-    /// <see cref="TopInline"/> for positional reads, including a positional flat body's single-value read.
-    /// </summary>
-    public bool ReadTopInline => HasTop && InlineBody;
-
-    /// <summary>
     /// Whether the body is small enough to be inlined wherever the formatter is used (at most two members that call
     /// formatters, of at most eight), for a class or struct whose body opens no class body (a struct's is then part
     /// of the loop over an array of it or of its nullable, with the reader or writer in registers: out of line, each
-    /// element passed the address of both). A subtype writing a base's members
+    /// element passed the address of both). A sealed class's whole-payload calls (<see cref="HasTop"/>) then hold the
+    /// body too, with a writer or reader the JIT keeps in registers. A subtype writing a base's members
     /// (through its WriteMembers, or itself for a <see cref="InheritanceModel.SharedBase"/>) keeps its body out of line: inlined into a
     /// dispatch of many subtypes, the bodies would use up its inlining budget.
     /// </summary>
@@ -375,10 +364,10 @@ internal sealed record TypeModel(
         Members.Any(static x => x.Raw == null && x.StructBody == StructBodyKind.OutOfLine);
 
     /// <summary>
-    /// Whether the formatter has a <c>__Top</c> twin: sealed classes whose body opens no class body. With no body
-    /// open around it (the calls that create their reader or writer), such a body is never deferred and counts no
-    /// depth, so the twin skips the depth check and calls the body directly (inlined if <see cref="TopInline"/>,
-    /// else the out-of-line body), also for each element of a built-in collection of it.
+    /// Whether the formatter has calls for a whole payload (<c>INinoTopFormatter</c>), which the interceptors and the
+    /// registry use: sealed classes whose body opens no class body. With no body open around it (these calls create
+    /// their reader or writer), such a body is never deferred and counts no depth, so they skip the depth check and call
+    /// the body directly (inlined if <see cref="InlineBody"/>, else out of line).
     /// </summary>
     public bool HasTop => TypeRules.HasTop(Kind, IsGeneric, TrackReferences, RawStruct, Depth.Nests);
 
@@ -424,41 +413,50 @@ internal sealed record TypeModel(
 
     /// <summary>The members the items of <see cref="Flat"/> index: <see cref="Members"/>, with each value tuple the flat
     /// body takes apart replaced by its items.</summary>
-    public EquatableArray<MemberModel> FlatMembers => Flat is { Parts.Length: > 0 } flat ? flat.Parts : Members;
+    public EquatableArray<MemberModel> FlatMembers => Flat is { Members.Length: > 0 } flat ? flat.Members : Members;
 
-    /// <summary>Whether a polymorphic base's runs write the body through its flat chain (the formatter's
-    /// <c>__WriteDispatchBody</c>).</summary>
+    /// <summary>Whether a polymorphic base writes the body through its flat chain
+    /// (<c>FlatEmitter.DispatchChain</c>).</summary>
     public bool FlatDispatchWrite => Flat is { WriteDispatch: true } flat && (flat.Depth != 0 || !Depth.Nests);
 
     /// <summary>
     /// Whether the runs of a closed generic base write and read the body of a closed type of this definition through its
-    /// flat chain (the formatter's <c>__WriteDispatchBody</c> and <c>__ReadRunItem</c>), as
+    /// flat chain (<c>FlatEmitter.DispatchChain</c> and the formatter's <c>__ReadRunItem</c>), as
     /// <see cref="FlatDispatchWrite"/> for a type without parameters.
     /// </summary>
     public bool ClosedDispatchChain => Flat is { ClosedRunItem: true } &&
-        TypeRules.IsDispatchTarget(Kind, TrackReferences) &&
-        Inheritance.NinoBaseClasses.Length + Inheritance.NinoInterfaces.Length != 0;
+        TypeRules.IsDispatchTarget(Kind, TrackReferences) && Inheritance.HasNinoBase;
 
     /// <summary>Whether the raw body can be addressed as one block of fields.</summary>
     public bool RawBodyFields => RawBody && Members.All(static x =>
         !x.IsProperty && (x.Access != MemberAccess.Partial || !x.ConstructionOnly));
 
     /// <summary>
-    /// Whether the type's runs take the flat kernels: every type with a chain (<see cref="Flat"/>), of the raw bodies
+    /// Whether the type's runs take the item loops: every type with a chain (<see cref="Flat"/>), of the raw bodies
     /// only a sealed class's of fields, whose chain is its blocks. The others write and read a run value by value.
     /// </summary>
     public bool HasFlatHooks => Flat is { NestOnly: false } ||
                                 Flat != null && Kind == FormatterKind.SealedClass && RawBodyFields;
 
     /// <summary>
+    /// Whether a run of the type is read through its chain too (<c>INinoFormatter.ReadRun</c>). Not a sealed class's of
+    /// blocks, values and nullable values alone: its body reads those in field order at one cursor already, and takes
+    /// the loop of the other classes (<see cref="CursorBody"/>). Strings and nested bodies save work in the chain.
+    /// </summary>
+    public bool HasFlatRead => HasFlatHooks && !(Kind == FormatterKind.SealedClass &&
+        Flat is { Generic: false, Format: NinoFormat.Positional } flat &&
+        flat.Items.Any(static item => item.Kind == FlatItemKind.Slot) &&
+        flat.Items.All(static item => item.Kind is not (FlatItemKind.String or FlatItemKind.Utf8 or FlatItemKind.Nested)));
+
+    /// <summary>
     /// Whether every body in a run of a sealed class takes the same number of bytes (its blocks are all of it; a closed
     /// generic type's wherever its runs are flat): the formatter says so with <c>INinoFixedBody</c>.
     /// </summary>
-    public bool FixedRunBody => HasFlatHooks && Kind == FormatterKind.SealedClass &&
-                                (Flat!.NestOnly || Flat.HasGenericRawRunBody);
+    public bool FixedChain => HasFlatHooks && Kind == FormatterKind.SealedClass &&
+                              (Flat!.NestOnly || Flat.HasGenericRawRunBody);
 
     /// <summary>Whether an exact dispatch can try to prove the whole raw body contiguous.</summary>
-    public bool HasDispatchCopyPlan => IsDispatchTarget && !IsGeneric && RawBodyFields &&
+    public bool HasDispatchCopyPlan => IsDispatchTarget && RawBodyFields &&
         Members.All(static member => member.Access is MemberAccess.Direct or MemberAccess.Cast &&
             member.Raw is { IsConstant: true, Read: RawRead.Plain });
 
@@ -482,6 +480,14 @@ internal sealed record TypeModel(
                                                        (x.Traits & FormatterTraits.Flat) != 0);
 
     /// <summary>
+    /// Whether a class's out-of-line write body (<see cref="LocalWriter"/>) is held by Nino.Core's calls
+    /// (<c>NinoOutlined</c>, through <c>INinoOutlinedBody</c>), each with a writer of its own. Not one a flat chain
+    /// writes, whose calls are <c>NinoFlat</c>'s, nor a struct's, which the calls would box.
+    /// </summary>
+    public bool OutlinedBody => LocalWriter && !InlineBody && Flat is not { WriteSingle: true } &&
+                                Kind is FormatterKind.Class or FormatterKind.SealedClass;
+
+    /// <summary>
     /// Whether the out-of-line read body works on a local copy of the reader's data and position, its position written
     /// back at its end, for the reasons of <see cref="LocalWriter"/>. A class's body only where nearly every member
     /// can use the copy; a tolerant one starts and ends each member at a frame the reader keeps.
@@ -489,22 +495,22 @@ internal sealed record TypeModel(
     public bool LocalReadBody => Kind == FormatterKind.Struct ? LocalReader : LocalWriter && !Tolerant;
 
     /// <summary>
-    /// Whether a sealed class's body, inlined into the loop over a collection of it, reads only the reader's data and
-    /// position (<c>INinoCursorBody</c>): the loop then keeps them in registers. Not a type whose runs always take the
-    /// flat kernels, which reach that loop with one value at most.
+    /// Whether a sealed class's body, inlined into the loop over a collection of it, uses only the reader's or
+    /// writer's data and position (<c>INinoCursorBody</c>): the loop then keeps them in registers. Not a type whose
+    /// runs always take the item loops (<see cref="HasFlatRead"/>), which reach that loop with one value at most.
     /// </summary>
     public bool CursorBody => Kind == FormatterKind.SealedClass && Format == NinoFormat.Positional && !Depth.Nests &&
                               !TrackReferences && !RawStruct && !IsCollection && (InlineBody || !OutOfLineBody) &&
-                              (!HasFlatHooks || Flat!.Generic) &&
+                              (!HasFlatRead || Flat!.Generic) &&
                               Members.All(static x => x.Raw != null || (x.Traits & FormatterTraits.Flat) != 0);
 
     /// <summary>
-    /// Whether the <c>__Top</c> twin reads a new value with a reader of its own (see
-    /// <c>INinoTopFormatter.Read</c>), for the reasons of <see cref="LocalWriter"/>'s <c>__WriteTop</c>: the body that
+    /// Whether the whole-payload read of a new value (<c>INinoTopFormatter.Read</c>) is out of line with its reader
+    /// (<c>__ReadTop</c>), for the reasons of <see cref="OutlinedBody"/>'s whole-payload write: the body that
     /// reads a new instance (<c>__ReadBodyInline</c>, or <c>__ReadBodyFreshInline</c> when <see cref="SplitFresh"/>) is
     /// then an inlinable method for the span entry point's reader. Pooled types take new values from the pool first.
     /// </summary>
-    public bool ReadTop => HasTop && !ReadTopInline && LocalReader && !Pooled;
+    public bool ReadTop => HasTop && !InlineBody && LocalReader && !Pooled;
 
     /// <summary>
     /// Whether an out-of-line body reads a new instance in a method of its own (<c>__ReadBodyFresh</c>, see
@@ -575,8 +581,8 @@ internal enum FlatItemKind
 
     /// <summary>
     /// A member whose type is itself flat (<see cref="FlatItem.Nested"/>, non-generic and generated here; a class whose
-    /// body is one raw block too, #452): that type's chain as one item at the member, its generated <c>Nested</c> (a
-    /// struct in place; a class through its element item, its presence byte or type id, then its body).
+    /// body is one raw block too, #452): that type's chain as one item at the member (a struct in place; a class
+    /// through its element item, its presence byte or type id, then its body).
     /// </summary>
     Nested,
 }
@@ -585,9 +591,10 @@ internal enum FlatItemKind
 /// than one only for a block), and whether it is a property reached through its accessors (NinoPropertyAt: never in a
 /// block, never checked at startup).</summary>
 /// <param name="Nested">For <see cref="FlatItemKind.Nested"/>, the member type's generated formatter, whose
-/// <c>__Flat.Nested</c> (and <c>__Fields.Nested</c>, the chain of fields, where it has a startup check) is the body as
-/// one item: a type without type arguments, so the nodes over it stay below the JIT's context complexity (#451).</param>
+/// <c>__Flat</c> (and <c>__Fields</c>, the chain of fields, where it has a startup check) has the body as one item
+/// (FlatEmitter.NestedItem).</param>
 /// <param name="NestedClass">For <see cref="FlatItemKind.Nested"/>, whether the member type is a class.</param>
+/// <param name="NestedSealed">For <see cref="FlatItemKind.Nested"/>, the member type's <see cref="FlatModel.Sealed"/>.</param>
 /// <param name="NestedChecks">For <see cref="FlatItemKind.Nested"/>, whether the member type's body has a startup check
 /// (<see cref="FlatModel.Checks"/>): the chain of blocks nests its blocks, under this body's check, which includes it.</param>
 /// <param name="NestedLocals">For <see cref="FlatItemKind.Nested"/>, the member type's <see cref="FlatModel.Locals"/>.</param>
@@ -596,8 +603,8 @@ internal enum FlatItemKind
 /// <param name="NestedLevels">For <see cref="FlatItemKind.Nested"/>, the member type's <see cref="FlatModel.Levels"/>.</param>
 /// <param name="Automatic">For a property, whether its accessors only load and store (INinoProperty.Automatic).</param>
 internal sealed record FlatItem(FlatItemKind Kind, int Member, int Count, bool Property = false, string Nested = "",
-    bool NestedClass = false, bool NestedChecks = false, int NestedLocals = 0, int NestedWriteLocals = 0,
-    int NestedLevels = 0, bool Automatic = false)
+    bool NestedClass = false, bool NestedSealed = false, bool NestedChecks = false, int NestedLocals = 0,
+    int NestedWriteLocals = 0, int NestedLevels = 0, bool Automatic = false)
 {
     /// <summary>Whether the member's value is a reference (a string, a nested class): a property's local copy is then
     /// NinoReference, never the class itself as a type argument (code shared over classes, Nino.Core's NinoReference).</summary>
@@ -624,7 +631,8 @@ internal readonly record struct FlatPart(FlatItem Item, int Member, bool Whole, 
 /// NinoTolerantItem), or a keyed one (each member NinoKeyItem in the region, NinoEntriesItem): every member
 /// its own item.</param>
 /// <param name="Depth">The class bodies the members nested in the chain open (<see cref="FlatItemKind.Nested"/>), the
-/// element's own not counted: runs that would open one past the inline depth go element by element (NinoFlatRuns).</param>
+/// element's own not counted: runs that would open one past the inline depth go element by element
+/// (NinoItemRuns).</param>
 /// <param name="Levels">The levels of inlining the chain takes, its deepest item's (its groups and its node in the tree
 /// of the chain, FlatRules.Tree, a wrapper each, a nested body's own levels): at most <see cref="FlatRules.MaxItems"/>.</param>
 /// <param name="Sealed">A sealed class: nested, its presence byte (NinoFlat's Sealed), else its type id (Typed).</param>
@@ -637,16 +645,16 @@ internal readonly record struct FlatPart(FlatItem Item, int Member, bool Whole, 
 /// <param name="StableGetters">The chain reads only ordinary fields and non-virtual auto-getters, including nested items.</param>
 /// <param name="ValueTypeArgumentsOnly">Every generic parameter, including a containing type's, requires a value type.</param>
 /// <param name="GenericBlock">A positional sealed class whose fields may form one block in a closed instantiation.</param>
-/// <param name="HasNativeWords">The body or a nested body contains a native integer and uses bounded write fields.</param>
 /// <param name="WriteLocals">What its chain's write adds, counted as <paramref name="Locals"/>: for a polymorphic base's
 /// run loop, which holds the writes of several bodies (DispatchEmitter.CallBodies).</param>
-/// <param name="Parts">Where the body takes value tuples apart (FlatRules.TakeApart), the members with each such tuple
-/// replaced by its items, which <see cref="Items"/> index (<see cref="TypeModel.FlatMembers"/>); else empty.</param>
+/// <param name="Members">Where the body takes value tuples apart (FlatRules.TakeApart), the members with each such
+/// tuple replaced by its items, which <see cref="Items"/> index (<see cref="TypeModel.FlatMembers"/>); else
+/// empty.</param>
 internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType = false, bool Generic = false,
     NinoFormat Format = NinoFormat.Positional, int Depth = 0, int Levels = 0, bool Sealed = false, bool NestOnly = false,
     int Locals = 0, bool Net10 = false, bool StableGetters = false, bool ValueTypeArgumentsOnly = false,
-    bool GenericBlock = false, bool HasNativeWords = false, int WriteLocals = 0,
-    EquatableArray<MemberModel> Parts = default)
+    bool GenericBlock = false, int WriteLocals = 0,
+    EquatableArray<MemberModel> Members = default)
 {
     // A raw field body keeps its blocks and the members beside them. Where no two fields are predicted to adjoin, one
     // block of the whole body serves a runtime that lays them out as declared.
@@ -657,7 +665,8 @@ internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType 
     /// <summary>
     /// Whether a single write takes the chain. A nested class needs the formatter's dispatch and depth checks,
     /// including deferral past the inline limit. Generic code shared over class arguments would call each accessor.
-    /// Newly eligible bodies need stable getters because the chain loads a property both to size it and to write it.
+    /// Only a positional closed body may have getters of its own code: that rule is from when a chain loaded a property
+    /// twice, to size it and to write it.
     /// </summary>
     public bool WriteSingle => !ValueType && !NestOnly && Depth == 0 &&
                                (!Generic && Format == NinoFormat.Positional ||
@@ -666,8 +675,8 @@ internal sealed record FlatModel(EquatableArray<FlatItem> Items, bool ValueType 
 
     /// <summary>
     /// Whether a polymorphic base's runs write the body through the chain at their cursor, its type id in the same
-    /// reservation (NinoFlat's WriteDispatchBody; WriteNestedDispatchBody where it nests class bodies, which counts
-    /// their depth once and leaves a value the chain does not take to the formatter).
+    /// reservation (<c>NinoFlat.WriteCase</c>; where it nests class bodies, it counts their depth once and leaves a
+    /// value the chain does not take to the formatter).
     /// </summary>
     public bool WriteDispatch => Depth == 0 ? WriteSingle
         : !ValueType && !NestOnly && !Generic && Format == NinoFormat.Positional && StableGetters;
@@ -727,8 +736,8 @@ internal sealed record FactoryRegistration(string TypeName, string Creator, int 
 // closed generic one's (ClosedGenerics) by the usages. Id: wire id; NameId: hash of the runtime name (by-type
 // lookups), the same unless [NinoFormerName]. Formatter: its generated formatter, or "" when generated by another
 // assembly (then registered by reflection). Concrete: a type that has instances (not an interface or abstract
-// class), so registered with a handler under its id (NinoTypes); Tracked: trackReferences. Top: registered with its __Top
-// twin (TypeModel.HasTop); Fixed: of fixed size (TypeModel.FixedSize). ClosedDispatch: a recognized generic subtype
+// class), so registered with a handler under its id (NinoTypes); Tracked: trackReferences. Top: its whole-payload
+// calls registered (TypeModel.HasTop); Fixed: of fixed size (TypeModel.FixedSize). ClosedDispatch: a recognized generic subtype
 // that can use its local generated formatter through the shallow dispatch.
 internal sealed record TypeRegistration(string TypeName, string Formatter, int Id, int NameId, bool Concrete,
     bool Tracked, bool Top = false, bool Fixed = false, DispatchEntry? ClosedDispatch = null);
@@ -758,9 +767,8 @@ internal sealed record TopLevelCall(UsageRegistration? Usage, InterceptedCall? I
 /// <see cref="Method"/> with the type arguments <see cref="TypeName"/> and, unless empty, <see cref="Formatter"/>,
 /// and the arguments <see cref="Arguments"/> (<see cref="Call"/>). Calls with the same signature and call share one
 /// interceptor. <see cref="Inlinable"/>: the call creates its own reader or writer, so no class body is open around
-/// <see cref="Formatter"/>: the call then uses the <c>__Top</c> twin (<see cref="TypeModel.HasTop"/>) of the
-/// formatter, or of the element formatters of a built-in collection (<c>List&lt;Small&gt;</c>,
-/// <c>Dictionary&lt;int, Small&gt;</c>), whose elements are read and written there too.
+/// <see cref="Formatter"/>: the call then uses the formatter's whole-payload calls (<see cref="TypeModel.HasTop"/>), and
+/// the <c>__Shallow</c> twin of a formatter that has one, or of the element formatters of a built-in collection.
 /// </summary>
 internal sealed record InterceptedCall(string Signature, string Method, string TypeName, FormatterRef? Formatter,
     string Arguments, string Location, bool Inlinable = false, string Where = "", bool UnmanagedArray = false)
@@ -776,10 +784,11 @@ internal sealed record InterceptedCall(string Signature, string Method, string T
 // A type in the per-assembly subtype dispatch: a base (DispatchesSubtypes: a root, IsBase, or a class below one,
 // Middle), a target (IsDispatchTarget), or both. TypeParameterList: a generic base's (TypeModel.TypeParameterList), ""
 // otherwise. RawBody: the target's body is one raw block (TypeModel.RawBody), FixedBody: another body of a known size
-// (TypeModel.FixedBody); SizedBody: either, written with its type id in one reservation. WindowWrite: a run writes
-// another body in its cursor's window (its formatter's __WriteDispatchBody). FlatRuns: a root's run loop hands the type's
-// runs to the flat kernels (DispatchEmitter.EmitRunSplit): flat and not NestOnly, whose cases are one copy with the type
-// id and stay in the loop. CursorRead: how a run reads a body of fixed size
+// (TypeModel.FixedBody); SizedBody: either, written with its type id in one reservation. WriteChain: the class of the
+// formatter whose chain writes another body at the loop's cursor (FlatEmitter.DispatchChain), or "". WindowWrite: the
+// formatter writes one with a raw sequence into the bytes behind the cursor (__WriteWindow). FlatRuns: a root's
+// run loop hands the type's runs to the item loops (NinoFlat.TakesRun): flat and not NestOnly, whose
+// cases are one copy with the type id and stay in the loop. CursorRead: how a run reads a body of fixed size
 // (BodyEmitter.CursorReadOf), or null; ChainRead: whether it reads another through its flat chain
 // (FlatEmitter.ReadsRunItem). RunDepth: the class bodies an item of a run opens that its read does not count.
 internal sealed record DispatchEntry(string TypeName, string FormatterName, string TypeParameterList, int TypeId,
@@ -796,6 +805,8 @@ internal sealed record DispatchEntry(string TypeName, string FormatterName, stri
     public bool CopyRead => CopyPlan && Sealed && CursorRead != null;
 
     public bool SizedBody => RawBody || FixedBody;
+
+    public string WriteChain { get; init; } = "";
 
     /// <summary>
     /// A closed generic subtype whose type arguments are all value types: its definition (global name, as the

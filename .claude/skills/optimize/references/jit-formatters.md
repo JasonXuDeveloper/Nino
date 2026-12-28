@@ -154,13 +154,13 @@ All of #348, against main 94bbf9f15. Times are local Arm64 cycles over main's on
 x64 listings, instructions and stack accesses. x64 times unmeasured.
 
 - Write a `Tuple` (a class) of strings and fixed items with one capacity check for all its items and a local cursor:
-  its null test first, growth out of line through a writer of its own (`WriteGrown`), so the caller's writer never goes
-  by reference to a call. Evidence, into a reused buffer: `Tuple<int, string>` 0.52 / 0.53 / 0.47, with a `Guid` 0.38 /
+  its null test first, growth out of line by value (`Writer.GrowAt`), so the caller's writer never goes by reference to
+  a call. Evidence, into a reused buffer: `Tuple<int, string>` 0.52 / 0.53 / 0.47, with a `Guid` 0.38 /
   0.39 / 0.48, seven items 0.29 / 0.32 / 0.87; the first went from 276 instructions and 26 stack accesses in two
   methods to 137 and 9 in one.
-- Write a run of them with that write inlined in the plain loop, never through the string run kernels. Evidence, 32
+- Write a run of them with that write inlined in the plain loop, never through the item loops. Evidence, 32
   `Tuple<int, string>`: an array took 0.41 / 0.44 / 0.44, a list or an array held by a class 0.29 to 0.52. Declared an
-  item of the kernels, an array took 0.69 / 0.92 / 0.74, the held list 2.96 / 3.16 / 3.17 and the held array 3.69 /
+  item of those, an array took 0.69 / 0.92 / 0.74, the held list 2.96 / 3.16 / 3.17 and the held array 3.69 /
   1.90 / 2.21.
 - Read one through a local cursor too, and test for the block before the cursor, for item by item last. Why the order:
   where the block's test folds only after the import, the calls of the branch in front of it are inlined first and take

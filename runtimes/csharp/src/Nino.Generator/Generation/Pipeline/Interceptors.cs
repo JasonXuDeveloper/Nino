@@ -96,7 +96,7 @@ internal static class Interceptors
     /// <summary>
     /// The interceptor of <paramref name="invocation"/>: a call to the <c>NinoDirect</c> method
     /// <paramref name="target"/> with <paramref name="formatter"/> (none when null), passing the arguments on. Only
-    /// a call to the method of the same name or a fresh nullable read may use the <c>__Top</c> twins
+    /// a call to the method of the same name or a fresh nullable read creates its writer or reader
     /// (<see cref="InterceptedCall.Inlinable"/>).
     /// </summary>
     private static InterceptedCall? Intercept(GeneratorSyntaxContext ctx, InvocationExpressionSyntax invocation,
@@ -197,16 +197,15 @@ internal static class Interceptors
     }
 
     /// <summary>
-    /// The call of an <see cref="InterceptedCall.Inlinable"/> call with the twins of its formatter
+    /// The call of an <see cref="InterceptedCall.Inlinable"/> call with the shallow twins of its formatter
     /// (<see cref="FormatterRef.WithTwins"/>): the formatter itself, or the element formatters it is composed of (type
     /// arguments of built-in collection, nullable and tuple formatters). Those are called with no class body open, as
     /// the formatter is, since only generated bodies open one and generated formatters take no formatter type
-    /// arguments; and a <c>__Top</c> twin writes and reads the same bytes as its formatter wherever no class body is
-    /// open (its body opens none), a <c>__Shallow</c> twin wherever its nesting bound stays below
-    /// <c>NinoDepth.Inline</c> (<see cref="TypeFacts.DepthBound"/>), which it does with none open. A write of a
-    /// formatter that has a <c>__Top</c> twin goes through <c>NinoDirect.SerializeTop</c>, which hands the twin the
-    /// buffer to create its writer in (<c>INinoTopFormatter</c>), and a read of a new value through
-    /// <c>NinoDirect.DeserializeTop</c>, which hands it the data to create its reader on.
+    /// arguments; and a <c>__Shallow</c> twin writes and reads the same bytes as its formatter wherever its nesting
+    /// bound stays below <c>NinoDepth.Inline</c> (<see cref="TypeFacts.DepthBound"/>), which it does with none open. A
+    /// write of a formatter with whole-payload calls (<see cref="TypeModel.HasTop"/>, <paramref name="tops"/>) goes
+    /// through <c>NinoDirect.SerializeTop</c>, which hands it the buffer to create its writer in, and a read of a span
+    /// or of a new value through <c>NinoDirect.DeserializeTop</c>.
     /// </summary>
     private static string WithTopCall(InterceptedCall c, HashSet<string> tops, HashSet<string> shallow)
     {
@@ -215,11 +214,12 @@ internal static class Interceptors
             : c.Method switch
         {
             "Serialize" => "SerializeTop",
-            // Deserialize(data) returning a new value; not Deserialize(data, ref value), which reads into an instance.
-            "Deserialize" when c.Arguments == "a0" => "DeserializeTop",
+            // Deserialize(data) returning a new value, and Deserialize(span, ref value), which reads into an instance.
+            "Deserialize" when c.Arguments == "a0" ||
+                               c.Arguments == "a0, ref a1" && c.Signature.Contains("ReadOnlySpan") => "DeserializeTop",
             _ => c.Method,
         };
-        var formatter = c.Formatter?.WithTwins(tops, shallow);
+        var formatter = c.Formatter?.WithTwins(shallow);
         if (c.UnmanagedArray && formatter is { Name: TypeNames.Core + "ArrayFormatter", Args.Length: 2 })
         {
             string? arrayMethod = (method, c.Arguments) switch
@@ -263,12 +263,13 @@ internal static class Interceptors
         var tops = GeneratedNames(top);
         var shallow = GeneratedNames(shallowTwins);
         string scope = fileLocal ? "file" : "internal";
-        // Bound the initial reserve since many locations can share the same rendered call.
-        var callText = new Dictionary<(string Method, string Type, FormatterRef? Formatter, string Arguments, bool Inlinable), string>(
+        // Bound the initial reserve since many locations can share the same rendered call. The key holds the signature,
+        // not the arguments: a span and a sequence are both passed as "a0" and take different methods (WithTopCall).
+        var callText = new Dictionary<(string Signature, string Method, string Type, FormatterRef? Formatter, bool Inlinable), string>(
             System.Math.Min(calls.Length, 256));
         string RenderCall(InterceptedCall call)
         {
-            var key = (call.Method, call.TypeName, call.Formatter, call.Arguments, call.Inlinable);
+            var key = (call.Signature, call.Method, call.TypeName, call.Formatter, call.Inlinable);
             if (!callText.TryGetValue(key, out string? text))
             {
                 text = call.Inlinable ? WithTopCall(call, tops, shallow) : call.Call;

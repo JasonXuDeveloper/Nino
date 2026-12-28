@@ -178,7 +178,7 @@ public struct AnsiCharInt { public char A; public bool B; public int C; }
 
 /// <summary>
 /// Every shape above as a member of a [NinoType]: the generator's raw members, or their formatters. Not sealed: a sealed
-/// class's __Top twin indexes a ReadOnlySpan, which stock Mono's class library (the net472 build) cannot compile (CS0570).
+/// class's top-level read indexed a ReadOnlySpan, which stock Mono's class library (the net472 build) cannot compile (CS0570).
 /// </summary>
 [NinoType]
 public class LayoutHolder

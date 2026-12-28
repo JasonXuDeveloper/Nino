@@ -79,52 +79,82 @@ namespace Nino.Core.CompilerServices
             return BitConverter.IsLittleEndian ? tag | ((ulong)payload << 32) : ((ulong)tag << 32) | payload;
         }
 
-        /// <summary>Writes a checked contiguous body, or reports that its generated body is needed.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool TryWriteMappedCopy(object value, (int Body, int Id) known, ref NinoWriteCursor cursor,
-            ref Writer writer)
+        /// <summary>
+        /// The cases of a base whose value's type <see cref="WriteMap"/> finds: a copy by its plan, or the body of the
+        /// ordinal it has.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public readonly struct Mapped<TCases> : INinoWriteCases where TCases : struct, INinoMappedCases
         {
-            if (known.Body >= 0)
-                return false;
-            WriteCopy(value, known.Id, known.Body, BodyLength(known.Body),
-                ref NinoWriteCursor.Reserve(CopyWidth(known.Body), ref cursor, ref writer));
-            return true;
+            private readonly WriteMap _map;
+
+            /// <summary>The cases of <paramref name="map"/>.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Mapped(WriteMap map) => _map = map;
+
+            /// <inheritdoc/>
+            public int WriteSpace => Math.Max(default(TCases).WriteSpace, _map.LongestCopy);
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Write(object value, ref NinoWriteCursor cursor, int at, ref Writer writer)
+            {
+                var known = _map.Find(value);
+                if (known.Body >= 0)
+                    return default(TCases).WriteBody(known.Body, value, ref cursor, at, ref writer);
+                WriteCopy(value, known.Id, known.Body, BodyLength(known.Body), ref cursor.At(at));
+                return at + CopyWidth(known.Body);
+            }
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int WriteOther(object value, ref NinoWriteCursor cursor, int at, ref Writer writer) =>
+                default(TCases).WriteBody(0, value, ref cursor, at, ref writer);
         }
 
-        /// <summary>Writes a run without keys or free entries through the table of its base's types.</summary>
-        public static void WriteMappedRun<TCases>(WriteMap.Table table, NinoRun run, ref Writer writer)
-            where TCases : struct, INinoWriteCases
+        /// <summary>Writes the values of a base through the table of its types.</summary>
+        // Not inlined: a mapped run is long enough for a call, and what it hands on takes the stack.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void WriteRun<TCases>(WriteMap map, in NinoRun run, ref Writer writer)
+            where TCases : struct, INinoMappedCases
         {
-            if (BodyLength(table.UniformPlan) == sizeof(int))
+            var cases = new Mapped<TCases>(map);
+            if (!IsRow(in run))
             {
-                WriteMappedWords<TCases>(in table, in run, ref writer);
+                WriteEntries(cases, in run, ref writer);
                 return;
             }
-            if (!table.HasBodies || WritesCopies(in table, in run))
+            if (BodyLength(map.UniformPlan) == sizeof(int))
             {
-                int left = NinoUnsafe.Is64Bit && table.OverlappingWords
-                    ? WriteCopyRun<TCases, OverlappingWidth>(in table, in run, ref writer)
-                    : WriteCopyRun<TCases, VariableWidth>(in table, in run, ref writer);
-                if (left == 0)
-                    return;
-                nint stride = run.Stride;
-                run = new NinoRun(ref Unsafe.Add(ref run.First, stride * (run.Count - left)), left, run.Stride,
-                    NinoRun.NoKey, NinoRun.AllInUse);
+                WriteMappedWords<TCases>(map, in run, ref writer);
+                return;
             }
-            if (table.Ordinals != null && run.Count >= NinoPrefetch.LongRun &&
-                run.Stride == IntPtr.Size && NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref run.First)))
-                WriteOrdinalRun<TCases>(in table, in run, ref writer);
-            else
-                WritePlannedRun<TCases>(in table, in run, ref writer);
+
+            ref byte first = ref run.First;
+            int count = run.Count;
+            if (!map.HasBodies || WritesCopies(map, in run))
+            {
+                count = NinoUnsafe.Is64Bit && map.OverlappingWords
+                    ? WriteCopyRun<TCases, OverlappingWidth>(map, in run, ref writer)
+                    : WriteCopyRun<TCases, VariableWidth>(map, in run, ref writer);
+                if (count == 0)
+                    return;
+                first = ref Unsafe.Add(ref first, (nint)run.Stride * (run.Count - count));
+            }
+            if (map.HasOrdinals && count >= NinoPrefetch.LongRun &&
+                run.Stride == IntPtr.Size && NinoPrefetch.Scattered(ref Unsafe.As<byte, object>(ref first)))
+                WriteOrdinalRow<TCases>(map, ref first, count, ref writer);
+            else if (count != 0)
+                WriteRow(cases, ref first, count, counted: false, run.Stride, ref writer);
         }
 
         // Whether a mixed base's run starts in the loop of copies.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool WritesCopies(in WriteMap.Table table, in NinoRun run) =>
-            (table.Ordinals != null ? table.HasCopyPlans : table.OverlappingWords) && StartsWithCopyPlans(in table, in run);
+        private static bool WritesCopies(WriteMap map, in NinoRun run) =>
+            (map.HasOrdinals ? map.HasCopyPlans : map.OverlappingWords) && StartsWithCopyPlans(map, in run);
 
         // Mixed bases can contain long runs of their fixed cases.
-        private static bool StartsWithCopyPlans(in WriteMap.Table table, in NinoRun run)
+        private static bool StartsWithCopyPlans(WriteMap map, in NinoRun run)
         {
             const int sample = 8;
             if (run.Count < 4 * sample)
@@ -135,7 +165,7 @@ namespace Nino.Core.CompilerServices
             for (int i = 0; i < sample; i++, item = ref Unsafe.Add(ref item, stride))
             {
                 object value = NinoRun.Value<object>(ref item);
-                if (value == null || table.Find(value).Body >= 0)
+                if (value == null || map.FindPlan(value).Body >= 0)
                     return false;
             }
             return true;
@@ -146,99 +176,26 @@ namespace Nino.Core.CompilerServices
         // Finds the entries of a block of elements before it writes them: scattered objects' cache misses overlap, and
         // each jump's target is known early. The buffer holds slots of the table, never references.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteOrdinalRun<TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
-            where TCases : struct, INinoWriteCases
+        private static void WriteOrdinalRow<TCases>(WriteMap map, ref byte item, int count, ref Writer writer)
+            where TCases : struct, INinoMappedCases
         {
-            ref var first = ref NinoUnsafe.GetArrayDataReference(table.Ordinals);
-            table.GetHash(out ulong multiplier, out nint mask, out bool probes);
-            ref byte item = ref run.First;
-            int count = run.Count;
-            nint stride = run.Stride;
-            Span<int> slots = stackalloc int[OrdinalBlockSize];
-            ref int offsets = ref MemoryMarshal.GetReference(slots);
+            int space = default(TCases).WriteSpace;
+            Span<int> buffer = stackalloc int[OrdinalBlockSize];
+            ref int slots = ref MemoryMarshal.GetReference(buffer);
             var cursor = new NinoWriteCursor(ref writer);
-            while (count > 0)
+            for (; count > 0; count -= OrdinalBlockSize)
             {
                 int block = Math.Min(count, OrdinalBlockSize);
-                ResolveOrdinalBlock(ref item, stride, block, multiplier, mask, ref offsets);
-
-                for (int i = 0; i < block; i++, item = ref Unsafe.Add(ref item, stride))
+                map.FindSlots(ref item, IntPtr.Size, block, ref slots);
+                for (int i = 0; i < block; i++, item = ref Unsafe.Add(ref item, IntPtr.Size))
                 {
+                    cursor.Room(space, ref writer);
                     object value = NinoRun.Value<object>(ref item);
-                    if (value == null)
-                    {
-                        NinoWriteCursor.Null(ref cursor, ref writer);
-                        continue;
-                    }
-
-                    nint handle = CheckedHeader(value);
-                    ref var entry = ref Unsafe.AddByteOffset(ref first, (nint)(uint)Unsafe.Add(ref offsets, i));
-                    int body = entry.Handle == handle
-                        ? entry.Body
-                        : ResolveOrdinalMiss(ref first, handle, multiplier, mask, probes);
-                    if (body == 0 || !default(TCases).TryWriteMappedBody(body, value, ref cursor, ref writer))
-                        WriteOther<TCases>(value, ref cursor, ref writer);
+                    cursor.Advance(value == null
+                        ? WriteNull(ref cursor, 0)
+                        : default(TCases).WriteBody(map.BodyAt(Unsafe.Add(ref slots, i), value), value, ref cursor, 0,
+                            ref writer));
                 }
-                count -= block;
-            }
-            cursor.Back(ref writer);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ResolveOrdinalMiss(ref WriteMap.Entry first, nint handle, ulong multiplier, nint mask,
-            bool probes)
-        {
-            // In a staged run a callback or another thread may have replaced the slot. Resolve the reloaded value.
-            nint slot = WriteMap.Slot(handle, multiplier, mask);
-            ref var entry = ref Unsafe.AddByteOffset(ref first, slot);
-            if (entry.Handle == handle)
-                return entry.Body;
-            if (!probes || entry.Handle == 0)
-                return 0;
-            slot = WriteMap.Table.Probe(ref first, handle, slot, mask);
-            return slot < 0 ? 0 : Unsafe.AddByteOffset(ref first, slot).Body;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ResolveOrdinalBlock(ref byte item, nint stride, int count, ulong multiplier, nint mask,
-            ref int offsets)
-        {
-            for (int i = 0; i < count; i++, item = ref Unsafe.Add(ref item, stride))
-            {
-                object value = NinoRun.Value<object>(ref item);
-                nint handle = value == null ? 0 : CheckedHeader(value);
-                Unsafe.Add(ref offsets, i) = (int)WriteMap.Slot(handle, multiplier, mask);
-            }
-        }
-
-        // Not inlined: next to the other loops of WriteMappedRun the bodies of a large hierarchy used up the JIT's
-        // inlining budget, the cursor's steps behind them became calls and the cursor stayed in memory.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WritePlannedRun<TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
-            where TCases : struct, INinoWriteCases
-        {
-            // Mixed bases keep the ordinals in their entries: no plan, so one jump an element.
-            ref var first = ref (table.Ordinals != null
-                ? ref NinoUnsafe.GetArrayDataReference(table.Ordinals)
-                : ref table.First());
-            var cursor = new NinoWriteCursor(ref writer);
-            ref byte item = ref run.First;
-            // Read once: in a loop this large the JIT leaves the property a call.
-            nint stride = run.Stride;
-            for (int left = run.Count; left > 0; left--, item = ref Unsafe.Add(ref item, stride))
-            {
-                object value = NinoRun.Value<object>(ref item);
-                if (value == null)
-                {
-                    NinoWriteCursor.Null(ref cursor, ref writer);
-                    continue;
-                }
-                var known = table.Find(ref first, HandleOf(value));
-                if (known.Body < 0)
-                    WriteCopy(value, known.Id, known.Body, BodyLength(known.Body),
-                        ref NinoWriteCursor.Reserve(CopyWidth(known.Body), ref cursor, ref writer));
-                else if (known.Body == 0 || !default(TCases).TryWriteMappedBody(known.Body, value, ref cursor, ref writer))
-                    WriteOther<TCases>(value, ref cursor, ref writer);
             }
             cursor.Back(ref writer);
         }
@@ -249,8 +206,8 @@ namespace Nino.Core.CompilerServices
         // Writes a run of copies, and returns how many values it left: more than one in four had a body of another kind,
         // for which the loops of mixed runs do less.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteCopyRun<TCases, TWidth>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
-            where TCases : struct, INinoWriteCases
+        private static int WriteCopyRun<TCases, TWidth>(WriteMap map, in NinoRun run, ref Writer writer)
+            where TCases : struct, INinoMappedCases
             where TWidth : struct
         {
             ref byte item = ref run.First;
@@ -258,60 +215,42 @@ namespace Nino.Core.CompilerServices
             int remaining = run.Count;
             for (int others = 0; ; others++)
             {
-                int left = table.WriteCopyBlock<TWidth>(ref item, stride, remaining, ref writer);
-                if (left == 0 || (table.HasBodies && others > (run.Count - left) / 4))
+                int left = map.WriteCopyBlock<TWidth>(ref item, stride, remaining, ref writer);
+                if (left == 0 || (map.HasBodies && others > (run.Count - left) / 4))
                     return left;
                 item = ref Unsafe.Add(ref item, stride * (remaining - left));
-                WriteMappedOne<TCases>(NinoRun.Value<object>(ref item), in table, ref writer);
+                WriteRow(new Mapped<TCases>(map), ref item, 1, counted: false, stride, ref writer);
                 item = ref Unsafe.Add(ref item, stride);
                 remaining = left - 1;
             }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteMappedWords<TCases>(in WriteMap.Table table, in NinoRun run, ref Writer writer)
-            where TCases : struct, INinoWriteCases
+        private static void WriteMappedWords<TCases>(WriteMap map, in NinoRun run, ref Writer writer)
+            where TCases : struct, INinoMappedCases
         {
             ref byte item = ref run.First;
             nint stride = run.Stride;
             int remaining = run.Count;
-            nint offset = (table.UniformPlan >> 16) & 0x7FFF;
+            nint offset = (map.UniformPlan >> 16) & 0x7FFF;
             var cursor = new NinoWriteCursor(ref writer);
             while (remaining > 0)
             {
                 // Bound any extra space requested ahead of a null, registry case or a short final segment.
                 int count = Math.Min(remaining, 1024);
                 ref byte destination = ref cursor.Room(count * sizeof(ulong), ref writer);
-                int written = count - table.WriteWordBlock(ref item, stride, count, ref destination, offset);
+                int written = count - map.WriteWordBlock(ref item, stride, count, ref destination, offset);
                 cursor.Advance(written * sizeof(ulong));
                 item = ref Unsafe.Add(ref item, stride * written);
                 remaining -= written;
                 if (written != count)
                 {
                     cursor.Back(ref writer);
-                    WriteMappedOne<TCases>(NinoRun.Value<object>(ref item), in table, ref writer);
+                    WriteRow(new Mapped<TCases>(map), ref item, 1, counted: false, stride, ref writer);
                     cursor.Take(ref writer);
                     item = ref Unsafe.Add(ref item, stride);
                     remaining--;
                 }
-            }
-            cursor.Back(ref writer);
-        }
-
-        // Takes the writer, not the loop's cursor, which stays in memory once its address reaches a call.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteMappedOne<TCases>(object value, in WriteMap.Table table, ref Writer writer)
-            where TCases : struct, INinoWriteCases
-        {
-            var cursor = new NinoWriteCursor(ref writer);
-            if (value == null)
-                NinoWriteCursor.Null(ref cursor, ref writer);
-            else
-            {
-                var known = table.Find(value);
-                if (!TryWriteMappedCopy(value, known, ref cursor, ref writer) &&
-                    !default(TCases).TryWriteMappedBody(known.Body, value, ref cursor, ref writer))
-                    WriteOther<TCases>(value, ref cursor, ref writer);
             }
             cursor.Back(ref writer);
         }

@@ -70,6 +70,62 @@ namespace Nino.UnitTests
             Assert.AreEqual((value.A, value.B, value.C, value.D), (read.A, read.B, read.C, read.D));
         }
 
+        /// <summary>Every size of block, each at the odd offset a presence byte gives it and behind a type
+        /// id.</summary>
+        [TestMethod]
+        public void BlocksOfEverySizeKeepTheirBytes()
+        {
+            BlockKeepsItsBytes<FieldBlock20>(20);
+            BlockKeepsItsBytes<FieldBlock24>(24);
+            BlockKeepsItsBytes<FieldBlock28>(28);
+            BlockKeepsItsBytes<FieldBlock32>(32);
+            BlockKeepsItsBytes<FieldBlock36>(36);
+            BlockKeepsItsBytes<FieldBlock44>(44);
+            BlockKeepsItsBytes<FieldBlock48>(48);
+            BlockKeepsItsBytes<FieldBlock52>(52);
+            BlockKeepsItsBytes<FieldBlock64>(64);
+            BlockKeepsItsBytes<FieldBlock68>(68);
+        }
+
+        private static void BlockKeepsItsBytes<T>(int size) where T : FieldBlockSized, new()
+        {
+            var fields = typeof(T).GetFields();
+            Array.Sort(fields, static (a, b) => a.MetadataToken.CompareTo(b.MetadataToken));
+            Assert.AreEqual(size, fields.Length * sizeof(int));
+            var values = new T[] { new T(), null, new T(), new T() };
+            var own = new List<byte>();
+            var based = new List<byte>();
+            int next = 0x01020304;
+            foreach (var value in values)
+            {
+                var body = new List<byte>();
+                foreach (var field in value == null ? Array.Empty<System.Reflection.FieldInfo>() : fields)
+                {
+                    field.SetValue(value, next);
+                    body.AddRange(BitConverter.GetBytes(next));
+                    next = next * 31 + 7;
+                }
+
+                own.Add(value == null ? (byte)0 : (byte)1);
+                own.AddRange(body);
+                if (value != null)
+                    Assert.AreEqual(sizeof(int) + size, NinoSerializer.Serialize<FieldBlockSized>(value).Length);
+                based.AddRange(value == null
+                    ? BitConverter.GetBytes(0)
+                    : NinoSerializer.Serialize<FieldBlockSized>(value)[..sizeof(int)]);
+                based.AddRange(body);
+            }
+
+            byte[] bytes = NinoSerializer.Serialize(values);
+            CollectionAssert.AreEqual(own, new List<byte>(bytes[^own.Count..]), typeof(T).Name);
+            CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(bytes)));
+
+            bytes = NinoSerializer.Serialize<FieldBlockSized[]>(values);
+            CollectionAssert.AreEqual(based, new List<byte>(bytes[^based.Count..]), typeof(T).Name);
+            CollectionAssert.AreEqual(bytes,
+                NinoSerializer.Serialize(NinoDeserializer.Deserialize<FieldBlockSized[]>(bytes)));
+        }
+
         [TestMethod]
         public void PaddedValuesAreNotCopiedAsTheyLie()
         {

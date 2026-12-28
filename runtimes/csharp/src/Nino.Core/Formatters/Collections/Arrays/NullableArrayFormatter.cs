@@ -18,10 +18,14 @@ namespace Nino.Core
     public struct NullableArrayFormatter<[NinoRaw] T> : INinoFormatter<T?[]> where T : unmanaged
     {
         bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
 
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<T?[], NullableArrayFormatter<T>>(run, ref writer);
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<T?[], NullableArrayFormatter<T>>(in run, ref writer);
+
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoRuns.WriteNested<T?[], NullableArrayFormatter<T>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<T?[], NullableArrayFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);

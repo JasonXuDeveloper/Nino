@@ -177,13 +177,9 @@ public class FixedSizeTests
         CheckArrays(static () => FlatTests.Splits(1, 3)[0], 45, static array => NinoSerializer.Serialize(array));
     }
 
-    // With the generated formatter of the elements and with the twin the interceptors name.
-    private static void CheckArrays<T>(Func<T> create, int size, Func<T[], byte[]> direct) where T : class
-    {
-        foreach (string twin in new[] { null, "__Top" })
-            typeof(FixedSizeTests).GetMethod(nameof(CheckArraysOf), BindingFlags.NonPublic | BindingFlags.Static)!
-                .MakeGenericMethod(typeof(T), FlatTests.Formatter<T>(twin)).Invoke(null, new object[] { create, size, direct });
-    }
+    private static void CheckArrays<T>(Func<T> create, int size, Func<T[], byte[]> direct) where T : class =>
+        typeof(FixedSizeTests).GetMethod(nameof(CheckArraysOf), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(typeof(T), FlatTests.Formatter<T>()).Invoke(null, new object[] { create, size, direct });
 
     private static void CheckArraysOf<T, TFormatter>(Func<T> create, int size, Func<T[], byte[]> direct)
         where T : class where TFormatter : struct, INinoFormatter<T>

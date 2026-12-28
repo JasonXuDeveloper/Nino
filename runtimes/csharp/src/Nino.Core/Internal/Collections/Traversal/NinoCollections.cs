@@ -318,8 +318,9 @@ namespace Nino.Core.Internal
         {
             // Elements of a fixed size (NinoKind.Stride, a constant): the length and the block in one reservation, one
             // capacity check where the length and the block would each take one.
+            // The type first: the JIT folds that test while it imports it, and inlines nothing of the arm for a class.
             int block = NinoKind.Stride<T, TFormatter>();
-            if (block > 0)
+            if (typeof(T).IsValueType && block > 0)
             {
                 ref byte elements = ref writer.ReserveCounted(values.Length, block);
                 NinoElements.WriteBlockRange<T, TFormatter>(ref elements, ref MemoryMarshal.GetReference(values),
@@ -327,31 +328,15 @@ namespace Nino.Core.Internal
                 return;
             }
 
-#if NET8_0_OR_GREATER
-#if NET10_0_OR_GREATER
-            if (!System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
-                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter)))
-#else
-            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
-#endif
-            {
-                // Put the length's grow path inside the existing run helper, where it cannot duplicate its call.
-                NinoRuns.WriteStringSpan<TFormatter>(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)),
-                    values.Length, ref writer);
-                return;
-            }
-#endif
-
-            writer.WriteLength(values.Length);
 #if NET10_0_OR_GREATER
             int count = values.Length;
             // AVX-512BW+VL keeps the scalar string path small. On Arm64, inlining the same short spans
             // grew the collection bodies and slowed the MediaContent Quick run (26.90 to 28.82 ns).
             if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported &&
-                count <= NinoRuns.ShortRunLimit && !typeof(T).IsValueType &&
-                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
-                 NinoKind<TFormatter>.Flat && (default(TFormatter).BodyTraits & NinoBodyTraits.Nests) == 0))
+                count <= NinoRuns.ShortRunLimit &&
+                (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter)))
             {
+                writer.WriteLength(count);
                 NinoRuns.WriteLoop<T, TFormatter>(
                     ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), count, Unsafe.SizeOf<T>(),
                     NinoRun.NoKey, NinoRun.AllInUse, ref writer);
@@ -359,7 +344,7 @@ namespace Nino.Core.Internal
             }
 #endif
 
-            NinoRuns.Write<T, TFormatter>(values, ref writer);
+            NinoRuns.WriteCounted<T, TFormatter>(values, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

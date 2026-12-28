@@ -67,6 +67,20 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   fewer from build to build. 1,000 orders read new marked 177, 427 and 226 KB a collection in three builds, a false gap
   of up to 6 % in cycles; once collected, 119, 119 and 125 KB (#587). BenchmarkDotNet collects between its iterations;
   `asm/loop/Program.cs` does not yet.
+- Where a case moves at the same instruction count, time it over many placements of its data before reading its code:
+  allocate a pad of 0 to 16 KB, in steps, before the fixture is made, a process each, and compare the medians. One
+  16-byte load that crosses a page (16 KB on a Mac, 4 KB on x64) costs about 30 cycles, and where it lies differs from
+  build to build. IdleSave's dictionary of 100 entries took 104 or 135 cycles in byte-identical code, 7 % of the whole
+  write; over 16 placements the builds were level (#587).
+- Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
+  other methods of the class first, before reading its code: the addresses of the code decide which random branches
+  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
+  orders (Apple M4).
+- On Arm64, compare the listings before blaming a base's run for 2 to 5 % more instructions: the loop compares method
+  tables, and the JIT forms an address from its neighbour's with one `add` where they lie within 4 KB and with three
+  moves where not. One more interface on each formatter moved the tables from 2,700 to 3,040 bytes apart, and
+  `PolymorphicFooArray` took 71,965 instead of 69,310 instructions in the same code. x64 has one `mov` either way.
 - Time a loop whose round count comes from the data in two processes: one that reads only that size, and one that
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a

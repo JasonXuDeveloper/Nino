@@ -87,10 +87,44 @@ where that is so, and its x64 sizes are listings, not throughput.
   A collection's loop inlined into a body counts too, and no budget covers it: on .NET 8 a body of four strings and a
   `List<string>` passes the limit, `NinoReadCursor.Advance` stays a call, and each string of the list costs about 43
   instructions more (`DeserializeArticles` 247,167 -> 258,841 cycles; .NET 11 is level).
-  Give a chain with a nested body less (`FlatRules.MaxNestedLocals`, 300 and before .NET 10 175): the string kernels
-  write it, and their loop holds an element's write twice (`NinoStringRuns.WriteBounded`), so 295 of these units fit
-  and 354 did not. Evidence: the write of `StackOverflowPage` (`Comment` holds two users) 35,500 -> 31,313 cycles
-  (main 39,806), a class in a class in a class 6,118 -> 4,421 (main 6,734).
+  A nested body takes no lower budget: that was needed (300 units, and 175 before .NET 10) while the write loop held an
+  element's write twice. Since it holds it once (`NinoItemRuns.WriteItems`), the lower limit only split bodies that fit.
+  Evidence: the write of `StackOverflowPage` (`Comment` holds two users) without it, together with the one loop,
+  30,531 -> 26,415 cycles, on .NET 8 37,039 -> 30,217 (main 39,806 on .NET 11).
+  Give such a part one method for new objects and one for held ones, with that a constant in each
+  (`NinoPartCall.ReadNewMembers`, `ReadHeldMembers`): as an argument it was tested before every member, and new
+  objects paid for the comparison with held values. Evidence (100 objects read, .NET 11): 8 strings 14,678 -> 13,204
+  cycles, 12 strings 20,793 -> 19,470, 11 members with 8 strings 16,102 -> 13,657, held ones 0.89 to 0.95; .NET 8 0.86
+  to 1.00. The price is the part's code twice under AOT and IL2CPP.
+  Keep calling the heaviest neighbors: the lightest that bring the body under the limit wrote at 0.98 to 1.02 and read
+  held objects of 8 strings in 1.24, of 11 mixed members in 1.23 times the time.
+- **Step a cursor by its fields behind a body that may use up the locals** (`NinoItemRuns.WriteItems`:
+  `cursor.Cur = ref Unsafe.Add(...)`, `cursor.Avail -= written`), never through its methods there. Why: the JIT inlines
+  in the order of the code, so past the 512 locals above it is the last small helper that stays a call, and a call on
+  the cursor takes its address: it then lies in memory for every element. .NET 8 gets there inside a base's cases
+  (`PolymorphicFooBase`, 20 raw subtypes), .NET 10 and later do not. Evidence (.NET 8, local M4, cycles against the
+  loops before the one loop): `PolymorphicClass` 1.37 -> 0.94, `PolymorphicFooArray` 1.41 -> 0.95,
+  `GenericSealedClassTupleBase` 1.22 -> 0.76, `WideMixedArray` 1.32 -> 1.05. Tried and dropped: the step in front of the
+  item, together with the next element's (`for (int written = 0; ; ...)`), which kept the bases as fast but made one
+  branch and one merged variable more of each round: strings took 1.19 and `StringDictionary` 1.06 of the time on
+  .NET 11.
+- **Take what a call returns into a local before storing it in a struct held by reference**
+  (`var free = Writer.WriteText(...); Free = free;`, `NinoWriteCursor.WriteText`, `WriteUtf8`,
+  `NinoPartCall.UnsafeWrite`). Why: C# evaluates the target of `Free = Call()` first, so the cursor's address lives
+  across the call and .NET 8 keeps the cursor in memory: three trips from a store to its load for each text. .NET 11
+  compiles both forms to the same instructions. Evidence (.NET 8, as above): `RecordArray1000` 2.50 -> 1.10,
+  `StringDictionary` 1.43 -> 0.76, `AsciiWords` 1.73 -> 0.95.
+- **Give a formatter that an item calls the bytes, never the cursor, and have it return whether it wrote a value**
+  (`INinoFormatter<T>.WriteAt(ref byte cursor, int at, in T value, out int size)` in `NinoSlotItem.UnsafeWrite`: a
+  `bool`, the constant size by `out`). Why: .NET 8 does not inline a default interface member, `NinoScalarCursor` has
+  this call in an arm that is dead for an `int`, and that JIT drops the arm only after it chose the locals it keeps in
+  memory: a call on the cursor kept the cursor there in every run of a value beside a string (`WriteItems` of a
+  `Dictionary<int, string>`: 144 instructions with 14 stack accesses -> 172 with 43). Evidence (local M4, cycles
+  against the loops before the one loop): .NET 8 `SimpleClasses` 1.25 -> 1.03, `MixedPairsNullableRaw` 2.64 -> 0.88;
+  `NullableFieldsArray` 0.80 on .NET 11 either way, 0.83 on .NET 8. Tried and dropped: a copy of the cursor for the
+  call (`MixedPairsNullableRaw` 1.49 on .NET 11), the size or 0 returned and tested (`NullableFieldsArray` 1.55 on
+  .NET 8, which follows a returned `bool` through its branch and not a number), the branch inside the shared member
+  write (`NullableFieldsArray` back at 1.00).
 - **Count the levels a wrapper adds to a path that nests**: the JIT inlines at most 20, and a class in a class in a
   class takes the path from a member to its parts three times. Why: two wrappers per class (an entry that only builds
   the cursor, a helper that puts the position back) left the innermost block's copies and checks as calls, about 85
@@ -99,9 +133,9 @@ where that is so, and its x64 sizes are listings, not throughput.
   `Typed` and the generated `Nested`. Probe a change to an item's read with three nested classes, text in the innermost
   one: one nested class shows nothing.
 - Evaluate a sum of constants over a chain's parts once per loop and pass it down (`FixedBytes`, the `space` of
-  `INinoPart.UnsafeWrite`), never again in each group. Why: the JIT folds the sum, but every evaluation leaves about
-  three locals a part behind. Evidence: 100 objects of 8 strings wrote in 7,248 cycles with a sum in every group and
-  in 4,968 with one (local M4).
+  `INinoWriteItem.UnsafeWrite`), never again in each group. Why: the JIT folds the sum, but every evaluation leaves
+  about three locals a part behind. Evidence: 100 objects of 8 strings wrote in 7,248 cycles with a sum in every group
+  and in 4,968 with one (local M4).
 - A branch whose condition is a method call (`RawFormatter.Is`, `NinoBlockCollections.FixedSize`, ...) is compiled and
   inlined even for the types where it is dead, and uses up the budget there. Keep rare or large paths (vector loops,
   element by element loops, string allocation, recycling) out of line (`NoInlining`), with only the common path inline.
@@ -237,6 +271,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   calls `ReadStringOver` with the reader's address whenever `current` may be non-null, so generated code reads a new
   instance's strings with `ReadString()` (`MemberModel.Fresh`): SimpleClass's `__ReadTop` went from 108 stack
   accesses to 10, TolerantClass's from 174 to 10. Look for `Reader:...:this` and `Writer:...:this` calls in a listing.
+  So does a cold call beside a loop: the branch of `NinoRuns.WriteEach` for rows too deep to write inline handed over
+  the loop's own writer and kept its cursor in memory for every element, though it never ran. Give such a path the
+  writer's fields by value and take the position back through the owner (`Writer.WriteDeepRow`), and give a check that
+  only throws the values it reads (`NinoCallContext.Allows(context, depth)`, asked by `EnsureInPlace`): on x64 the loops
+  of Events and RecordArray went from 59 and 63 stack accesses to 24 and 27, a polymorphic class's body from 22 to 8,
+  and Events, 1.35 times the cycles with the writer in memory, back to 1.01. Reads are the same: an array of records
+  took 1.06 of the cycles while the check for a body too deep had the loop's reader by reference (its `Depth`, a
+  constant there, was loaded and compared for every element), and 1.01 with the check by value (local Arm64, .NET 11).
+  Such a check also lets the body stand once behind it (`NinoObject.WriteBody`, `ReadBody`), where an arm for the deep
+  case held it a second time.
   Give each branch of a reading method its own local `Reader`: the position and the bytes left stay in registers only
   while no call in any branch takes that local's address. `NinoDictionary.ReadFormattedEntries` hands its reader to
   `NinoEntries.ReadRun` in one branch and walks the pairs itself in the other: a `Dictionary<int, int[]>` of 1,000
@@ -258,25 +302,23 @@ where that is so, and its x64 sizes are listings, not throughput.
   growth removed all seven stack-reference instructions in the dense loop, including the save and reload of first
   around the 4–7-character pack. Keep these loops behind the established caller boundary: inlining the old driver
   into AppData's Lookups grew stack accesses from 117 to 301.
-  For a dense run of one or two cursor items, take the writer's cursor once and write the items directly through
-  their existing sizing and write operations. Passing those runs to the general loop put the Arm64 Quick
-  `MediaContent` write at 1.09 times the feat baseline in the initial full sweep. After unrolling the two calls,
-  the targeted alternating runs measured 26.84 and 26.79 ns on feat, and 28.40 and 27.45 ns on the revision.
-  Inline reservation sizing for these short runs. Keep `RoomFor` out of line for buffer growth. The two
-  `MediaContent` elements otherwise each called `RoomFor` even with enough buffer space. With sizing
-  inlined, Arm64 Quick measured 26.71 and 26.70 ns against 26.58 and 26.68 ns on feat.
+  Keep the room check inline and only the growth out of line (`NinoWriteCursor.Room`, `Writer.GrowAt`). Evidence:
+  when each run's room was reserved in a call, the Arm64 Quick `MediaContent` write (two strings) took 1.09 times the
+  baseline's time, 28.40 and 27.45 ns against 26.84 and 26.79; with that sizing inline 26.71 and 26.70 against 26.58
+  and 26.68. Short runs had an unrolled write of their own for it, until the one loop took the free space by value.
   Have the dense and sparse loops count their elements and return what is left of the count. Ended by an address, each
   exit divided a byte distance by the stride: twice where that was inlined, in a call where it was not. (Why a count:
   [jit-collections.md](jit-collections.md), "Count the elements of a run that starts inside its entries".)
-  Give a collection's first pass the free space inline too, with the result in a register, and copy the writer only
-  for what is left (`NinoRuns`' `WriteStringsFree`, `NinoDictionary.WriteFree`: raw entries as one block, string
-  pairs through `NinoItems.WriteFree`; bytes left in the low half, elements left in the high half): Players wrote in
+  Give a collection's loop the free space by value and take what is left as its result, both in registers, and grow
+  where the loop stands (`NinoItemRuns.WriteItems`, `WriteLength`; `Writer.UnsafeFree`, `UnsafeSetFree`, `GrowAt`), so
+  no call has the writer's address: an item that calls formatters alone gets the writer by reference. Evidence, from
+  the first form (a first pass by value, a second loop behind a call for the rest): Players wrote in
   0.95-0.97 times main's time (1.19-1.24 before), IntDictionary 0.89-0.99 (1.01-1.07), StringDictionary 0.75 (0.85),
   a class of one `Dictionary<int, int>` 0.98-0.995 (1.15-1.2; local, alternated). Pass a run to the part out of line as
   its fields, never by `in`: an `in` run that reaches a call is address-exposed and every field stays in memory.
   Not retried: the same loop around a flat class's body (measure, check the free space, grow, measure again) to keep
   its fields loaded once spilled the writer's cursor and bytes left to the stack and still loaded each field twice;
-  the JIT reloads a class's fields between `MaxSize` and `WriteAt` even with no call between them (a class of two
+  the JIT reloads a class's fields between a sizing and a write even with no call between them (a class of two
   strings, Tier1 listings).
   The same rule keeps multi-segment input a copy: a `ReadOnlySequence<byte>` read across segments in place would need
   every bounds check to refill the reader out of line instead of throwing (the reader's address in every method that
@@ -284,6 +326,12 @@ where that is so, and its x64 sizes are listings, not throughput.
   position. So the sequence overloads copy data that spans segments once, out of line (to the stack up to 1,024 bytes,
   else a pooled array: `NinoSequences`), and read one segment in place (Nino `d275a71e`). How that copy is sized,
   shared and looped, and the two-segment fast paths: [jit-io.md](jit-io.md), "ReadOnlySequence input and output".
+- Move the writer before the stores of a window whose size is known, store the members behind an array back from the
+  window's end, and copy the array last, so that nothing but the writer lives across the copy
+  (`BodyEmitter.Writes.cs`; #587). Why: the window's address, its free bytes and a running offset, beside the loop's own
+  values, were more than x64's five callee-saved registers. Evidence: an array of `{ long; long; int; long[] }` went
+  from 58 to 54 instructions and from 4 stack accesses to none an element, 9,399 to 7,031 ns on Haswell (LuminPack
+  9,473), 0.77-0.96 of the time before on the runners (run 52116092951).
 - Copy only the cursor into and out of a generated body's local writer or reader (`Writer.CopyCursorTo`,
   `Reader.CopyCursorTo`) where the body touches nothing else: every `TypeModel.LocalWriter` body (flat: raw members
   and `FormatterTraits.Flat` ones) and the local reader of a positional body (a version-tolerant one keeps the full
@@ -486,7 +534,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   73 → 66 (14.9 → 11.6), a class of eight `T?` members 642 → 486 (91 → 69). What is left is that field, still read in
   the present arm only: a trial that read it on every path of `Reader.ReadNullableRaw` took the `DateTime?` in 39 (not
   landed), one that ruled out the 8-byte `T?` by size first the class in 413 (56), but slowed .NET 8 (the bullet
-  above). Time a nullable or optional member this way as well as present from the start.
+  above). Writes were worse off: `NinoLayout<T>` was asked in the present arm alone, so a process whose first objects
+  held only nulls ran the layout's whole plan for every later value, 92 to 98 cycles and about 600 instructions an
+  object of eight `T?` instead of 18 and 128, for good. `Writer.WriteCursorNullableRaw` and its neighbor read the class
+  first (`EnsureLayout`), which costs nothing once compiled (#587). Time a nullable or optional member this way as well
+  as present from the start.
 - List and time a kernel on .NET 8 and 10 too: the benchmarks run on .NET 11 only, and none of these showed there (M4,
   the block kernels):
   - .NET 8: `bool write = typeof(TDirection) == typeof(NinoWrites)` in a local is no constant (43 → 189 cycles for a
@@ -513,7 +565,11 @@ where that is so, and its x64 sizes are listings, not throughput.
   of 32 of them on .NET 8 from 403 to 265 cycles. The list's test for string elements behind such a property spent 300
   inlines on the dead loop in a list of a class with two strings (`ListFormatter.ReadElements`). Where no type tells
   the arms apart, write the call once and choose its arguments (`NinoPropertyAt.UnsafeRead`): a call in each arm counts
-  every method in it twice against the locals.
+  every method in it twice against the locals. In a path that nests, every level pays for its dead arms again: the
+  block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once it is
+  inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls. With
+  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan`, one `WriteNested` a hook and one level
+  less in front of the loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4).
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program
@@ -543,10 +599,12 @@ where that is so, and its x64 sizes are listings, not throughput.
   `f83f31733`, Arm64 FullOpts kept the same write-barrier count in SimpleClass and grew `__ReadBodyFresh`
   from 2,504 to 2,512 bytes. Twelve alternating in-process pairs gave SimpleClass and NullableObjects
   1.035 and 0.989 times the base, with A/A at 1.047 and 0.941. The existing setters already inlined.
-- Keep the slot check in the generated `__ReadBodyFresh` even when its forwarder already proved the slot empty.
+- Keep the slot check in the generated body of a new instance (`__ReadBodyFresh`, or `__ReadBodyFreshInline` where
+  that only calls it) even when its forwarder already proved the slot empty.
   In #355, omitting it for callback-free formatters reduced the Arm64 FullOpts SimpleClass body from 2,872 to
   2,868 bytes. In two local alternating runs against `f8d554873`, NullableObjects took 1.112 and 1.181 times
-  the base time, with bytes and allocations unchanged.
+  the base time, with bytes and allocations unchanged. The method that has the statements needs the branch, for the
+  profile it gets at Tier 0; one that only calls it needs none (`audit-generated-code`, `read-paths.md`).
 - Keep the deferrable allocation inline in `NinoObject.ReadBody` until outlining it improves whole reads. In #355,
   moving it into a `NoInlining` helper that took the reader and slot by reference reduced the Arm64 FullOpts
   `NinoDeserializeMediaContent` entry from 516 to 472 bytes and its formatter body from 1,000 to 944 bytes.

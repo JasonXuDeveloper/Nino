@@ -104,7 +104,7 @@ is read in place through the span call, several are copied once out of line (`Ni
 1,024 bytes (`StackBytes`), else into a pooled array.
 The `Stream` overloads (and `SerializeAsync` / `DeserializeAsync`) are intercepted to `NinoDirect`'s Stream forms,
 which pass the I/O in `NinoStreams` (out of line, the async state machines included) a writer or reader struct that
-names the resolved formatter (its `__Top` twin where it has one): the formatter is called directly, the I/O shared with the regular calls.
+names the resolved formatter: the formatter is called directly, the I/O shared with the regular calls.
 The bytes are the same: formatters are only declared at compile time, so intercepted and regular calls never
 disagree, and `NinoDirect` calls the formatter with no check. Regular calls read the formatter once, on the first use
 of `T`, into a `static readonly` field (`NinoTopFormatter<T>`), so Tier1 code knows its exact class and calls it
@@ -230,35 +230,37 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   (on x64 by default SSE2 and SSE4, chosen at startup), so each intrinsic sits under its own `IsXxxSupported` test
   (Burst error BC1200 otherwise); a CPU without SSSE3 registers none.
   The .NET 8 and 10 builds have no hook (`#if !NET8_0_OR_GREATER`).
-* A sealed class with a small body that opens no class body (at most eight members, one or two of which call
-  formatters) also gets a `__Top` twin of its formatter, whose body is inlined into the caller, so the reader or writer
-  the top-level call creates stays in registers. Calls that create their reader or writer use it, for the type itself
-  and for the elements of a built-in collection of it (`List<Small>`, `Small[]`, `Dictionary<int, Small>`): no class
-  body is open around those either, and the twin writes the same bytes wherever none is. A collection then reads and
-  writes each element inline in its loop, instead of calling the element's body.
-* A struct that is not raw (it holds a string, say) follows the same rule for its body, without a twin: where the
+* The formatter of a sealed class whose body opens no class body also takes a whole payload
+  (`INinoTopFormatter<T>`): `Write(value, buffer)` and `Read(data)` create the writer or reader themselves, so it stays
+  in registers. A small body (at most eight members, one or two of which call formatters) is inlined into the caller,
+  another is held out of line by the method that creates the writer or reader. The bytes are `Serialize`'s, without its
+  test of the depth: no class body is open around a whole payload. The elements of a collection (`List<Small>`,
+  `Small[]`, `Dictionary<int, Small>`) go through the formatter's `Serialize`, a small body inlined in the loop.
+* A struct that is not raw (it holds a string, say) follows the same rule for its body: where the
   body opens no class body it reads and writes on a local copy of the reader and writer, and a small one (the limits
   above) is inlined wherever the formatter is used, so a loop over `Small[]`, `Small?[]` or `List<Small?>` reads and
   writes each element, and the presence byte of a `Small?`, with its position in registers. A struct holding a
   class, another `[NinoType]` or a member with a custom formatter keeps its body out of line.
 * The top-level calls that create their writer (`Serialize(T)` to `byte[]`, to an `IBufferWriter<byte>` that is a
   `NinoArrayBufferWriter`) create it in a method of the formatter (`INinoTopFormatter<T>.Write(value, buffer)`) rather
-  than taking the address of a writer created by the caller. For a twin whose body is not inlined
-  (`__WriteTop`, a `NoInlining` method of the formatter) the writer then stays in registers through the whole body,
-  and the JIT knows it starts empty (no region open, no reference context), so closing regions and releasing
+  than taking the address of a writer created by the caller. For a body that is not inlined (`NinoOutlined.WriteTop`,
+  which a flat class's `NinoFlat.WriteTop` calls with its items) the writer then stays in registers through the whole
+  body, and the JIT knows it starts empty (no region open, no reference context), so closing regions and releasing
   references fold away; a writer whose address is passed to a body is zeroed, stored and loaded back from memory
-  around every call. The regular calls do the same through `NinoFormatterBase<T>.Write` (the cached formatter of a type
-  with a twin is a `TopStructFormatter` registered by `NinoTypes.RegisterTop`). Measured (x64, a
+  around every call. `NinoOutlined` holds the same body (`INinoOutlinedBody.WriteOutlined`, written once in the
+  generated code) for a value behind its presence byte (`Serialize`, the byte written at the body's own cursor) and
+  behind a type id (`WriteBody`). The regular calls do the same through `NinoFormatterBase<T>.Write` (the cached
+  formatter of such a type is a `TopStructFormatter` registered by `NinoTypes.RegisterTop`). Measured (x64, a
   version-tolerant class of five members, two of them inherited, `Serialize(T)` to `byte[]`): 183 → 121
   instructions per call (with the merged region below). netstandard2.1 (span and position) takes the same route.
   The top-level reads of a new value (`Deserialize<T>(data)`) do the same through `INinoTopFormatter<T>.Read(data)`
-  (`NinoDirect.DeserializeTop`, `NinoFormatterBase<T>.Read`): a twin whose body is not inlined reads in `__ReadTop`,
+  (`NinoDirect.DeserializeTop`, `NinoFormatterBase<T>.Read`): a body that is not inlined is read in `__ReadTop`,
   which creates the reader and calls the body that reads a new instance, an inlinable method (`__ReadBodyInline`, or
   `__ReadBodyFreshInline`) that the out-of-line body also calls on its local copy of the reader. Measured (x64, the
   same class, `Deserialize<T>(byte[])`): 220 → 139 instructions per call. Pooled types keep the regular route
   (their new value comes from the pool first). A null value is handled in the inlined `Write` and `Read` themselves
   (`NinoDirect.WriteNull`, a presence byte 0 returned as null), so neither creates a writer or reader out of line
-  for it; `__ReadTop` is static (an instance method out of line takes the twin's address).
+  for it; `__ReadTop` is static (an instance method out of line takes the formatter's address).
 * A version-tolerant body whose first members are raw values (written by the body itself, not by a base's
   `WriteMembers`) reserves the region's length and those members together (`Writer.BeginRegion(size, out
   lengthPosition)`): one capacity check instead of two.
@@ -279,8 +281,9 @@ Generated formatters call Nino.Core directly: `Writer`/`Reader`, the built-in fo
 `NinoFormatterCache`, `NinoActivator`, `NinoRecycler` and `NinoUnsafe`. The types that exist only for generated code
 (and Nino's own packages: Nino.Immutable, Nino.UnityTypes) live in the namespace `Nino.Core.CompilerServices`, folder
 `CompilerServices/`: `NinoObject`, `NinoDirect`, `NinoUnsafe`, `INinoBodyFormatter<T>`, `INinoTopFormatter<T>`,
-`INinoRawBodyFormatter<T>`, `NinoBlockMap` and `NinoBlocks` (the block members of `INinoFormatter<T>`),
-`INinoRawFormatter`, `NinoBodyTraits`, `NinoTypes` (the registry's one call per concrete type), `NinoSubtypes<TBase>`
+`INinoRawBodyFormatter<T>`, `INinoHeadedBody<T>` (the presence byte in a body's first reservation), `NinoOutlined` and
+`INinoOutlinedBody` (the calls that hold a large body), `NinoBlockMap`
+and `NinoBlocks` (the block members of `INinoFormatter<T>`), `INinoRawFormatter`, `NinoBodyTraits`, `NinoTypes` (the registry's one call per concrete type), `NinoSubtypes<TBase>`
 and the `NinoSubtypeHandler` it returns, `[NinoGenerated]`, `INinoRegistry` and `NinoEffectiveSettings`. The name
 says who calls them: user code never needs a `using` for it, generated code names them with `global::`, and a
 namespace of their own keeps them out of completion lists and away from user types of the same name (Nino.AspNetCore's
@@ -362,23 +365,24 @@ generator as well (linked files, `NINO_GENERATOR` switches their namespace):
 * A class whose body is flat (`TypeModel.Flat`, built by `FlatRules`: untracked, raw members, bools, raw `T?`s,
   strings and other generated types whose body is flat (`TypeFacts.Flat`, memoized per compilation; a cycle is not
   flat), at least one string, slot or nested body, or a sealed class of raw fields alone, `TypeModel.HasFlatHooks`;
-  [runtime.md](runtime.md), the flat kernels) writes its runs
+  [runtime.md](runtime.md), the item loops) writes its runs
   through a chain of items (`FlatEmitter`). One value's write takes the chain too, with no member-by-member write body,
   where `FlatModel.WriteSingle` holds: a class that nests no class body and whose body is not one raw block, either
   positional and not generic, or with stable getters (a generic one over value-type arguments only, without a member
   of a type parameter's raw value). Every other flat type keeps its member-by-member write. Version-tolerant and keyed
   chains wrap the members in the region's leaves (keyed accessors also carry `INinoKey`'s literal key), and the run
   hooks pass the depth literal. It emits an accessor struct per member and per block of raw members, one line each
-  (`__M_<Member>`, `__B_<First>`: `Ref(object)` returns the field, `Size` is a literal), a `__Layout` struct, the chain
-  of items once as the base class of `private sealed class __Flat`, and where a block or struct member needs the
-  startup check, `__Fields` (one item per member) and `__Check`. `HasFlat`, `WriteFlat` and `ReadFlat` pick one chain
-  once per call; a sealed class's `WriteBody` calls the chain of fields out of line whatever the body's size
-  (inlined into a dispatch, the chain took the caller's inlining budget; its top-level writes have `__WriteTop`), a
-  small one of a class that is not sealed inline, and `WriteMembers` inline. One value's read (`ReadBody`,
-  `ReadMembers`, the `__Top` twin's) is `BodyEmitter`'s member-by-member read, as for any class; a positional body in
-  a polymorphic base's run is read through the chain at the run's cursor, in a method of its own (`__ReadRunItem`).
-  `FlatModel` is equatable, so an edit elsewhere leaves it cached
-  (`IncrementalGeneratorTests.FlatBodiesFollowTheirMembers`).
+  (`__M_<Member>`, `__B_<First>`: `Ref(object)` returns the field, `Size` is a literal), how the object is made and
+  told from a subtype (`INinoFlatLayout`, which the formatter implements itself), the chain of items once as the base
+  class of `private sealed class __Flat`, and where a block or struct member needs the startup check, `__Fields` (one
+  item per member) and `__Check`. The run hooks (`WriteRun`, `WriteRow`, `ReadRun`) pick one chain once per call. A class that is the root of a hierarchy has them once, from `DispatchEmitter`, the one that
+  knows whether subtypes exist; `FlatEmitter` then gives it `__WriteFlatRun` and `__ReadFlatRun` to call; a sealed
+  class's `WriteBody` calls the chain of fields out of line whatever the body's size (inlined into a dispatch, the chain
+  took the caller's inlining budget; a whole payload has `NinoFlat.WriteTop`), a small one of a class that is not sealed
+  inline, and `WriteMembers` inline. One value's read (`ReadBody`, `ReadMembers`, a whole payload's) is `BodyEmitter`'s
+  member-by-member read, as for any class; a positional body in a polymorphic base's run is read through the chain at
+  the run's cursor, in a method of its own (`__ReadRunItem`). `FlatModel` is equatable, so an edit elsewhere leaves it
+  cached (`IncrementalGeneratorTests.FlatBodiesFollowTheirMembers`).
 * `[assembly: NinoTypeLayout(typeof(T), format, header, trackReferences, raw, typeId, "members", Deferrable = ...)]`
   publishes what the formatter writes (issue #197): whether a body nested past `NinoDepth.Inline` is deferred (the
   formatter's `NinoBodyTraits.Deferrable` trait, which readers in other languages need), and each member as

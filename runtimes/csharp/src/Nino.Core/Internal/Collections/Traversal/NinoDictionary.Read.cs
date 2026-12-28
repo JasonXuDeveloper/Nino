@@ -19,7 +19,7 @@ namespace Nino.Core
         public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
             bool unpublished = false)
         {
-            // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
+            // Pairs holding strings: the item loops, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
             if (CursorPairs)
             {

@@ -36,11 +36,16 @@ namespace Nino.Core.Internal
         /// <summary>Header of the empty string (Latin-1, no chars).</summary>
         public const byte EmptyHeader = 1;
 
-        /// <summary>The most bytes <see cref="Write"/> writes for <paramref name="value"/>.</summary>
+        /// <summary>The longest text whose header takes one byte; so do both counts of its UTF-8.</summary>
+        public const int MediumLength = 63;
+
+        /// <summary>The most bytes <paramref name="value"/> takes.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int MaxSize(string value) =>
             value == null ? 1 : MaxSize(value.Length);
 
+        /// <summary>The room a text of <paramref name="length"/> chars is written into: the most bytes it
+        /// takes.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int MaxSize(int length) =>
             // A string has fewer than 2^30 chars, so this does not overflow.
@@ -48,7 +53,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Bytes reserved past a string's longest form: 12 where a string of up to 16 chars is written as one 16-byte
-        /// store after its one-byte header (AVX-512BW+VL, <see cref="WriteChars"/>), whatever its length.
+        /// store after its one-byte header (AVX-512BW+VL, <see cref="NarrowShort"/>), whatever its length.
         /// </summary>
         private static int ShortSlack
         {
@@ -60,194 +65,54 @@ namespace Nino.Core.Internal
 #endif
         }
 
-        /// <summary>
-        /// Writes <paramref name="value"/> at <paramref name="destination"/>, which has room for
-        /// <see cref="MaxSize"/> bytes. Returns the bytes written.
-        /// </summary>
+        /// <summary>The first char of <paramref name="value"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Write(ref byte destination, string value)
-        {
-            if (value == null)
-            {
-                destination = NullHeader;
-                return 1;
-            }
-
-            return WriteNonNull(ref destination, value, value.Length);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int WriteNonNull(ref byte destination, string value, int length, bool shortText = false) =>
+        public static ref char Chars(string value) =>
 #if NET8_0_OR_GREATER
-            WriteChars(ref destination, ref Unsafe.AsRef(in value.GetPinnableReference()), length, shortText);
+            ref Unsafe.AsRef(in value.GetPinnableReference());
 #else
-            WriteChars(ref destination, ref MemoryMarshal.GetReference(value.AsSpan()), length, shortText);
+            ref MemoryMarshal.GetReference(value.AsSpan());
 #endif
+
+        /// <summary>What a write returns: the free bytes after the first <paramref name="written"/> of the
+        /// <paramref name="available"/> at <paramref name="destination"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Span<byte> Rest(ref byte destination, int available, nuint written) =>
+            MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, written), available - (int)written);
+
+        /// <summary>As <see cref="WriteUtf16"/>, a text of up to <see cref="ShortLength"/> chars. Returns the bytes
+        /// written.</summary>
+        // Its own method, which saves no register but the size: text of another script is often this short.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static nuint WriteShortUtf16(ref byte destination, scoped ref char chars, nuint length)
+        {
+            uint size = (uint)length * sizeof(char);
+            destination = (byte)size;
+            NinoUnsafe.Copy(ref Unsafe.Add(ref destination, 1), ref Unsafe.As<char, byte>(ref chars), size);
+            return size + 1;
+        }
 
         /// <summary>
-        /// Writes the <paramref name="length"/> chars at <paramref name="chars"/> like a string of them, at
-        /// <paramref name="destination"/> (room for <see cref="MaxSize"/> bytes of such a string: the AVX-512 path
-        /// stores 16 bytes after the header whatever the length). Returns the bytes written.
+        /// Writes a text with a char above U+00FF at <paramref name="destination"/>, the first of
+        /// <paramref name="available"/> free bytes, which hold it. Returns those after it.
         /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int WriteChars(ref byte destination, ref char chars, int length) =>
-            WriteChars(ref destination, ref chars, length, shortText: false);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int WriteChars(ref byte destination, ref char chars, int length, bool shortText)
-        {
-            // Up to 16 chars (7 without vectors: most names, ids and keys) inline, with a one-byte header; longer
-            // text (a one-byte header up to 63 chars) out of line. The tests are the ones the narrowing took before
-            // the header had one size, in the same order, so the header adds no branch.
-            nuint n = (uint)length;
-            ref byte body = ref Unsafe.Add(ref destination, 1);
-#if NET10_0_OR_GREATER
-            // AVX-512BW+VL: every length up to 16 in one path (a masked load of exactly the chars, a 16-byte store into
-            // the reservation), everything else behind one call: a class writing four short strings took 1,471 bytes of
-            // code instead of 2,619 (vectors-strings.md, "Narrowing (writes)").
-            if (System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported)
-            {
-                if (shortText || n <= 16)
-                {
-                    var v = LoadMasked16(ref chars, n);
-                    if ((v & Vector256.Create(NotLatin1)) == Vector256<ushort>.Zero)
-                    {
-                        StoreNarrow16(ref body, v);
-                        destination = (byte)(length * 2 + 1);
-                        return 1 + length;
-                    }
-
-                    return WriteUtf16(ref destination, ref chars, length);
-                }
-
-                return WriteOver16(ref destination, ref chars, length);
-            }
-#endif
-#if NET8_0_OR_GREATER
-            if (Vector128.IsHardwareAccelerated && n >= 8)
-            {
-                if (!shortText && n > 16)
-                {
-                    if (Vector256.IsHardwareAccelerated && (uint)(length - 32) < 32)
-                        return WriteMedium256(ref destination, ref chars, n);
-                    return WriteLong(ref destination, ref chars, length);
-                }
-                if (!Narrow8To16(ref Unsafe.As<char, ushort>(ref chars), ref body, n, NotLatin1))
-                    return WriteUtf16(ref destination, ref chars, length);
-            }
-            else
-#endif
-            {
-                if (n >= 8)
-                    return WriteLong(ref destination, ref chars, length);
-                if (!NarrowSmall(ref chars, ref body, n, NotLatin1))
-                    return WriteUtf16(ref destination, ref chars, length);
-            }
-
-            destination = (byte)(length * 2 + 1);
-            return 1 + length;
-        }
-
-        // More than 16 chars (7 without vectors), up to 63: a header of one byte, written after the chars are narrowed
-        // straight to where they go, as before the header had several sizes. Longer text in a method of its own, so the
-        // header's size is not a value kept across the narrowing here.
+        // A narrowed prefix is overwritten. Out of line: Copy of a size not known in advance takes all its branches,
+        // which inlined grew every method writing a string by 300 to 600 bytes of code.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteLong(ref byte destination, ref char chars, int length)
-        {
-            if (length > 63)
-                return WriteLonger(ref destination, ref chars, length);
-#if NET8_0_OR_GREATER
-            bool narrowed = Vector128.IsHardwareAccelerated
-                ? NarrowMedium(ref Unsafe.As<char, ushort>(ref chars), ref Unsafe.Add(ref destination, 1), (uint)length,
-                    NotLatin1) == length
-                : Narrow(ref chars, ref Unsafe.Add(ref destination, 1), (uint)length);
-            if (!narrowed)
-            {
-                // 33 to 63 chars: 66 to 126 bytes.
-                if (NinoUnsafe.IsArm64Short((uint)length * sizeof(char)))
-                {
-                    int bytes = length * sizeof(char);
-                    destination = (byte)bytes;
-                    NinoUnsafe.CopyArm64Short(ref Unsafe.Add(ref destination, 1),
-                        ref Unsafe.As<char, byte>(ref chars), (uint)bytes);
-                    return bytes + 1;
-                }
-
-                return WriteUtf16(ref destination, ref chars, length);
-            }
-#else
-            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, 1), (uint)length))
-                return WriteUtf16(ref destination, ref chars, length);
-#endif
-            destination = (byte)(length * 2 + 1);
-            return 1 + length;
-        }
-
-#if NET10_0_OR_GREATER
-        // The AVX-512 path's call for more than 16 chars, one call deep as WriteChars' own dispatch is. 17 to 31 chars:
-        // the first 16 and the last 16 (overlapping), as Narrow8To16 does with 8.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteOver16(ref byte destination, ref char chars, int length)
-        {
-            if (length < 32)
-            {
-                ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-                var first = Vector256.LoadUnsafe(ref source);
-                var last = Vector256.LoadUnsafe(ref source, (uint)length - 16);
-                if (((first | last) & Vector256.Create(NotLatin1)) != Vector256<ushort>.Zero)
-                    return WriteUtf16(ref destination, ref chars, length);
-                StoreNarrow16(ref Unsafe.Add(ref destination, 1), first);
-                StoreNarrow16(ref Unsafe.Add(ref destination, length - 15), last);
-                destination = (byte)(length * 2 + 1);
-                return 1 + length;
-            }
-
-            if (length <= 63)
-                return WriteMedium256Inline(ref destination, ref chars, (uint)length);
-            return WriteLonger(ref destination, ref chars, length);
-        }
-#endif
-
-#if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteMedium256(ref byte destination, ref char chars, nuint length) =>
-            WriteMedium256Inline(ref destination, ref chars, length);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int WriteMedium256Inline(ref byte destination, ref char chars, nuint length)
-        {
-            ref ushort source = ref Unsafe.As<char, ushort>(ref chars);
-            ref byte body = ref Unsafe.Add(ref destination, 1);
-            if (!TryNarrow32(ref source, ref body, 0) ||
-                (length != 32 && !TryNarrow32(ref source, ref body, length - 32)))
-                return WriteUtf16(ref destination, ref chars, (int)length);
-
-            destination = (byte)(length * 2 + 1);
-            return 1 + (int)length;
-        }
-#endif
-
-        // 64 chars or more: the header's size depends on the length only (2n and 2n + 1 take as many bytes).
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteLonger(ref byte destination, ref char chars, int length)
-        {
-            uint header = (uint)length * 2;
-            int start = HeaderSize(header);
-            if (!Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
-                return WriteUtf16(ref destination, ref chars, length);
-            WriteHeader(ref destination, header + 1);
-            return start + length;
-        }
-
-        // Not Latin-1: the narrowed prefix is overwritten. Out of line: Copy of a size not known in advance takes all
-        // its branches, which inlined grew every method writing a string by 300 to 600 bytes of code.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteUtf16(ref byte destination, ref char chars, int length)
+        public static Span<byte> WriteUtf16(ref byte destination, int available, scoped ref char chars,
+            int length)
         {
             int start = WriteHeader(ref destination, (uint)length * 2);
-            NinoUnsafe.Copy(ref Unsafe.Add(ref destination, start), ref Unsafe.As<char, byte>(ref chars),
-                (uint)length * sizeof(char));
-            return start + length * sizeof(char);
+            ref byte body = ref Unsafe.Add(ref destination, start);
+            ref byte source = ref Unsafe.As<char, byte>(ref chars);
+            uint size = (uint)length * sizeof(char);
+#if NET8_0_OR_GREATER
+            if (NinoUnsafe.IsArm64Short(size))
+                NinoUnsafe.CopyArm64Short(ref body, ref source, size);
+            else
+#endif
+                NinoUnsafe.Copy(ref body, ref source, size);
+            return Rest(ref destination, available, (uint)start + size);
         }
 
         /// <summary>Marker of a header of three bytes: a <c>ushort</c> from 0x80 to 0xFFFF follows.</summary>
