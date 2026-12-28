@@ -126,6 +126,11 @@ reusing is written down before the task ends, in the same series of commits as t
   numbers, the commit): "Mark every small helper a read path calls `AggressiveInlining` ... `NinoLanes.Paired` stayed a
   call per load: AVX2 writes took twice as long". Extend the bullet that already covers it rather than adding a second;
   a rule that turned out wrong is corrected or removed, not contradicted further down.
+- **When**: as soon as a trap is understood, before going on with the task, without being asked (the owner's rule,
+  2026-12-29: "遇到坑就应该更新skill之类的"). A trap is anything that cost a second try: a wrong result believed, a rule
+  lost in a refactor, a command that failed quietly, a slowdown and its cause. First check whether a skill already had
+  the rule: if it did and did not run, fix its triggers, and if it was read and missed, make the rule plainer. Then say
+  the words that should have brought it up to the prompt hook and see that they do.
 - **Tell the owner** in the report which skill gained what.
 
 ### Keep the skills consistent
