@@ -122,7 +122,7 @@ Collections/                the collection formatters, a folder per kind:
     UnmanagedArrayFormatter.cs contiguous unmanaged arrays
     NullableArrayFormatter.cs raw T?[] at a fixed stride
     ArraySegmentFormatter.cs array segment read and write
-    MultiDim.cs              multidimensional array shape and lengths
+    MultiDim.cs              multidimensional arrays: shape and lengths, the first element, which array a read keeps
     BitArrayFormatter.cs     bit-packed arrays
   Sequences/
     ListFormatters.cs        general, unmanaged block and raw nullable lists

@@ -133,42 +133,26 @@ namespace Nino.Core
                 NinoThrow.InvalidLength(longest);
         }
 
-        /// <summary>
-        /// The first element of a non-empty <c>T[,]</c>, whatever its lower bounds. Elements are contiguous, so
-        /// a write or a reuse read walks them from here without indexing.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,] array)
-        {
+        /// <summary>The first element of an array that is not empty, whatever its lower bounds: the others follow it in
+        /// row-major order.</summary>
 #if NET8_0_OR_GREATER
-            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
+        /// <remarks>The runtime's check that an array of references holds <typeparamref name="T"/> itself is not made:
+        /// see <see cref="Reusable{TArray,T}"/>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(Array array) =>
+            ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
 #else
-            return ref array[array.GetLowerBound(0), array.GetLowerBound(1)];
-#endif
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(T[,] array) => ref array[array.GetLowerBound(0), array.GetLowerBound(1)];
 
-        /// <summary>The first element of a non-empty <c>T[,,]</c>, whatever its lower bounds.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,,] array)
-        {
-#if NET8_0_OR_GREATER
-            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-            return ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2)];
-#endif
-        }
+        public static ref T First<T>(T[,,] array) =>
+            ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2)];
 
-        /// <summary>The first element of a non-empty <c>T[,,,]</c>, whatever its lower bounds.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,,,] array)
-        {
-#if NET8_0_OR_GREATER
-            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-            return ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2),
-                array.GetLowerBound(3)];
+        public static ref T First<T>(T[,,,] array) =>
+            ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2), array.GetLowerBound(3)];
 #endif
-        }
 
         /// <summary>
         /// Copies <paramref name="items"/> into the elements of a multidimensional array starting at
@@ -186,13 +170,17 @@ namespace Nino.Core
                 Unsafe.Add(ref first, i) = items[i];
         }
 
-        /// <summary>Whether <paramref name="array"/> is not null and of <paramref name="shape"/>.</summary>
+        /// <summary>Whether a value of <paramref name="shape"/> is read into <paramref name="array"/>: it has these
+        /// lengths, and is no array of a subtype, which the compiler takes for one of <typeparamref name="T"/> but which
+        /// cannot hold every value of it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool SameShape(Array array, int rank, in ArrayShape shape)
+        public static bool Reusable<TArray, T>(TArray array, int rank, in ArrayShape shape) where TArray : class
         {
-            if (array == null || array.GetLength(0) != shape.A || array.GetLength(1) != shape.B)
+            if (array == null || !typeof(T).IsValueType && array.GetType() != typeof(TArray))
                 return false;
-            return (rank < 3 || array.GetLength(2) == shape.C) && (rank < 4 || array.GetLength(3) == shape.D);
+            var lengths = Unsafe.As<Array>(array);
+            return lengths.GetLength(0) == shape.A && lengths.GetLength(1) == shape.B &&
+                   (rank < 3 || lengths.GetLength(2) == shape.C) && (rank < 4 || lengths.GetLength(3) == shape.D);
         }
     }
 }

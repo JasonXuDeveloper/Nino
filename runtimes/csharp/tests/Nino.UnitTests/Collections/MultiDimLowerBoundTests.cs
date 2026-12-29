@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -14,67 +15,65 @@ namespace Nino.UnitTests;
 public class MultiDimLowerBoundTests
 {
     [TestMethod]
-    public void Rank2UnmanagedWritesTheZeroBasedBytes()
+    [DataRow(new[] { 2, 3 }, new[] { 1, 4 })]
+    [DataRow(new[] { 2, 2 }, new[] { -3, 5 })]
+    [DataRow(new[] { 2, 2, 2 }, new[] { 2, 0, 7 })]
+    [DataRow(new[] { 2, 1, 3 }, new[] { 1, 2, 3 })]
+    [DataRow(new[] { 2, 1, 2, 2 }, new[] { 4, 5, 6, 7 })]
+    [DataRow(new[] { 1, 2, 1, 2 }, new[] { -1, 8, 0, 3 })]
+    public void LowerBoundsAreNotWritten(int[] lengths, int[] lowerBounds)
     {
-        int[,] shifted = (int[,])Array.CreateInstance(typeof(int), new[] { 2, 3 }, new[] { 1, 4 });
-        int[,] zeroBased = new int[2, 3];
-        Fill2(shifted, zeroBased, i => i * 10 + 1);
-
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
+        Check(lengths, lowerBounds, i => i * 10 + 1);
+        Check(lengths, lowerBounds, i => i == 1 ? null : "s" + i);
     }
 
     [TestMethod]
-    public void Rank2ManagedWritesTheZeroBasedBytes()
+    public void AnArrayWithLowerBoundsIsReadInto()
     {
-        string[,] shifted = (string[,])Array.CreateInstance(typeof(string), new[] { 2, 2 }, new[] { -3, 5 });
-        string[,] zeroBased = new string[2, 2];
-        Fill2(shifted, zeroBased, i => i == 1 ? null : "s" + i);
-
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
+        var target = (int[,])Array.CreateInstance(typeof(int), new[] { 1, 2 }, new[] { 3, 4 });
+        var same = target;
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(new[,] { { 7, 8 } }), ref target);
+        Assert.AreSame(same, target);
+        Assert.AreEqual(7, target[3, 4]);
+        Assert.AreEqual(8, target[3, 5]);
     }
 
     [TestMethod]
-    public void Rank3UnmanagedWritesTheZeroBasedBytes()
+    public void AnArrayOfASubtypeIsNotReadInto()
     {
-        int[,,] shifted = (int[,,])Array.CreateInstance(typeof(int), new[] { 2, 2, 2 }, new[] { 2, 0, 7 });
-        int[,,] zeroBased = new int[2, 2, 2];
-        Fill3(shifted, zeroBased, i => i - 3);
-
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
+        // A GridCat[,] is a GridAnimal[,] to the compiler, but must never hold a dog.
+        var cats = new GridCat[1, 1];
+        GridAnimal[,] target = cats;
+        NinoDeserializer.Deserialize(
+            NinoSerializer.Serialize(new GridAnimal[,] { { new GridDog { Name = "rex" } } }), ref target);
+        Assert.AreEqual(typeof(GridAnimal[,]), target.GetType());
+        Assert.AreEqual("rex", ((GridDog)target[0, 0]).Name);
+        Assert.IsNull(cats[0, 0]);
     }
 
-    [TestMethod]
-    public void Rank3ManagedWritesTheZeroBasedBytes()
+    private static void Check<T>(int[] lengths, int[] lowerBounds, Func<int, T> value)
     {
-        string[,,] shifted = (string[,,])Array.CreateInstance(typeof(string), new[] { 2, 1, 3 }, new[] { 1, 2, 3 });
-        string[,,] zeroBased = new string[2, 1, 3];
-        Fill3(shifted, zeroBased, i => "r" + i);
+        var shifted = Array.CreateInstance(typeof(T), lengths, lowerBounds);
+        var zeroBased = Array.CreateInstance(typeof(T), lengths);
+        for (int i = 0; i < zeroBased.Length; i++)
+        {
+            // The place of element i, the last index varying fastest.
+            var at = new int[lengths.Length];
+            for (int d = lengths.Length - 1, rest = i; d >= 0; rest /= lengths[d--])
+                at[d] = rest % lengths[d];
+            zeroBased.SetValue(value(i), at);
+            shifted.SetValue(value(i), at.Zip(lowerBounds, (index, bound) => index + bound).ToArray());
+        }
 
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
+        switch (lengths.Length)
+        {
+            case 2: Check((T[,])shifted, (T[,])zeroBased); break;
+            case 3: Check((T[,,])shifted, (T[,,])zeroBased); break;
+            default: Check((T[,,,])shifted, (T[,,,])zeroBased); break;
+        }
     }
 
-    [TestMethod]
-    public void Rank4UnmanagedWritesTheZeroBasedBytes()
-    {
-        int[,,,] shifted = (int[,,,])Array.CreateInstance(typeof(int), new[] { 2, 1, 2, 2 }, new[] { 4, 5, 6, 7 });
-        int[,,,] zeroBased = new int[2, 1, 2, 2];
-        Fill4(shifted, zeroBased, i => i + 100);
-
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
-    }
-
-    [TestMethod]
-    public void Rank4ManagedWritesTheZeroBasedBytes()
-    {
-        string[,,,] shifted =
-            (string[,,,])Array.CreateInstance(typeof(string), new[] { 1, 2, 1, 2 }, new[] { -1, 8, 0, 3 });
-        string[,,,] zeroBased = new string[1, 2, 1, 2];
-        Fill4(shifted, zeroBased, i => i == 2 ? null : "q" + i);
-
-        AssertSameBytesAndZeroBasedRead(shifted, zeroBased);
-    }
-
-    static void AssertSameBytesAndZeroBasedRead<T>(T shifted, T zeroBased)
+    private static void Check<TArray>(TArray shifted, TArray zeroBased)
     {
         byte[] expected = NinoSerializer.Serialize(zeroBased);
         CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(shifted));
@@ -85,57 +84,31 @@ public class MultiDimLowerBoundTests
         NinoSerializer.Serialize(shifted, output);
         CollectionAssert.AreEqual(expected, output.WrittenSpan[3..].ToArray());
 
-        T read = NinoDeserializer.Deserialize<T>(expected);
-        Array readArray = (Array)(object)read;
-        Array original = (Array)(object)zeroBased;
-        Assert.AreEqual(original.Rank, readArray.Rank);
-        for (int d = 0; d < readArray.Rank; d++)
+        var original = (Array)(object)zeroBased;
+        var read = (Array)(object)NinoDeserializer.Deserialize<TArray>(expected);
+        for (int d = 0; d < original.Rank; d++)
         {
-            Assert.AreEqual(0, readArray.GetLowerBound(d));
-            Assert.AreEqual(original.GetLength(d), readArray.GetLength(d));
+            Assert.AreEqual(0, read.GetLowerBound(d));
+            Assert.AreEqual(original.GetLength(d), read.GetLength(d));
         }
 
-        CollectionAssert.AreEqual(zeroBased as Array, readArray);
+        CollectionAssert.AreEqual(original, read);
     }
+}
 
-    static void Fill2<T>(T[,] shifted, T[,] zeroBased, Func<int, T> value)
-    {
-        int i = 0;
-        for (int a = 0; a < shifted.GetLength(0); a++)
-        for (int b = 0; b < shifted.GetLength(1); b++)
-        {
-            T item = value(i++);
-            shifted[shifted.GetLowerBound(0) + a, shifted.GetLowerBound(1) + b] = item;
-            zeroBased[a, b] = item;
-        }
-    }
+[NinoType]
+public abstract partial class GridAnimal
+{
+}
 
-    static void Fill3<T>(T[,,] shifted, T[,,] zeroBased, Func<int, T> value)
-    {
-        int i = 0;
-        for (int a = 0; a < shifted.GetLength(0); a++)
-        for (int b = 0; b < shifted.GetLength(1); b++)
-        for (int c = 0; c < shifted.GetLength(2); c++)
-        {
-            T item = value(i++);
-            shifted[shifted.GetLowerBound(0) + a, shifted.GetLowerBound(1) + b, shifted.GetLowerBound(2) + c] =
-                item;
-            zeroBased[a, b, c] = item;
-        }
-    }
+[NinoType]
+public partial class GridCat : GridAnimal
+{
+    public int Lives;
+}
 
-    static void Fill4<T>(T[,,,] shifted, T[,,,] zeroBased, Func<int, T> value)
-    {
-        int i = 0;
-        for (int a = 0; a < shifted.GetLength(0); a++)
-        for (int b = 0; b < shifted.GetLength(1); b++)
-        for (int c = 0; c < shifted.GetLength(2); c++)
-        for (int d = 0; d < shifted.GetLength(3); d++)
-        {
-            T item = value(i++);
-            shifted[shifted.GetLowerBound(0) + a, shifted.GetLowerBound(1) + b, shifted.GetLowerBound(2) + c,
-                shifted.GetLowerBound(3) + d] = item;
-            zeroBased[a, b, c, d] = item;
-        }
-    }
+[NinoType]
+public partial class GridDog : GridAnimal
+{
+    public string Name;
 }

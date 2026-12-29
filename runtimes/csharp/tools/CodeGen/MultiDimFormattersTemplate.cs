@@ -63,7 +63,7 @@ namespace Nino.CodeGen
             sb.Append("\n");
             sb.Append($"            MultiDim.WriteLengths(value, {rank}, ref writer);\n");
             sb.Append("            if (value.Length != 0)\n");
-            sb.Append("                NinoElements.Write<T, TFormatter>(ref MultiDim.First(value), value.Length, ref writer);\n");
+            sb.Append("                NinoElements.Write<T, TFormatter>(ref MultiDim.First<T>(value), value.Length, ref writer);\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
@@ -75,7 +75,7 @@ namespace Nino.CodeGen
             sb.Append("            }\n");
             sb.Append("\n");
             sb.Append("            var array = value;\n");
-            sb.Append($"            if (!MultiDim.SameShape(array, {rank}, in shape))\n");
+            sb.Append($"            if (!MultiDim.Reusable<{type}, T>(array, {rank}, in shape))\n");
             sb.Append("            {\n");
             sb.Append("                if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoElements.HeavyElements<T, TFormatter>.Value &&\n");
             sb.Append("                    shape.Total != 0)\n");
@@ -89,7 +89,7 @@ namespace Nino.CodeGen
             sb.Append("            }\n");
             sb.Append("\n");
             sb.Append("            if (shape.Total != 0)\n");
-            sb.Append("                NinoElements.Read<T, TFormatter>(ref MultiDim.First(array), shape.Total, ref reader, prechecked: true);\n");
+            sb.Append("                NinoElements.Read<T, TFormatter>(ref MultiDim.First<T>(array), shape.Total, ref reader, prechecked: true);\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append("        // Publish the new array only after the entire payload has been read.\n");
@@ -100,7 +100,7 @@ namespace Nino.CodeGen
             sb.Append("            if (!NinoElements.Fits(shape.Total, Unsafe.SizeOf<T>(), reader.Remaining))\n");
             sb.Append("                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, shape.Total, reader);\n");
             sb.Append($"            var array = new T[{lengths}];\n");
-            sb.Append("            ref T first = ref MultiDim.First(array);\n");
+            sb.Append("            ref T first = ref MultiDim.First<T>(array);\n");
             sb.Append("            if (items == null)\n");
             sb.Append("                NinoElements.Read<T, TFormatter>(ref first, shape.Total, ref reader, prechecked: true);\n");
             sb.Append("            else\n");
