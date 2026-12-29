@@ -16,8 +16,7 @@ namespace Nino.Core
         }
 
         // For a class, NinoObject.WriteBody/ReadBody spelled out: this is shared code (TSub is a reference type),
-        // where the inlined generic method would look up its generic context on every call, and ReadBody's copy of
-        // the reader for a deep body (in memory here anyway) would be zeroed in the prolog. Only the deep path goes
+        // where the inlined generic method would look up its generic context on every call. Only the deep path goes
         // through ClassBody, out of line.
         public override void Serialize(object value, ref Writer writer)
         {

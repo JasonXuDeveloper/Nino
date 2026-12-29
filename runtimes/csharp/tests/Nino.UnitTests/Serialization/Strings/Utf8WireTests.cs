@@ -40,6 +40,10 @@ public class Utf8WireTests
         Assert.ThrowsExactly<NinoDataException>(() => Read(data, out _), BitConverter.ToString(data));
     }
 
+    /// <summary>Writes <paramref name="value"/> into <paramref name="room"/> bytes; returns how many it took.</summary>
+    private static int WriteAt(ref byte destination, int room, string value) =>
+        room - Writer.WriteUtf8(ref destination, room, value, 0, null).Length;
+
     private static byte[] Write(string value)
     {
         using var buffer = new NinoArrayBufferWriter();
@@ -161,7 +165,7 @@ public class Utf8WireTests
             CollectionAssert.AreEqual(expected, Write(value), testCase);
 
             var buffer = new byte[Writer.Utf8MaxSize(value)];
-            int written = Writer.WriteUtf8At(ref buffer[0], buffer.Length, value);
+            int written = WriteAt(ref buffer[0], buffer.Length, value);
             CollectionAssert.AreEqual(expected, buffer.AsSpan(0, written).ToArray(), testCase);
         }
     }
@@ -181,7 +185,7 @@ public class Utf8WireTests
             int capacity = Writer.Utf8MaxSize(value);
             byte[] storage = new byte[capacity + 2];
             storage[0] = storage[^1] = sentinel;
-            int written = Writer.WriteUtf8At(ref storage[1], capacity, value);
+            int written = WriteAt(ref storage[1], capacity, value);
             CollectionAssert.AreEqual(expected, storage.AsSpan(1, written).ToArray());
             Assert.AreEqual(sentinel, storage[0]);
             Assert.AreEqual(sentinel, storage[^1]);
@@ -311,20 +315,22 @@ public class Utf8WireTests
     {
         // The first groups of ASCII chars are narrowed, the rest is the encoder's: the other char at every position of
         // every length around the groups (8, 16, 32, 64 and 128 chars), alone or up to the end, where the byte count
-        // takes three bytes from 128 on (43 chars can), written into exactly the space reserved.
+        // takes three bytes from 128 on (43 chars can), written into exactly the space reserved, and into more, where
+        // short text is narrowed first.
         const byte sentinel = 0xCC;
         for (int length = 1; length <= 140; length++)
         {
             string ascii = new string(Enumerable.Range(0, length).Select(i => (char)('!' + i % 90)).ToArray());
             for (int at = 0; at < length; at++)
             foreach (int count in new[] { 1, length - at })
+            foreach (int spare in new[] { 0, 64 })
             {
                 string value = ascii.Substring(0, at) + string.Concat(Enumerable.Repeat(other, count)) +
                                ascii.Substring(at + count);
                 byte[] expected = Wire(value.Length, Encoding.UTF8.GetBytes(value));
-                byte[] storage = new byte[Writer.Utf8MaxSize(value) + 2];
+                byte[] storage = new byte[Writer.Utf8MaxSize(value) + spare + 2];
                 storage.AsSpan().Fill(sentinel);
-                int written = Writer.WriteUtf8At(ref storage[1], storage.Length - 2, value);
+                int written = WriteAt(ref storage[1], storage.Length - 2, value);
                 if (!expected.AsSpan().SequenceEqual(storage.AsSpan(1, written)) || storage[0] != sentinel ||
                     storage[^1] != sentinel)
                     Assert.Fail($"{length} chars, {count} not ASCII at {at}: {BitConverter.ToString(storage)}");

@@ -330,7 +330,8 @@ public class StringEncodingTests
                     {
                         var output = new byte[phase + reserved + 32];
                         output.AsSpan().Fill(0xCC);
-                        int written = Nino.Core.Internal.NinoStrings.WriteChars(ref output[phase], ref chars, s.Length);
+                        int written = Nino.Core.CompilerServices.NinoUtf16Item.WriteAt(ref output[phase], ref chars,
+                            s.Length);
                         CollectionAssert.AreEqual(expected, output.Skip(phase).Take(written).ToArray(), s);
                         Assert.IsTrue(output.Take(phase).All(b => b == 0xCC), "before the reservation");
                         Assert.IsTrue(output.Skip(phase + reserved).All(b => b == 0xCC), "after the reservation");

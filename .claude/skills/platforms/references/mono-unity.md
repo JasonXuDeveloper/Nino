@@ -30,7 +30,10 @@ tests: `runtimes/csharp/src/Nino.Unity/AGENTS.md`; the kernels' techniques: `opt
   #355 PR 3's run cursor (`NinoRun.Skips`/`WriteKey`, `NinoRuns`' key reads): on Mono 6.8 x64 a dictionary entry puts
   the key at 8 and the value at 16, so the key's offset from the value is -8, and every `Dictionary<K, Shape>` case of
   `Nino.RuntimeTests` died with SIGSEGV in the generated `WriteRun` (lists and sets, with positive offsets, passed);
-  with `(nint)` byte offsets Mono's output matched .NET's, also under `MONO_GC_DEBUG=verify-before-collections`.
+  with `(nint)` byte offsets Mono's output matched .NET's, also under `MONO_GC_DEBUG=verify-before-collections`. It came
+  back in the regions of the item loop (#631: `at - length - 4` turns negative once a string has moved the cursor), and
+  only Unity's editor tests crashed, since no case of `Nino.RuntimeTests` had a region: it has now (`RtTolerant`,
+  `RtKeyed`). Search a changed write path for `Unsafe.Add(ref` with a subtraction, and run Mono (`platforms`, the table).
 
 ## Unity and IL2CPP
 

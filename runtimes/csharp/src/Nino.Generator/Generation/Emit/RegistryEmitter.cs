@@ -162,7 +162,7 @@ internal static class RegistryEmitter
         ? null
         : new TypeRegistration(m.TypeName, m.FormatterName, m.TypeId, m.NameId,
             Concrete: m.Kind != FormatterKind.Polymorphic, Tracked: m.TrackReferences,
-            // A __Top twin writes the regular top-level calls too (a formatter of fixed size writes them inline).
+            // The regular top-level calls go through them too (a formatter of fixed size writes a value inline).
             Top: m.HasTop && !m.FixedSize, Fixed: m.FixedSize);
 
     /// <summary>
@@ -198,9 +198,9 @@ internal static class RegistryEmitter
 
     private static string ConcreteStatement(TypeRegistration r, string id)
     {
-        // Tracked classes do not have a fixed body or a top-level twin.
+        // Tracked classes have neither a fixed body nor whole-payload calls of their own.
         if (!r.Tracked && r.Top)
-            return $"{CoreCompilerServices}NinoTypes.RegisterTop<{r.TypeName}, {r.Formatter}, {r.Formatter}{Top}>({id});";
+            return $"{CoreCompilerServices}NinoTypes.RegisterTop<{r.TypeName}, {r.Formatter}, {r.Formatter}>({id});";
 
         string method = r.Tracked ? "RegisterTracked" : r.Fixed ? "RegisterFixed" : "Register";
         return $"{CoreCompilerServices}NinoTypes.{method}<{r.TypeName}, {r.Formatter}>({id});";

@@ -14,10 +14,14 @@ namespace Nino.Core
         where TFormatter : struct, INinoFormatter<T>
     {
         bool INinoFormatter.HasRunLoop => true;
+        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
 
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<T[], ArrayFormatter<T, TFormatter>>(run, ref writer);
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
+            NinoRuns.WriteNested<T[], ArrayFormatter<T, TFormatter>>(in run, ref writer);
+
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoRuns.WriteNested<T[], ArrayFormatter<T, TFormatter>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<T[], ArrayFormatter<T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -27,7 +31,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         int INinoFormatter<T[]>.Size(T[] value) => typeof(T).IsValueType
             ? NinoElements.SizedBytes<T, TFormatter>(value == null ? -1 : value.Length)
-            : NinoFlatRuns.SizedBytes<T, TFormatter>(value);
+            : ObjectBytes(value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<T[]>.WriteSized(T[] value, ref byte destination)
@@ -35,7 +39,7 @@ namespace Nino.Core
             if (typeof(T).IsValueType)
                 NinoElements.WriteSized<T, TFormatter>(ref destination, value, value == null);
             else
-                NinoFlatRuns.WriteSized<T, TFormatter>(value, ref destination);
+                WriteObjects(value, ref destination);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -93,5 +97,57 @@ namespace Nino.Core
                     NinoElements.ReadOverwrites<T, TFormatter>()), ref reader, prechecked: true);
         }
 
+        // Read once: calling an interface's default member on a struct boxes it.
+        private static class Fixed
+        {
+            /// <summary>The bytes every value of a sealed class but null takes, or -1 where they vary.</summary>
+            public static readonly int Size = default(TFormatter).FixedSize;
+        }
+
+        /// <summary>
+        /// The bytes of an array of a sealed class whose values all take the same number of bytes, or -1 where they do
+        /// not, one is null (a byte alone), a run that warms scattered objects ahead writes it, or it is too large: a
+        /// writer then finds the size.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ObjectBytes(T[] values) =>
+            Fixed.Size > 0 && !(values != null && values.Length > NinoKind<TFormatter>.PrefetchThreshold &&
+                NinoPrefetch.Takes<T, TFormatter>(values))
+                ? ObjectBytes(Unsafe.As<nint[]>(values), Fixed.Size)
+                : -1;
+
+        // The references as numbers, of which only null is 0: the search compares several at once, and netstandard2.1's
+        // span refuses a T[] as an object[].
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ObjectBytes(nint[] references, int size)
+        {
+            if (references == null)
+                return NinoWire.LengthSize;
+            if (references.AsSpan().IndexOf((nint)0) >= 0)
+                return -1;
+            long bytes = NinoWire.LengthSize + (long)references.Length * size;
+            return bytes <= int.MaxValue ? (int)bytes : -1;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="values"/> into the <see cref="ObjectBytes(T[])"/> at <paramref name="destination"/>.
+        /// An array keeps its length and no value takes more than its share, so one changed meanwhile cannot be written
+        /// past them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteObjects(T[] values, ref byte destination)
+        {
+            NinoUnsafe.Write(ref destination, values == null ? NinoWire.NullLength : values.Length);
+            if (values == null)
+                return;
+            ref byte cursor = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
+            foreach (var value in values)
+            {
+                if (value == null)
+                    NinoThrow.ModifiedDuringWrite();
+                default(TFormatter).WriteFixed(in value, ref cursor);
+                cursor = ref Unsafe.Add(ref cursor, default(TFormatter).FixedSize);
+            }
+        }
     }
 }

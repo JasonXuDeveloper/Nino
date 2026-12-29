@@ -40,7 +40,7 @@ map), built twice: `runtimes/csharp/src/Nino.Generator.Roslyn4.12` and `.Roslyn4
   34-parameter formatter registered `T1` as raw). Keep one value per position (`NinoParameterMarks.Register(typeof(F<>),
   marks...)`, `FormatterRules.OwnMarks`; `NinoParameterMarksTests.MarksOfParametersPastTheThirtySecondAreTheirOwn`).
 - **Code that must run for every value of a type goes into its body, and the paths that skip the body are turned off
-  by the type's rules.** `WriteBody`/`ReadBody` (and their `__Top`, `__Shallow` and new-instance copies, which the
+  by the type's rules.** `WriteBody`/`ReadBody` (and their `WriteOutlined`, `__Shallow` and new-instance copies, which the
   emitter writes from the same contents) are what every value reaches: top level, member, element, a subtype in a
   base slot (the dispatch calls the subtype's body), a deferred body. Only `WriteFixed`/blocks and `WriteRawBody`
   skip it: the serialization callbacks set `TypeShape.HasCallbacks`, which `TypeFacts.IsFixedSize` and

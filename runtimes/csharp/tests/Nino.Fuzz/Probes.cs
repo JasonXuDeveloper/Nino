@@ -145,7 +145,7 @@ namespace Nino.Fuzz
                    $"the BCL adding the colliding keys one by one: {sw.Elapsed.TotalMilliseconds:F0} ms)";
         }
 
-        // The string run kernels check each string's lengths against the bytes left before they allocate it: the read
+        // The item loops check each string's lengths against the bytes left before they allocate it: the read
         // is rejected at the last string having allocated the array and the strings before it, in proportion to the
         // data (a string of two chars, 32 bytes at most, for every 3 bytes), never the last string, whose 63 chars the
         // one byte left cannot hold.

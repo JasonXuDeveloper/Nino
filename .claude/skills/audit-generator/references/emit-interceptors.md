@@ -34,7 +34,11 @@ entry kept its output byte-identical.
   577 outputs matched, tracked model reuse and collection checks passed, and 78 targeted tests passed on each of .NET
   8 and 10 (`b467a67c`).
 - Memoize rendered interceptor calls by their shape for one emission, then group by the rendered text as before:
-  multiple source locations can share the same call. Both isolated load orders saved 308 KB and stayed within 3% in
+  multiple source locations can share the same call. The key holds everything the text is chosen by, so the signature,
+  never the arguments' text: a span and a sequence are both `a0`. Keyed by the arguments, a type read from both in one
+  project got the first one's call for both, which did not compile (`CS1503`, a sequence given to `DeserializeTop`), and
+  one read from a stream and a span gave the span the slower call (#587,
+  `TopLevelInlineTests.ASpanAndASequenceHaveTheirOwnInterceptors`). Both isolated load orders saved 308 KB and stayed within 3% in
   time. Method-body edits saved 295-312 KB in eight samples with variable timing. All 577 files matched, model reuse
   and collection checks passed, and 78 targeted tests passed on each of .NET 8 and 10 (`d6556222`).
 - Keep the call-text dictionary scoped to emission; count the structural hash cost before caching sort keys. Reusing

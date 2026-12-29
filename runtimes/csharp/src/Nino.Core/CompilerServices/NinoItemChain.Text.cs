@@ -12,41 +12,35 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf16Item : INinoItem
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public int FixedBytes => 0;
+
+        /// <inheritdoc/>
+        public NinoLeaves Leaves => NinoLeaves.None;
+
+        /// <summary>The room of a text written inline (<see cref="NinoStrings.ShortLength"/>).</summary>
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => true;
+            get => NinoStrings.MaxSize(NinoStrings.ShortLength);
         }
 
+        /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            string text = At(ref item);
-            ref byte destination = ref cursor.Room(NinoStrings.MaxSize(text), ref writer);
-            cursor.Advance(NinoStrings.Write(ref destination, text));
+            WriteText(At(ref item), ref cursor, at, space, ref writer);
+            return 0;
         }
 
-        // The longest text whose room an element's one check covers: what the encoder writes without a call.
-        private const int ShortLength = 16;
-
-        /// <summary>The space of any text up to <see cref="ShortLength"/> chars.</summary>
-        internal static int ShortSpace
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoStrings.MaxSize(ShortLength);
-        }
-
-        /// <summary>
-        /// Writes <paramref name="text"/> <paramref name="at"/> bytes after the cursor, which it moves past the text.
-        /// The caller found the bytes of a short one there; a longer text checks its own room, and
-        /// <paramref name="space"/> behind it, and grows <paramref name="buffer"/> where it has none.
-        /// </summary>
+        /// <summary><see cref="UnsafeWrite"/> of <paramref name="text"/>, a value in a register.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteText(string text, scoped ref NinoWriteCursor cursor, int at, int space,
-            NinoArrayBufferWriter buffer)
+            ref Writer writer)
         {
-            ref byte destination = ref Unsafe.Add(ref cursor.Peek(out int available), at);
-            int size;
+            ref byte destination = ref cursor.At(at);
+            nuint size;
             if (text == null)
             {
                 destination = NinoStrings.NullHeader;
@@ -54,23 +48,29 @@ namespace Nino.Core.CompilerServices
             }
             else
             {
-                int length = text.Length;
-                if ((uint)length <= ShortLength)
-                    size = NinoStrings.WriteNonNull(ref destination, text, length, shortText: true);
-                else
+                ref char chars = ref NinoStrings.Chars(text);
+                nuint length = (uint)text.Length;
+                if (length > (uint)NinoStrings.ShortLength || !NinoStrings.NarrowShort(ref chars,
+                        ref Unsafe.Add(ref destination, 1), length, NinoStrings.NotLatin1))
                 {
-                    if (NinoStrings.MaxSize(length) > available - at - space)
-                    {
-                        cursor = NinoFlatRuns.CursorAt(buffer, NinoFlatRuns.GrowAt(buffer,
-                            buffer.Buffer.Length - available, at, NinoStrings.MaxSize(length) + space));
-                        destination = ref Unsafe.Add(ref cursor.Peek(out _), at);
-                    }
-
-                    size = NinoStrings.WriteNonNull(ref destination, text, length);
+                    cursor.Advance(at);
+                    cursor.WriteText(ref chars, length, space, ref writer);
+                    return;
                 }
+
+                size = length + 1;
+                destination = (byte)(size + length);
             }
 
-            cursor.Advance(at + size);
+            cursor.Advance((nuint)(uint)at + size);
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
+        {
+            ReadMember(ref cursor, default(NinoWhole), ref item, fresh, inlineReuse: false);
+            return true;
         }
 
         /// <summary>Captures the same immutable string and character count for sizing and writing a bounded run.</summary>
@@ -98,7 +98,7 @@ namespace Nino.Core.CompilerServices
             {
                 int length = _lengthPlusOne - 1;
                 if (length >= 0)
-                    return NinoStrings.WriteNonNull(ref destination, _value, length);
+                    return NinoUtf16Item.WriteAt(ref destination, ref NinoStrings.Chars(_value), length);
                 destination = NinoStrings.NullHeader;
                 return 1;
             }
@@ -110,67 +110,27 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>Writes a captured string into a run with room for its maximum size.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int WriteAt(ref byte destination, string value) => NinoStrings.Write(ref destination, value);
+        public static int WriteAt(ref byte destination, string value) => new Snapshot(value).WriteAt(ref destination);
 
-        /// <inheritdoc/>
-        public bool Leaves
+        /// <summary>Writes the <paramref name="length"/> chars at <paramref name="chars"/> like a string of them, where
+        /// there is room for <see cref="NinoStrings.MaxSize(int)"/> bytes. Returns the bytes written.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteAt(ref byte destination, ref char chars, int length)
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
+            if ((uint)length > (uint)NinoStrings.ShortLength || !NinoStrings.NarrowShort(ref chars,
+                    ref Unsafe.Add(ref destination, 1), (uint)length, NinoStrings.NotLatin1))
+            {
+                // Never more than there is: the caller has made the room.
+                const int room = int.MaxValue;
+                return room - Writer.WriteText(ref destination, room, ref chars, (uint)length, 0, null).Length;
+            }
+
+            destination = (byte)(length * 2 + 1);
+            return 1 + length;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref string At(ref byte item) => ref Unsafe.As<byte, string>(ref item);
-
-        /// <inheritdoc/>
-        public int RequiredWriteSpace
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => 1;
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => NinoStrings.MaxSize(At(ref item));
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item) =>
-            NinoStrings.Write(ref destination, At(ref item));
-
-        /// <summary>A field that revalidates its current string against the earlier reservation.</summary>
-        [EditorBrowsable(EditorBrowsableState.Never)]
-        public readonly struct Bounded : INinoItem
-        {
-            public bool Leaves => false;
-            public bool SupportsCursorWrite => true;
-            public int RequiredWriteSpace => 1;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public long MaxSize(ref byte item) => default(NinoUtf16Item).MaxSize(ref item);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer) =>
-                default(NinoUtf16Item).WriteCursor(ref item, ref cursor, ref writer);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int WriteAt(ref byte destination, int available, ref byte item)
-            {
-                var text = new Snapshot(At(ref item));
-                if (text.MaxSize > available)
-                    NinoThrow.ModifiedDuringWrite();
-                return text.WriteAt(ref destination);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-                default(NinoUtf16Item).ReadAt(ref source, available, ref item, fresh);
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            ReadAt(ref source, available, ref item, fresh, inlineReuse: false);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadAt(ref byte source, int available, ref byte item, bool fresh, bool inlineReuse)
@@ -222,45 +182,40 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>A UTF-8 string (<see cref="Utf8StringFormatter"/>, <c>[NinoUtf8]</c>), as
-    /// <see cref="NinoUtf16Item"/>. The size check and encoder use the same string reference.</summary>
+    /// <see cref="NinoUtf16Item"/>, all of it out of line.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf8Item : INinoItem
     {
         /// <inheritdoc/>
-        public bool Leaves
+        public int FixedBytes => 0;
+
+        /// <inheritdoc/>
+        public NinoLeaves Leaves => NinoLeaves.None;
+
+        /// <summary>One byte, null's: the write asks for its room itself. Not 0, with which an element that has a text
+        /// would seem to be fixed (<see cref="FixedBytes"/>).</summary>
+        public int WriteSpace => 1;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
+            cursor.Advance(at);
+            cursor.WriteUtf8(At(ref item), space, ref writer);
+            return 0;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
+        {
+            ReadMember(ref cursor, default(NinoWhole), ref item, fresh);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref string At(ref byte item) => ref Unsafe.As<byte, string>(ref item);
-
-        /// <inheritdoc/>
-        public int RequiredWriteSpace
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => 1;
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => Writer.Utf8MaxSize(At(ref item));
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
-        {
-            return Writer.WriteUtf8At(ref destination, available, At(ref item));
-        }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
-        {
-            var cursor = new NinoReadCursor(ref source, available);
-            return ReadMember(ref cursor, default(NinoWhole), ref item, fresh);
-        }
 
         /// <summary>As <see cref="NinoUtf16Item.ReadMember{TMember}"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

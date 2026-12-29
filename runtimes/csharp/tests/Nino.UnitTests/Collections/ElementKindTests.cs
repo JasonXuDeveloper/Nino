@@ -83,29 +83,30 @@ namespace Nino.UnitTests
             Assert.IsTrue(NinoKind<StringFormatter>.IsString);
             Assert.IsFalse(NinoKind<Utf8StringFormatter>.IsString);
             Assert.IsFalse(NinoKind<SealedFormatter>.IsString);
-            // A polymorphic base's generated formatter dispatches and has the run loop; a sealed class's neither.
+            // A polymorphic base's generated formatter dispatches, its run loop writes keys; a flat sealed class's
+            // neither.
             Assert.AreNotEqual(0, NinoKind<RootFormatter>.Traits & NinoBodyTraits.Dispatches);
-            Assert.IsTrue(NinoKind<RootFormatter>.Runs);
+            Assert.IsTrue(NinoKind<RootFormatter>.Runs && NinoKind<RootFormatter>.KeyedRuns);
             Assert.AreEqual(0, NinoKind<SealedFormatter>.Traits & NinoBodyTraits.Dispatches);
-            Assert.IsFalse(NinoKind<SealedFormatter>.Runs);
+            Assert.IsTrue(NinoKind<SealedFormatter>.Runs && NinoKind<SealedFormatter>.Flat);
+            Assert.IsFalse(NinoKind<SealedFormatter>.KeyedRuns);
             // A sealed class of strings and raw members opens no class body: its per-value loop can stay out of line.
             Assert.AreEqual(0, NinoKind<SealedFormatter>.Traits & NinoBodyTraits.Nests);
             Assert.IsTrue(NinoElements.OutlineWriteEach<KindSealed, SealedFormatter>());
             Assert.IsFalse(NinoElements.OutlineWriteEach<DispatchRoot, RootFormatter>());
             // A formatter that says nothing: the defaults.
             Assert.AreEqual(NinoBodyTraits.Nests, NinoKind<LabelFormatter>.Traits);
+            Assert.IsFalse(NinoKind<LabelFormatter>.Runs || NinoKind<LabelFormatter>.KeyedRuns);
             Assert.IsFalse(NinoElements.OutlineWriteEach<Label, LabelFormatter>());
         }
 
         [TestMethod]
-        public void CursorAndForwardingCapabilitiesAreIndependentOfElementLayout()
+        public void CursorCapabilityIsIndependentOfElementLayout()
         {
             Kind<string, RunTests.ReferenceCursorFormatter>(NinoElementKind.PerValue, -1);
             Assert.IsTrue(NinoKind<RunTests.ReferenceCursorFormatter>.CursorItem);
             Assert.IsFalse(NinoKind<RunTests.ReferenceCursorFormatter>.Strings);
-            Assert.IsFalse(NinoKind<RunTests.ReferenceCursorFormatter>.Forwards);
             Assert.IsFalse(NinoKind<LabelFormatter>.CursorItem);
-            Assert.IsTrue(NinoKind<CachedFormatter<DispatchRoot>>.Forwards);
         }
 
         private static void Kind<T, TFormatter>(NinoElementKind kind, int stride)

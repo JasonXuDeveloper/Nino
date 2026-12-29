@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -45,6 +46,35 @@ namespace Nino.Core
         {
             _regions++;
             return ReserveInt32();
+        }
+
+        /// <summary>A region in what is <see cref="Open"/> around an item; a class body is one.</summary>
+        internal const int Region = 1 << 16;
+
+        /// <summary>
+        /// Counts the class bodies and the regions <paramref name="open"/> around an item of a run
+        /// (<see cref="INinoWriteItem.UnsafeWrite"/>), before a formatter writes a part of it; the negative takes them
+        /// back.
+        /// </summary>
+        internal void Open(int open)
+        {
+            Depth += (short)open;
+            _regions += (open - (short)open) / Region;
+        }
+
+        /// <summary>
+        /// At a run loop's cursor with <paramref name="available"/> free bytes: ends the region <paramref name="at"/>
+        /// bytes after it, in what is <paramref name="open"/> around that, where <paramref name="space"/> bytes are
+        /// free afterwards.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void UnsafeEndRegionAt(ref byte cursor, int available, int at, int lengthPosition, int space, int open)
+        {
+            UnsafeSetCursor(ref Unsafe.Add(ref cursor, at), available - at);
+            Open(open + Region);
+            EndRegion(lengthPosition);
+            Open(-open);
+            Ensure(space);
         }
 
         /// <summary>
@@ -184,6 +214,19 @@ namespace Nino.Core
                 WriteTopDeferred();
         }
 
+        /// <summary>Whether <see cref="ExitBody"/> has more to do at depth 0 than to store it.</summary>
+        internal readonly bool HasContext => _context != null;
+
+        /// <summary><see cref="ExitBody"/> at depth 0, <paramref name="at"/> bytes after a run loop's cursor, where
+        /// <paramref name="space"/> bytes are free afterwards.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void UnsafeExitTopAt(ref byte cursor, int available, int at, int space)
+        {
+            UnsafeSetCursor(ref Unsafe.Add(ref cursor, at), available - at);
+            ExitBody(0);
+            Ensure(space);
+        }
+
         /// <summary>
         /// Every body is closed and no region is open: writes the bodies deferred outside regions, in order. Each
         /// starts at depth 1 again, and those it defers are appended to the queue.
@@ -228,6 +271,14 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal bool IsDeep() => IsDeep(Depth);
 
+        /// <summary>As <see cref="Reader.EnsureInPlace"/>: a graph the reader would reject is not written.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void EnsureInPlace(Type type, int depth)
+        {
+            if (!NinoCallContext.Allows(_context, depth))
+                NinoThrow.WriteTooDeep(type);
+        }
+
         /// <summary>
         /// Defers the body of <paramref name="value"/>, nested too deep to write now. Fails on a cycle: the
         /// deferred objects form chains (each deferred while writing the previous one), and an object that comes
@@ -255,6 +306,32 @@ namespace Nino.Core
             context ??= NinoWriteContext.Rent();
             context.Deferrals = Defer(context.Deferrals, pos, regions, value, NinoDeferredBody<T, TFormatter>.Instance);
             return context;
+        }
+
+        /// <summary><see cref="NinoRun.WriteDeepRow{T,TFormatter}"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void WriteDeepRow<T, TFormatter>(ref byte first, int count, bool counted)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            _context = WriteDeepRow<T, TFormatter>(ref first, count, counted, _owner, Pos, Depth, _regions, _context);
+            SetBuffer(_owner.Buffer, _owner.Index);
+        }
+
+        // Out of line with a writer of its own, the fields by value, as DeferBody: a copy of the writer beside such a
+        // call was zeroed in the prolog of every body that nests a class (30 instructions, 17 of them stores to the
+        // stack, in LockstepFrames' and StateSnapshot's on x64). It leaves its position in the owner.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static NinoWriteContext WriteDeepRow<T, TFormatter>(ref byte first, int count, bool counted,
+            NinoArrayBufferWriter owner, int position, int depth, int regions, NinoWriteContext context)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            var writer = new Writer(owner, position) { Depth = depth, _regions = regions, _context = context };
+            if (counted)
+                writer.WriteLength(count);
+            NinoRuns.WriteLoop<T, TFormatter>(ref first, count, Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse,
+                ref writer);
+            owner.Index = writer.Pos;
+            return writer._context;
         }
 
         private static NinoDeferrals Defer(NinoDeferrals d, int pos, int regions, object value,

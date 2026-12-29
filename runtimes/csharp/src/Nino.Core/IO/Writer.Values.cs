@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -41,6 +42,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void WriteNullableRaw<T>(T? value) where T : struct
         {
+            EnsureLayout<T>();
             if (!value.HasValue)
             {
                 UnsafeWrite(NinoWire.Null);
@@ -63,6 +65,32 @@ namespace Nino.Core
             NinoLayout<T>.Write(ref Unsafe.Add(ref dst, 1), value.GetValueOrDefault());
 #endif
         }
+
+        /// <summary>
+        /// Writes a raw nullable member <paramref name="at"/> bytes after a detached cursor, where its presence byte
+        /// and its value have room; returns whether it has one. The caller's constant offsets count the presence byte,
+        /// and only a value moves its cursor: a null leaves nothing to add.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool WriteCursorNullableRaw<T>(ref byte cursor, int at, in T? value) where T : struct
+        {
+            EnsureLayout<T>();
+            bool present = value.HasValue;
+            Unsafe.Add(ref cursor, at) = present ? NinoWire.NotNull : NinoWire.Null;
+            if (present)
+                NinoLayout<T>.Write(ref Unsafe.Add(ref cursor, at + 1), value.GetValueOrDefault());
+            return present;
+        }
+
+        /// <summary>
+        /// Has <typeparamref name="T"/>'s layout known before the first value. Code compiled while every value was null
+        /// had no layout to fold, and computed the whole of it at each later value: five times the time of a write.
+        /// Only .NET compiles so.
+        /// </summary>
+        [Conditional("NET8_0_OR_GREATER")]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void EnsureLayout<T>() => _ = NinoLayout<T>.IsCanonical;
 
         /// <summary>Writes a collection length; use -1 for null.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -205,8 +233,8 @@ namespace Nino.Core
         {
             if (size > (uint)Avail)
             {
-                int pos = Pos;
-                SetBuffer(GrowLarge(_owner, pos, size), pos);
+                GrowLarge(_owner, Avail, size);
+                SetBuffer(_owner.Buffer, _owner.Index);
             }
             ref byte block = ref Cur;
             Skip((int)size);
@@ -235,11 +263,11 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static byte[] GrowLarge(NinoArrayBufferWriter owner, int pos, ulong size)
+        private static void GrowLarge(NinoArrayBufferWriter owner, int available, ulong size)
         {
             if (size > int.MaxValue)
                 NinoThrow.TooLarge();
-            return Grow(owner, pos, (int)size);
+            GrowAt(owner, available, 0, (int)size);
         }
 
         /// <summary>Writes a length-prefixed unmanaged array (-1 for null).</summary>
