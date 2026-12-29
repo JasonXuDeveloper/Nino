@@ -206,7 +206,9 @@ namespace Nino.Core.Internal
             if (n > 32)
             {
                 // Not returned as it is: the JIT turns only a constant into the caller's branch.
-                if (!NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide))
+                if (!(Vector256.IsHardwareAccelerated
+                        ? NarrowWidth256.TryStore(ref source, ref destination, 0, n - 32, wide)
+                        : NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide)))
                     return false;
                 return true;
             }
