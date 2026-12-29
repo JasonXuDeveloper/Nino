@@ -73,9 +73,9 @@ namespace Nino.Core
             if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
             {
                 // As ListFormatter.Fill: a new array is made here, where the JIT knows T, one of the right length is
-                // kept here, and only the run is a call.
+                // kept here, and only the run is a call. Not an array of a subtype, which cannot hold every T.
                 T[] array = value;
-                if (array == null)
+                if (array == null || array.GetType() != typeof(T[]))
                     value = array = new T[length];
                 else if (array.Length != length)
                     array = NinoElements.Reopen<T, TFormatter>(ref value, length);

@@ -39,7 +39,7 @@ namespace Nino.Core
                 int stride = NinoKind.Stride<T, TFormatter>();
                 ref byte destination = ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)stride);
                 WriteShape(array, rank, ref destination);
-                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref First(array), count);
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref MultiDim.First<T>(array), count);
                 return;
             }
 #endif
@@ -47,7 +47,7 @@ namespace Nino.Core
             if (count == 0)
                 return;
 #if NET8_0_OR_GREATER
-            NinoRuns.Write<T, TFormatter>(ref First(array), count, ref writer);
+            NinoRuns.Write<T, TFormatter>(ref MultiDim.First<T>(array), count, ref writer);
 #else
             var source = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayUntilEnd>(
                 array.GetEnumerator());
@@ -69,7 +69,7 @@ namespace Nino.Core
             {
                 if (total != 0)
 #if NET8_0_OR_GREATER
-                    NinoRuns.Read<T, TFormatter>(ref First((Array)(object)value), total, ref reader, prechecked: true);
+                    NinoRuns.Read<T, TFormatter>(ref MultiDim.First<T>((Array)(object)value), total, ref reader, prechecked: true);
 #else
                     Fill((Array)(object)value, total, ref reader);
 #endif
@@ -84,7 +84,7 @@ namespace Nino.Core
             if (total != 0)
             {
 #if NET8_0_OR_GREATER
-                MultiDim.ReadNew<T, TFormatter>(staged, ref First(created), total, ref reader);
+                MultiDim.ReadNew<T, TFormatter>(staged, ref MultiDim.First<T>(created), total, ref reader);
 #else
                 var target = new ArrayTarget(created);
                 if (staged != null)
@@ -96,11 +96,6 @@ namespace Nino.Core
 
             NinoRecycler.Replace(ref value, (TArray)(object)created);
         }
-
-#if NET8_0_OR_GREATER
-        private static ref T First(Array array) =>
-            ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#endif
 
 #if NET8_0_OR_GREATER && !NET10_0_OR_GREATER
         [UnconditionalSuppressMessage("AOT", "IL3050",
