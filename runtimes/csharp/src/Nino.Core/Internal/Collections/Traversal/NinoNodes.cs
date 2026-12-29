@@ -28,8 +28,20 @@ namespace Nino.Core.Internal
             public void Deserialize(ref Reader reader, ref NoKey value) { }
         }
 
-        /// <summary>Writes the count (<paramref name="count"/>, or for -1 as many as the walk gives, patched after them)
-        /// and the elements. Throws where the walk gives another count.</summary>
+        /// <summary>What <c>Write</c> takes as the count of elements whose count is written already.</summary>
+        private static int CountWritten(int count) => ~count;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Begin(ref int count, ref Writer writer)
+        {
+            if (count >= -1)
+                return NinoRuns.WriteLengthOrReserve(count, ref writer);
+            count = ~count;
+            return -1;
+        }
+
+        /// <summary>Writes the count (<paramref name="count"/>, or for -1 as many as the walk gives, patched after them;
+        /// <see cref="CountWritten"/>) and the elements. Throws where the walk gives another count.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter, TWalk>(TWalk walk, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
@@ -79,7 +91,7 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             if (NinoKind<TValueFormatter>.NodeWrite && TryKey<TKey, TKeyFormatter>(keyOffset, out int key))
             {
-                int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
+                int patch = Begin(ref count, ref writer);
                 int written = default(TValueFormatter).WriteNodes(walk, count, key, ref writer);
                 if (patch >= 0)
                     writer.PatchInt32(patch, written);
@@ -210,7 +222,7 @@ namespace Nino.Core.Internal
             where TItemFormatter : struct, INinoFormatter<TItem>
             where TWalk : struct, INinoNodeWalk
         {
-            int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
+            int patch = Begin(ref count, ref writer);
             int left = count;
             if (patch >= 0)
                 left = int.MaxValue;
@@ -256,7 +268,7 @@ namespace Nino.Core.Internal
             where TValueFormatter : struct, INinoFormatter<TValue>
             where TWalk : struct, INinoNodeWalk
         {
-            int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
+            int patch = Begin(ref count, ref writer);
             // JIT-time constants. A slot that is an element has another form than a slot in a pair.
             bool keyed = typeof(TKeyFormatter) != typeof(NoKeyFormatter);
             bool atCursor = NinoCursor.Writes<TValue, TValueFormatter>() &&

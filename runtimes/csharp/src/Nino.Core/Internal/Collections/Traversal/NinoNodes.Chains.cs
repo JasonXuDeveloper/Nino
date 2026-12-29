@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -14,8 +13,10 @@ namespace Nino.Core.Internal
     {
         private const int FrameNodes = 2 * Row<object>.Length;
 
-        // Frames of about 350 bytes: some 6 KB of stack for the longest chain they take.
-        private const int StackNodes = 16 * FrameNodes;
+        // Frames of about 350 bytes: some 1.5 KB of stack for the longest chain they take. Gathering the rest is as fast
+        // from there on (strings of a ConcurrentStack, 1,000 and 4,000 of them: 1.07 and 1.05 of a gather with 512 nodes
+        // on the stack, 1.00 and 0.99 with 128).
+        private const int StackNodes = 4 * FrameNodes;
 
         // The elements in rows, whose frames take some 150 bytes more each.
         private const int RowsStack = 4096;
@@ -27,6 +28,18 @@ namespace Nino.Core.Internal
         {
             object Next(object node);
             ref byte Value(object node);
+        }
+
+        /// <summary>The same for a chain that is walked back.</summary>
+        private interface IKeptLink : ILink
+        {
+            /// <summary>What a walk back keeps of a node: its element where that is a reference, so that the node is not
+            /// read again (4,000 strings of a <c>ConcurrentStack</c>: 1.36 of the time with the nodes kept), else the
+            /// node.</summary>
+            object Kept(object node);
+
+            /// <summary>The value of the node <paramref name="kept"/> is of.</summary>
+            ref byte ValueOf(ref object kept);
         }
 
         /// <summary>The same for a node that holds a key beside the value.</summary>
@@ -45,7 +58,7 @@ namespace Nino.Core.Internal
             public ref byte Value(object node) => ref Unsafe.As<T, byte>(ref Unsafe.As<NinoChainNode<T>>(node).Value);
         }
 
-        private readonly struct ReferenceLink : ILink
+        private readonly struct ReferenceLink : IKeptLink
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public object Next(object node) => Unsafe.As<NinoChainNode<object>>(node).Next;
@@ -53,10 +66,16 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public ref byte Value(object node) =>
                 ref Unsafe.As<object, byte>(ref Unsafe.As<NinoChainNode<object>>(node).Value);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public object Kept(object node) => Unsafe.As<NinoChainNode<object>>(node).Value;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte ValueOf(ref object kept) => ref Unsafe.As<object, byte>(ref kept);
         }
 
         /// <summary>For structs and pairs with references, over which code is shared too.</summary>
-        internal readonly struct OffsetLink : IPairLink
+        internal readonly struct OffsetLink : IPairLink, IKeptLink
         {
             private readonly nint _next, _value;
 
@@ -76,6 +95,12 @@ namespace Nino.Core.Internal
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public ref byte Value(object node) => ref ObjectFields.At<byte>(node, _value);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public object Kept(object node) => node;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte ValueOf(ref object kept) => ref Value(kept);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
@@ -173,7 +198,8 @@ namespace Nino.Core.Internal
             return head;
         }
 
-        /// <summary>Saved nodes in the order of their chain, and those saved before them.</summary>
+        /// <summary>What is kept (<see cref="ILink.Kept"/>) of nodes, in the order of their chain, and of those before them.
+        /// </summary>
         private struct SavedRun
         {
             public Row<object>.Slot* Nodes;
@@ -182,7 +208,7 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>The elements of saved nodes, the last one's first.</summary>
-        private struct SavedNodes<TLink> : INinoNodeWalk where TLink : struct, ILink
+        private struct SavedNodes<TLink> : INinoNodeWalk where TLink : struct, IKeptLink
         {
             private Row<object>.Slot* _nodes;
             private int _left;
@@ -209,7 +235,7 @@ namespace Nino.Core.Internal
                     _before = _before->Before;
                 }
 
-                return ref _link.Value(_nodes[--_left].Value);
+                return ref _link.ValueOf(ref _nodes[--_left].Value);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -239,7 +265,7 @@ namespace Nino.Core.Internal
         /// pushing the elements in order rebuilds it). Values are filled in from their last place on, once their number
         /// is known, or gathered from the end of their chunk on. Of elements with references, which a chunk takes at a
         /// write barrier each, the nodes are saved in the frames of a recursion, then walked back: the deepest frame
-        /// writes, so that one loop writes them all.
+        /// writes, so that one loop writes them all. Those past the stack's share are gathered.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteChainReversed<T, TFormatter>(object node, object end, ref Writer writer)
@@ -323,7 +349,7 @@ namespace Nino.Core.Internal
         private static void WriteSaved<T, TFormatter, TLink>(object node, object end, TLink link, SavedRun* before,
             int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
-            where TLink : struct, ILink
+            where TLink : struct, IKeptLink
         {
             Frame frame = default;
             SavedRun run;
@@ -336,56 +362,23 @@ namespace Nino.Core.Internal
             else if (count < StackNodes)
                 WriteSaved<T, TFormatter, TLink>(node, end, link, &run, count, ref writer);
             else
-                WriteSavedFar<T, TFormatter, TLink>(node, end, link, &run, count, ref writer);
-        }
-
-        /// <summary><see cref="WriteSaved"/> past the nodes the stack takes: into a rented array as long as all before
-        /// it, a frame at a time, which takes one write barrier for all of them.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSavedFar<T, TFormatter, TLink>(object node, object end, TLink link, SavedRun* before,
-            int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-            where TLink : struct, ILink
-        {
-            Frame frame = default;
-            var slots = (Row<object>.Slot*)&frame;
-            object[] nodes = ArrayPool<object>.Shared.Rent(count);
-            int saved = 0, part;
-            do
             {
-                part = Save(ref node, end, link, slots);
-                MemoryMarshal.CreateReadOnlySpan(ref slots->Value, part).CopyTo(nodes.AsSpan(saved));
-                saved += part;
-            } while (part == FrameNodes && nodes.Length - saved >= FrameNodes);
-
-            fixed (byte* first = &Unsafe.As<object, byte>(ref nodes[0]))
-            {
-                SavedRun run;
-                run.Nodes = (Row<object>.Slot*)first;
-                run.Count = saved;
-                run.Before = before;
-                if (saved > int.MaxValue - count)
-                    NinoThrow.TooLarge();
-                if (part < FrameNodes)
-                    Write<T, TFormatter, SavedNodes<TLink>>(new(&run, link), count + saved, ref writer);
-                else
-                    WriteSavedFar<T, TFormatter, TLink>(node, end, link, &run, count + saved, ref writer);
+                NinoGather.WriteReversed<T, TFormatter, ChainValues<T, TLink>>(new(node, end, link), ref writer,
+                    fillsBackwards: true, after: count);
+                Write<T, TFormatter, SavedNodes<TLink>>(new(&run, link), CountWritten(count), ref writer);
             }
-
-            nodes.AsSpan(0, saved).Clear();
-            ArrayPool<object>.Shared.Return(nodes);
         }
 
-        /// <summary>Puts the nodes from <paramref name="node"/> on into a frame's slots, as many as it has; returns how
+        /// <summary>Puts what is kept of the nodes from <paramref name="node"/> on into a frame's slots, as many as it has; returns how
         /// many, and the next node.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Save<TLink>(ref object node, object end, TLink link, Row<object>.Slot* slots)
-            where TLink : struct, ILink
+            where TLink : struct, IKeptLink
         {
             object next = node;
             int saved = 0;
             for (; saved < FrameNodes && next != end; next = link.Next(next))
-                slots[saved++].Value = next;
+                slots[saved++].Value = link.Kept(next);
             node = next;
             return saved;
         }
