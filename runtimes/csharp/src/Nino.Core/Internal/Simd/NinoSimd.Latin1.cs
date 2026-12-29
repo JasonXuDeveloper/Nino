@@ -216,10 +216,10 @@ namespace Nino.Core.Internal
             var b = Vector128.LoadUnsafe(ref source, 8);
             var c = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref end, 16));
             var d = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref end, 8));
-            if (AnyWide(a | b | (c | d), wide))
-                return false;
             PackNarrow16(a, b).StoreUnsafe(ref destination);
             PackNarrow16(c, d).StoreUnsafe(ref Unsafe.Subtract(ref Unsafe.Add(ref destination, n), 16));
+            if (AnyWide(a | b | (c | d), wide))
+                return false;
             return true;
         }
 
@@ -273,13 +273,13 @@ namespace Nino.Core.Internal
                 var f = Vector128.LoadUnsafe(ref tail, 8);
                 var g = Vector128.LoadUnsafe(ref tail, 16);
                 var h = Vector128.LoadUnsafe(ref tail, 24);
-                var all = (a | b) | (c | d) | ((e | f) | (g | h));
-                if (AnyWide(all, wide))
-                    return false;
                 PackNarrow16(a, b).StoreUnsafe(ref destination, first);
                 PackNarrow16(c, d).StoreUnsafe(ref destination, first + 16);
                 PackNarrow16(e, f).StoreUnsafe(ref destination, second);
                 PackNarrow16(g, h).StoreUnsafe(ref destination, second + 16);
+                var all = (a | b) | (c | d) | ((e | f) | (g | h));
+                if (AnyWide(all, wide))
+                    return false;
                 return true;
             }
         }

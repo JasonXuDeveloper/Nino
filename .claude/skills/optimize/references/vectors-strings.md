@@ -437,3 +437,11 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   else code that has not tiered up is timed: 0.13 became 0.97–1.02). A short ASCII path there gave ASCII up to 31
   chars 1.45–1.89 but text with one other char 0.77–0.90, and as a prefix step inside the encoder 1.19–1.26 against
   0.90–0.96: dropped (CoreCLR only, not measured on Mono or IL2CPP).
+- **Store the narrowed vectors before the test that may leave for a call**, where what is written may be overwritten.
+  Tested first, the loaded vectors were live over the branch to `WriteUtf16`'s call, and the JIT gave them the
+  registers Arm64 keeps across calls: `Writer.WriteMediumText` saved and restored d8 to d15 for every text of 17 to 63
+  chars (24 stack accesses). Stored first they end before the test: `AsciiString32` from 3.16 to 2.62 ns, `Uri` from
+  3.72 to 3.03 (Apple M4, local, alternated processes).
+- **Send short text that is not ASCII straight to its encoder**: `Writer.WriteUtf8` checks the room three bytes a char
+  need once and calls `EncodeShortUtf8` itself. Through `WriteAnyUtf8`, which computed the capacity and tested the room
+  again, `Utf8MixedStrings` took 8.6 µs, 7.7 so (local).
