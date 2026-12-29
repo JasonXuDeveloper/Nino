@@ -401,7 +401,8 @@ namespace Nino.Core.Internal
             // test folds inside it is still imported, and takes from the caller's inlining budget (an array of
             // sealed classes holding a raw array, inlined into its top-level write, ran out of budget and called its
             // writer's properties: asm.py, AppData Events 19 to 109 stack accesses).
-            for (int left = count; left > 0; left--, value = ref Unsafe.Add(ref value, stride))
+            // An nint: a run written from its end has a negative stride, and Mono drops the sign of an int.
+            for (int left = count; left > 0; left--, value = ref Unsafe.AddByteOffset(ref value, (nint)stride))
             {
                 if (inUse != NinoRun.AllInUse && NinoRun.Skips(ref value, inUse))
                     continue;
