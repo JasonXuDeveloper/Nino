@@ -134,8 +134,8 @@ then LuminPack 2.0.0-rc.3 where it was timed. x64 sizes and stack accesses are l
 - Read a published node with a plain load, once, into a local; no `Volatile.Read`. Why: .NET orders what is read through
   a reference after the load of that reference, and the acquire takes an address of its own. Evidence: a
   `ConcurrentDictionary` of 4 strings 105 to 93 cycles, of 4 `int`s 71 to 69.
-- Write a chain that is stored newest first without copying its elements: save the nodes, not the values. Classes,
-  strings and structs with references put 32 nodes into each frame of a recursion, and the deepest frame writes them all
+- Write a chain that is stored newest first without copying structs: save the references of classes and strings, the
+  nodes of structs with references (why, and how many: "Keep a node's reference" below). Both put 32 into each frame of a recursion, and the deepest frame writes them all
   in one loop (`NinoNodes.WriteChainReversed`); up to 128 stay on the stack, the rest is gathered. Values without
   references are counted and written from the last place up to 32, and gathered from the end of their chunk beyond.
 - Write a slot in place, its value a few bytes ahead of its flag, and settle the bytes in one pass after
