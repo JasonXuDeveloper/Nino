@@ -629,7 +629,8 @@ elements × (len0 × len1 × ...), row-major (last index varies fastest)
 ```
 
 Ranks 2, 3 and 4 are supported. Only `len0` may be `-1`. The other lengths, and `len0` when it is not null, MUST be
-`>= 0`.
+`>= 0`. Lower bounds are not written. A .NET writer accepts an array whose lower bounds are not zero and writes the
+same bytes as the zero-based array of the same lengths; a reader allocates a zero-based array.
 
 ```
 int[2,3] {{1,2,3},{4,5,6}}   02 00 00 00 03 00 00 00 | 01.. 02.. 03.. 04.. 05.. 06..
