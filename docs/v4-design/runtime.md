@@ -13,7 +13,7 @@ and owned by a `NinoArrayBufferWriter`.
   `IEnumerable<T>`) is always possible.
 * Serializing to a `NinoArrayBufferWriter` writes in place. Into a foreign `IBufferWriter<byte>`, values whose
   size is known before writing (raw values, raw arrays and lists, fixed-size values; raw array slices and
-  single-segment sequences in the netstandard2.1 and modern .NET builds; zero-based raw multidimensional arrays on
+  single-segment sequences in the netstandard2.1 and modern .NET builds; raw multidimensional arrays on
   modern .NET) are written in place too, into one `GetSpan` of their size; everything else goes into a thread-local
   scratch buffer and is copied once at the end.
 * Serializing to a `Stream` (`Serialize(value, stream)`, `SerializeAsync`) writes into the same scratch buffer, then
