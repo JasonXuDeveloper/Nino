@@ -88,7 +88,7 @@ namespace Nino.Core
                 ? NinoItems.WriteEntries<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset,
                     NinoItemRuns.WriteLength(count, free, owner), owner,
                     inline: IsPlain<TKey, TKeyFormatter>() && IsPlain<TValue, TValueFormatter>())
-                : WriteOwn(value, count, owner, owner.Buffer.Length - free.Length);
+                : WriteOwn(value, count, owner, owner.Length - free.Length);
 
         // A string or a scalar: with both of them the pairs' loop is part of WriteItems. A call of its own took 3 to
         // 4 ns for each small dictionary (SimpleClass and TolerantClass on EPYC 7763, #587). The items of a tuple or a

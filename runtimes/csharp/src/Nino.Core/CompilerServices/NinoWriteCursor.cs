@@ -104,7 +104,7 @@ namespace Nino.Core.CompilerServices
         /// after a growth.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal readonly int PositionIn(ref Writer writer) =>
-            (_owner ?? writer.UnsafeBuffer).Buffer.Length - Avail;
+            (_owner ?? writer.UnsafeBuffer).Length - Avail;
 
         /// <summary>
         /// Writes one item through <paramref name="writer"/>, where its caller found <paramref name="space"/> bytes
