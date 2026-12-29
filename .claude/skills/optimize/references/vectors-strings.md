@@ -296,6 +296,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   `Narrow`, two 4-byte stores) instead of two shift-and-mask packs: AVX2, local Emerald Rapids, `RelicItem.__WriteBody`
   2,579 to 2,338 bytes, 5 and 7 chars in 0.8 of the time, the rest and the mixed `CharacterSaveData` write on par
   (`bd37cb27`).
+- Keep 128-bit vectors for text of 33 to 63 chars on x64 (`NinoSimd.NarrowMedium`). 256-bit ones for the same two halves
+  (`NarrowWidth256.TryStore`, one line) were a wash on six runners (#587, four processes a side): `LogBatch` 0.97 to 0.99
+  on EPYC 7763, 9V74 and Xeon 8370C and 1.01 on Xeon 6975P, `EventStream` 1.00 to 1.02, `TolerantClasses` and
+  `SimpleClass` within 2 % either way.
 - Pack the same 4- to 7-character Latin-1 words with Arm64 `UZP1` after the shared range check. Zoos' generated
   dispatch uses the cursor's flat body and reaches this string item for short names. Two local Arm64 repeats
   took LuminPack/Nino from 1.33–1.35 to 1.40–1.42 with matching exported bytes.

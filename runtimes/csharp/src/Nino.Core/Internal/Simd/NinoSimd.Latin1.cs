@@ -199,7 +199,7 @@ namespace Nino.Core.Internal
         /// <paramref name="wide"/>.</summary>
         // Two halves that overlap, one test of both: the length decides one branch, not how often a loop turns. No
         // wider vectors: two loads fewer above 32 chars, but on x64 every return of the caller then clears their upper
-        // halves.
+        // halves (timed at 0.97 to 1.02 of this, #587).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide)
         {
