@@ -33,12 +33,15 @@ namespace Nino.Core.Internal
     {
         /// <summary>Writes the field at <paramref name="offset"/> of <paramref name="node"/>, <paramref name="at"/> bytes
         /// into a reservation. One that a register holds goes by value: a reference to it is formed first, by an
-        /// instruction of its own.</summary>
+        /// instruction of its own. Eight bytes as one integer: the JIT takes a struct of two fields apart, a load and a
+        /// store for each (1,000 <c>int</c> pairs of a <c>SortedDictionary</c>: up to 1.14 of the time on x64).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter>(object node, nint offset, ref byte destination, int at = 0)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (Unsafe.SizeOf<T>() <= sizeof(long) && NinoGather.InPlace<T, TFormatter>())
+            if (Unsafe.SizeOf<T>() == sizeof(long) && NinoGather.InPlace<T, TFormatter>())
+                NinoUnsafe.Write(ref destination, at, Unsafe.ReadUnaligned<long>(ref ObjectFields.At<byte>(node, offset)));
+            else if (Unsafe.SizeOf<T>() < sizeof(long) && NinoGather.InPlace<T, TFormatter>())
                 NinoUnsafe.Write(ref destination, at, ObjectFields.At<T>(node, offset));
             else
                 NinoGather.WriteFixedItem<T, TFormatter>(in ObjectFields.At<T>(node, offset), ref destination, at);
