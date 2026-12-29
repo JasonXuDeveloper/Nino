@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.Internal;
@@ -37,20 +38,22 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoBodyFormatter<T>, INinoOutlinedBody
         {
             if (writer.Depth < NinoDepth.Inline)
-                Write<TFormatter>(value, ref writer);
+                writer.UnsafeSetFree(Write<TFormatter>(value, writer.UnsafeFree, writer.UnsafeBuffer));
             else
                 SerializeDeep<T, TFormatter>(value, ref writer);
         }
 
+        // Takes and returns the free bytes, not the caller's writer: the value, the buffer, the position, the room and
+        // the start of an open region are the five registers x64 keeps across the body's calls. With the writer's
+        // address a sixth, the room was stored and loaded around each of them.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Write<TFormatter>(object value, ref Writer writer)
+        private static Span<byte> Write<TFormatter>(object value, ReadOnlySpan<byte> free, NinoArrayBufferWriter owner)
             where TFormatter : struct, INinoOutlinedBody
         {
-            Writer local = default;
-            writer.CopyCursorTo(ref local);
-            if (local.WritePresence(value))
-                default(TFormatter).WriteOutlined(value, ref local);
-            local.CopyCursorTo(ref writer);
+            var writer = Writer.At(free, owner);
+            if (writer.WritePresence(value))
+                default(TFormatter).WriteOutlined(value, ref writer);
+            return writer.UnsafeFree;
         }
 
         // As many bodies open as are written inline: this one is deferred.
@@ -61,14 +64,18 @@ namespace Nino.Core.CompilerServices
             NinoObject.SerializeSealed<T, TFormatter>(value, ref writer);
 
         /// <summary>The body of <paramref name="value"/> (not null).</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteBody<TFormatter>(object value, ref Writer writer)
+            where TFormatter : struct, INinoOutlinedBody =>
+            writer.UnsafeSetFree(WriteBody<TFormatter>(value, writer.UnsafeFree, writer.UnsafeBuffer));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Span<byte> WriteBody<TFormatter>(object value, ReadOnlySpan<byte> free, NinoArrayBufferWriter owner)
             where TFormatter : struct, INinoOutlinedBody
         {
-            Writer local = default;
-            writer.CopyCursorTo(ref local);
-            default(TFormatter).WriteOutlined(value, ref local);
-            local.CopyCursorTo(ref writer);
+            var writer = Writer.At(free, owner);
+            default(TFormatter).WriteOutlined(value, ref writer);
+            return writer.UnsafeFree;
         }
 
         /// <summary>
