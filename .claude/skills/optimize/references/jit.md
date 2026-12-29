@@ -463,6 +463,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level write of a `Version` lost two
   pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11 and 1.04 (Xeon 8573C, EPYC
   9V45, 9V74; runs 52490327832 and 52501728093).
+- Leave the buffer's length in the array, not in a field beside it as well (dropped, #587): one load less at a writer's
+  creation and flush measured 0.88 to 1.05 of the smallest writes without a pattern by CPU (run 52501728093), for a
+  second field every change of the buffer has to keep right. Telling the position from the cursor took the same load
+  away without one.
 - **Compare the smallest top-level writes (`Version`, `EmptyIntList`, `NullableStruct`) on x64 runners after any change
   to `Writer`, its flush or its growth.** Why: they are 1.5 to 3 ns, so a push, a pop or a load that waits for another
   shows there first and in every small message, while an M4 showed 0.1 ns.
