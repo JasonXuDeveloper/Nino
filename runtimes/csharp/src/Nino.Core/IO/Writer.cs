@@ -53,7 +53,7 @@ namespace Nino.Core
             // One block clear rather than a store per field (see Reader's constructor).
             this = default;
             _owner = buffer;
-            SetBuffer(buffer.Buffer, buffer.Index);
+            SetBuffer(buffer, buffer.Index);
         }
 
         /// <summary>
@@ -65,23 +65,23 @@ namespace Nino.Core
         {
             this = default;
             _owner = buffer;
-            SetBuffer(buffer.Buffer, position);
+            SetBuffer(buffer, position);
         }
 
         // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
 
         /// <summary>Writes into <paramref name="buffer"/> from <paramref name="pos"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void SetBuffer(byte[] buffer, int pos)
+        private void SetBuffer(NinoArrayBufferWriter buffer, int pos)
         {
 #if NET8_0_OR_GREATER
             // Through a local: a writer in memory would store a field and load it back. The array's data directly, not
             // through a Span (its conversion and GetReference were two inline levels under every Grow, which the JIT
             // gave up as "too deep" in collections' writes: AppData Lookups, Events).
-            _cur = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buffer), (nuint)(uint)pos);
+            _cur = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buffer.Buffer), (nuint)(uint)pos);
             _avail = buffer.Length - pos;
 #else
-            _buffer = buffer;
+            _buffer = buffer.Buffer;
             _pos = pos;
 #endif
         }
@@ -164,7 +164,7 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if NET8_0_OR_GREATER
             // The free bytes reach the buffer's end.
-            get => _owner.Buffer.Length - _avail;
+            get => _owner.Length - _avail;
 #else
             get => _pos;
 #endif
@@ -256,7 +256,8 @@ namespace Nino.Core
         private void Grow(int size)
         {
             int pos = Pos;
-            SetBuffer(Grow(_owner, pos, size), pos);
+            Grow(_owner, pos, size);
+            SetBuffer(_owner, pos);
         }
 
         /// <summary>
@@ -333,7 +334,7 @@ namespace Nino.Core
         /// <summary>Reopens the current buffer after a generated write that may have grown it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void UnsafeSetPosition(int position) => SetBuffer(_owner.Buffer, position);
+        public void UnsafeSetPosition(int position) => SetBuffer(_owner, position);
 
         /// <summary>
         /// Generated run loops: moves this writer to <paramref name="cursor"/>, a reference <see cref="UnsafeCursor"/>
@@ -364,7 +365,7 @@ namespace Nino.Core
         public void UnsafeGrowAt(int available, int at, int size)
         {
             GrowAt(_owner, available, at, size);
-            SetBuffer(_owner.Buffer, _owner.Index);
+            SetBuffer(_owner, _owner.Index);
         }
 
         /// <summary>
@@ -376,7 +377,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static ref byte GrowAt(NinoArrayBufferWriter owner, int available, int at, int size)
         {
-            int position = owner.Buffer.Length - available;
+            int position = owner.Length - available;
             // A growth copies the bytes in front of the position it is given.
             byte[] buffer = Grow(owner, position + at, size);
             owner.Index = position;

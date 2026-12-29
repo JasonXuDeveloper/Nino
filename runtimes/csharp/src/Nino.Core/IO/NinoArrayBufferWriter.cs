@@ -21,6 +21,9 @@ namespace Nino.Core
         /// <summary>The pooled backing array; replaced when the buffer grows.</summary>
         internal byte[] Buffer;
 
+        /// <summary>The length of <see cref="Buffer"/>.</summary>
+        internal int Length;
+
         /// <summary>Number of bytes written into <see cref="Buffer"/>.</summary>
         internal int Index;
 
@@ -54,7 +57,13 @@ namespace Nino.Core
                 throw new ArgumentOutOfRangeException(nameof(initialCapacity));
 
             _pool = pool ?? throw new ArgumentNullException(nameof(pool));
-            Buffer = initialCapacity == 0 ? Array.Empty<byte>() : pool.Rent(initialCapacity);
+            Use(initialCapacity == 0 ? Array.Empty<byte>() : pool.Rent(initialCapacity));
+        }
+
+        private void Use(byte[] buffer)
+        {
+            Buffer = buffer;
+            Length = buffer.Length;
         }
 
         /// <summary>Number of bytes written so far.</summary>
@@ -158,7 +167,7 @@ namespace Nino.Core
             if (count != 0)
                 NinoUnsafe.CopyToNew(ref NinoUnsafe.GetArrayDataReference(newBuffer),
                     ref NinoUnsafe.GetArrayDataReference(old), (uint)count);
-            Buffer = newBuffer;
+            Use(newBuffer);
             if (old.Length != 0)
                 _pool.Return(old);
             return newBuffer;
@@ -172,7 +181,7 @@ namespace Nino.Core
         internal byte[] TakeBuffer()
         {
             var taken = Buffer;
-            Buffer = taken.Length == 0 ? taken : _pool.Rent(taken.Length);
+            Use(taken.Length == 0 ? taken : _pool.Rent(taken.Length));
             Index = 0;
             return taken;
         }
@@ -181,7 +190,7 @@ namespace Nino.Core
         public void Dispose()
         {
             var old = Buffer;
-            Buffer = Array.Empty<byte>();
+            Use(Array.Empty<byte>());
             Index = 0;
             if (old.Length != 0)
                 _pool.Return(old);

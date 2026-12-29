@@ -128,7 +128,7 @@ namespace Nino.Core
                 // fields in memory in the caller (a generated body's local copy), also on the path that never gets
                 // here. The section is written by a writer of its own; this one continues where it ended.
                 int pos = EndOuterRegion(_owner, Pos, Depth, _context, lengthPosition);
-                SetBuffer(_owner.Buffer, pos);
+                SetBuffer(_owner, pos);
                 return;
             }
 
@@ -314,7 +314,7 @@ namespace Nino.Core
             where TFormatter : struct, INinoFormatter<T>
         {
             _context = WriteDeepRow<T, TFormatter>(ref first, count, counted, _owner, Pos, Depth, _regions, _context);
-            SetBuffer(_owner.Buffer, _owner.Index);
+            SetBuffer(_owner, _owner.Index);
         }
 
         // Out of line with a writer of its own, the fields by value, as DeferBody: a copy of the writer beside such a

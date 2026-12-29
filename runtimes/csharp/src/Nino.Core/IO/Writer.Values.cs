@@ -234,7 +234,8 @@ namespace Nino.Core
             if (size > (uint)Avail)
             {
                 int pos = Pos;
-                SetBuffer(GrowLarge(_owner, pos, size), pos);
+                GrowLarge(_owner, pos, size);
+                SetBuffer(_owner, pos);
             }
             ref byte block = ref Cur;
             Skip((int)size);
