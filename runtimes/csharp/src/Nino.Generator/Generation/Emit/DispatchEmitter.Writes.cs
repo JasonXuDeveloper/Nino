@@ -11,7 +11,7 @@ namespace Nino.Generator.Generation.Emit;
 // write loop (__WriteCases), and the entry points of a run, a row and a single value, which all use that element.
 internal static partial class DispatchEmitter
 {
-    private const int MaxDistinctWriteBodies = 64;
+    private const int MaxDistinctWriteBodies = 32;
 
     // Short runs cannot amortize table initialization. A handful of exact tests also keeps
     // the reservation size constant at each store, including keyed and scattered runs.
