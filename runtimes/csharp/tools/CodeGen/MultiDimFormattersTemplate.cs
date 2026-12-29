@@ -25,7 +25,7 @@ namespace Nino.CodeGen
             sb.Append("// from the repository root. MultiDimFormattersGenerationTests fails while this file is out of date.\n");
             sb.Append("// </auto-generated>\n");
             sb.Append("using System.Runtime.CompilerServices;\n");
-            sb.Append("#if NET8_0_OR_GREATER\nusing System.Buffers;\nusing System.Runtime.InteropServices;\n#endif\n");
+            sb.Append("#if NET8_0_OR_GREATER\nusing System.Buffers;\n#endif\n");
             sb.Append("using Nino.Core.Internal;\n");
             sb.Append("\n");
             sb.Append("namespace Nino.Core\n");
@@ -44,7 +44,6 @@ namespace Nino.CodeGen
         private static void AppendFormatter(StringBuilder sb, int rank)
         {
             string type = "T[" + new string(',', rank - 1) + "]";
-            string first = string.Join(", ", Enumerable.Repeat("0", rank));
             string lengths = string.Join(", ", Enumerable.Range(0, rank).Select(i => "shape." + (char)('A' + i)));
             string name = $"Array{rank}DFormatter<T, TFormatter>";
 
@@ -64,7 +63,7 @@ namespace Nino.CodeGen
             sb.Append("\n");
             sb.Append($"            MultiDim.WriteLengths(value, {rank}, ref writer);\n");
             sb.Append("            if (value.Length != 0)\n");
-            sb.Append($"                NinoElements.Write<T, TFormatter>(ref value[{first}], value.Length, ref writer);\n");
+            sb.Append("                NinoElements.Write<T, TFormatter>(ref MultiDim.First(value), value.Length, ref writer);\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
@@ -90,7 +89,7 @@ namespace Nino.CodeGen
             sb.Append("            }\n");
             sb.Append("\n");
             sb.Append("            if (shape.Total != 0)\n");
-            sb.Append($"                NinoElements.Read<T, TFormatter>(ref array[{first}], shape.Total, ref reader, prechecked: true);\n");
+            sb.Append("                NinoElements.Read<T, TFormatter>(ref MultiDim.First(array), shape.Total, ref reader, prechecked: true);\n");
             sb.Append("        }\n");
             sb.Append("\n");
             sb.Append("        // Publish the new array only after the entire payload has been read.\n");
@@ -101,11 +100,7 @@ namespace Nino.CodeGen
             sb.Append("            if (!NinoElements.Fits(shape.Total, Unsafe.SizeOf<T>(), reader.Remaining))\n");
             sb.Append("                reader = NinoElements.ReadGrowing<T, TFormatter>(ref items, shape.Total, reader);\n");
             sb.Append($"            var array = new T[{lengths}];\n");
-            sb.Append("#if NET8_0_OR_GREATER\n");
-            sb.Append("            ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));\n");
-            sb.Append("#else\n");
-            sb.Append($"            ref T first = ref array[{first}];\n");
-            sb.Append("#endif\n");
+            sb.Append("            ref T first = ref MultiDim.First(array);\n");
             sb.Append("            if (items == null)\n");
             sb.Append("                NinoElements.Read<T, TFormatter>(ref first, shape.Total, ref reader, prechecked: true);\n");
             sb.Append("            else\n");

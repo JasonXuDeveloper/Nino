@@ -48,11 +48,6 @@ namespace Nino.Core
             if (size > int.MaxValue)
                 return false;
 
-            // The normal formatter starts at the zero index in each dimension.
-            if (count != 0 && (value.GetLowerBound(0) != 0 || value.GetLowerBound(1) != 0 ||
-                rank > 2 && value.GetLowerBound(2) != 0 || rank > 3 && value.GetLowerBound(3) != 0))
-                return false;
-
             int payload = (int)size - header;
             var source = MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(value), payload);
             var destination = buffer.GetSpan((int)size);
@@ -136,6 +131,43 @@ namespace Nino.Core
             int longest = Math.Max(Math.Max(a, b), Math.Max(c, d));
             if (longest > NinoUnsafe.MaxArrayLength)
                 NinoThrow.InvalidLength(longest);
+        }
+
+        /// <summary>
+        /// The first element of a non-empty <c>T[,]</c>, whatever its lower bounds. Elements are contiguous, so
+        /// a write or a reuse read walks them from here without indexing.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(T[,] array)
+        {
+#if NET8_0_OR_GREATER
+            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
+#else
+            return ref array[array.GetLowerBound(0), array.GetLowerBound(1)];
+#endif
+        }
+
+        /// <summary>The first element of a non-empty <c>T[,,]</c>, whatever its lower bounds.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(T[,,] array)
+        {
+#if NET8_0_OR_GREATER
+            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
+#else
+            return ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2)];
+#endif
+        }
+
+        /// <summary>The first element of a non-empty <c>T[,,,]</c>, whatever its lower bounds.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(T[,,,] array)
+        {
+#if NET8_0_OR_GREATER
+            return ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
+#else
+            return ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2),
+                array.GetLowerBound(3)];
+#endif
         }
 
         /// <summary>
