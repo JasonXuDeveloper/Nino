@@ -832,6 +832,13 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   brought the calls back, 1.4 times as long for 16 and 32 types of a string and an `int?` on .NET 8 (9.4 to 13.2 us
   for 1,000 values, local M4; by address 7.2 against 7.2) and nothing in the benchmarks showed it: none has such a base,
   so time one by hand after any change to these loops.
+- Keep tests in a row up to 64 types with bodies of their own (`MaxDistinctWriteBodies`), though a Mac says otherwise. The
+  table (`NinoDispatch.Mapped`) above 32 types took 0.65 to 0.85 of the time on an M4 and 2.0, 1.8 and 1.5 times as long
+  for 40, 48 and 64 types on EPYC 7763 (values of random types, a string and an `int?` each: 10.5 to 21.7 ns a value;
+  Neoverse-N2 0.92 to 0.76, Xeon 8573C 0.72 to 0.65), and lists of two values 1.07 to 1.9 times as long everywhere. Tests
+  for short runs beside the table for long ones (`DirectForShortRuns`) was slower than the tests alone on all of them,
+  1.05 to 1.19. (#587, three CPUs, six runners, `.github/workflows/chain.yml` on `bench/ab`: no benchmark has such a base.)
+  On .NET 8, out of support, 64 types are past what the JIT inlines into the loop: one call a value, 6 to 10 % (M4).
 - Keep only the loop out of line, not the run's entry: with the whole hook a call, sets of one to four values wrote at
   0.93 and lists of a closed base at 0.94, with the entry inline at 1.15 and 1.15 to 1.75. The loop of a small hierarchy
   of raw bodies was inside the collection's write (`WriteRowInline`) as long as the entry built a `NinoRun`: outlined,
