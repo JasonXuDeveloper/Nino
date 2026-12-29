@@ -560,6 +560,13 @@ where that is so, and its x64 sizes are listings, not throughput.
   cursor between its fixed stores and the copy that may be a call (`BodyEmitter.EmitBoundedStores`): stepped before the
   stores, the old and the new position both live across the call. Evidence (#587, `Events` write, x64 Tier1): 262
   instructions with the position and the room stored and loaded for each element, 158 with no stack access.
+- Write a small collection in the one call that finds its storage: a loop behind a second call is paid by every
+  collection. A dictionary's pairs of strings and scalars run in `NinoDictionary.WriteItems` itself (`IsPlain`, the
+  loop inlined from `NinoItemRuns`); pairs of tuples or structs keep the loop's own method, whose inlining budget they
+  need ([dispatch.md](dispatch.md), the item loop by address). Evidence (#587, probes on six x64 runners, four processes a
+  side): `LogBatch` write 0.86 to 0.90 of the time with the second call, `TolerantClasses` 0.90 to 0.96, `SimpleClass`
+  0.90 to 0.96, `RpcCall` 0.91 to 1.02. An outlined body that takes and returns the free bytes instead of the writer
+  (`NinoOutlined.Write`) gave `TolerantClasses` another 1 to 3 % and nothing to the others.
 - Do not buy a register with a dependency. Taking the start back from the new position (`start = end - size`) also
   emptied the loop of stack accesses, and was slower than the spill: every store's address then waited for the length
   of the element's array, two loads away. `Events` write took 1.12 times as long on Neoverse-N2 in all six rounds, where
