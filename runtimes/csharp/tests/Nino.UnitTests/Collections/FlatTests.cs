@@ -13,7 +13,7 @@ using Nino.UnitTests.Subset.Flat;
 namespace Nino.UnitTests
 {
     /// <summary>
-    /// The flat kernels (#355) against the generated body: the bytes of runs, bodies and members written both ways,
+    /// The item loops (#355) against the generated body: the bytes of runs, bodies and members written both ways,
     /// read back both ways, reads into existing instances, subtypes in runs, and hostile data.
     /// </summary>
     [TestClass]
@@ -103,11 +103,11 @@ namespace Nino.UnitTests
                 Assert.IsTrue(Same(pair.Value, result[pair.Key]), pair.Key);
         }
 
-        /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or its twin.</summary>
-        internal static Type Formatter<T>(string twin = null)
+        /// <summary>The generated formatter of <typeparamref name="T"/> (internal to the Subset assembly), or a type nested in it.</summary>
+        internal static Type Formatter<T>(string nested = null)
         {
             var type = typeof(T).Assembly.GetType($"NinoGen.{typeof(T).FullName!.Replace('.', '_')}Formatter", true);
-            return twin == null ? type : type.GetNestedType(twin, BindingFlags.NonPublic | BindingFlags.Public);
+            return nested == null ? type : type.GetNestedType(nested, BindingFlags.NonPublic | BindingFlags.Public);
         }
 
         private static bool HasFlat(Type formatter) => ((INinoFormatter)Activator.CreateInstance(formatter)).HasFlat;
@@ -131,7 +131,6 @@ namespace Nino.UnitTests
         {
             Assert.IsTrue(HasFlat(Formatter<FlatOne>()));
             Assert.IsTrue(HasFlat(Formatter<FlatMany>()));
-            Assert.IsTrue(HasFlat(Formatter<FlatMany>("__Top")));
             Assert.IsFalse(HasFlat(Formatter<FlatOneProps>()));
             Assert.IsFalse(HasFlat(Formatter<FlatManyProps>()));
             Assert.IsTrue(HasFlat(Formatter<FlatOneDerived>()));
@@ -153,7 +152,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void RunsGoThroughTheKernels()
         {
-            const string sealedWrite = "NinoFlat`2.WriteSealed", typedWrite = "NinoFlat`2.WriteTyped";
+            const string typedWrite = "NinoFlat`2.WriteTyped";
             const string sealedRead = "NinoFlat`2.ReadSealed", typedRead = "NinoFlat`2.ReadTyped";
             var manys = Manys(100, false);
             var leaves = Enumerable.Range(0, 100).Select(static i => new FlatLeaf { Id = i, Name = "leaf " + i }).ToArray();
@@ -161,10 +160,10 @@ namespace Nino.UnitTests
             var (leafWrites, leafRead) = Stacks(leaves);
             var (oneWrites, oneRead) = Stacks(Ones(100, false));
             var (mixedWrites, _) = Stacks(Ones(100, true));
-            Assert.IsTrue(manyWrites[0].Contains(sealedWrite), "FlatMany[] write");
-            Assert.IsTrue(manyWrites[1].Contains(sealedWrite), "List<FlatMany> write");
-            Assert.IsTrue(leafWrites[0].Contains(typedWrite), "FlatLeaf[] write");
-            Assert.IsTrue(leafWrites[1].Contains(typedWrite), "List<FlatLeaf> write");
+            Assert.IsFalse(ValueByValue(manyWrites[0]), "FlatMany[] write");
+            Assert.IsFalse(ValueByValue(manyWrites[1]), "List<FlatMany> write");
+            Assert.IsFalse(ValueByValue(leafWrites[0]), "FlatLeaf[] write");
+            Assert.IsFalse(ValueByValue(leafWrites[1]), "List<FlatLeaf> write");
             Assert.IsTrue(manyRead[0].Contains(sealedRead), "FlatMany[] read");
             Assert.IsTrue(manyRead[1].Contains(sealedRead), "List<FlatMany> read");
             Assert.IsTrue(leafRead[0].Contains(typedRead), "FlatLeaf[] read");
@@ -179,8 +178,12 @@ namespace Nino.UnitTests
 
             // The probes see a run element by element too: a class with a callback is not flat.
             var (propWrites, propRead) = Stacks(manys.Select(Props).ToArray());
-            Assert.IsFalse(propWrites[0].Contains("NinoFlat`2") || propRead[0].Contains("NinoFlat`2"));
+            Assert.IsFalse(ThroughItems(propWrites[0]) || ThroughItems(propRead[0]));
             Assert.IsTrue(propWrites[0].Contains("Grow"), "the probe saw no growth");
+#if DEBUG
+            // Generated code is never inlined in a Debug build: the probe tells such a run from the others.
+            Assert.IsTrue(ValueByValue(propWrites[0]), propWrites[0]);
+#endif
         }
 
         private static FlatSlots[] Slots(int count, int seed = 5)
@@ -267,11 +270,12 @@ namespace Nino.UnitTests
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatBare[]>(run));
 
             var (slotWrites, slotReads) = Stacks(Slots(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(slotWrites[0].Contains("NinoFlat`2.WriteSealed"), "FlatSlots[] write");
+            Assert.IsFalse(ValueByValue(slotWrites[0]), "FlatSlots[] write");
             Assert.IsTrue(slotReads[0].Contains("NinoFlat`2.ReadSealed"), "FlatSlots[] read");
             var (bareWrites, bareReads) = Stacks(Enumerable.Range(0, 100).Select(static i => new FlatBare { A = i }).ToArray());
-            Assert.IsTrue(bareWrites[0].Contains("NinoFlat`2.WriteSealed"), "FlatBare[] write");
-            Assert.IsTrue(bareReads[0].Contains("NinoFlatRuns.ReadEach"), "FlatBare[] read");
+            Assert.IsFalse(ValueByValue(bareWrites[0]), "FlatBare[] write");
+            // Values and nullable values alone: the body reads them at one cursor in the loop of every class.
+            Assert.IsTrue(bareReads[0].Contains("NinoRuns.ReadClassElements") && !ThroughItems(bareReads[0]), bareReads[0]);
         }
 
         /// <summary>
@@ -313,7 +317,7 @@ namespace Nino.UnitTests
             }
 
             var (writes, reads) = Stacks(Enumerable.Range(0, 50).Select(static i => new FlatPoint { Id = i, Name = "p" }).ToArray());
-            Assert.IsTrue(writes[0].Contains("NinoFlatValues`1.Write"), "FlatPoint[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatPoint[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlatValues`1.Read"), "FlatPoint[] read");
         }
 
@@ -366,16 +370,16 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatBox<string>[]>(bytes)));
 
             var (intWrites, intReads) = GenericStacks<FlatBox<int>>(ints, "Nino_UnitTests_Subset_Flat_FlatBox_1Formatter", typeof(int));
-            Assert.IsTrue(intWrites.Contains("NinoFlat`2.WriteSealed") && intReads.Contains("NinoFlat`2.ReadSealed"));
+            Assert.IsTrue(!ValueByValue(intWrites) && intReads.Contains("NinoFlat`2.ReadSealed"));
             var (stringWrites, stringReads) = GenericStacks<FlatBox<string>>(strings, "Nino_UnitTests_Subset_Flat_FlatBox_1Formatter", typeof(string));
-            Assert.IsFalse(stringWrites.Contains("NinoFlat`2") || stringReads.Contains("NinoFlat`2"));
+            Assert.IsFalse(ThroughItems(stringWrites) || ThroughItems(stringReads));
 
             var entries = Enumerable.Range(0, 300).Select(static i => new FlatEntry<long> { Key = "entry key " + i, Value = i }).ToArray();
             byte[] entryBytes = NinoSerializer.Serialize(entries);
             CollectionAssert.AreEqual(entries, NinoDeserializer.Deserialize<FlatEntry<long>[]>(entryBytes));
             CollectionAssert.AreEqual(entryBytes, NinoSerializer.Serialize(entries.Select(static e => new FlatEntry<string> { Key = e.Key, Value = e.Value }).ToArray()));
             var (entryWrites, entryReads) = GenericStacks<FlatEntry<long>>(entries, "Nino_UnitTests_Subset_Flat_FlatEntry_1Formatter", typeof(long));
-            Assert.IsTrue(entryWrites.Contains("NinoFlatValues`1.Write"), entryWrites);
+            Assert.IsFalse(ValueByValue(entryWrites), entryWrites);
             Assert.IsTrue(entryReads.Contains("NinoFlatValues`1.Read"), entryReads);
         }
 
@@ -412,6 +416,15 @@ namespace Nino.UnitTests
                 new[] { CutReadStack<T[], ArrayFormatter<T, TFormatter>>(values),
                     CutReadStack<List<T>, ListFormatter<List<T>, T, TFormatter>>(list) });
         }
+
+        /// <summary>Whether values of a run were written one by one: their formatter's generated body, or the loop that
+        /// calls it, is on the stack. The loops over items have neither.</summary>
+        private static bool ValueByValue(string stack) =>
+            stack.Contains("Formatter.__WriteBody") || stack.Contains("NinoOutlined.") || stack.Contains("NinoRuns.WriteEach");
+
+        /// <summary>Whether a run went through the loops over items or the flat types' entries to them.</summary>
+        private static bool ThroughItems(string stack) =>
+            stack.Contains("NinoItemRuns.") || stack.Contains("NinoFlat`2");
 
         private static string WriteStacks<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
         {
@@ -534,12 +547,12 @@ namespace Nino.UnitTests
 
         /// <summary>
         /// A flat base's runs whose elements are often subtypes (#440): a run with more than one subtype among its first
-        /// eight values keeps the base's loop, and the kernels hand the rest of a run to the value-by-value loop
-        /// (NinoFlatRuns.WriteRest, on the stack) once more than one in eight left; the same bytes as element by element,
-        /// whichever way the subtypes fall (every other, a block of them first, every third, only after 30 values).
+        /// eight values keeps the base's loop, and the kernels write a subtype through its formatter where it lies; the
+        /// same bytes as element by element, whichever way the subtypes fall (every other, a block of them first, every
+        /// third, only after 30 values).
         /// </summary>
         [TestMethod]
-        public void MixedRunsLeaveTheKernels()
+        public void MixedRunsKeepTheBytes()
         {
             static FlatOne[] Mixed(int count, Func<int, bool> derived) => Enumerable.Range(0, count).Select(i =>
             {
@@ -566,14 +579,12 @@ namespace Nino.UnitTests
                     Assert.IsTrue(Same(values[i], back[i]), $"{name} {count} element {i}");
             }
 
-            // Subtypes among the first values: the base's loop, never the kernels; after them: the kernels, then the loop.
+            // Subtypes among the first values: the base's loop, never the kernels; after them: the kernels to the end.
             var (writes, _) = Stacks(Mixed(1000, static i => i % 2 == 1));
             Assert.IsFalse(writes[0].Contains("NinoFlat`2.WriteTyped"), "every other a subtype");
             var (tailWrites, _) = Stacks(Mixed(1000, static i => i > 30 && i % 2 == 0));
             Assert.IsTrue(tailWrites[0].Contains("NinoFlat`2.WriteTyped"), "subtypes after 30 values");
-            Assert.IsTrue(tailWrites[0].Contains("NinoFlatRuns.WriteRest"), "subtypes after 30 values");
             var (fewWrites, _) = Stacks(Mixed(1000, static i => i % 13 == 7));
-            Assert.IsFalse(fewWrites[0].Contains("NinoFlatRuns.WriteRest"), "one in 13 a subtype");
             Assert.IsTrue(fewWrites[0].Contains("NinoFlat`2.WriteTyped"), "one in 13 a subtype");
         }
 
@@ -846,22 +857,54 @@ namespace Nino.UnitTests
                 map == null ? "null" : "{" + string.Join(",", map.OrderBy(p => p.Key).Select(p => $"{p.Key}:{p.Value}")) + "}";
         }
 
-        [TestMethod]
+        /// <summary>
+        /// Runs of classes and one alone, cut after every byte, read into new objects and over held ones: rejected, and
+        /// (against an inaccessible page, where there is one) nothing past the cut is read.
+        /// </summary>
+        [TestMethod, DoNotParallelize]
         public void TruncatedDataIsRejected()
         {
-            byte[] ones = NinoSerializer.Serialize(Ones(50, true));
-            byte[] manys = NinoSerializer.Serialize(Manys(50, true));
-            for (int cut = 1; cut < 200; cut += 3)
+            RejectsCuts(Ones(50, true));
+            RejectsCuts(Manys(50, true));
+            RejectsCuts(Enumerable.Range(0, 20).Select(i => new FlatLeaf { Id = i, Name = "leaf " + i }).ToArray());
+            RejectsCuts(Enumerable.Range(0, 20).Select(i => new FlatLongAndByte { A = i, B = 1 }).ToArray());
+            RejectsCuts(Enumerable.Range(0, 20).Select(i => new FlatBare { A = i, B = (short)i, C = i }).ToArray());
+
+            static void RejectsCuts<T>(T[] values) where T : class
             {
-                Assert.ThrowsExactly<NinoDataException>(() =>
-                    NinoDeserializer.Deserialize<FlatOne[]>(ones.AsSpan(0, ones.Length - cut)));
-                Assert.ThrowsExactly<NinoDataException>(() =>
-                    NinoDeserializer.Deserialize<List<FlatMany>>(manys.AsSpan(0, manys.Length - cut)));
+                Cuts(NinoSerializer.Serialize(values[0]), values[0]);
+                byte[] run = NinoSerializer.Serialize(values);
+                Cuts(run, values);
+                Cuts(run, values.ToList());
             }
 
-            byte[] one = NinoSerializer.Serialize(Manys(1, false)[0]);
-            for (int length = 1; length < one.Length; length++)
-                Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatMany>(one.AsSpan(0, length)));
+            static void Cuts<T>(byte[] bytes, T held) where T : class
+            {
+                for (int length = 0; length < bytes.Length; length++)
+                {
+                    ReadOnlySpan<byte> cut = bytes.AsSpan(0, length);
+#if NET8_0_OR_GREATER
+                    var guarded = GuardedMemory.AtEnd(cut);
+                    if (guarded.Length == length)
+                        cut = guarded;
+#endif
+                    Assert.IsTrue(Rejects(cut, (T)null), $"{typeof(T)}, new, {length} bytes");
+                    Assert.IsTrue(Rejects(cut, held), $"{typeof(T)}, held, {length} bytes");
+                }
+            }
+
+            static bool Rejects<T>(ReadOnlySpan<byte> cut, T into)
+            {
+                try
+                {
+                    NinoDeserializer.Deserialize(cut, ref into);
+                    return false;
+                }
+                catch (NinoDataException)
+                {
+                    return true;
+                }
+            }
         }
 
         [TestMethod]
@@ -875,7 +918,7 @@ namespace Nino.UnitTests
             byte[] bad = (byte[])one.Clone();
             bad[flag] = 2;
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<FlatMany>(bad));
-            // A run through the flat kernels, the bad element last.
+            // A run through the item loops, the bad element last.
             const int count = 20;
             byte[] run = BitConverter.GetBytes(count).Concat(Enumerable.Repeat(one, count - 1).SelectMany(x => x))
                 .Concat(bad).ToArray();
@@ -935,7 +978,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void LongUtf8StringsAtEveryHeaderSize()
         {
-            // The flat kernels size a long UTF-8 string by its length where every count of its bytes takes one header
+            // The item loops size a long UTF-8 string by its length where every count of its bytes takes one header
             // size, and count the bytes elsewhere: the bytes are WriteUtf8's either way, at each boundary.
             int[] lengths = { 1024, 1025, 21845, 21846, 30000, 65535, 65536, 70000 };
             foreach (int length in lengths)

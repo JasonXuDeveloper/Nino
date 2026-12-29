@@ -106,6 +106,41 @@ namespace Nino.UnitTests.Subset.FieldBlocks
         public FieldBlockRunsTwin Next;
     }
 
+    /// <summary>Bodies of one block each, of the sizes that end differently within the moves of a block copy: behind a
+    /// presence byte in a run of their own class, behind a type id in one of this base.</summary>
+    [NinoType]
+    public abstract class FieldBlockSized { }
+
+    [NinoType]
+    public sealed class FieldBlock20 : FieldBlockSized { public int A, B, C, D, E; }
+
+    [NinoType]
+    public sealed class FieldBlock24 : FieldBlockSized { public int A, B, C, D, E, F; }
+
+    [NinoType]
+    public sealed class FieldBlock28 : FieldBlockSized { public int A, B, C, D, E, F, G; }
+
+    [NinoType]
+    public sealed class FieldBlock32 : FieldBlockSized { public int A, B, C, D, E, F, G, H; }
+
+    [NinoType]
+    public sealed class FieldBlock36 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I; }
+
+    [NinoType]
+    public sealed class FieldBlock44 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I, J, K; }
+
+    [NinoType]
+    public sealed class FieldBlock48 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I, J, K, L; }
+
+    [NinoType]
+    public sealed class FieldBlock52 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I, J, K, L, M; }
+
+    [NinoType]
+    public sealed class FieldBlock64 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P; }
+
+    [NinoType]
+    public sealed class FieldBlock68 : FieldBlockSized { public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q; }
+
     /// <summary>A raw struct with padding: its value is never copied as it lies in memory.</summary>
     public struct FieldBlockPadded
     {

@@ -47,7 +47,7 @@ public abstract class RtShape { public int Id; public override string ToString()
 public sealed class RtCircle : RtShape { public float R; }
 [NinoType]
 public sealed class RtRect : RtShape { public int W; public string Name; }
-// Classes whose body is flat (#355): runs of 16 or more through Nino.Core's flat kernels, a block of primitives copied
+// Classes whose body is flat (#355): runs of 16 or more through Nino.Core's item loops, a block of primitives copied
 // at once where the startup check proves this runtime lays them out as the wire does ("# flat"), the chain of fields
 // elsewhere; a subtype leaves the run.
 [NinoType]

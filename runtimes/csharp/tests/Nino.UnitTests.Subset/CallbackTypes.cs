@@ -69,7 +69,7 @@ namespace Nino.UnitTests.Subset.Callbacks
         public long B;
     }
 
-    // A body inlined wherever it is used, and into the top-level calls through its __Top twin.
+    // A body inlined wherever it is used, the top-level calls included.
     [NinoType]
     public sealed class CallbackInline
     {

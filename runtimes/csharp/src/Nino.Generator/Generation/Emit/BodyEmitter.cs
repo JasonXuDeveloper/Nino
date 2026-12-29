@@ -158,10 +158,13 @@ internal sealed partial class BodyEmitter
     /// element: an array of 1,000 subtypes with a tuple member serialized 16-22% slower on x64, and on par again
     /// with this and the exact dispatch checks restored (write-paths.md).</item>
     /// <item>A body inlined wherever the formatter is used (<see cref="TypeModel.InlineBody"/>) is an inlinable static
-    /// method (<c>__ReadBodyInline</c>, <c>__WriteBodyInline</c>) that the forwarder and the <c>__Top</c> twin call,
-    /// with no out-of-line copy.</item>
-    /// <item>An out-of-line write on a local copy of the writer (<see cref="TypeModel.LocalWriter"/>) calls
-    /// an inlinable <c>...Inline</c> twin. An outlined read with a span entry point has a separate top read.</item>
+    /// method (<c>__ReadBodyInline</c>, <c>__WriteBodyInline</c>) behind the forwarder, with no out-of-line copy.</item>
+    /// <item>A class's out-of-line write on a local copy of the writer (<see cref="TypeModel.OutlinedBody"/>) is the
+    /// inlinable <c>WriteOutlined</c>, which Nino.Core's <c>NinoOutlined</c> holds; a struct's calls an inlinable
+    /// <c>...Inline</c> twin. An outlined read with a span entry point has a separate top read.</item>
+    /// <item>A headed body (<see cref="HasHeadedWrite"/>) takes the size of the header its first reservation holds:
+    /// <c>WriteHeaded</c> is the body where it is inlined and calls <c>__WriteBody</c> where it is not;
+    /// <c>WriteBody</c> passes 0.</item>
     /// <item>A struct's write stays a static method, to take the struct by reference (<see cref="ValueArgument"/>): an
     /// instance body taking it by value grew its machine code by up to twice and wrote lists of structs 5-13% slower.</item>
     /// </list>
@@ -183,7 +186,7 @@ internal sealed partial class BodyEmitter
         }
 
         // A read out of line, and called only through this instance method: the body is the method itself. Write
-        // bodies, and a read body that a twin shares, stay static, below.
+        // bodies, and a read body with a copy for whole payloads, stay static, below.
         if (!write && OutOfLine && !_m.InlineBody && !ReadTop)
         {
             _w.Line(_names.NoInline);
@@ -194,6 +197,28 @@ internal sealed partial class BodyEmitter
         _w.Line(_names.Inline);
         if (!OutOfLine)
             return $"public void {name}({forwarded})";
+        if (write && Headed)
+        {
+            string headed = $"({T} value, int {Header}, ref {Core}Writer writer)";
+            _w.Line($"public void {name}({forwarded}) => WriteHeaded(value, 0, ref writer);");
+            _w.Line();
+            _w.Line(_names.Inline);
+            if (_m.InlineBody)
+                return $"public void WriteHeaded{headed}";
+            _w.Line($"public void WriteHeaded{headed} => __{name}(value, {Header}, ref writer);");
+            _w.Line();
+            _w.Line(_names.NoInline);
+            return $"private static void __{name}{headed}";
+        }
+
+        if (write && _m.OutlinedBody)
+        {
+            _w.Line($"public void {name}({forwarded}) => {CoreCompilerServices}NinoOutlined.WriteBody<{_m.Self}>(value, ref writer);");
+            _w.Line();
+            _w.Line(_names.Inline);
+            return $"public void WriteOutlined(object instance, ref {Core}Writer writer)";
+        }
+
         string body = "__" + name;
         string target = _m.InlineBody ? body + "Inline" : body;
         // Reads take the reader first, writes the value first, as the formatter interfaces do.
@@ -206,13 +231,14 @@ internal sealed partial class BodyEmitter
         }
 
         _w.Line(_names.NoInline);
-        if (!write || !LocalWriter)
+        if (!write || !_m.LocalWriter)
             return $"private static void {body}({parameters})";
         // The inlinable write twin works on a local cursor.
         _w.Open($"private static void {body}({parameters})");
-        BeginLocalWrite(_w);
+        _w.Line($"{Core}Writer __w = default;");
+        _w.Line("writer.CopyCursorTo(ref __w);");
         _w.Line($"{body}Inline({value}, ref __w);");
-        EndLocalWrite(_w);
+        _w.Line("__w.CopyCursorTo(ref writer);");
         _w.Close();
         _w.Line();
         _w.Line(_names.Inline);
@@ -249,6 +275,8 @@ internal sealed partial class BodyEmitter
         }
 
         string signature = EmitForwardersReturningSignature("WriteBody", Signature.WriteParameters(T));
+        bool outlined = _m.OutlinedBody && !_mode.Shallow;
+        string value = outlined ? $"{CoreCompilerServices}NinoObject.SameType<{T}>(instance)" : "value";
         if (CountsStructDepth)
         {
             // As the read body: a struct that can hold itself opens no class body, so the writer counts its nesting
@@ -275,7 +303,7 @@ internal sealed partial class BodyEmitter
         if (_m.FixedBody && _m.Members.Length != 0 && !_mode.Shallow)
         {
             // Keep the body's inlining boundary, but reserve it once (EmitFixed).
-            _w.Line($"{signature} => default({_m.Self}).WriteRawBody(value, ref writer.Reserve(default({_m.Self}).BodySize), 0);");
+            _w.Line($"{signature} => default({_m.Self}).WriteRawBody({value}, ref writer.Reserve(default({_m.Self}).BodySize), 0);");
             return;
         }
 
@@ -292,21 +320,19 @@ internal sealed partial class BodyEmitter
 
         if (_m.Inheritance.EmitMembers && !_mode.Shallow && !Region && !_m.IsCollection && _m.Callbacks == null)
         {
-            _w.Line($"{signature} => WriteMembers(value, ref writer);");
+            _w.Line($"{signature} => WriteMembers({value}, ref writer);");
             _w.Line();
             EmitMembersMethods();
             return;
         }
 
-        bool bounded = !_mode.Shallow && HasBoundedDispatch(_m);
         _w.Open(signature);
-        if (bounded)
-            EmitBoundedBodyCall();
-        else
-            EmitWriteBodyContents();
+        if (outlined)
+            _w.Line($"var value = {value};");
+        EmitWriteBodyContents();
         _w.Close();
-        if (bounded)
-            EmitBoundedDispatch();
+        if (!_mode.Shallow && HasWindowWrite(_m))
+            EmitDispatchWindow();
 
         if (_m.Inheritance.EmitMembers && !_mode.Shallow)
         {
@@ -380,10 +406,11 @@ internal sealed partial class BodyEmitter
     {
         var block = new RawBlock(AllMembers);
         string self = _m.Self;
-        // Importing the field path of a runtime-sized body into each dispatch case can exhaust the JIT's
-        // local budget before it knows the layout check. Keep those padding checks outside the dispatch.
-        bool outlineFields = _m.RawBodyFields && !block.IsConstant && _m.IsDispatchTarget &&
-            (_m.Inheritance.NinoBaseClasses.Length != 0 || _m.Inheritance.NinoInterfaces.Length != 0);
+        // A dispatch takes in the bodies of many classes: the fields' path of one with structs of sizes the generator
+        // does not know is a method the JIT may inline. It does where a profile shows the path taken (the runtime puts
+        // a struct field behind the primitives: AoiUpdate 1,974 to 1,734 cycles against a call), not where it cannot
+        // fold __Check yet (no tiering, NativeAOT): both paths of 20 cases passed its limit of locals there.
+        bool outlineFields = _m.RawBodyFields && !block.IsConstant && _m.IsDispatchTarget && _m.Inheritance.HasNinoBase;
         // Marked to inline: a dispatch that writes many subtypes inline used up the JIT's budget before this
         // constant, and called it per element through a zeroed stack slot (#305).
         _w.Line($"public int BodySize {{ {_names.Inline} get => {block.Total}; }}");
@@ -399,7 +426,7 @@ internal sealed partial class BodyEmitter
                 string at = block.Offsets[part.Member] == "0" ? "offset" : "offset + " + block.Offsets[part.Member];
                 _w.Line(part.Kind == FlatItemKind.Block
                     ? $"default({FlatEmitter.BlockType(_m, part)}).WriteAt(ref {CoreCompilerServices}NinoUnsafe.Add(ref destination, {at}), " +
-                      $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));"
+                      $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(in value));"
                     : RawWrite(_m, _m.Members[part.Member], "destination", at));
             }
 
@@ -413,7 +440,6 @@ internal sealed partial class BodyEmitter
             _w.Line("__WriteRawFields(value, ref destination, offset);");
             _w.Close();
             _w.Line();
-            _w.Line(_names.NoInline);
             _w.Open($"private static void __WriteRawFields({T} value, ref byte destination, int offset)");
         }
 

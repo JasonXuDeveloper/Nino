@@ -58,8 +58,12 @@ namespace Nino.Core.Internal
         bool INinoFormatter.HasRunLoop => !typeof(T).IsValueType && NinoKind<TFormatter>.Runs;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
             default(TFormatter).WriteRun(run.Items(CollectionFields.SetEntry<T>.ValueOffset), ref writer);
+
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoRun.WriteRow<NinoSetEntryFormatter<T, TFormatter>>(ref first, count, counted,
+                Unsafe.SizeOf<CollectionFields.SetEntry<T>>(), ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(CollectionFields.SetEntry<T> value, ref Writer writer)
@@ -236,7 +240,11 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) => WriteRun(run, ref writer);
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) => WriteRun(run, ref writer);
+
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoRun.WriteRow<NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(ref first, count, counted,
+                Unsafe.SizeOf<CollectionFields.MapEntry<TKey, TValue>>(), ref writer);
 
         /// <summary>
         /// <see cref="INinoFormatter.WriteRun"/> of the entries of <paramref name="run"/> (not empty,

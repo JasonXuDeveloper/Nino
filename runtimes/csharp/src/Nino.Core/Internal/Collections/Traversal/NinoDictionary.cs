@@ -106,11 +106,16 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
-        private static bool RawPairs
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => RawFormatter.Is<TKey, TKeyFormatter>() && RawFormatter.Is<TValue, TValueFormatter>();
-        }
+        /// <summary>
+        /// The bytes of a pair where every one takes the same (<see cref="NinoBlocks.ItemSize{TItem,TFormatter}"/> of
+        /// both items), or -1. A field: the JIT folds it while it imports a test of it. Read behind
+        /// <c>IsReferenceOrContainsReferences</c> of both, false for what code may be shared over.
+        /// </summary>
+        private static readonly int PairSize =
+            RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
+                ? -1
+                : NinoBlocks.NextOffset(NinoBlocks.ItemSize<TKey, TKeyFormatter>(),
+                    NinoBlocks.ItemSize<TValue, TValueFormatter>());
 
         /// <summary>The kind of the keys (<see cref="NinoKind"/>): a JIT-time constant.</summary>
         private static NinoElementKind KeyKind
@@ -135,12 +140,6 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoElements.MinSingleSize<TKey, TKeyFormatter>() +
                    NinoElements.MinSingleSize<TValue, TValueFormatter>();
-        }
-
-        private static int RawPairSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
         }
 
         /// <summary>
@@ -185,7 +184,7 @@ namespace Nino.Core
             NinoKind<TValueFormatter>.CursorItem && Nullable.GetUnderlyingType(typeof(TValue)) != null;
 
         /// <summary>
-        /// Whether the pairs are moved by the string run kernels (<see cref="NinoItems.Pair{TA,TB,TFormatterA,
+        /// Whether the pairs are moved by the item loops (<see cref="NinoItems.Pair{TA,TB,TFormatterA,
         /// TFormatterB}"/>): strings in either encoding with strings, raw values or blocks. A JIT-time constant.
         /// </summary>
         internal static bool CursorPairs

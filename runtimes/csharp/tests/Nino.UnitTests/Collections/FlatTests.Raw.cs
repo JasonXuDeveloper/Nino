@@ -275,10 +275,10 @@ namespace Nino.UnitTests
         private static void ReadRun<T>(byte[] array, int count, Type formatter)
         {
             var hooks = (INinoFormatter)Activator.CreateInstance(formatter)!;
-            Assert.IsTrue(hooks.HasFlat);
+            Assert.IsTrue(hooks.HasFlat && hooks.HasReadRun);
             var reader = new Reader(array);
             reader.UnsafeAdvance(sizeof(int));
-            hooks.ReadFlat(NinoRun.Of<T>(new T[count]), ref reader);
+            hooks.ReadRun(NinoRun.Of<T>(new T[count]), ref reader);
         }
 
         [TestMethod]
@@ -332,7 +332,7 @@ namespace Nino.UnitTests
             bool contiguous = Unsafe.ByteOffset(ref sample.A, ref sample.B) == (IntPtr)sizeof(long);
             AssertGenericBlock<FlatReversedBox<long>, long>(formatter, BitConverter.IsLittleEndian && contiguous);
 
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => new FlatReversedBox<long> { A = -i, B = i + 1L }).ToArray();
             using var stream = new MemoryStream();
             using var wire = new BinaryWriter(stream);
@@ -352,7 +352,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void GenericBlockChecksBoolBytes()
         {
-            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoItemRuns.MinRun + 4)
                 .ToArray();
             byte[] bytes = NinoSerializer.Serialize(values);
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatGenericBox<bool>[]>(bytes)));
@@ -379,7 +379,7 @@ namespace Nino.UnitTests
             const string formatter = "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter";
             if (block.HasValue)
                 AssertGenericBlock<FlatGenericBox<T>, T>(formatter, block.Value);
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => i == 3 ? null : new FlatGenericBox<T>
                 {
                     A = item(i), B = item(i + 1), C = item(i + 2), D = item(i + 3),
@@ -396,7 +396,7 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
 
             var (writes, reads) = GenericStacks(values, formatter, typeof(T));
-            Assert.AreEqual(flat, writes.Contains("NinoFlat`2.WriteSealed"), writes);
+            Assert.IsFalse(flat ? ValueByValue(writes) : ThroughItems(writes), writes);
             Assert.AreEqual(flat, reads.Contains("NinoFlat`2.ReadSealed"), reads);
 
             var originalArray = array;
@@ -504,10 +504,10 @@ namespace Nino.UnitTests
             }
 
             var (writes, reads) = Stacks(Posts(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatPost[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatPost[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatPost[] read");
             var (userWrites, userReads) = Stacks(Users(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(userWrites[1].Contains("NinoFlat`2.WriteSealed"), "List<FlatUser> write");
+            Assert.IsFalse(ValueByValue(userWrites[1]), "List<FlatUser> write");
             Assert.IsTrue(userReads[1].Contains("NinoFlat`2.ReadSealed"), "List<FlatUser> read");
         }
 
@@ -518,7 +518,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void HostileRawClassesAreReadAlikeBothWays()
         {
-            var users = Users(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
+            var users = Users(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
             foreach (var user in users)
             {
                 user.Badges ??= new FlatBadge { Gold = 1 };

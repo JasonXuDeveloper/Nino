@@ -188,7 +188,7 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoSimd.Text.cs: the narrowing of text, one kernel at every vector width (NarrowGroups, from one group up) and
+    // NinoSimd.Latin1.cs: the narrowing of text, one kernel at every vector width (NarrowGroups, from one group up) and
     // NarrowMedium for 17 to 63 chars, and its widening (WidenGroups, from one group up, and Widen8To15), for Latin-1
     // and for UTF-8 that must be ASCII. Their destinations lie at several offsets from a 64-byte boundary, which their
     // aligned middle stores depend on.
@@ -205,7 +205,9 @@ public class Vector512KernelTests
     {
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth256>, Lengths(64, 16, 32, 64));
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth128>, Lengths(64, 16, 32, 64));
-        AssertNarrows(NinoSimd.NarrowMedium, Enumerable.Range(17, 47).ToArray());
+        AssertNarrows((ref ushort source, ref byte destination, nuint n, ushort wide) =>
+            NinoSimd.NarrowMedium(ref source, ref destination, n, wide) ? (int)n : 0,
+            Enumerable.Range(17, 47).ToArray());
     }
 
     private delegate int Narrowing(ref ushort source, ref byte destination, nuint n, ushort wide);
@@ -322,7 +324,7 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoSimd.Text.cs: CompareLatin1_512, the long-text comparison (count >= 64), which compares whole chars.
+    // NinoSimd.Latin1.cs: CompareLatin1_512, the long-text comparison (count >= 64), which compares whole chars.
 
     [TestMethod]
     public void CompareLatin1_512ComparesWholeCharsAtEveryTail()

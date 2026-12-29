@@ -442,14 +442,25 @@ namespace Nino.Core
 
             var keys = CollectionFields.Keys(list);
             var values = CollectionFields.Values(list);
-            var run = NinoRun.Of<TValue>(values.AsSpan(0, length));
-            var cursor = new SortedValueCursor(keys);
+            bool keysChanged = false;
             // Invalidate enumerators and hide partially refilled entries. Retain the old slots for comparison.
             CollectionFields.Size(list) = 0;
             CollectionFields.Version(list)++;
             try
             {
-                reader.UnsafeAdvance(NinoStringRuns.ReadInPlace(run, ref cursor, ref reader.Peek(), reader.Remaining));
+                ref TKey firstKey = ref NinoUnsafe.GetArrayDataReference(keys);
+                ref TValue firstValue = ref NinoUnsafe.GetArrayDataReference(values);
+                ref byte source = ref reader.Peek();
+                int available = reader.Remaining;
+                for (int i = 0; i < length; i++)
+                {
+                    int size = ReadSortedPair(ref source, available, ref Unsafe.Add(ref firstKey, i),
+                        ref Unsafe.Add(ref firstValue, i), ref keysChanged);
+                    source = ref Unsafe.Add(ref source, size);
+                    available -= size;
+                }
+
+                reader.UnsafeAdvance(reader.Remaining - available);
             }
             catch
             {
@@ -458,46 +469,27 @@ namespace Nino.Core
             }
 
             FinishSortedList(list, keys, values, length,
-                !cursor.KeysChanged || InOrder(keys, length, CollectionFields.Comparer(list)));
+                !keysChanged || InOrder(keys, length, CollectionFields.Comparer(list)));
             return true;
         }
 
-        private struct SortedValueCursor : INinoItem
+        // One pair over the key and the value of its place; returns its size.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadSortedPair(ref byte source, int available, scoped ref TKey key, scoped ref TValue value,
+            scoped ref bool keysChanged)
         {
-            private readonly TKey[] _keys;
-            private int _index;
-            public bool KeysChanged;
-
-            public SortedValueCursor(TKey[] keys)
+            int size = Unsafe.SizeOf<TKey>();
+            if (available < size)
+                NinoThrow.EndOfData();
+            if (!MemoryMarshal.CreateReadOnlySpan(ref source, size).SequenceEqual(
+                    MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), size)))
             {
-                _keys = keys;
-                _index = 0;
-                KeysChanged = false;
+                key = NinoUnsafe.Read<TKey>(ref source);
+                value = default;
+                keysChanged = true;
             }
-
-            public bool Leaves => false;
-            public int RequiredWriteSpace => throw new NotSupportedException();
-            public long MaxSize(ref byte item) => throw new NotSupportedException();
-            public int WriteAt(ref byte destination, int available, ref byte item) => throw new NotSupportedException();
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
-            {
-                int size = Unsafe.SizeOf<TKey>();
-                if (available < size)
-                    NinoThrow.EndOfData();
-                ref TKey key = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_keys), _index++);
-                ref TValue value = ref Unsafe.As<byte, TValue>(ref item);
-                if (!MemoryMarshal.CreateReadOnlySpan(ref source, size).SequenceEqual(
-                        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TKey, byte>(ref key), size)))
-                {
-                    key = NinoUnsafe.Read<TKey>(ref source);
-                    value = default;
-                    KeysChanged = true;
-                }
-                return size + NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref source, size),
-                    available - size, ref value);
-            }
+            return size + NinoCursor.ReadAt<TValue, TValueFormatter>(ref Unsafe.Add(ref source, size),
+                available - size, ref value);
         }
 
         /// <summary>

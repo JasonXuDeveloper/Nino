@@ -49,17 +49,15 @@ namespace Nino.Core.CompilerServices
         /// them takes the dispatch per value inline in its loop.
         /// </summary>
         public const int Dispatches = 4;
-
-        /// <summary>The sealed body has raw fields and raw arrays and writes without a context.</summary>
-        public const int CursorRow = 8;
     }
 
     /// <summary>
-    /// Marker for generated formatters of sealed classes whose body is inlined and reads only the reader's data and
-    /// position: nothing nests in it, tracks a reference or takes the reader's address. A loop over such values keeps
-    /// both in registers, in a local reader (<see cref="Reader.CopyCursorTo"/>). A type and not one of
-    /// <see cref="NinoBodyTraits"/>: the test chooses between two copies of the loop, and it is a constant for
-    /// NativeAOT too, where a trait read from a field would leave both in every collection of classes.
+    /// Marker for generated formatters of sealed classes whose body is inlined and uses only the reader's or writer's
+    /// data and position: nothing nests in it, tracks a reference or takes its address. A loop over such values keeps
+    /// both in registers, in a reader or writer of its own (<see cref="Reader.CopyCursorTo"/>,
+    /// <see cref="Writer.CopyCursorTo"/>). A type and not one of <see cref="NinoBodyTraits"/>: the test chooses between
+    /// two copies of the loop, and it is a constant for NativeAOT too, where a trait read from a field would leave both
+    /// in every collection of classes.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoCursorBody
@@ -88,11 +86,27 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
-    /// Generated <c>__Top</c> formatters: the top-level calls that create their own writer hand it the buffer
-    /// instead, so the writer is created in the method that writes the value. Passed by address to a method that is
-    /// not inlined (an out-of-line body), a writer lives in memory: zeroed and stored by the caller, loaded and stored
-    /// back by the callee, and each write a load and a store of its cursor. Created in that method, the JIT keeps it
-    /// in registers, and knows its depth, regions and context start empty.
+    /// Generated formatters of sealed classes whose body starts with a reservation of its own (raw members, or a window
+    /// of members with bounded sizes): the presence byte goes into it, one capacity check rather than two
+    /// (<see cref="NinoObject.SerializeHeaded{T,TFormatter}"/>).
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public interface INinoHeadedBody<T> : INinoBodyFormatter<T>
+    {
+        /// <summary>
+        /// Writes the members of <paramref name="value"/> (not null) behind <paramref name="header"/> bytes: 1, the
+        /// presence byte, or none, as <see cref="INinoBodyFormatter{T}.WriteBody"/>.
+        /// </summary>
+        void WriteHeaded(T value, int header, ref Writer writer);
+    }
+
+    /// <summary>
+    /// Generated formatters of sealed classes whose body opens no class body: the top-level calls that create their own
+    /// writer hand it the buffer instead, so the writer is created in the method that writes the value. Passed by
+    /// address to a method that is not inlined (an out-of-line body), a writer lives in memory: zeroed and stored by the
+    /// caller, loaded and stored back by the callee, and each write a load and a store of its cursor. Created in that
+    /// method, the JIT keeps it in registers, and knows its depth, regions and context start empty: no body is open
+    /// around the value, so none is deferred and no depth is tested.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoTopFormatter<T> : INinoFormatter<T>
@@ -108,7 +122,8 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// Reads a whole payload from <paramref name="data"/> into a new value with a reader of its own, then ends
         /// the call's reference tracking (the reader's <see cref="Reader.ReleaseReferences"/>): what
-        /// <see cref="INinoFormatter{T}.Deserialize"/> into a null slot with a new reader reads.
+        /// <see cref="INinoFormatter{T}.Deserialize"/> into a null slot with a new reader reads. Its callers have
+        /// tested <see cref="NinoSettings.Untrusted"/>, whose reads take a path of their own.
         /// </summary>
         T Read(ReadOnlySpan<byte> data);
     }

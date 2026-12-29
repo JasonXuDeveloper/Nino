@@ -141,12 +141,12 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(NinoSerializer.Serialize(padded.Select(Twin).ToArray()), NinoSerializer.Serialize(padded));
 
             var (writes, reads) = Stacks(Blocks(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatBlocks[] write");
-            Assert.IsTrue(writes[1].Contains("NinoFlat`2.WriteSealed"), "List<FlatBlocks> write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatBlocks[] write");
+            Assert.IsFalse(ValueByValue(writes[1]), "List<FlatBlocks> write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatBlocks[] read");
             Assert.IsTrue(reads[1].Contains("NinoFlat`2.ReadSealed"), "List<FlatBlocks> read");
             var (flagWrites, flagReads) = Stacks(Flags(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(flagWrites[0].Contains("NinoFlat`2.WriteTyped"), "FlatFlags[] write");
+            Assert.IsFalse(ValueByValue(flagWrites[0]), "FlatFlags[] write");
             Assert.IsTrue(flagReads[0].Contains("NinoFlat`2.ReadTyped"), "FlatFlags[] read");
         }
 
@@ -158,7 +158,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void HostileBlocksAreRejectedBothWays()
         {
-            var blocks = Blocks(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatBlocks()).ToArray();
+            var blocks = Blocks(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatBlocks()).ToArray();
             byte[] bytes = NinoSerializer.Serialize(blocks);
             for (int cut = 0; cut < bytes.Length; cut++)
             {
@@ -185,7 +185,7 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(before, NinoSerializer.Serialize(existing[^1]), $"kept {at} {flag}");
             }
 
-            var flags = Flags(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatFlags()).ToArray();
+            var flags = Flags(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatFlags()).ToArray();
             byte[] flagBytes = NinoSerializer.Serialize(flags);
             int lastFlags = flagBytes.Length - NinoSerializer.Serialize(flags[^1]).Length;
             foreach (int at in new[] { lastFlags + 4 + 4, lastFlags + 4 + 5 })

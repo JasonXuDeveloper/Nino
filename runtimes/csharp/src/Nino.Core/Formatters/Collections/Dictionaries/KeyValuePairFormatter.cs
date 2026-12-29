@@ -81,14 +81,11 @@ namespace Nino.Core
         }
 
         // What the pair does on a run, composed from its items (NinoItems), each at its offset in the pair where this
-        // runtime's pair is known (CollectionFields.PairLayout): a run with a string among the items through the string
-        // run kernels (a list's, an array's, a sorted or concurrent dictionary's gathered), one call per run; a
-        // polymorphic value's run loop, the keys written by it; a dropped pair's items recycled.
+        // runtime's pair is known (CollectionFields.PairLayout): a run with a string among the items through the item
+        // loops (a list's, an array's, a sorted or concurrent dictionary's gathered), one call per run; a polymorphic
+        // value's run loop, the keys written by it; a dropped pair's items recycled.
         private static bool Cursor => NinoItems.Cursor<TKey, TValue, TKeyFormatter, TValueFormatter>(KeyAt, ValueAt);
         bool INinoFormatter.HasCursorRun => Cursor;
-
-        void INinoFormatter.WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
-            NinoItems.Write<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
 
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref data, end);
@@ -104,7 +101,7 @@ namespace Nino.Core
             public int Second => ValueAt;
         }
 
-        bool INinoFormatter.HasRunLoop => KeyedWrite || Mixed;
+        bool INinoFormatter.HasRunLoop => Cursor || KeyedWrite || Mixed;
         bool INinoFormatter.HasReadRun => KeyedRead || Mixed;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -118,13 +115,18 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer)
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer)
         {
             if (KeyedWrite || Cursor)
-                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+                NinoItems.WriteRun<TKey, TValue, TKeyFormatter, TValueFormatter>(in run, KeyAt, ValueAt, ref writer);
             else
                 NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in run, ref writer);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoRun.WriteRow<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(ref first, count, counted,
+                Unsafe.SizeOf<KeyValuePair<TKey, TValue>>(), ref writer);
 
         bool INinoFormatter.RecyclesItems => true;
 

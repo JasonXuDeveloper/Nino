@@ -19,13 +19,12 @@ namespace Nino.Core
     {
         private NinoArrayBufferWriter _owner; // not readonly: CopyTo
 
-        // The buffer and the position, per target (see Reader): .NET 8+ keeps a cursor (ref fields: the next byte,
-        // the end of the buffer and its start), netstandard the buffer and a position. Only the "Cursor" section
-        // below reads them.
+        // The buffer and the position, per target (see Reader): .NET 8+ keeps a cursor (the next byte, a ref field,
+        // and the free bytes from it on), netstandard the buffer and a position. Only the "Cursor" section below reads
+        // them.
 #if NET8_0_OR_GREATER
         private ref byte _cur;
         private int _avail;
-        private ref byte _start;
 #else
         private Span<byte> _buffer;
         private int _pos;
@@ -57,9 +56,21 @@ namespace Nino.Core
             SetBuffer(buffer.Buffer, buffer.Index);
         }
 
+        /// <summary>
+        /// Writes into <paramref name="buffer"/> from <paramref name="position"/>: the writer of a call that got its
+        /// caller's as these two values, so that the caller's stays in registers.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal Writer(NinoArrayBufferWriter buffer, int position)
+        {
+            this = default;
+            _owner = buffer;
+            SetBuffer(buffer.Buffer, position);
+        }
+
         // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
 
-        /// <summary>Writes into <paramref name="buffer"/> (null: none yet) from <paramref name="pos"/>.</summary>
+        /// <summary>Writes into <paramref name="buffer"/> from <paramref name="pos"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void SetBuffer(byte[] buffer, int pos)
         {
@@ -67,17 +78,7 @@ namespace Nino.Core
             // Through a local: a writer in memory would store a field and load it back. The array's data directly, not
             // through a Span (its conversion and GetReference were two inline levels under every Grow, which the JIT
             // gave up as "too deep" in collections' writes: AppData Lookups, Events).
-            if (buffer == null)
-            {
-                _start = ref Unsafe.NullRef<byte>();
-                _cur = ref Unsafe.Add(ref _start, (nuint)(uint)pos);
-                _avail = -pos;
-                return;
-            }
-
-            ref byte start = ref MemoryMarshal.GetArrayDataReference(buffer);
-            _start = ref start;
-            _cur = ref Unsafe.Add(ref start, (nuint)(uint)pos);
+            _cur = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buffer), (nuint)(uint)pos);
             _avail = buffer.Length - pos;
 #else
             _buffer = buffer;
@@ -115,7 +116,6 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             target._cur = ref _cur;
             target._avail = _avail;
-            target._start = ref _start;
 #else
             target._buffer = _buffer;
             target._pos = _pos;
@@ -163,7 +163,8 @@ namespace Nino.Core
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if NET8_0_OR_GREATER
-            get => (int)(nint)Unsafe.ByteOffset(ref _start, ref _cur);
+            // The free bytes reach the buffer's end.
+            get => _owner.Buffer.Length - _avail;
 #else
             get => _pos;
 #endif
@@ -174,7 +175,7 @@ namespace Nino.Core
         private ref byte At(int position)
         {
 #if NET8_0_OR_GREATER
-            return ref Unsafe.Add(ref _start, (nuint)(uint)position);
+            return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_owner.Buffer), (nuint)(uint)position);
 #else
             return ref Unsafe.Add(ref MemoryMarshal.GetReference(_buffer), (nint)(uint)position);
 #endif
@@ -285,6 +286,46 @@ namespace Nino.Core
         [EditorBrowsable(EditorBrowsableState.Never)]
         public ref byte UnsafeCursor(out int available) => ref FreeSpace(out available);
 
+        /// <summary>
+        /// The free part of the buffer, from the position on, for a loop out of line that takes it by value and returns
+        /// what it left (<see cref="UnsafeSetFree"/>): the caller's writer stays in registers.
+        /// </summary>
+        internal readonly Span<byte> UnsafeFree
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#if NET8_0_OR_GREATER
+            get => MemoryMarshal.CreateSpan(ref _cur, _avail);
+#else
+            get => _buffer.Slice(_pos);
+#endif
+        }
+
+        /// <summary>Moves to the start of <paramref name="free"/>, all that is free in the buffer, which may have
+        /// become another.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void UnsafeSetFree(ReadOnlySpan<byte> free) =>
+            UnsafeSetCursor(ref MemoryMarshal.GetReference(free), free.Length);
+
+        /// <summary>A writer at the start of <paramref name="free"/>, all that is free in the buffer of
+        /// <paramref name="owner"/>, for bodies that open no class body.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Writer At(ReadOnlySpan<byte> free, NinoArrayBufferWriter owner)
+        {
+            Writer writer = default;
+            writer._owner = owner;
+            writer.UnsafeSetFree(free);
+            return writer;
+        }
+
+        /// <summary>No writer: the argument of an item that calls no formatter.</summary>
+        internal static unsafe ref Writer None
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#pragma warning disable CS8500 // never read
+            get => ref *(Writer*)null;
+#pragma warning restore CS8500
+        }
+
         /// <summary>The buffer owner for generated code that hands a cold write its absolute position.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public readonly NinoArrayBufferWriter UnsafeBuffer => _owner;
@@ -296,7 +337,8 @@ namespace Nino.Core
 
         /// <summary>
         /// Generated run loops: moves this writer to <paramref name="cursor"/>, a reference <see cref="UnsafeCursor"/>
-        /// gave moved past what the loop wrote, with <paramref name="available"/> bytes free from it.
+        /// gave moved past what the loop wrote, with <paramref name="available"/> bytes free from it: in its buffer, or
+        /// in the one that took its place (<see cref="GrowAt"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
@@ -307,20 +349,38 @@ namespace Nino.Core
             _cur = ref Unsafe.AsRef(in cursor);
             _avail = available;
 #else
+            _buffer = _owner.Buffer;
             _pos = _buffer.Length - available;
 #endif
         }
 
         /// <summary>
-        /// Generated run loops: <see cref="UnsafeSetCursor"/>, then room for <paramref name="size"/> bytes (growing the
-        /// buffer); the loop takes the cursor again with <see cref="UnsafeCursor"/>. Out of line: rare.
+        /// For a cursor kept in locals with <paramref name="available"/> free bytes (<see cref="UnsafeCursor"/>): a
+        /// buffer with <paramref name="size"/> free bytes from <paramref name="at"/> bytes after it, with what lies
+        /// between. This writer is then where the cursor was, to be taken again.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public void UnsafeGrowAt(ref byte cursor, int available, int size)
+        public void UnsafeGrowAt(int available, int at, int size)
         {
-            UnsafeSetCursor(ref cursor, available);
-            Ensure(size);
+            GrowAt(_owner, available, at, size);
+            SetBuffer(_owner.Buffer, _owner.Index);
+        }
+
+        /// <summary>
+        /// Makes room for <paramref name="size"/> bytes from <paramref name="at"/> bytes after a cursor with
+        /// <paramref name="available"/> free bytes in the buffer of <paramref name="owner"/>; returns the cursor in the
+        /// buffer that has it, where the owner's position then is.
+        /// </summary>
+        // By value, as Grow.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ref byte GrowAt(NinoArrayBufferWriter owner, int available, int at, int size)
+        {
+            int position = owner.Buffer.Length - available;
+            // A growth copies the bytes in front of the position it is given.
+            byte[] buffer = Grow(owner, position + at, size);
+            owner.Index = position;
+            return ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(buffer), (nuint)(uint)position);
         }
     }
 }
