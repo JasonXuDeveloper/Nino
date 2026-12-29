@@ -163,8 +163,8 @@ namespace Nino.Core
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if NET8_0_OR_GREATER
-            // The free bytes reach the buffer's end.
-            get => _owner.Buffer.Length - _avail;
+            // Not from the free bytes: the buffer's length is a second load that waits for the first.
+            get => (int)(nint)Unsafe.ByteOffset(ref MemoryMarshal.GetArrayDataReference(_owner.Buffer), ref _cur);
 #else
             get => _pos;
 #endif
