@@ -205,9 +205,10 @@ namespace Nino.Core
 #endif
 
         /// <summary>
-        /// As <c>EncodeShortUtf8</c>, for longer text (on netstandard2.1 for any that is not empty).
+        /// As <c>EncodeShortUtf8</c>, for longer text (on netstandard2.1 for any that is not empty). Part of its one
+        /// caller: longer ASCII text went through four calls, one of them only passing it on.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int EncodeLongUtf8(string value, ref byte destination, int capacity)
         {
             int length = value.Length;
