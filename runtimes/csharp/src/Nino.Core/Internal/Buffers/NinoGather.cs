@@ -570,7 +570,12 @@ namespace Nino.Core.Internal
     internal static class NinoGather<T>
     {
         /// <summary>The elements of a chunk.</summary>
-        public static readonly int Length = Math.Max(1, NinoGather.ChunkBytes / Unsafe.SizeOf<T>());
+        // Not a field: code shared over references looks a static up each time, and keeps it over a loop's calls.
+        public static int Length
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>() < NinoGather.ChunkBytes ? NinoGather.ChunkBytes / Unsafe.SizeOf<T>() : 1;
+        }
 
         // Room to move the start to a 64-byte boundary.
         private static readonly int Spare = RuntimeHelpers.IsReferenceOrContainsReferences<T>() || Unsafe.SizeOf<T>() > 64

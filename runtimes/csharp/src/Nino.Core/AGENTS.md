@@ -210,7 +210,8 @@ Collections/                the collection formatters, a folder per kind:
     UnmanagedArrayFormatter.cs contiguous unmanaged arrays
     NullableArrayFormatter.cs raw T?[] at a fixed stride
     ArraySegmentFormatter.cs array segment read and write
-    MultiDim.cs              ranks 2–4, shape lengths and staged array reads
+    MultiDim.cs              ranks 2–4: shape lengths, the first element (every rank's on modern .NET), which array a
+                             read keeps, staged array reads
     HigherRankArray.cs      shape headers and shared runs for ranks 5–32
     BitArrayFormatter.cs     bit-packed arrays
   Sequences/

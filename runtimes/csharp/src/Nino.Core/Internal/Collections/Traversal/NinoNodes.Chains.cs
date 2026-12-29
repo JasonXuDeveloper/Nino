@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
@@ -83,6 +84,10 @@ namespace Nino.Core.Internal
 
             public static OffsetLink Of<T>() => new(Offsets<T>.Next, Offsets<T>.Value);
 
+            /// <summary>Where a node keeps its value: a JIT-time constant for values without references.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static int ValueAt<T>() => Offsets<T>.Value;
+
             private static class Offsets<T>
             {
                 private static readonly NinoChainNode<T> Node = new();
@@ -148,19 +153,21 @@ namespace Nino.Core.Internal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int Fill(Span<T> chunk)
             {
-                ref T at = ref Unsafe.Add(ref MemoryMarshal.GetReference(chunk), chunk.Length);
+                // The store of a reference is a call, and x64 keeps five values over one: this, the chunk, the node (not the
+                // next as well), the end and one index, not a place too. The chunk's length is a constant for the same
+                // reason. With all of them live an element took five accesses of the stack.
+                Debug.Assert(chunk.Length == NinoGather<T>.Length);
+                ref T first = ref MemoryMarshal.GetReference(chunk);
                 object node = _node, end = _end;
-                int left = chunk.Length;
-                for (; left != 0 && node != end; left--)
+                nint left = NinoGather<T>.Length;
+                while (left != 0 && node != end)
                 {
-                    object taken = node;
-                    node = _link.Next(taken);
-                    at = ref Unsafe.Subtract(ref at, 1);
-                    at = Unsafe.As<byte, T>(ref _link.Value(taken));
+                    Unsafe.Add(ref first, --left) = Unsafe.As<byte, T>(ref _link.Value(node));
+                    node = _link.Next(node);
                 }
 
                 _node = node;
-                return chunk.Length - left;
+                return NinoGather<T>.Length - (int)left;
             }
 
             public void Finish() { }
@@ -335,10 +342,9 @@ namespace Nino.Core.Internal
             ref byte at = ref Unsafe.Add(ref stop, count * size);
             while (!Unsafe.AreSame(ref at, ref stop))
             {
-                ref byte value = ref default(ValueLink<T>).Value(node);
-                node = default(ValueLink<T>).Next(node);
                 at = ref Unsafe.Subtract(ref at, size);
-                default(TItem).Write(ref value, ref value, ref at);
+                default(TItem).Write(node, OffsetLink.ValueAt<T>(), OffsetLink.ValueAt<T>(), ref at);
+                node = default(ValueLink<T>).Next(node);
             }
 
             default(TItem).Settle(ref first, lead, count);

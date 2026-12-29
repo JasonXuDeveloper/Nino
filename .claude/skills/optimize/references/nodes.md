@@ -188,3 +188,10 @@ then LuminPack 2.0.0-rc.3 where it was timed. x64 sizes and stack accesses are l
 - **Copy an item of eight bytes as one `long`**, not as its struct (`NinoFixedItem.Write`). Why: the JIT takes a struct of
   two fields apart, a load and a store for each. Evidence: the `int` pairs of a `SortedDictionary` took 1.06 to 1.14 of
   the time on three EPYCs and 1.01 on Neoverse-N2 (run 52549312082), where a load of two registers hides it.
+- **Count what a loop that stores references keeps, its length and `this` included: x64 has five registers over the
+  store's write barrier.** Take the next node after the store, step one index instead of an index and a place, and make
+  a length that never changes a constant. Compute a constant of a generic class from `Unsafe.SizeOf<T>()` in an inlined
+  property, never in a `static readonly` field: code shared over references looks the field up and keeps it in a
+  register (`NinoGather<T>.Length`). Evidence: the fill of a string chunk from a chain, x64 Tier1 listing: five stack
+  accesses an element with six values live, three with the place gone, none with the length a constant; 1,000 strings of
+  a `ConcurrentStack` had been 1.04 to 1.09 of the time on four CPUs (run 52611345057), 1.01 after on an M4.

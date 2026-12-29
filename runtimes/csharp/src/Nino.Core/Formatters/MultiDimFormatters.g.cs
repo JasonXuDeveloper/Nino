@@ -6,15 +6,13 @@
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Buffers;
-using System.Runtime.InteropServices;
 #endif
 using Nino.Core.Internal;
 
 namespace Nino.Core
 {
     /// <summary><c>T[,]</c>: both lengths (first is -1 for null), then the elements in row-major order.</summary>
-    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
-    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
     public struct Array2DFormatter<T, TFormatter> : INinoFormatter<T[,]>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -33,7 +31,7 @@ namespace Nino.Core
             if (value.Length == 0)
                 MultiDim.WriteLengths(value, 2, ref writer);
             else
-                MultiDim.Write<T, TFormatter>(value, 2, ref value[0, 0], ref writer);
+                MultiDim.Write<T, TFormatter>(value, 2, ref MultiDim.First<T>(value), ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,] value)
@@ -45,7 +43,7 @@ namespace Nino.Core
             }
 
             var array = value;
-            if (!MultiDim.SameShape(array, 2, in shape))
+            if (!MultiDim.Reusable<T[,], T>(array, 2, in shape))
             {
                 if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy &&
                     shape.Total != 0)
@@ -59,7 +57,7 @@ namespace Nino.Core
             }
 
             if (shape.Total != 0)
-                NinoRuns.Read<T, TFormatter>(ref array[0, 0], shape.Total, ref reader, prechecked: true);
+                NinoRuns.Read<T, TFormatter>(ref MultiDim.First<T>(array), shape.Total, ref reader, prechecked: true);
         }
 
         // Publish the new array only after the entire payload has been read.
@@ -68,19 +66,13 @@ namespace Nino.Core
         {
             T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B];
-#if NET8_0_OR_GREATER
-            ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-            ref T first = ref array[0, 0];
-#endif
-            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
+            MultiDim.ReadNew<T, TFormatter>(items, ref MultiDim.First<T>(array), shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }
 
     /// <summary><c>T[,,]</c>: the three lengths (first is -1 for null), then the elements in row-major order.</summary>
-    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
-    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
     public struct Array3DFormatter<T, TFormatter> : INinoFormatter<T[,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -99,7 +91,7 @@ namespace Nino.Core
             if (value.Length == 0)
                 MultiDim.WriteLengths(value, 3, ref writer);
             else
-                MultiDim.Write<T, TFormatter>(value, 3, ref value[0, 0, 0], ref writer);
+                MultiDim.Write<T, TFormatter>(value, 3, ref MultiDim.First<T>(value), ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,,] value)
@@ -111,7 +103,7 @@ namespace Nino.Core
             }
 
             var array = value;
-            if (!MultiDim.SameShape(array, 3, in shape))
+            if (!MultiDim.Reusable<T[,,], T>(array, 3, in shape))
             {
                 if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy &&
                     shape.Total != 0)
@@ -125,7 +117,7 @@ namespace Nino.Core
             }
 
             if (shape.Total != 0)
-                NinoRuns.Read<T, TFormatter>(ref array[0, 0, 0], shape.Total, ref reader, prechecked: true);
+                NinoRuns.Read<T, TFormatter>(ref MultiDim.First<T>(array), shape.Total, ref reader, prechecked: true);
         }
 
         // Publish the new array only after the entire payload has been read.
@@ -134,19 +126,13 @@ namespace Nino.Core
         {
             T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B, shape.C];
-#if NET8_0_OR_GREATER
-            ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-            ref T first = ref array[0, 0, 0];
-#endif
-            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
+            MultiDim.ReadNew<T, TFormatter>(items, ref MultiDim.First<T>(array), shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }
 
     /// <summary><c>T[,,,]</c>: the four lengths (first is -1 for null), then the elements in row-major order.</summary>
-    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.
-    /// Use zero-based inputs and reuse destinations for nonempty arrays of this rank.</remarks>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
     public struct Array4DFormatter<T, TFormatter> : INinoFormatter<T[,,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -165,7 +151,7 @@ namespace Nino.Core
             if (value.Length == 0)
                 MultiDim.WriteLengths(value, 4, ref writer);
             else
-                MultiDim.Write<T, TFormatter>(value, 4, ref value[0, 0, 0, 0], ref writer);
+                MultiDim.Write<T, TFormatter>(value, 4, ref MultiDim.First<T>(value), ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref T[,,,] value)
@@ -177,7 +163,7 @@ namespace Nino.Core
             }
 
             var array = value;
-            if (!MultiDim.SameShape(array, 4, in shape))
+            if (!MultiDim.Reusable<T[,,,], T>(array, 4, in shape))
             {
                 if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy &&
                     shape.Total != 0)
@@ -191,7 +177,7 @@ namespace Nino.Core
             }
 
             if (shape.Total != 0)
-                NinoRuns.Read<T, TFormatter>(ref array[0, 0, 0, 0], shape.Total, ref reader, prechecked: true);
+                NinoRuns.Read<T, TFormatter>(ref MultiDim.First<T>(array), shape.Total, ref reader, prechecked: true);
         }
 
         // Publish the new array only after the entire payload has been read.
@@ -200,12 +186,7 @@ namespace Nino.Core
         {
             T[] items = MultiDim.ReadStaged<T, TFormatter>(shape.Total, ref reader);
             var array = new T[shape.A, shape.B, shape.C, shape.D];
-#if NET8_0_OR_GREATER
-            ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-            ref T first = ref array[0, 0, 0, 0];
-#endif
-            MultiDim.ReadNew<T, TFormatter>(items, ref first, shape.Total, ref reader);
+            MultiDim.ReadNew<T, TFormatter>(items, ref MultiDim.First<T>(array), shape.Total, ref reader);
             NinoRecycler.Replace(ref value, array);
         }
     }

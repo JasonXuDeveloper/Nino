@@ -13,7 +13,7 @@ and owned by a `NinoArrayBufferWriter`.
   `IEnumerable<T>`) is always possible.
 * Serializing to a `NinoArrayBufferWriter` writes in place. Into a foreign `IBufferWriter<byte>`, values whose
   size is known before writing (raw values, raw arrays and lists, fixed-size values; raw array slices and
-  single-segment sequences in the netstandard2.1 and modern .NET builds; zero-based raw multidimensional arrays on
+  single-segment sequences in the netstandard2.1 and modern .NET builds; raw multidimensional arrays on
   modern .NET) are written in place too, into one `GetSpan` of their size; everything else goes into a thread-local
   scratch buffer and is copied once at the end.
 * Serializing to a `Stream` (`Serialize(value, stream)`, `SerializeAsync`) writes into the same scratch buffer, then
@@ -126,26 +126,26 @@ item); a pair picks both items in static methods (`NinoItems.Write`), which shar
 dropped composite is each item's `NinoRecycler.Recycle`.
 
 A collection's storage element is the element of its run, whatever else it holds. A `HashSet<T>`'s and a
-`Dictionary<TKey, TValue>`'s entries are a run of the entries themselves, the stride the entry's size, each written by a
-storage element formatter (`NinoSetEntryFormatter`, `NinoMapEntryFormatter`): the entry's wire bytes are one item (a set's value) or two (a
-dictionary's key and value) at offsets measured on this runtime (CoreCLR moves references first: a
-`Dictionary<string, int>`'s entry has its key at 0, the hash code at 8, the link at 12, the value at 16), and every
-other byte (the hash code, the link, padding) is skipped. The formatter composes its items as a value tuple does, so
-where they are raw or blocks the entry is a block whose map (`NinoBlockMap`) names only the items' bytes, and the
-existing block kernels (`NinoBlockPlan`: AVX-512 groups, 16-byte lanes, 64-byte permutes, the netstandard2.1 build's
-registered kernels) pack a run of entries into the wire's bytes and scatter the data back into new entries, with no code
-of their own for entries; strings among the items are moved by the item loops at their offsets in the entry;
-otherwise it is the items' run loop or formatter, through the entry. The formatter reads the entry's fields as fields,
-never through a struct type parameter that reaches them: in code shared over a class (an entry holding a reference),
-each call of such a struct is an indirect call the JIT does not inline, so one formatter serves entries with and
-without references alike. A collection's own code is only its top layer: reaching the storage, the startup check that
-measures where the fields are, and what it does after a fill (a table links its entries). Reads fill the same runs,
-one loop per element kind: a run of values in a row (an array, the backing array of a list, whose count is set once it
-is filled, a ring from its start, a span) through the copy, slot and block kernels or value by value; and the entries of
-a `HashSet<T>` or `Dictionary<TKey, TValue>` that takes them directly (`CanInsert`: empty, default comparer, layout and
-hashing proven) through one read for both (`NinoEntries`): a block scattered into the entries by the block kernels
-(every byte written, the hash code and link 0), the item loops or value by value into their places, then linked
-(below); into any other, each entry read apart and added through the collection.
+`Dictionary<TKey, TValue>`'s entries are a run of the entries themselves, the stride the entry's size, each written by
+a storage element formatter (`NinoEntryFormatter`, `NinoMapEntryFormatter`): the entry's wire bytes are one item (a
+set's value) or two (a dictionary's key and value) at offsets measured on this runtime (CoreCLR moves references
+first: a `Dictionary<string, int>`'s entry has its key at 0, the hash code at 8, the link at 12, the value at 16), and
+every other byte (the hash code, the link, padding) is skipped. The formatter composes its items as a value tuple
+does, so where they are raw or blocks the entry is a block whose map (`NinoBlockMap`) names only the items' bytes, and
+the existing block kernels (`NinoBlockPlan`: AVX-512 groups, 16-byte lanes, 64-byte permutes, the netstandard2.1
+build's registered kernels) pack a run of entries into the wire's bytes and scatter the data back into new entries,
+with no code of their own for entries; strings among the items are moved by the item loops at their offsets in the
+entry; otherwise it is the items' run loop or formatter, through the entry. The formatter reads the entry's fields as
+fields, never through a struct type parameter that reaches them: in code shared over a class (an entry holding a
+reference), each call of such a struct is an indirect call the JIT does not inline, so one formatter serves entries
+with and without references alike. A collection's own code is only its top layer: reaching the storage, the startup
+check that measures where the fields are, and what it does after a fill (a table links its entries). Reads fill the
+same runs, one loop per element kind: a run of values in a row (an array, the backing array of a list, whose count is
+set once it is filled, a ring from its start, a span) through the copy, slot and block kernels or value by value; and
+the entries of a `HashSet<T>` or `Dictionary<TKey, TValue>` that takes them directly (`CanInsert`: empty, default
+comparer, layout and hashing proven) through one read for both (`NinoEntries`): a block scattered into the entries by
+the block kernels (every byte written, the hash code and link 0), the item loops or value by value into their places,
+then linked (below); into any other, each entry read apart and added through the collection.
 
 A collection that is not one contiguous run (a `SortedSet<T>` or `SortedDictionary<TKey, TValue>` tree, a
 `LinkedList<T>` ring, a concurrent dictionary or queue, the immutable lists, sets, dictionaries, queues and stacks of

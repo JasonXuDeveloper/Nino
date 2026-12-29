@@ -120,7 +120,7 @@ Rules in short:
   sampled Arm64 Tier 1 external formatter moved from 1,524 to 976 bytes and the x64 guest from 1,239 to 865, excluding
   the shared copy. Both architectures matched the wire output; overlap and custom memory-manager callbacks passed along
   with all four targeted configurations and the 584-file replay (`752a9c5f`). Arm64 only; x64 unmeasured.
-- Reserve the shape and payload together for zero-based, canonical raw multidimensional arrays on modern .NET: share
+- Reserve the shape and payload together for canonical raw multidimensional arrays on modern .NET: share
   the raw payload copy, publish the dimensions after copying, and keep the normal formatter for other layouts.
   Evidence: at destination offset seven, four M4 pairs moved the single-int matrix from 8.5 to 6.2 ns, the 8,192-int
   matrix from 777 to 350 ns, and the 4,096-element padded matrix from 669 to 517 ns, at zero steady allocation (the
@@ -149,3 +149,9 @@ Rules in short:
 
 The fixed-stride multi-segment `WriteSegments` trials are in [jit-io.md](jit-io.md), "ReadOnlySequence input and
 output".
+- **Compare `array.GetType()` with `typeof(T[])` before a read goes into a caller's array of references behind its data
+  reference** (`GetArrayDataReference`, `MultiDim.First`), and make a new array where they differ. Why: a `Cat[]` is an
+  `Animal[]` to the compiler; an index and `new Span<T>(array)` make the runtime check that and throw, a reference does
+  not, so the read stores a dog in the `Cat[]` and every later use of it is undefined. A write needs no check. Evidence:
+  `ArrayFormatter`'s path for classes did so on feat/storage-layer, and #632 for ranks 2 to 4 before its review;
+  `CovariantArrayTests` holds every way in.
