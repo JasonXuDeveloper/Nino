@@ -34,6 +34,11 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
 
 - Runtime internals on every runtime a change to `CollectionViews`, mirrors or retyping reaches (`runtime-internals`,
   `platforms`: .NET, Mono, Arm64 and Arm32 under qemu); trimmed and Native AOT publish of `runtimes/csharp/tests/Nino.AotTests`.
+- A path that a nested value runs through (a collection's, an item's, a base's or a body's read or write): also
+  `dotnet test runtimes/csharp/tests/Nino.UnitTests -c Debug --filter "FullyQualifiedName~DeepNesting"`. CI tests Debug,
+  where every inlined helper is a frame for each level of a tree; the Release suites passed on this Mac while six CI jobs
+  failed with "nested more than 512 objects deep, or deeper than the stack has room for" (#631). x64 on an Apple Mac, whose
+  frames differ: `DOTNET_ROOT_X64=<x64 runtime> dotnet vstest <net11.0 test dll> /Platform:x64 /TestCaseFilter:...`.
 - Check every requested class in a filtered gate, using `--list-tests --filter` when choosing the names. A combined
   OR filter can pass while one branch matches nothing: `RefTrack` does not match `ReferenceTrackingTests`.
   Use the exact `ReferenceTrackingTests` and `DeepNestingTests` names for reference and deferred-body coverage.

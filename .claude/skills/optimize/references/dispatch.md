@@ -839,6 +839,15 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   for short runs beside the table for long ones (`DirectForShortRuns`) was slower than the tests alone on all of them,
   1.05 to 1.19. (#587, three CPUs, six runners, `.github/workflows/chain.yml` on `bench/ab`: no benchmark has such a base.)
   On .NET 8, out of support, 64 types are past what the JIT inlines into the loop: one call a value, 6 to 10 % (M4).
+- Count the stack of one level of a tree when a layer is added to a recursive path: in code that is not optimized (Debug,
+  Tier0) nothing inlines, and each helper is a frame. One item loop took a tree of lists from 440 to more than 512 KB for
+  its 128 inline levels (`DeepNestingTests`, #631). What brought it back: evaluate a call's arguments into locals first (an
+  argument that waits for a call among the others is copied: `NinoItemRuns.Write` 352 to 208 bytes a level on Arm64),
+  no method that only forwards between the loop and its cases, and the generated `WriteRow` straight into the loop on
+  every runtime (three methods, 256 bytes, for code compiled against netstandard2.1). What did not: two calls made one by a
+  conditional argument (336 to 352), and reading a shared value once (`NinoRuns.Write` stayed at 736: in code shared over
+  classes each generic call takes slots for its lookup, whether its arm runs or not). Read the frames from
+  `DOTNET_JitDisasm='*Write*'` of a Debug run of the test: the `sub rsp` or `stp fp, lr` of each method of one level.
 - Keep only the loop out of line, not the run's entry: with the whole hook a call, sets of one to four values wrote at
   0.93 and lists of a closed base at 0.94, with the entry inline at 1.15 and 1.15 to 1.75. The loop of a small hierarchy
   of raw bodies was inside the collection's write (`WriteRowInline`) as long as the entry built a `NinoRun`: outlined,
