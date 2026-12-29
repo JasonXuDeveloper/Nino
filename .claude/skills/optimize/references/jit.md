@@ -430,6 +430,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   string property read into a run went to the stack through a checked write barrier, was loaded back and stored with
   the real one: 15,827 -> 13,832 cycles for 100 new objects of six string properties, 11 checked barriers -> 1 (main
   14,017; local M4).
+- **Let nothing but one object live across a cold call of a method that every write inlines**, and have the call leave
+  the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores on
+  every path, on x64 with a second push to align the stack. Evidence (#587): `Writer.Grow` kept its position over the
+  call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level write of a `Version` lost two
+  pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11 and 1.04 (Xeon 8573C, EPYC
+  9V45, 9V74; runs 52490327832 and 52501728093).
+- **Compare the smallest top-level writes (`Version`, `EmptyIntList`, `NullableStruct`) on x64 runners after any change
+  to `Writer`, its flush or its growth.** Why: they are 1.5 to 3 ns, so a push, a pop or a load that waits for another
+  shows there first and in every small message, while an M4 showed 0.1 ns.
+- **Expect no tail call from a method marked `NoInlining`**: the runtime refuses the implicit one, so
+  `return Other(...)` at its end is a call, with a frame around it. Seen in the listings of `Writer.WriteMediumText`:
+  the overload without the attribute ended in `tail.jmp`, the one with it in `call`.
 
 ## Tests that must fold
 

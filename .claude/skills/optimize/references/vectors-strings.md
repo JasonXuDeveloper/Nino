@@ -446,3 +446,8 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
 - **Send short text that is not ASCII straight to its encoder**: `Writer.WriteUtf8` checks the room three bytes a char
   need once and calls `EncodeShortUtf8` itself. Through `WriteAnyUtf8`, which computed the capacity and tested the room
   again, `Utf8MixedStrings` took 8.6 µs, 7.7 so (local).
+- **Give a path by 32-byte vectors a method of its own when shorter input shares the caller.** Why: the JIT clears the
+  upper halves (`vzeroupper`) at every return of a method that has one 32-byte vector. Evidence, against the base of
+  #631: 33 to 63 chars by 16-byte vectors made a `Uri` 1.14 and 1.17 of the time (EPYC 9V45, 9V74); by 32-byte ones in
+  the same method it took 0.98, but `AsciiString32` went from 1.05 and 0.96 to 1.18 and 1.04 and `CjkString32` from 1.07
+  and 1.09 to 1.17 and 1.15 (runs 52490327832 and 52501728093). So `Writer.WriteWideText` is separate.
