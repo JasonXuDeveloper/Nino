@@ -826,7 +826,12 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   64 types 0.885 against 1.025. And a body's chain takes up to 12 of the JIT's 20 inlining levels
   (`FlatRules.MaxItems`): below the nine of an array's write its last members became calls
   (`SerializeGenericUnmanagedTupleBase` 5,232 against 15,372 cycles). So the loops share their parts, never a helper
-  that holds the case's call.
+  that holds the case's call. Where one loop must be inlined at one place and a method of its own at another, mark it
+  `AggressiveInlining` and enter it at the other through its address in a `static readonly` field
+  (`NinoItemRuns.Outlined`): the loop is then what the JIT compiles, with its own budget. A `NoInlining` forwarder to it
+  brought the calls back, 1.4 times as long for 16 and 32 types of a string and an `int?` on .NET 8 (9.4 to 13.2 us
+  for 1,000 values, local M4; by address 7.2 against 7.2) and nothing in the benchmarks showed it: none has such a base,
+  so time one by hand after any change to these loops.
 - Keep only the loop out of line, not the run's entry: with the whole hook a call, sets of one to four values wrote at
   0.93 and lists of a closed base at 0.94, with the entry inline at 1.15 and 1.15 to 1.75. The loop of a small hierarchy
   of raw bodies was inside the collection's write (`WriteRowInline`) as long as the entry built a `NinoRun`: outlined,

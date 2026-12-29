@@ -29,7 +29,7 @@ namespace Nino.Core.Internal
 
     /// <summary>
     /// The loops over a run whose elements are items (<see cref="INinoItem"/>): strings, pairs and tuples, flat structs
-    /// and classes, whatever collection holds them. One loop writes (<see cref="WriteItems{TShape,TItem}"/>), one reads
+    /// and classes, whatever collection holds them. One loop writes (<see cref="WriteItemsInline{TShape,TItem}"/>), one reads
     /// (<see cref="ReadItems{TItem,TStore,TSlot}"/>): each keeps one position, in a cursor the parts of an element move
     /// themselves. A write takes every element; a read stops at one the item leaves (a subtype, another type id), which
     /// goes through its formatter before the loop goes on. They are generic over structs only: code of their own for
@@ -61,20 +61,15 @@ namespace Nino.Core.Internal
         /// entry after a set's last value may be the next object's, and moves with that.
         /// </summary>
         /// <remarks>
-        /// Never inlined, and never behind a method that only calls it: the JIT inlines items until ten times (.NET 8;
-        /// twenty from .NET 10) the time it estimates for the method it compiles, which follows that method's size, and
-        /// past that only what this method calls itself. Behind a call of its own a base's chain of 32 types (16 on
+        /// A method of its own (<see cref="Outlined{TShape,TItem}"/>) but for a small base's row, whose lists are often of
+        /// one or two values and whose cases are a few instructions (<see cref="INinoWriteCases.IsSmall"/>): that one is
+        /// inlined into the collection's write. Never behind a method that only calls it: the JIT inlines items until ten
+        /// times (.NET 8; twenty from .NET 10) the time it estimates for the method it compiles, which follows that
+        /// method's size, and past that only what this method calls itself. Behind a call of its own a base's chain of 32 types (16 on
         /// .NET 8) stayed a call for each element, with the cursor in memory. And each shape and item has a profile of
         /// its own: in one method for all kinds of keys, a set's loop was cold code after a dictionary with int keys
         /// (850 values of 8 subtypes: 5,500 to 12,100 cycles, Apple M4).
         /// </remarks>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
-            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
-            where TShape : struct, INinoRunShape
-            where TItem : struct, INinoWriteItem =>
-            WriteItemsInline(ref element, count, free, owner, ref writer, item, shape);
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Span<byte> WriteItemsInline<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
             NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
@@ -109,6 +104,35 @@ namespace Nino.Core.Internal
 
             return MemoryMarshal.CreateSpan(ref cursor.Cur, cursor.Avail);
         }
+
+#if NET8_0_OR_GREATER
+        // The loop as a method of its own: through its address, the one call the JIT does not inline it at. A method
+        // marked NoInlining that forwards to it is what the JIT then compiles, and it gives a method inlining in
+        // proportion to its own IL: the cases of 16 and 32 types stayed calls (1.4 times as long on .NET 8).
+        private static unsafe class Outlined<TShape, TItem>
+            where TShape : struct, INinoRunShape
+            where TItem : struct, INinoWriteItem
+        {
+            public static readonly delegate*<ref byte, int, Span<byte>, NinoArrayBufferWriter, ref Writer, TItem, TShape,
+                Span<byte>> Loop = &WriteItemsInline<TShape, TItem>;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
+            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
+            where TShape : struct, INinoRunShape
+            where TItem : struct, INinoWriteItem =>
+#pragma warning disable CS9088 // what it returns is in the buffer: the loop itself declares both scoped
+            Outlined<TShape, TItem>.Loop(ref element, count, free, owner, ref writer, item, shape);
+#pragma warning restore CS9088
+#else
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
+            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
+            where TShape : struct, INinoRunShape
+            where TItem : struct, INinoWriteItem =>
+            WriteItemsInline(ref element, count, free, owner, ref writer, item, shape);
+#endif
 
         /// <summary>
         /// Writes <paramref name="count"/> elements (at least one) from <paramref name="first"/> on, after that count

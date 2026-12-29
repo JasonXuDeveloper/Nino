@@ -248,12 +248,15 @@ internal static partial class DispatchEmitter
 
     /// <summary>
     /// Whether the loop over a base's values in a row is part of the collection's write (<c>INinoWriteCases.IsSmall</c>):
-    /// up to eight raw bodies, a few instructions each. Behind a call, 80 lists of one or two of four such types took
-    /// 1.10 to 1.21 times as long on x64. More cases, or bodies of a chain, take the registers of the method around the
-    /// loop (20 subtypes: 25 to 116 stack accesses, #477).
+    /// up to eight types with raw bodies among them, a few instructions each, and none written item by item. Behind a
+    /// call, 80 lists of one or two of four raw types took 1.10 to 1.21 times as long on x64 (<c>LockstepFrames</c>), and
+    /// 64 lists of up to five with a list in one of the types 1.03 to 1.06 (<c>StateSnapshot</c>). More cases, or
+    /// bodies of a chain, take the registers of the method around the loop (20 subtypes: 25 to 116 stack accesses,
+    /// #477).
     /// </summary>
     private static bool IsSmall(DispatchEntry[] cases) =>
-        cases.Length <= MaxCasesInRow && cases.All(static s => s.SizedBody && s.WriteChain.Length == 0 && !s.Called);
+        cases.Length <= MaxCasesInRow && cases.Any(static s => s.SizedBody) &&
+        cases.All(static s => s.WriteChain.Length == 0 && !s.WindowWrite);
 
     private const int MaxCasesInRow = 8;
 

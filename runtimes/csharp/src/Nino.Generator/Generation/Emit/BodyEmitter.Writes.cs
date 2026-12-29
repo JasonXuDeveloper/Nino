@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -255,17 +256,19 @@ internal sealed partial class BodyEmitter
         _w.Line($"long {size} = 0L + {bound}{(headed ? " + " + Header : "")};");
         _w.Open($"if ((ulong){size} <= (uint){available}{layoutChecks})");
         bool exact = IsExactRun(run);
-        if (exact)
-        {
+        // Members behind the sequence are written back from the end, so it is there before them.
+        bool endsFirst = exact && run[run.Count - 1].Raw != null;
+        if (endsFirst)
             _w.Line($"ref byte {end} = ref {CompilerServices}Unsafe.Add(ref {start}, (nint){size});");
-            _w.Line($"writer.UnsafeSetCursor(ref {end}, {available} - (int){size});");
-            // The start from the end, which is what a loop keeps: kept itself, both lived across the copy's call and the
-            // position went through the stack for every element on x64 (#587).
-            _w.Line($"{start} = ref {CompilerServices}Unsafe.Subtract(ref {end}, (nint){size});");
-        }
         if (headed)
             EmitHeader(start);
-        string written = EmitBoundedStores(run, keyed, id, start, exact ? end : null, header: 0);
+        string written = EmitBoundedStores(run, keyed, id, start, exact ? end : null, header: 0, move: !exact ? null : () =>
+        {
+            // The header moved the start past itself.
+            if (!endsFirst)
+                _w.Line($"ref byte {end} = ref {CompilerServices}Unsafe.Add(ref {start}, (nint){size}{(headed ? " - " + Header : "")});");
+            _w.Line($"writer.UnsafeSetCursor(ref {end}, {available} - (int){size});");
+        });
         if (!exact)
             _w.Line($"writer.UnsafeSetCursor(ref {CompilerServices}Unsafe.Add(ref {start}, {written}), {available} - ({written}{(headed ? " + " + Header : "")}));");
         _w.Close();
@@ -349,11 +352,16 @@ internal sealed partial class BodyEmitter
     /// Where the size was known before (<see cref="IsExactRun"/>), the members behind the sequence count back from
     /// <paramref name="end"/> and the sequence comes last: its copy may be a call, and then no more than the writer's
     /// new cursor lives across it (x64 has five registers a call keeps, and a run loop holds its element, its count,
-    /// the buffer, the cursor and the free bytes). Returns the bytes written.
+    /// the buffer, the cursor and the free bytes). <paramref name="move"/> moves that cursor, between the
+    /// stores and the copy: moved before the stores, the old position was live beside the new one, which then went
+    /// through the stack for every element; and with the start taken back from the new position each store waited for
+    /// the sequence's length (<c>Events</c>, 1.07 to 1.12 times as long on EPYC and Neoverse-N2, #587). Returns the
+    /// bytes written.
     /// </summary>
-    private string EmitBoundedStores(MemberRange run, bool keyed, string id, string start, string? end, int header)
+    private string EmitBoundedStores(MemberRange run, bool keyed, string id, string start, string? end, int header,
+        Action? move = null)
     {
-        string from = start, ended = "", last = "";
+        string from = start, ended = "", last = "", lastSnapshot = "";
         int i = 0, offset = header;
         if (!keyed && run.Start == 0 && _m.WritePrefixBlocks.Length != 0)
         {
@@ -387,7 +395,8 @@ internal sealed partial class BodyEmitter
             {
                 if (keyed)
                     _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {start}, {length}, (int){id}Snapshot{i}.MaxSize);");
-                last = $"{id}Snapshot{i}.WriteAt(ref {CompilerServices}Unsafe.Add(ref {start}, {at}));";
+                last = at;
+                lastSnapshot = $"{id}Snapshot{i}";
                 (from, ended, offset) = (end, "", 0);
                 for (int behind = i + 1; behind < run.Count; behind++)
                     offset -= run[behind].Raw!.Bytes + (keyed ? NinoWire.KeySize + NinoWire.LengthSize : 0);
@@ -411,7 +420,15 @@ internal sealed partial class BodyEmitter
                 _w.Line($"{CoreCompilerServices}NinoUnsafe.Write(ref {start}, {length}, {RawBlock.Offset(offset, ended)} - ({at}));");
         }
         if (last.Length != 0)
-            _w.Line(last);
+        {
+            _w.Line($"ref byte {id}Copy = ref {CompilerServices}Unsafe.Add(ref {start}, {last});");
+            move?.Invoke();
+            _w.Line($"{lastSnapshot}.WriteAt(ref {id}Copy);");
+        }
+        else
+        {
+            move?.Invoke();
+        }
         return RawBlock.Offset(offset, ended);
     }
 
