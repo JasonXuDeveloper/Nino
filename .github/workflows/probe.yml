@@ -2,7 +2,7 @@ name: Machine code probe (test branch)
 
 # Development only, on the test branch: never merge this file into main. A push that changes this file times single
 # benchmarks on several commits on x64 runners, samples them with perf and prints the machine code the JIT made.
-# Now: which step of one item loop (#587) made three writes slower on x64, and in which method.
+# Now: what one item loop (#587) made slower on two CPUs only: tolerant classes and the simple class.
 on:
   push:
     branches: [bench/ab]
@@ -12,23 +12,32 @@ permissions:
   contents: read
 
 env:
-  SIDES: base=86c6bbf2b25243b72415b54cd3191b0c081a9615 s3=bfd0f8927505aefb4956da84b2958473e3225a24 s5=4ca3c88d503b9f2d3cf748cecdad6383f8d3bbb3 s6=b43e07f79a1d2ad103b72aab4d0e209436c02b45
-  CASES: WorkloadTest.NinoSerializeLockstepFrames AppDataTest.NinoSerializeEvents WorkloadTest.NinoSerializeStateSnapshot PolymorphicTest.NinoSerializePolymorphicClass
+  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=ecede48bd
+  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass WorkloadTest.NinoSerializeStateSnapshot
+  # Other CPUs leave after the first step.
+  CPUS: 7763|8573C
 
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        slot: [1, 2]
+        slot: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Is this one of the CPUs
+        id: cpu
+        run: |
+          lscpu | grep 'Model name'
+          if lscpu | grep 'Model name' | grep -qE "$CPUS"; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.cpu.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install .NET 11 and perf
+        if: steps.cpu.outputs.ok == 'true'
         run: |
           lscpu | grep 'Model name'
           curl -sSfL --retry 3 https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
@@ -41,17 +50,19 @@ jobs:
           perf --version || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
       - name: Build
+        if: steps.cpu.outputs.ok == 'true'
         run: |
           set -euo pipefail
           for side in $SIDES; do
             git worktree add -q --detach "$RUNNER_TEMP/${side%%=*}" "${side#*=}"
           done
-          asm="$RUNNER_TEMP/s6/runtimes/csharp/benchmarks/asm"
+          asm="$RUNNER_TEMP/head/runtimes/csharp/benchmarks/asm"
           dotnet build -c Release -v q -nologo -o "$RUNNER_TEMP/host" "$asm/loop" | tail -2
           for side in $SIDES; do
             dotnet build -c Release -v q -nologo "$RUNNER_TEMP/${side%%=*}/runtimes/csharp/benchmarks/Nino.Benchmark" | tail -2
           done
       - name: Time, sample, list
+        if: steps.cpu.outputs.ok == 'true'
         run: |
           set -uo pipefail
           run() { # side case seconds
@@ -65,19 +76,21 @@ jobs:
             done
             for side in $SIDES; do
               s=${side%%=*} out="$RUNNER_TEMP/out/${side%%=*}-${case#*.}"
-              DOTNET_EnableWriteXorExecute=0 DOTNET_PerfMapEnabled=3 DOTNET_PerfMapShowOptimizationTiers=1 run "$s" "$case" 12 > "$out.run" 2>&1 &
-              for ((i = 0; i < 100; i++)); do grep -q WARM "$out.run" && break; sleep 0.2; done
+              DOTNET_EnableWriteXorExecute=0 DOTNET_PerfMapEnabled=3 DOTNET_PerfMapShowOptimizationTiers=1 DOTNET_JitDisasmWithCodeBytes=1 DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile="$out.asm" run "$s" "$case" 20 > "$out.run" 2>&1 &
+              for ((i = 0; i < 200; i++)); do grep -q WARM "$out.run" && break; sleep 0.2; done
               pid=$(awk '/WARM/{print $2}' "$out.run")
-              perf record -q -F 1999 -p "$pid" -o "$out.data" -- sleep 6 2> /dev/null
+              perf record -q -F 1999 -p "$pid" -o "$out.data" -- sleep 9 2> /dev/null
               echo "PERF $s $case"
               perf report -q -i "$out.data" --sort symbol --percent-limit 1.5 --stdio 2> /dev/null | grep -v '^$' | head -16 | cut -c1-260
               wait
-              DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile="$out.asm" run "$s" "$case" 5 > /dev/null 2>&1
-              rm -f "$out.data"
+              perf script -i "$out.data" -F ip 2> /dev/null > "$out.ips"
+              python3 .github/probe_hot.py "/tmp/perf-$pid.map" "$out.asm" "$out.ips" || true
+              rm -f "$out.data" "$out.ips"
             done
           done
           gzip -9 "$RUNNER_TEMP"/out/*.asm
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: steps.cpu.outputs.ok == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: probe-${{ matrix.slot }}
           path: ${{ runner.temp }}/out/*.asm.gz
