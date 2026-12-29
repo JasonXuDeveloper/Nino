@@ -44,22 +44,45 @@ namespace Nino.Core
 
         /// <summary>As <see cref="WriteText"/>, for text of more than <see cref="NinoStrings.ShortLength"/> chars.
         /// </summary>
-        // Text of up to 63 chars here, with one test each of its length and its room.
+        // With one test each of the length and the room. What 32-byte vectors take in half the loads and stores is a call
+        // further: a method that has one clears their upper halves at every return, which text of 32 chars paid for too
+        // (3.4 ns on an EPYC 9V45, 2.9 so).
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Span<byte> WriteMediumText(ref byte destination, int available, scoped ref char chars,
             nuint length, int space, NinoArrayBufferWriter owner)
+        {
+#if NET8_0_OR_GREATER
+            if (Vector256.IsHardwareAccelerated && length > 32)
+                return WriteWideText(ref destination, available, ref chars, length, space, owner);
+#endif
+            return WriteMediumText(ref destination, available, ref chars, length, space, owner, mayWiden: false);
+        }
+
+#if NET8_0_OR_GREATER
+        /// <summary>As <see cref="WriteMediumText(ref byte, int, ref char, nuint, int, NinoArrayBufferWriter)"/>, by
+        /// 32-byte vectors.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Span<byte> WriteWideText(ref byte destination, int available, scoped ref char chars,
+            nuint length, int space, NinoArrayBufferWriter owner) =>
+            WriteMediumText(ref destination, available, ref chars, length, space, owner, mayWiden: true);
+#endif
+
+        // Text of up to 63 chars here, longer or without the room for that a call further.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Span<byte> WriteMediumText(ref byte destination, int available, scoped ref char chars,
+            nuint length, int space, NinoArrayBufferWriter owner, bool mayWiden)
         {
             if (length > NinoStrings.MediumLength ||
                 available - space < NinoStrings.MaxSize(NinoStrings.MediumLength))
                 return WriteLongText(ref destination, available, ref chars, (int)length, space, owner);
             if (!NinoStrings.NarrowMedium(ref chars, ref Unsafe.Add(ref destination, 1), length,
-                    NinoStrings.NotLatin1))
+                    NinoStrings.NotLatin1, mayWiden))
                 return NinoStrings.WriteUtf16(ref destination, available, ref chars, (int)length);
             destination = (byte)(length * 2 + 1);
             return NinoStrings.Rest(ref destination, available, length + 1);
         }
 
-        /// <summary>As <see cref="WriteMediumText"/>, for text of any length above that and any room.</summary>
+        /// <summary>As <see cref="WriteText"/>, for text of any length above the short one and any room.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Span<byte> WriteLongText(ref byte destination, int available, scoped ref char chars, int length,
             int space, NinoArrayBufferWriter owner)
@@ -111,7 +134,8 @@ namespace Nino.Core
                 ref byte bytes = ref Unsafe.Add(ref destination, counts);
                 if (n <= (uint)NinoStrings.ShortLength
                         ? NinoStrings.NarrowShort(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii)
-                        : NinoStrings.NarrowMedium(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii))
+                        : NinoStrings.NarrowMedium(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii,
+                            mayWiden: false))
                 {
                     destination = (byte)(n + 1);
                     Unsafe.Add(ref destination, 1) = (byte)n;
