@@ -163,8 +163,8 @@ namespace Nino.Core
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if NET8_0_OR_GREATER
-            // The free bytes reach the buffer's end.
-            get => _owner.Buffer.Length - _avail;
+            // Not from the free bytes: the buffer's length is a second load that waits for the first.
+            get => (int)(nint)Unsafe.ByteOffset(ref MemoryMarshal.GetArrayDataReference(_owner.Buffer), ref _cur);
 #else
             get => _pos;
 #endif
@@ -250,14 +250,11 @@ namespace Nino.Core
             return ref Cur;
         }
 
-        // Only the position lives across the call (the cursor is rebuilt from the new buffer): with the cursor live
-        // across it, callers kept it in callee-saved registers (two more pushes and pops, and copies).
+        // Nothing but the owner lives across the call, which leaves the position there: a cursor or a position in a local
+        // takes a register that every write then saves and restores, though few grow (a push and a pop each, and on x64
+        // one more pair to align the stack: System.Version's four ints 1.09 to 1.3 of the time, #587).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Grow(int size)
-        {
-            int pos = Pos;
-            SetBuffer(Grow(_owner, pos, size), pos);
-        }
+        private void Grow(int size) => UnsafeGrowAt(Avail, 0, size);
 
         /// <summary>
         /// The free part of the buffer (<paramref name="available"/> bytes from the position), for a loop out of line

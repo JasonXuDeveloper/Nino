@@ -195,18 +195,24 @@ namespace Nino.Core.Internal
                 : NarrowGroups<NarrowWidth128>(ref source, ref destination, n, wide);
         }
 
-        /// <summary>As <see cref="NarrowLong"/>, for 17 to 63 chars: false, with nothing written, when one has a bit of
+        /// <summary>As <see cref="NarrowLong"/>, for 17 to 63 chars, which it may write all: false when one has a bit of
         /// <paramref name="wide"/>.</summary>
-        // Two halves that overlap, one test of both: the length decides one branch, not how often a loop turns. No
-        // wider vectors: two loads fewer above 32 chars, but on x64 every return of the caller then clears their upper
-        // halves (timed at 0.97 to 1.02 of this, #587).
+        // Two halves that overlap, one test of both: the length decides one branch, not how often a loop turns. Above 32
+        // chars by 32-byte vectors for a caller that writes nothing shorter (mayWiden, a constant): half the loads and
+        // stores (a Uri 4.5 ns on an EPYC 9V74, 5.4 by 16-byte ones), but every return of the method then clears their
+        // upper halves, which a write of a few chars pays for too.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide)
+        internal static bool NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide, bool mayWiden)
         {
             if (n > 32)
             {
                 // Not returned as it is: the JIT turns only a constant into the caller's branch.
-                if (!NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide))
+                if (mayWiden && Vector256.IsHardwareAccelerated)
+                {
+                    if (!NarrowWidth256.TryStore(ref source, ref destination, 0, n - 32, wide))
+                        return false;
+                }
+                else if (!NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide, storesFirst: true))
                     return false;
                 return true;
             }
@@ -216,10 +222,10 @@ namespace Nino.Core.Internal
             var b = Vector128.LoadUnsafe(ref source, 8);
             var c = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref end, 16));
             var d = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref end, 8));
-            if (AnyWide(a | b | (c | d), wide))
-                return false;
             PackNarrow16(a, b).StoreUnsafe(ref destination);
             PackNarrow16(c, d).StoreUnsafe(ref Unsafe.Subtract(ref Unsafe.Add(ref destination, n), 16));
+            if (AnyWide(a | b | (c | d), wide))
+                return false;
             return true;
         }
 
@@ -261,7 +267,15 @@ namespace Nino.Core.Internal
             public static nuint Group => 64;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public static bool TryStore(ref ushort source, ref byte destination, nuint first, nuint second, ushort wide)
+            public static bool TryStore(ref ushort source, ref byte destination, nuint first, nuint second,
+                ushort wide) => TryStore(ref source, ref destination, first, second, wide, storesFirst: false);
+
+            /// <summary>With <paramref name="storesFirst"/> (a constant) the group is written whatever it holds, for a
+            /// caller that calls another write where it returns false: tested first, the vectors are live over the
+            /// branch to that call, and Arm64 saved eight of its registers for every text.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool TryStore(ref ushort source, ref byte destination, nuint first, nuint second, ushort wide,
+                bool storesFirst)
             {
                 ref ushort head = ref Unsafe.Add(ref source, first);
                 ref ushort tail = ref Unsafe.Add(ref source, second);
@@ -274,12 +288,14 @@ namespace Nino.Core.Internal
                 var g = Vector128.LoadUnsafe(ref tail, 16);
                 var h = Vector128.LoadUnsafe(ref tail, 24);
                 var all = (a | b) | (c | d) | ((e | f) | (g | h));
-                if (AnyWide(all, wide))
+                if (!storesFirst && AnyWide(all, wide))
                     return false;
                 PackNarrow16(a, b).StoreUnsafe(ref destination, first);
                 PackNarrow16(c, d).StoreUnsafe(ref destination, first + 16);
                 PackNarrow16(e, f).StoreUnsafe(ref destination, second);
                 PackNarrow16(g, h).StoreUnsafe(ref destination, second + 16);
+                if (storesFirst && AnyWide(all, wide))
+                    return false;
                 return true;
             }
         }

@@ -205,14 +205,16 @@ public class Vector512KernelTests
     {
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth256>, Lengths(64, 16, 32, 64));
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth128>, Lengths(64, 16, 32, 64));
-        AssertNarrows((ref ushort source, ref byte destination, nuint n, ushort wide) =>
-            NinoSimd.NarrowMedium(ref source, ref destination, n, wide) ? (int)n : 0,
-            Enumerable.Range(17, 47).ToArray());
+        foreach (bool mayWiden in new[] { false, true })
+            AssertNarrows((ref ushort source, ref byte destination, nuint n, ushort wide) =>
+                NinoSimd.NarrowMedium(ref source, ref destination, n, wide, mayWiden) ? (int)n : 0,
+                Enumerable.Range(17, 47).ToArray(), storesFirst: true);
     }
 
     private delegate int Narrowing(ref ushort source, ref byte destination, nuint n, ushort wide);
 
-    private static void AssertNarrows(Narrowing narrow, int[] lengths)
+    // NarrowMedium stores all its text before it tests it (storesFirst): its callers write over that.
+    private static void AssertNarrows(Narrowing narrow, int[] lengths, bool storesFirst = false)
     {
         foreach (ushort wide in new[] { NinoStrings.NotLatin1, NinoStrings.NotAscii })
         foreach (int n in lengths)
@@ -248,7 +250,7 @@ public class Vector512KernelTests
                 Assert.IsTrue(done >= 0 && done <= bad, stop);
                 // Only whole groups without a wide char are stored: all of them up to the stop, and from there on each
                 // byte is untouched or its char's.
-                for (int i = 0; i < n; i++)
+                for (int i = 0; i < n && !storesFirst; i++)
                 {
                     byte written = target[shift + i];
                     if (i < done ? written != (byte)chars[i]

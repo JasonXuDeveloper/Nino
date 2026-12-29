@@ -36,7 +36,7 @@ namespace Nino.Core.Internal
                 return source <= 0xFF &&
                     NarrowLong(ref Unsafe.As<char, ushort>(ref source), ref destination, n, NotLatin1) == (int)n;
 #endif
-            return NarrowMedium(ref source, ref destination, n, NotLatin1);
+            return NarrowMedium(ref source, ref destination, n, NotLatin1, mayWiden: true);
         }
 
         /// <summary>The longest text written inline (most names, ids and keys): two vectors of chars, or two words
@@ -133,11 +133,11 @@ namespace Nino.Core.Internal
         /// <summary>As <see cref="NarrowShort"/>, for more than <see cref="ShortLength"/> chars, with vectors up to
         /// <see cref="MediumLength"/>; part of them may be written when it returns false.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool NarrowMedium(ref char source, ref byte destination, nuint n, ushort wide)
+        public static bool NarrowMedium(ref char source, ref byte destination, nuint n, ushort wide, bool mayWiden)
         {
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated)
-                return NinoSimd.NarrowMedium(ref Unsafe.As<char, ushort>(ref source), ref destination, n, wide);
+                return NinoSimd.NarrowMedium(ref Unsafe.As<char, ushort>(ref source), ref destination, n, wide, mayWiden);
 #endif
             return NarrowWords(ref source, ref destination, n, wide);
         }

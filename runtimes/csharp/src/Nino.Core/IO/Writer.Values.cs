@@ -233,8 +233,8 @@ namespace Nino.Core
         {
             if (size > (uint)Avail)
             {
-                int pos = Pos;
-                SetBuffer(GrowLarge(_owner, pos, size), pos);
+                GrowLarge(_owner, Avail, size);
+                SetBuffer(_owner.Buffer, _owner.Index);
             }
             ref byte block = ref Cur;
             Skip((int)size);
@@ -263,11 +263,11 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static byte[] GrowLarge(NinoArrayBufferWriter owner, int pos, ulong size)
+        private static void GrowLarge(NinoArrayBufferWriter owner, int available, ulong size)
         {
             if (size > int.MaxValue)
                 NinoThrow.TooLarge();
-            return Grow(owner, pos, (int)size);
+            GrowAt(owner, available, 0, (int)size);
         }
 
         /// <summary>Writes a length-prefixed unmanaged array (-1 for null).</summary>
