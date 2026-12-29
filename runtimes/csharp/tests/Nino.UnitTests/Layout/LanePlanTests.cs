@@ -62,8 +62,8 @@ namespace Nino.UnitTests
             Check<(int, DateTimeOffset), ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>,
                 DateTimeOffsetFormatter>>(plans, i => (i, DateTimeOffset.UnixEpoch.AddTicks(i)));
             // The entries of a hash set, only written so: 64 bytes of items from three loads.
-            Check<CollectionFields.SetEntry<int>, NinoSetEntryFormatter<int, UnmanagedFormatter<int>>, Vector512<byte>,
-                NinoVectors512, NinoMany>(plans, i => new() { HashCode = ~i, Next = -i, Value = i * 0x01030507 }, null);
+            Check<CollectionFields.SetEntry<int>, NinoEntryFormatter<CollectionFields.SetEntry<int>, int,
+                UnmanagedFormatter<int>>, Vector512<byte>, NinoVectors512, NinoMany>(plans, i => new() { HashCode = ~i, Next = -i, Value = i * 0x01030507 }, null);
 
             AtLeast(8, "by 16");
             AtLeast(16, "by 32");
