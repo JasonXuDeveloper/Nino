@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 env:
-  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=a74e638bcaca584cd655144188c28998fa216e09 wide=bae3d93dd2ef60fb5123ac8ec1578a88ceb7c0b7
-  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass WorkloadTest.NinoSerializeLogBatch WorkloadTest.NinoSerializeEventStream
+  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=11f052e09 dict=8b449ec2cd8b977935b9628fb03c468d1d0b076a body=cd269c56fe9774636097c03c2c7f1c7baa6618b2
+  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass WorkloadTest.NinoSerializeRpcCall WorkloadTest.NinoSerializeLogBatch
   # Other CPUs leave after the first step.
   CPUS: EPYC|Xeon|XEON
 
