@@ -11,7 +11,15 @@ namespace Nino.Generator.Generation.Emit;
 // write loop (__WriteCases), and the entry points of a run, a row and a single value, which all use that element.
 internal static partial class DispatchEmitter
 {
-    private const int MaxDistinctWriteBodies = 32;
+    private const int MaxDistinctWriteBodies = 64;
+
+    /// <summary>
+    /// The most types a long run tells apart by tests in a row; above it the table, whose time does not grow with them:
+    /// 40 to 64 types of a string and an <c>int?</c> took 0.65 to 0.85 of the time (1,000 values, local M4), and on .NET 8
+    /// more than 48 are past what the JIT inlines into the loop. Runs shorter than <see cref="MinPackedWordRun"/> keep
+    /// the tests: the table costs 16 ns to enter, and lists of two values took twice as long.
+    /// </summary>
+    private const int MaxTestedInRun = 32;
 
     // Short runs cannot amortize table initialization. A handful of exact tests also keeps
     // the reservation size constant at each store, including keyed and scattered runs.
@@ -24,7 +32,9 @@ internal static partial class DispatchEmitter
         if (cases.Length > MaxDistinctWriteBodies)
             return WriteStrategy.Mapped;
         if (cases.Length > MaxTestedTypes)
-            return cases.Any(static entry => entry.CopyPlan) ? WriteStrategy.Mapped : WriteStrategy.Direct;
+            return cases.Any(static entry => entry.CopyPlan) ? WriteStrategy.Mapped
+                : runLoop && cases.Length > MaxTestedInRun ? WriteStrategy.DirectForShortRuns
+                : WriteStrategy.Direct;
 
         // A tag and a four-byte body fit one store. Only this small hierarchy can use
         // the packed loop without a variable-width reservation or a per-case jump.
