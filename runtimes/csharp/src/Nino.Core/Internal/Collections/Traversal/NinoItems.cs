@@ -112,25 +112,25 @@ namespace Nino.Core.Internal
         /// free), into <paramref name="free"/>; returns what is left of it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Span<byte> WriteEntries<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
-            Span<byte> free, NinoArrayBufferWriter owner)
+            Span<byte> free, NinoArrayBufferWriter owner, bool inline)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
             if (NinoCursor.FormatterItem<TFormatterA>())
-                return EntriesSecond<TFormatterA, TB, TFormatterB>(run, a, b, free, owner);
-            return EntriesSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(run, a, b, free, owner);
+                return EntriesSecond<TFormatterA, TB, TFormatterB>(run, a, b, free, owner, inline);
+            return EntriesSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(run, a, b, free, owner, inline);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Span<byte> EntriesSecond<TItemA, TB, TFormatterB>(scoped in NinoRun run, int a, int b,
-            Span<byte> free, NinoArrayBufferWriter owner)
+            Span<byte> free, NinoArrayBufferWriter owner, bool inline)
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
         {
             NinoRun items = run.Items(a);
             if (NinoCursor.FormatterItem<TFormatterB>())
-                return NinoItemRuns.Write(items, From<TItemA, TFormatterB>(b - a), free, owner);
-            return NinoItemRuns.Write(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a), free, owner);
+                return NinoItemRuns.Write(items, From<TItemA, TFormatterB>(b - a), free, owner, inline);
+            return NinoItemRuns.Write(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a), free, owner, inline);
         }
 
         /// <summary>

@@ -209,15 +209,21 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>Writes the elements of <paramref name="run"/> (not empty) as <see cref="Write{TShape,TItem}(TShape,
-        /// TItem, ref byte, int, Span{byte}, NinoArrayBufferWriter)"/> does.</summary>
+        /// TItem, ref byte, int, Span{byte}, NinoArrayBufferWriter)"/> does. With <paramref name="inline"/> (a constant) the loop without free entries is
+        /// part of the caller: a method called once per collection, and items that take little of what the JIT inlines
+        /// into it (<see cref="WriteItems{TShape,TItem}"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Span<byte> Write<TItem>(scoped in NinoRun run, TItem item, Span<byte> free,
-            NinoArrayBufferWriter owner) where TItem : struct, INinoWriteItem =>
+            NinoArrayBufferWriter owner, bool inline) where TItem : struct, INinoWriteItem
+        {
             // A loop without the test for a free entry where there is none: 10 cycles against 12 for an entry of two
             // short strings (Apple M4).
-            run.InUse == NinoRun.AllInUse
-                ? Write(new Spaced(run.Stride), item, ref run.First, run.Count, free, owner)
-                : Write(new Entries(run.Stride, run.InUse), item, ref run.First, run.Count, free, owner);
+            if (run.InUse != NinoRun.AllInUse)
+                return Write(new Entries(run.Stride, run.InUse), item, ref run.First, run.Count, free, owner);
+            return inline
+                ? WriteItemsInline(ref run.First, run.Count, free, owner, ref Writer.None, item, new Spaced(run.Stride))
+                : Write(new Spaced(run.Stride), item, ref run.First, run.Count, free, owner);
+        }
 
         /// <summary>Writes the elements of <paramref name="run"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

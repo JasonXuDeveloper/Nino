@@ -86,8 +86,22 @@ namespace Nino.Core
             NinoArrayBufferWriter owner) =>
             CursorPairs && CollectionFields.Run(value, count, out var run)
                 ? NinoItems.WriteEntries<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyOffset, ValueOffset,
-                    NinoItemRuns.WriteLength(count, free, owner), owner)
+                    NinoItemRuns.WriteLength(count, free, owner), owner,
+                    inline: IsPlain<TKey, TKeyFormatter>() && IsPlain<TValue, TValueFormatter>())
                 : WriteOwn(value, count, owner, owner.Buffer.Length - free.Length);
+
+        // A string or a scalar: with both of them the pairs' loop is part of WriteItems. A call of its own took 3 to
+        // 4 ns for each small dictionary (SimpleClass and TolerantClass on EPYC 7763, #587). The items of a tuple or a
+        // struct would use up what the JIT inlines there.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsPlain<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+#if NET8_0_OR_GREATER
+            typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter) ||
+            typeof(T).IsPrimitive;
+#else
+            // Not a constant on Mono and IL2CPP.
+            false;
+#endif
 
         // With a writer of its own, which the pairs' items only move: pairs with a slot, or an unknown layout. Out of
         // line, so that the others clear none.
