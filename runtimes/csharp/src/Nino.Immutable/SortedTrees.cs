@@ -13,8 +13,11 @@ using Nino.Core.Internal;
 
 namespace Nino.Immutable
 {
-    /// <summary>Validated immutable AVL layouts for <see cref="NinoTreeWalk"/> and direct builds from sorted input.
-    /// Out-of-order, duplicate or null keys and unknown layouts go through the public builder.</summary>
+    /// <summary>
+    /// The lists and sorted collections as their AVL trees, built from their items in order
+    /// (<see cref="TreeBuilder{TEntry,TKey,TValue}"/>) and walked through the layouts below
+    /// (<see cref="NinoTreeWalk"/>); the public API where <see cref="Usable"/> finds others.
+    /// </summary>
     internal static class SortedTrees
     {
         /// <summary>
@@ -22,6 +25,65 @@ namespace Nino.Immutable
         /// collections with known contents, built both ways, through the public API.
         /// </summary>
         public static readonly bool Usable = ObjectTypes.Usable && ObjectTypes.Passes(Check);
+
+        /// <summary>
+        /// The tree of <paramref name="items"/>, one at least, by increasing keys, over <paramref name="empty"/>:
+        /// sorted first where the data holds them in another order (another comparer's).
+        /// </summary>
+        public static object Build<TItem, TKey, TValue>(NinoTreeInput<TItem> items, object empty)
+        {
+            TItem[] sorted = null;
+            try
+            {
+                if (!Increasing<TItem, TKey, TValue>(items))
+                {
+                    sorted = ImmutableCollections.RentAligned(items);
+                    items = new NinoTreeInput<TItem>(sorted.AsSpan(0, items.Count));
+                    if (typeof(TValue) == typeof(NoValue))
+                        TreeItems.Sort(sorted, items.Count);
+                    else
+                        Array.Sort(sorted, 0, items.Count, Comparer<TItem>.Create((x, y) =>
+                            Comparer<TKey>.Default.Compare(TreeItems.KeyOf<TItem, TKey, TValue>(ref x),
+                                TreeItems.KeyOf<TItem, TKey, TValue>(ref y))));
+                    if (!Increasing<TItem, TKey, TValue>(items))
+                        ImmutableCollections.DuplicateKey(Collection<TKey, TValue>());
+                }
+
+                return TreeBuilder<TItem, TKey, TValue>.Build(ref TreeItems.First(items), items.Count,
+                    new TreeParts<TValue>(empty));
+            }
+            finally
+            {
+                if (sorted != null)
+                    NinoTreeInput<TItem>.ReturnRented(sorted);
+            }
+        }
+
+        // Whether each item's key is above the one before it; a dictionary's may not be null.
+        private static bool Increasing<TItem, TKey, TValue>(NinoTreeInput<TItem> items)
+        {
+            if (typeof(TValue) == typeof(NoValue))
+                return items.Increasing();
+
+            ref TItem first = ref TreeItems.First(items);
+            var comparer = Comparer<TKey>.Default;
+            TKey last = default;
+            for (int i = 0, count = items.Count; i < count; i++)
+            {
+                var key = TreeItems.KeyOf<TItem, TKey, TValue>(ref Unsafe.Add(ref first, i));
+                if (key == null)
+                    throw ImmutableCollections.NullKey(Collection<TKey, TValue>());
+                if (i > 0 && comparer.Compare(last, key) >= 0)
+                    return false;
+                last = key;
+            }
+
+            return true;
+        }
+
+        private static Type Collection<TKey, TValue>() => typeof(TValue) == typeof(NoValue)
+            ? typeof(ImmutableSortedSet<TKey>)
+            : typeof(ImmutableSortedDictionary<TKey, TValue>);
 
         private static bool Check()
         {
@@ -51,15 +113,15 @@ namespace Nino.Immutable
             if (!built.SequenceEqual(list) || !built.Add("last").RemoveAt(0).SequenceEqual(list.Skip(1).Append("last")))
                 return false;
 
-            return ObjectTypes.MatchesWalk(ListTree<string>.Items(list), list, list.Count, byReference: true) &&
+            return ListNode<string>.Matches<ListTree<string>.Nodes>(ListTree<string>.ViewOf(list)._root, list, list.Count) &&
                    ListTree<string>.ViewOf(list)._root._count == list.Count;
         }
 
         private static bool CheckDictionary()
         {
             var pairs = ObjectTypes.ProbeEntries("k", 10, 40, invariant: true);
-            var built = SortedDictionaryTree<string, int>.Create(pairs);
-            if (built == null || built.Count != 40 || built.ContainsKey("k50"))
+            var built = SortedDictionaryTree<string, int>.Create(new NinoTreeInput<KeyValuePair<string, int>>(pairs));
+            if (built.Count != 40 || built.ContainsKey("k50"))
                 return false;
             int at = 0;
             foreach (var pair in built)
@@ -73,8 +135,8 @@ namespace Nino.Immutable
         private static bool CheckSet()
         {
             var items = ObjectTypes.ProbeNames("s", 10, 40, invariant: true);
-            var built = SortedSetTree<string>.Create(items);
-            if (built == null || built.Count != 40 || built.Contains("s50") || built.Min != "s10" || built.Max != "s49")
+            var built = SortedSetTree<string>.Create(new NinoTreeInput<string>(items));
+            if (built.Count != 40 || built.Contains("s50") || built.Min != "s10" || built.Max != "s49")
                 return false;
             for (int i = 0; i < 40; i++)
                 if (built[i] != items[i] || built.IndexOf(items[i]) != i)
@@ -92,125 +154,72 @@ namespace Nino.Immutable
 #pragma warning disable CS0649, CS0169 // laid out only
         internal sealed class View
         {
-            public Node _root;
+            public PairNode<TKey, TValue> _root;
             public int _count;
             public object _keyComparer;
             public object _valueComparer;
-        }
-
-        internal sealed class Node
-        {
-            public TKey _key;
-            public TValue _value;
-            public bool _frozen;
-            public byte _height;
-            public Node _left;
-            public Node _right;
         }
 #pragma warning restore CS0649, CS0169
 
         public static View ViewOf(ImmutableSortedDictionary<TKey, TValue> dictionary) => Unsafe.As<View>(dictionary);
 
-        /// <summary>The dictionary of <paramref name="pairs"/>, or null to build it the usual way.</summary>
-        public static ImmutableSortedDictionary<TKey, TValue> Create(ReadOnlySpan<KeyValuePair<TKey, TValue>> pairs)
+        /// <summary>The dictionary of <paramref name="pairs"/>, one at least.</summary>
+        public static ImmutableSortedDictionary<TKey, TValue> Create(NinoTreeInput<KeyValuePair<TKey, TValue>> pairs)
         {
-            var comparer = Comparer<TKey>.Default;
-            ref var first = ref MemoryMarshal.GetReference(pairs);
-            for (int i = 0; i < pairs.Length; i++)
+            var empty = ImmutableSortedDictionary<TKey, TValue>.Empty;
+            var view = new View
             {
-                var key = Unsafe.Add(ref first, i).Key;
-                if (key == null || i != 0 && comparer.Compare(Unsafe.Add(ref first, i - 1).Key, key) >= 0)
-                    return null;
-            }
-
-            var empty = ViewOf(ImmutableSortedDictionary<TKey, TValue>.Empty);
-            var view = new View();
-            ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedDictionary<TKey, TValue>.Empty));
-            // Every middle below is in the array: read without a bounds check.
-            view._root = Make(ref first, 0, pairs.Length - 1, empty._root,
-                ObjectTypes.TypeOf(empty._root));
-            view._count = pairs.Length;
-            view._keyComparer = empty._keyComparer;
-            view._valueComparer = empty._valueComparer;
+                _root = Unsafe.As<PairNode<TKey, TValue>>(
+                    SortedTrees.Build<KeyValuePair<TKey, TValue>, TKey, TValue>(pairs, End)),
+                _count = pairs.Count,
+                _keyComparer = ViewOf(empty)._keyComparer,
+                _valueComparer = ViewOf(empty)._valueComparer
+            };
+            ObjectTypes.Retype(view, ObjectTypes.TypeOf(empty));
             return Unsafe.As<ImmutableSortedDictionary<TKey, TValue>>(view);
         }
 
-        private static readonly Node Sample = new();
-        private static readonly int LeftAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._left);
-        private static readonly int RightAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._right);
-        private static readonly Node End = ViewOf(ImmutableSortedDictionary<TKey, TValue>.Empty)._root;
+        private static readonly PairNode<TKey, TValue> Sample = new();
+        private static readonly NinoTreeOffsets Fields = new(NinoGathered.OffsetOf(Sample, ref Sample._left),
+            NinoGathered.OffsetOf(Sample, ref Sample._right), NinoGathered.OffsetOf(Sample, ref Sample._key),
+            NinoGathered.OffsetOf(Sample, ref Sample._value));
+        private static readonly object End = ViewOf(ImmutableSortedDictionary<TKey, TValue>.Empty)._root;
 
-#if NET8_0_OR_GREATER
-        internal static NinoNodeTree NodeWalk(Node root, ref int key)
-        {
-            int value = NinoTreeWalk.OffsetOf(Sample, ref Sample._value);
-            key += (NinoTreeWalk.OffsetOf(Sample, ref Sample._key) - value) << 8;
-            return new(root, End, LeftAt, RightAt, value);
-        }
-#endif
+        /// <summary>Writes the <paramref name="count"/> pairs under a dictionary's or its builder's root.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<TKeyFormatter, TValueFormatter>(object root, int count, ref Writer writer)
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue> =>
+            NinoTreeWalk.WriteSplitPairs<TKey, TValue, TKeyFormatter, TValueFormatter, Nodes>(root, count, ref writer);
 
-        /// <summary>The pairs under a dictionary's or its builder's root in order, a chunk at a time
-        /// (<see cref="NinoTreeWalk"/>).</summary>
-        internal struct Pairs : INinoGatherSource<KeyValuePair<TKey, TValue>>
-        {
-            private NinoTreeWalk _nodes;
-            private readonly Node _root;
+        /// <summary>Whether the walk of <paramref name="root"/> gives these keys and these values.</summary>
+        public static bool Matches(object root, IEnumerable<TKey> keys, IEnumerable<TValue> values, int count) =>
+            NinoTreeWalk.Gives<TKey, Nodes, NinoTreeWalk.NoMore>(root, keys, count, keys: true) &&
+            NinoTreeWalk.Gives<TValue, Nodes, NinoTreeWalk.NoMore>(root, values, count);
 
-            public Pairs(Node root)
-            {
-                _nodes = new NinoTreeWalk(root, End, LeftAt, RightAt);
-                _root = root;
-            }
-
-            public void Write<TFormatter>(int count, ref Writer writer)
-                where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>>
-            {
-                if (!NinoTreeWalk.TryWriteFixedNodes<KeyValuePair<TKey, TValue>, TFormatter, NodePairs>(_root, count, ref writer))
-                    NinoGathered.Write<KeyValuePair<TKey, TValue>, TFormatter, Pairs>(this, count, ref writer);
-            }
-
-            public int Fill(Span<KeyValuePair<TKey, TValue>> chunk)
-            {
-                var pairs = new NodePairs();
-                return _nodes.Fill(chunk, ref pairs);
-            }
-
-            public void Finish() => _nodes.Finish();
-        }
-
-        /// <summary>A node's key and value, which it keeps as two fields, made into its pair.</summary>
-        private readonly struct NodePairs : INinoTreeLayout, INinoTreeNodes<KeyValuePair<TKey, TValue>>
+        private readonly struct Nodes : INinoTreeNodes
         {
             public object EmptyNode => End;
-            public nint LeftOffset => LeftAt;
-            public nint RightOffset => RightAt;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool Take(object node, ref KeyValuePair<TKey, TValue> item)
-            {
-                var pair = Unsafe.As<Node>(node);
-                item = new KeyValuePair<TKey, TValue>(pair._key, pair._value);
-                return true;
-            }
+            public NinoTreeOffsets Offsets => Fields;
         }
+    }
 
-        private static Node Make(ref KeyValuePair<TKey, TValue> pairs, int low, int high, Node empty, IntPtr type)
-        {
-            if (low > high)
-                return empty;
-            int middle = (low + high) >> 1;
-            var node = new Node();
-            ObjectTypes.Retype(node, type);
-            ref var pair = ref Unsafe.Add(ref pairs, middle);
-            node._key = pair.Key;
-            node._value = pair.Value;
-            node._frozen = true;
-            node._left = Make(ref pairs, low, middle - 1, empty, type);
-            node._right = Make(ref pairs, middle + 1, high, empty, type);
-            // Halves that differ by at most one item: heights that differ by at most one, as an AVL tree needs.
-            node._height = (byte)(1 + Math.Max(node._left._height, node._right._height));
-            return node;
-        }
+    /// <summary>
+    /// The node of <c>ImmutableSortedDictionary&lt;TKey, TValue&gt;</c> and of the hash trees
+    /// (<see cref="HashTree{TItem}"/>: <c>SortedInt32KeyNode&lt;TValue&gt;</c>, a hash for the key), which declare the
+    /// same fields in the same order, so one mirror is laid out as both.
+    /// </summary>
+    [SuppressMessage("ReSharper", "InconsistentNaming")]
+    internal sealed class PairNode<TKey, TValue>
+    {
+#pragma warning disable CS0649 // laid out only
+        public TKey _key;
+        public TValue _value;
+        public bool _frozen;
+        public byte _height;
+        public PairNode<TKey, TValue> _left;
+        public PairNode<TKey, TValue> _right;
+#pragma warning restore CS0649
     }
 
     /// <summary>
@@ -232,97 +241,15 @@ namespace Nino.Immutable
 #pragma warning restore CS0649, CS0169
 
         private static readonly ListNode<T> Sample = new();
-        public static readonly int KeyAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._key);
-        public static readonly int LeftAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._left);
-        public static readonly int RightAt = NinoTreeWalk.OffsetOf(Sample, ref Sample._right);
+        internal static readonly NinoTreeOffsets Fields = new(NinoGathered.OffsetOf(Sample, ref Sample._left),
+            NinoGathered.OffsetOf(Sample, ref Sample._right), NinoGathered.OffsetOf(Sample, ref Sample._key),
+            NinoGathered.OffsetOf(Sample, ref Sample._key));
 
-        // A generic type binds the shape once. Reference elements can then recurse without method dictionary lookups.
-        internal static class Builder<TShape> where TShape : struct
-        {
-            private static readonly ListNode<T> Empty =
-                typeof(TShape) == typeof(SortedSetNodeShape) ? SortedSetTree<T>.End : ListTree<T>.End;
-
-            internal static ListNode<T> Build(in NinoTreeInput<T> items, IntPtr type)
-            {
-                var wire = items.GetStorage(out var decoded);
-                ref T first = ref (wire.IsEmpty ? ref MemoryMarshal.GetReference(decoded)
-                    : ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)));
-                return Child(ref first, items.Count, Empty, type);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static ListNode<T> Child(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
-            {
-                if (count == 0)
-                    return empty;
-                if (typeof(TShape) != typeof(SortedSetNodeShape) && count == 1)
-                    return CreateNode(Load(ref first), empty, empty, 1, 1, type);
-                return Build(ref first, count, empty, type);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static T Load(scoped ref T item) => RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-                ? item
-                : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item));
-
-            // The input owns the bounds check. Each recursive call receives a disjoint part of that run.
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private static ListNode<T> Build(scoped ref T first, int count, ListNode<T> empty, IntPtr type)
-            {
-                bool sorted = typeof(TShape) == typeof(SortedSetNodeShape);
-                int leftCount = (sorted ? count - 1 : count) >> 1;
-                var left = Child(ref first, leftCount, empty, type);
-                ref T middle = ref Unsafe.Add(ref first, leftCount);
-                var right = Child(ref Unsafe.Add(ref middle, 1), count - leftCount - 1, empty, type);
-                T key = Load(ref middle);
-                return CreateNode(key, left, right, count, (byte)(1 + Math.Max(left._height, right._height)), type);
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static ListNode<T> CreateNode(T key, ListNode<T> left, ListNode<T> right, int count,
-                byte height, IntPtr type)
-            {
-                var node = new ListNode<T>
-                {
-                    _key = key,
-                    _frozen = true,
-                    _left = left,
-                    _right = right,
-                    _height = height,
-                    _count = count
-                };
-                ObjectTypes.Retype(node, type);
-                return node;
-            }
-        }
-
-        /// <summary>
-        /// The items under <paramref name="root"/> in order, a chunk at a time (<see cref="NinoTreeItems{T}"/>), its
-        /// subtrees ending at <paramref name="end"/>, the collection's empty node.
-        /// </summary>
-        public static NinoTreeItems<T> Items(ListNode<T> root, ListNode<T> end) =>
-            new(root, end, LeftAt, RightAt, KeyAt);
-
-        internal readonly struct FixedNodes<TShape> : INinoTreeLayout, INinoTreeNodes<T> where TShape : struct
-        {
-            public object EmptyNode
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => typeof(TShape) == typeof(ListNodeShape) ? ListTree<T>.End : SortedSetTree<T>.End;
-            }
-            public nint LeftOffset => LeftAt;
-            public nint RightOffset => RightAt;
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public bool Take(object node, ref T item)
-            {
-                item = Unsafe.As<ListNode<T>>(node)._key;
-                return true;
-            }
-        }
+        /// <summary>Whether the walk of <paramref name="root"/> gives these items.</summary>
+        public static bool Matches<TNodes>(object root, IEnumerable<T> items, int count)
+            where TNodes : struct, INinoTreeNodes =>
+            NinoTreeWalk.Gives<T, TNodes, NinoTreeWalk.NoMore>(root, items, count, byReference: true);
     }
-
-    internal struct ListNodeShape { }
-    internal struct SortedSetNodeShape { }
 
     /// <summary><c>ImmutableList&lt;T&gt;</c>: its tree (<see cref="ListNode{T}"/>), walked in order.</summary>
     [SuppressMessage("ReSharper", "InconsistentNaming")]
@@ -337,28 +264,32 @@ namespace Nino.Immutable
 
         public static View ViewOf(ImmutableList<T> list) => Unsafe.As<View>(list);
 
-        /// <summary>The empty node under every leaf.</summary>
-        public static readonly ListNode<T> End = ViewOf(ImmutableList<T>.Empty)._root;
+        public static readonly object End = ViewOf(ImmutableList<T>.Empty)._root;
 
-        /// <summary>Writes the <paramref name="count"/> items under a list's or its builder's root.</summary>
-        public static void Write<TFormatter>(ListNode<T> root, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
+        internal readonly struct Nodes : INinoTreeNodes
         {
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<ListNodeShape>>(root, count, ref writer))
-                ListNode<T>.Items(root, End).Write<TFormatter>(count, ref writer);
+            public object EmptyNode => End;
+            public NinoTreeOffsets Offsets => ListNode<T>.Fields;
         }
 
+        /// <summary>Writes the <paramref name="count"/> items under a list's or its builder's root.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<TFormatter>(object root, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            NinoTreeWalk.Write<T, TFormatter, Nodes, NinoTreeWalk.NoMore>(root, count, ref writer);
+
+        /// <summary>The list of <paramref name="items"/>, one at least.</summary>
         public static ImmutableList<T> Create(NinoTreeInput<T> items)
         {
-            if (items.Count == 0)
-                return ImmutableList<T>.Empty;
-            var view = new View { _root = ListNode<T>.Builder<ListNodeShape>.Build(in items, ObjectTypes.TypeOf(End)) };
+            var view = new View
+            {
+                _root = Unsafe.As<ListNode<T>>(
+                    TreeBuilder<T, T, NoValue>.Build(ref TreeItems.First(items), items.Count,
+                        new TreeParts<NoValue>(End)))
+            };
             ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableList<T>.Empty));
             return Unsafe.As<ImmutableList<T>>(view);
         }
-
-        /// <summary>The items of <paramref name="list"/> in order.</summary>
-        public static NinoTreeItems<T> Items(ImmutableList<T> list) => ListNode<T>.Items(ViewOf(list)._root, End);
     }
 
     /// <summary><c>ImmutableSortedSet&lt;T&gt;</c> as a tree (<see cref="SortedTrees"/>).</summary>
@@ -375,36 +306,31 @@ namespace Nino.Immutable
 
         public static View ViewOf(ImmutableSortedSet<T> set) => Unsafe.As<View>(set);
 
-        /// <summary>The set of <paramref name="items"/>, or null to build it the usual way.</summary>
-        public static ImmutableSortedSet<T> Create(ReadOnlySpan<T> items)
+        /// <summary>The set of <paramref name="items"/>, one at least.</summary>
+        public static ImmutableSortedSet<T> Create(NinoTreeInput<T> items)
         {
-            ref T first = ref MemoryMarshal.GetReference(items);
-            for (int i = 0; i < items.Length; i++)
-                if (Unsafe.Add(ref first, i) == null)
-                    return null;
-            var input = new NinoTreeInput<T>(items);
-            return input.Increasing() ? CreateOrdered(input) : null;
-        }
-
-        public static ImmutableSortedSet<T> CreateOrdered(NinoTreeInput<T> items)
-        {
+            var empty = ImmutableSortedSet<T>.Empty;
             var view = new View
             {
-                _root = items.Count == 0 ? End : ListNode<T>.Builder<SortedSetNodeShape>.Build(in items, ObjectTypes.TypeOf(End)),
-                _comparer = ViewOf(ImmutableSortedSet<T>.Empty)._comparer
+                _root = Unsafe.As<ListNode<T>>(SortedTrees.Build<T, T, NoValue>(items, End)),
+                _comparer = ViewOf(empty)._comparer
             };
-            ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableSortedSet<T>.Empty));
+            ObjectTypes.Retype(view, ObjectTypes.TypeOf(empty));
             return Unsafe.As<ImmutableSortedSet<T>>(view);
         }
 
-        internal static readonly ListNode<T> End = ViewOf(ImmutableSortedSet<T>.Empty)._root;
+        internal static readonly object End = ViewOf(ImmutableSortedSet<T>.Empty)._root;
+
+        internal readonly struct Nodes : INinoTreeNodes
+        {
+            public object EmptyNode => End;
+            public NinoTreeOffsets Offsets => ListNode<T>.Fields;
+        }
 
         /// <summary>Writes the <paramref name="count"/> items under a set's or its builder's root.</summary>
-        public static void Write<TFormatter>(ListNode<T> root, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (!NinoTreeWalk.TryWriteFixedNodes<T, TFormatter, ListNode<T>.FixedNodes<SortedSetNodeShape>>(root, count, ref writer))
-                ListNode<T>.Items(root, End).Write<TFormatter>(count, ref writer);
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<TFormatter>(object root, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            NinoTreeWalk.Write<T, TFormatter, Nodes, NinoTreeWalk.NoMore>(root, count, ref writer);
     }
 }

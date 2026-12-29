@@ -125,34 +125,21 @@ namespace Nino.Core
             private IDictionary Fill(KeyValuePair<object, object>[] items, int count)
             {
                 var entries = items.AsSpan(0, count);
-                new NinoGather.Adds<IDictionary, ObjectEntry, CheckKey>(_map).Add(entries);
+                foreach (var entry in entries)
+                    if (entry.Key == null)
+                        NinoThrow.NullKey(_map);
 
                 if (LegacyOrderedStorage.TryFill(_map, items, count))
                     return _map;
 
                 var guard = LegacyHashGuard.ForDictionary(_map, count);
                 if (guard != null)
-                    new NinoGather.Adds<LegacyHashGuard, ObjectEntry, CountHash>(guard).Add(entries);
+                    foreach (var entry in entries)
+                        guard.Add(entry.Key);
 
                 LegacyItems.Publish(entries, new InsertEntry(_map, guard), guard);
                 return _map;
             }
-        }
-
-        private readonly struct CheckKey : INinoAdder<IDictionary, ObjectEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(IDictionary map, ObjectEntry item)
-            {
-                if (item.Key == null)
-                    NinoThrow.NullKey(map);
-            }
-        }
-
-        private readonly struct CountHash : INinoAdder<LegacyHashGuard, ObjectEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(LegacyHashGuard guard, ObjectEntry item) => guard.Add(item.Key);
         }
 
         private readonly struct InsertEntry : LegacyItems.ITarget<ObjectEntry>

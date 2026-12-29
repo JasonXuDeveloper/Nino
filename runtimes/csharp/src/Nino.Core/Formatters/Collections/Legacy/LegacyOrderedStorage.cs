@@ -72,8 +72,9 @@ namespace Nino.Core
         {
             // Comparing keys in a scratch set preserves the linked list's insertion order.
             var keys = new SortedSet<object>(new KeyComparer(comparer));
-            new NinoGather.Adds<(SortedSet<object>, Type), ObjectEntry, CheckUniqueEntry>((keys, owner))
-                .Add(items.AsSpan(0, count));
+            foreach (var item in items.AsSpan(0, count))
+                if (!keys.Add(item.Key))
+                    NinoThrow.DuplicateKey(owner);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -82,8 +83,12 @@ namespace Nino.Core
             // Salt the scratch set's hash and count equal hashes before asking its comparer about equality.
             var guard = LegacyHashGuard.ForList(owner, count);
             var keys = new HashSet<object>(count, new SaltedKeys());
-            new NinoGather.Adds<(HashSet<object>, LegacyHashGuard, Type), ObjectEntry, CheckHashedEntry>(
-                (keys, guard, owner.GetType())).Add(items.AsSpan(0, count));
+            foreach (var item in items.AsSpan(0, count))
+            {
+                guard.Add(item.Key);
+                if (!keys.Add(item.Key))
+                    NinoThrow.DuplicateKey(owner.GetType());
+            }
         }
 
         private readonly struct AddEntry : LegacyItems.ITarget<ObjectEntry>
@@ -97,51 +102,23 @@ namespace Nino.Core
             public void Add(ObjectEntry item) => _list.Add(item.Key, item.Value);
         }
 
-        private readonly struct CheckUniqueEntry : INinoAdder<(SortedSet<object> Keys, Type Owner), ObjectEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((SortedSet<object> Keys, Type Owner) target, ObjectEntry item)
-            {
-                if (!target.Keys.Add(item.Key))
-                    NinoThrow.DuplicateKey(target.Owner);
-            }
-        }
-
-        private readonly struct CheckHashedEntry : INinoAdder<(HashSet<object> Keys, LegacyHashGuard Guard, Type Owner), ObjectEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((HashSet<object> Keys, LegacyHashGuard Guard, Type Owner) target, ObjectEntry item)
-            {
-                target.Guard.Add(item.Key);
-                if (!target.Keys.Add(item.Key))
-                    NinoThrow.DuplicateKey(target.Owner);
-            }
-        }
-
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Publish(ListDictionary list, KeyValuePair<object, object>[] items, int count)
         {
-            Chain chain = default;
-            NinoGather.Deliver<ObjectEntry, Chain>(ref chain, items.AsSpan(0, count), reverse: true);
+            object first = null;
+            for (int i = count - 1; i >= 0; i--)
+            {
+                var node = Node.Create.Invoke(null);
+                Node.Key.SetValue(node, items[i].Key);
+                Node.Value.SetValue(node, items[i].Value);
+                Node.Next.SetValue(node, first);
+                first = node;
+            }
 
             // Public Clear invalidates both dictionary and key/value enumerators, including when the old list is empty.
             list.Clear();
-            Head.SetValue(list, chain.First);
+            Head.SetValue(list, first);
             Count.SetValue(list, count);
-        }
-
-        private struct Chain : NinoGather.INativeTarget<ObjectEntry>
-        {
-            public object First;
-
-            public void Add(ObjectEntry item)
-            {
-                var node = Node.Create.Invoke(null);
-                Node.Key.SetValue(node, item.Key);
-                Node.Value.SetValue(node, item.Value);
-                Node.Next.SetValue(node, First);
-                First = node;
-            }
         }
 
         private static bool CheckSorted()

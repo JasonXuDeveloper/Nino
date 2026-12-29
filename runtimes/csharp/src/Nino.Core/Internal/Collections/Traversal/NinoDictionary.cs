@@ -63,34 +63,6 @@ namespace Nino.Core
         }
     }
 
-    /// <summary>Commits public map entries in wire order, using the destination's comparer.</summary>
-    internal struct NinoMapAdds<TKey, TValue, TDictionary> : NinoGather.IPairTarget<TKey, TValue>
-        where TDictionary : class, IDictionary<TKey, TValue>
-    {
-        private readonly TDictionary _map;
-        private int _count;
-
-        internal NinoMapAdds(TDictionary map)
-        {
-            _map = map;
-            _count = 0;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Add(ReadOnlySpan<KeyValuePair<TKey, TValue>> chunk)
-        {
-            foreach (var pair in chunk)
-                Add(pair.Key, pair.Value);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Add(TKey key, TValue value)
-        {
-            NinoCollections.AddUnique(_map, key, value, _count);
-            _count++;
-        }
-    }
-
     /// <summary>
     /// The top layer of <c>Dictionary&lt;TKey, TValue&gt;</c>, generic over the key and value types only: with value-type
     /// keys and values this is fully specialized code, whereas a dictionary type parameter (a reference type)

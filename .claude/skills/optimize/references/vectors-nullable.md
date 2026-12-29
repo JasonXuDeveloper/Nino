@@ -535,8 +535,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   the source in the next step: in place they lost data (`HashSet<decimal?>` and a 12-byte struct, caught by
   `NullableSlotTests` when the set's values were packed out of its entries and cleaned where they lay).
 - Never read or write slots one at a time through the slot formatter: each goes through its interface and the
-  run's kernel (about 7 ns). A collection that takes elements one by one reads the run into a rented array
-  (`NinoGather.ReadAll`) or, where a slot is its value's memory, moves it as raw elements are
+  run's kernel (about 7 ns). A collection that takes elements one by one reads the run a chunk at a time (`NinoReads`)
+  or, where a slot is its value's memory, moves it as raw elements are
   (`INinoFormatter<T>.SlotsAreMemory`: a `HashSet<int?>` out of and into its entries, write 1,140 -> 225 ns, read
   into a new set 5,848 -> 4,100, local; one at a time it read in 12,174).
 - Not taken: a presence bitmap with dense values in place of the slots. Both tuned (4-way unrolled, aligned,

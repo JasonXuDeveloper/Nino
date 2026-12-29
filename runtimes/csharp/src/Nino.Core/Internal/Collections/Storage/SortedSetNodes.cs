@@ -4,9 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics;
-#endif
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -74,15 +71,6 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The root of <paramref name="set"/>'s tree, to copy its items out of (<see cref="SortedSetNodes{T}.Items"/>),
-        /// or null to copy them with the set's own <c>CopyTo</c> (an unknown layout, or a view of another set). Out of
-        /// line, as the copy is: inlined, its checks keep the writer in memory.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static object RootOf<T>(SortedSet<T> set) =>
-            SortedSetNodes.Layout != 0 && CanFill(set) ? CollectionFields.Root(set) : null;
-
-        /// <summary>
         /// Whether <paramref name="count"/> keys, <paramref name="stride"/> bytes apart, are strictly ascending. Typed by
         /// the key alone, so that code shared over class values still inlines the default comparison.
         /// </summary>
@@ -110,172 +98,49 @@ namespace Nino.Core.Internal
     internal readonly struct CustomOrder { }
 
     /// <summary>
-    /// The nodes of <see cref="SortedSet{T}"/> (an internal class) made as <see cref="Nino.Core.Internal.ObjectTypes"/>
-    /// makes objects, so a set of items in order is built as its tree directly: the public constructor copies them,
-    /// sorts the copy and drops duplicates first. Each layout below declares the node's fields in the order of a known
-    /// implementation (.NET, Mono and Unity: Item, Left, Right, a byte color; .NET Framework: IsRed, Item, Left,
-    /// Right); the first one a set with known contents reads as built is used, and the public constructor otherwise.
+    /// The nodes of <see cref="SortedSet{T}"/> (an internal class) made as <see cref="ObjectTypes"/> makes objects, so a
+    /// set of items in order is built as its tree directly: the public constructor copies them, sorts the copy and drops
+    /// duplicates first. Used where sets with known contents read, and work once built, as if their nodes were
+    /// <see cref="Node{T}"/> (.NET's, Mono's and Unity's), the public API otherwise.
     /// </summary>
-    [SuppressMessage("ReSharper", "InconsistentNaming")]
-#pragma warning disable CS0649 // laid out only
     internal static class SortedSetNodes
     {
-        internal sealed class NodeCore<T>
+#pragma warning disable CS0649 // laid out only
+        internal sealed class Node<T>
         {
             public T Item;
-            public NodeCore<T> Left;
-            public NodeCore<T> Right;
+            public Node<T> Left;
+            public Node<T> Right;
             public byte Color; // red: 1
-        }
-
-        internal sealed class NodeFramework<T>
-        {
-            public bool IsRed;
-            public T Item;
-            public NodeFramework<T> Left;
-            public NodeFramework<T> Right;
         }
 #pragma warning restore CS0649
 
-        /// <summary>1 for <see cref="NodeCore{T}"/>, 2 for <see cref="NodeFramework{T}"/>, 0 for neither.</summary>
-        public static readonly int Layout = ObjectTypes.Usable && CollectionViews.SortedSet ? Find() : 0;
+        /// <summary>1 where the nodes are laid out as <see cref="Node{T}"/>, else 0.</summary>
+        public static readonly int Layout =
+            ObjectTypes.Usable && CollectionViews.SortedSet && ObjectTypes.Passes(Check) ? 1 : 0;
 
-        /// <summary>
-        /// Where the fields of a node are: its item, left and right children, and color (red: 1).
-        /// </summary>
-        internal sealed class NodeOffsets
-        {
-            public readonly int Item, Left, Right, Color;
-
-            public NodeOffsets(int item, int left, int right, int color)
-            {
-                Item = item;
-                Left = left;
-                Right = right;
-                Color = color;
-            }
-        }
-
-        /// <summary>The offsets of <typeparamref name="T"/>'s node in a layout (1 or 2).</summary>
-        public static NodeOffsets Offsets<T>(int layout)
-        {
-            if (layout == 1)
-            {
-                var m = new NodeCore<T>();
-                return new NodeOffsets(ObjectFields.OffsetOf(m, ref m.Item), ObjectFields.OffsetOf(m, ref m.Left),
-                    ObjectFields.OffsetOf(m, ref m.Right), ObjectFields.OffsetOf(m, ref m.Color));
-            }
-
-            var f = new NodeFramework<T>();
-            return new NodeOffsets(ObjectFields.OffsetOf(f, ref f.Item), ObjectFields.OffsetOf(f, ref f.Left),
-                ObjectFields.OffsetOf(f, ref f.Right), ObjectFields.OffsetOf(f, ref f.IsRed));
-        }
-
-        private static int Find()
-        {
-            for (int layout = 1; layout <= 2; layout++)
-                if (ObjectTypes.Passes(() => Check(layout)))
-                    return layout;
-            return 0;
-        }
-
-        private static bool Check(int layout)
+        private static bool Check()
         {
             // Added in this order, the tree is 2 (black) over 1 and 3 (red) on every implementation. Int fields first
             // (a reference may sit where another layout has an int, never read as one).
-            var at = Offsets<int>(layout);
-            var root = CollectionFields.Root(new SortedSet<int> { 1, 2, 3 });
-            if (ObjectFields.At<int>(root, at.Item) != 2 || ObjectFields.At<byte>(root, at.Color) != 0)
+            var root = Unsafe.As<Node<int>>(CollectionFields.Root(new SortedSet<int> { 1, 2, 3 }));
+            if (root.Item != 2 || root.Color != 0)
                 return false;
-            object left = ObjectFields.At<object>(root, at.Left), right = ObjectFields.At<object>(root, at.Right);
-            if (left == null || right == null || ObjectFields.At<int>(left, at.Item) != 1 ||
-                ObjectFields.At<byte>(left, at.Color) != 1 || ObjectFields.At<int>(right, at.Item) != 3 ||
-                ObjectFields.At<byte>(right, at.Color) != 1 || ObjectFields.At<object>(left, at.Left) != null)
+            Node<int> left = root.Left, right = root.Right;
+            if (left == null || right == null || left.Item != 1 || left.Color != 1 || right.Item != 3 ||
+                right.Color != 1 || left.Left != null)
                 return false;
-            var strings = Offsets<string>(layout);
-            var stringRoot = CollectionFields.Root(new SortedSet<string>(StringComparer.Ordinal) { "a", "b", "c" });
-            if (ObjectFields.At<byte>(stringRoot, strings.Color) != 0 ||
-                ObjectFields.At<byte>(ObjectFields.At<object>(stringRoot, strings.Left), strings.Color) != 1 ||
-                ObjectFields.At<string>(stringRoot, strings.Item) != "b")
-                return false;
-            return CheckBuilt(layout);
-        }
-
-        /// <summary>The type of <typeparamref name="T"/>'s nodes: the root of a set of one item (added without a comparison).</summary>
-        public static IntPtr TypeOfNodes<T>()
-        {
-            var set = new SortedSet<T>();
-            set.Add(default);
-            return ObjectTypes.TypeOf(CollectionFields.Root(set));
-        }
-
-        /// <summary>
-        /// Builds a red-black tree from a nonempty, strictly ordered run.
-        /// </summary>
-        public static object Build<T>(NinoTreeInput<T> items, int layout, IntPtr type)
-        {
-            // Only the deepest level is red. Every root-to-leaf path crosses equally many black nodes.
-            int red = 0;
-            for (int n = items.Count; n > 1; n >>= 1)
-                red++;
-            var wire = items.GetStorage(out var decoded);
-            ref T first = ref (wire.IsEmpty
-                ? ref MemoryMarshal.GetReference(decoded)
-                : ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)));
-            return Make(ref first, items.Count, red == 0 ? -1 : red, layout, type);
-        }
-
-        // Each subtree owns exactly count validated items. The pivot and both child ranges stay
-        // within that run, so the recursion needs neither a span slice nor a checked byte offset.
-        private static object Make<T>(ref T first, int count, int red, int layout, IntPtr type)
-        {
-            int leftCount = (count - 1) >> 1;
-            int rightCount = count - leftCount - 1;
-            ref T pivot = ref Unsafe.Add(ref first, leftCount);
-            object left = leftCount == 0 ? null : leftCount == 1
-                ? NewNode(ref first, null, null, red == 1, layout, type)
-                : Make(ref first, leftCount, red - 1, layout, type);
-            object right = rightCount == 0 ? null : rightCount == 1
-                ? NewNode(ref Unsafe.Add(ref pivot, 1), null, null, red == 1, layout, type)
-                : Make(ref Unsafe.Add(ref pivot, 1), rightCount, red - 1, layout, type);
-            return NewNode(ref pivot, left, right, red == 0, layout, type);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static object NewNode<T>(ref T source, object left, object right, bool red, int layout, IntPtr type)
-        {
-            // A wire run may start at an odd offset. Only decoded storage can hold references.
-            T item = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-                ? source
-                : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref source));
-            object node = layout == 1
-                ? new NodeCore<T>
-                {
-                    Item = item,
-                    Left = Unsafe.As<NodeCore<T>>(left),
-                    Right = Unsafe.As<NodeCore<T>>(right),
-                    Color = red ? (byte)1 : (byte)0
-                }
-                : new NodeFramework<T>
-                {
-                    Item = item,
-                    Left = Unsafe.As<NodeFramework<T>>(left),
-                    Right = Unsafe.As<NodeFramework<T>>(right),
-                    IsRed = red
-                };
-            ObjectTypes.Retype(node, type);
-            return node;
+            var strings = Unsafe.As<Node<string>>(
+                CollectionFields.Root(new SortedSet<string>(StringComparer.Ordinal) { "a", "b", "c" }));
+            return strings.Color == 0 && strings.Left.Color == 1 && strings.Item == "b" && CheckBuilt();
         }
 
         /// <summary>Built as Nino builds it, a set works through its public API: lookups, order, adds and removes.</summary>
-        private static bool CheckBuilt(int layout)
+        private static bool CheckBuilt()
         {
             var items = ObjectTypes.ProbeNames("s", 10, 40, invariant: true);
             var set = new SortedSet<string>(StringComparer.Ordinal);
-            CollectionFields.Root(set) = Build(new NinoTreeInput<string>(items), layout,
-                TypeOfNodes<string>());
-            CollectionFields.Count(set) = items.Length;
-            CollectionFields.Version(set)++;
+            SortedSetTrees.Publish(set, new NinoTreeInput<string>(items));
             if (!ObjectTypes.MatchesOrder<string>(set, items) || set.Min != "s10" || set.Max != "s49" || !set.Contains("s33") || set.Contains("s50") ||
                 set.GetViewBetween("s20", "s29").Count != 10)
                 return false;
@@ -298,26 +163,70 @@ namespace Nino.Core.Internal
         }
     }
 
-    /// <summary>
-    /// The nodes of <see cref="SortedSet{T}"/> for one <typeparamref name="T"/> in the layout
-    /// <see cref="SortedSetNodes"/> found. Read only once that is known: the check builds sets of its own through
-    /// <see cref="SortedSetNodes.Build{T}"/>, which keeps nothing.
-    /// </summary>
-    internal static class SortedSetNodes<T>
+    /// <summary>The trees of <see cref="SortedSet{T}"/> for one <typeparamref name="T"/>: written by
+    /// <see cref="NinoTreeWalk"/> from this description of their nodes, and built. For
+    /// <see cref="SortedSetNodes.Layout"/> and its check only.</summary>
+    internal readonly struct SortedSetNodes<T> : INinoTreeNodes
     {
-        private static readonly SortedSetNodes.NodeOffsets At =
-            SortedSetNodes.Layout != 0 ? SortedSetNodes.Offsets<T>(SortedSetNodes.Layout) : null;
-        private static readonly IntPtr Type = SortedSetNodes.Layout != 0 ? SortedSetNodes.TypeOfNodes<T>() : IntPtr.Zero;
+        private static readonly SortedSetNodes.Node<T> Sample = new();
+        private static readonly NinoTreeOffsets Fields = new(ObjectFields.OffsetOf(Sample, ref Sample.Left),
+            ObjectFields.OffsetOf(Sample, ref Sample.Right), ObjectFields.OffsetOf(Sample, ref Sample.Item),
+            ObjectFields.OffsetOf(Sample, ref Sample.Item));
 
-        /// <summary>The root of the red-black tree of the ordered items.</summary>
-        public static object Build(NinoTreeInput<T> items) =>
-            SortedSetNodes.Build(items, SortedSetNodes.Layout, Type);
+        // The nodes' type: that of the root of a set of one item (added without a comparison).
+        private static readonly IntPtr Type = CollectionViews.SortedSet
+            ? ObjectTypes.TypeOf(CollectionFields.Root(new SortedSet<T> { default }))
+            : IntPtr.Zero;
 
-        /// <summary>
-        /// The items under <paramref name="root"/> in order, walked into the chunks of a gather
-        /// (<see cref="NinoGather"/>) by the one walk of every tree (<see cref="NinoTreeWalk"/>) through the node
-        /// fields, where the set's enumerator keeps a stack of nodes and checks the version per item.
-        /// </summary>
-        public static NinoTreeItems<T> Items(object root) => new(root, null, At.Left, At.Right, At.Item);
+        public object EmptyNode => null;
+        public NinoTreeOffsets Offsets => Fields;
+
+        /// <summary>The root of the red-black tree of a nonempty, strictly ordered run.</summary>
+        public static object Build(NinoTreeInput<T> items)
+        {
+            // Only the deepest level is red. Every root-to-leaf path crosses equally many black nodes.
+            int red = 0;
+            for (int n = items.Count; n > 1; n >>= 1)
+                red++;
+            var wire = items.GetStorage(out var decoded);
+            ref T first = ref (wire.IsEmpty
+                ? ref MemoryMarshal.GetReference(decoded)
+                : ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(wire)));
+            return Make(ref first, items.Count, red == 0 ? -1 : red, Type);
+        }
+
+        // Each subtree owns exactly count validated items. The pivot and both child ranges stay
+        // within that run, so the recursion needs neither a span slice nor a checked byte offset.
+        private static SortedSetNodes.Node<T> Make(ref T first, int count, int red, IntPtr type)
+        {
+            int leftCount = (count - 1) >> 1;
+            int rightCount = count - leftCount - 1;
+            ref T pivot = ref Unsafe.Add(ref first, leftCount);
+            var left = leftCount == 0 ? null : leftCount == 1
+                ? NewNode(ref first, null, null, red == 1, type)
+                : Make(ref first, leftCount, red - 1, type);
+            var right = rightCount == 0 ? null : rightCount == 1
+                ? NewNode(ref Unsafe.Add(ref pivot, 1), null, null, red == 1, type)
+                : Make(ref Unsafe.Add(ref pivot, 1), rightCount, red - 1, type);
+            return NewNode(ref pivot, left, right, red == 0, type);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static SortedSetNodes.Node<T> NewNode(ref T source, SortedSetNodes.Node<T> left,
+            SortedSetNodes.Node<T> right, bool red, IntPtr type)
+        {
+            var node = new SortedSetNodes.Node<T>
+            {
+                // A wire run may start at an odd offset. Only decoded storage can hold references.
+                Item = RuntimeHelpers.IsReferenceOrContainsReferences<T>()
+                    ? source
+                    : NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref source)),
+                Left = left,
+                Right = right,
+                Color = red ? (byte)1 : (byte)0
+            };
+            ObjectTypes.Retype(node, type);
+            return node;
+        }
     }
 }

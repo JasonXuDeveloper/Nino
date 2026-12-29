@@ -48,34 +48,12 @@ namespace Nino.Core
                     NinoThrow.ModifiedDuringWrite();
                 WriteElements(value.Key, elements.AsSpan(0, count), ref writer);
             }
-            else if (NinoGathered.WritesNodes<TElementFormatter>())
-                WritePolymorphic(value, ref writer);
 #endif
             else
                 WriteGathered(value, ref writer);
         }
 
 #if NET8_0_OR_GREATER
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WritePolymorphic(IGrouping<TKey, TElement> value, ref Writer writer)
-        {
-            int count = value is ICollection<TElement> known ? known.Count : -1;
-            int patch = NinoRuns.WriteLengthOrReserve(count, ref writer);
-            default(TKeyFormatter).Serialize(value.Key, ref writer);
-            var items = value.GetEnumerator();
-            try
-            {
-                int written = NinoRuns.WriteCheckedEnumeratedItems<TElement, TElementFormatter, IEnumerator<TElement>>(
-                    ref items, count, ref writer);
-                if (patch >= 0)
-                    writer.PatchInt32(patch, written);
-            }
-            finally
-            {
-                items.Dispose();
-            }
-        }
-
         private static class GroupStorage
         {
             private static int _elements;
@@ -122,12 +100,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteGathered(IGrouping<TKey, TElement> value, ref Writer writer)
         {
-            int count = value is ICollection<TElement> known ? known.Count : -1;
-            if (count >= 0 && count <= NinoGather<TElement>.Length &&
-                (NinoKind.Stride<TElement, TElementFormatter>() > 0 || count >= NinoCollections.CopiedFrom))
+            var known = value as ICollection<TElement>;
+            int count = known?.Count ?? -1;
+            if (NinoGather.TryCopyOut(known, ref count, out var chunk))
             {
-                var chunk = NinoGather<TElement>.Take();
-                ((ICollection<TElement>)value).CopyTo(chunk.Array, chunk.Start);
                 WriteElements(value.Key, chunk.Span.Slice(0, count), ref writer);
                 NinoGather<TElement>.Return(chunk, count);
                 return;
@@ -210,38 +186,15 @@ namespace Nino.Core
                 return;
             }
 
-            // The groupings by key in a dictionary sized for them, unless its entries would take far more memory
-            // than the data (a large key): then it grows as they are added.
-            var lookup = new NinoLookup<TKey, TElement>(count,
-                Unsafe.SizeOf<KeyValuePair<TKey, object>>() + NinoElements.HashSlot >
-                NinoElements.Amplification * NinoWire.LengthSize
-                    ? NinoElements.Capacity(count, Unsafe.SizeOf<KeyValuePair<TKey, object>>() + NinoElements.HashSlot,
-                        reader.Remaining)
-                    : count);
-            var target = new NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>(lookup);
-            NinoGather.ReadEach<NinoGrouping<TKey, TElement>, GroupReader,
-                NinoGather.Adds<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>, GroupAdder>>(
-                ref target, count, ref reader);
-
-            value = lookup;
-        }
-
-        private readonly struct GroupReader : NinoGather.IElementReader<NinoGrouping<TKey, TElement>>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ref Reader reader, ref NinoGrouping<TKey, TElement> item)
+            var groupings = new NinoGrouping<TKey, TElement>[count];
+            for (int i = 0; i < groupings.Length; i++)
             {
                 int length = reader.ReadLength(NinoElements.MinWireSize<TElement, TElementFormatter>());
                 if (length < 0)
                     NinoThrow.InvalidLength(length);
-                item = GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>.Read(length, ref reader);
+                groupings[i] = GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>.Read(length, ref reader);
             }
-        }
-
-        private readonly struct GroupAdder : INinoAdder<NinoLookup<TKey, TElement>, NinoGrouping<TKey, TElement>>
-        {
-            public void Add(NinoLookup<TKey, TElement> lookup, NinoGrouping<TKey, TElement> grouping) =>
-                lookup.Add(grouping);
+            value = new NinoLookup<TKey, TElement>(groupings);
         }
     }
 
@@ -275,47 +228,50 @@ namespace Nino.Core
     {
         private readonly NinoGrouping<TKey, TElement>[] _groupings;
         private readonly Dictionary<TKey, NinoGrouping<TKey, TElement>> _byKey;
-        private NinoGrouping<TKey, TElement> _nullKey; // a Dictionary takes no null key; a lookup does
-        private int _count;
-        // Keys added by HashTables.Insert, which counts the collisions as it walks the bucket; else by the dictionary,
-        // and the bucket walked after (HashTables.Added).
-        private readonly bool _insert;
+        private readonly NinoGrouping<TKey, TElement> _nullKey; // a Dictionary takes no null key; a lookup does
 
-        public NinoLookup(int count, int capacity)
+        public NinoLookup(NinoGrouping<TKey, TElement>[] groupings)
         {
-            _groupings = new NinoGrouping<TKey, TElement>[count];
+            int count = groupings.Length, keyed = 0;
+            _groupings = groupings;
             _byKey = NinoLimits.Untrusted
-                ? Internal.NinoSeededHash.NewDictionary<TKey, NinoGrouping<TKey, TElement>>(capacity)
-                : new Dictionary<TKey, NinoGrouping<TKey, TElement>>(capacity);
-            _insert = Internal.HashTables.CanInsert(_byKey, count);
-        }
+                ? NinoSeededHash.NewDictionary<TKey, NinoGrouping<TKey, TElement>>(count)
+                : new Dictionary<TKey, NinoGrouping<TKey, TElement>>(count);
+            // Into the dictionary's entries, linked in one pass; else added by the dictionary one by one.
+            var entries = HashTables.CanInsert(_byKey, count) ? HashTables.Entries(_byKey) : null;
+            bool unique = true;
+            foreach (var grouping in groupings)
+            {
+                if (grouping.Key == null)
+                {
+                    unique &= _nullKey == null;
+                    _nullKey = grouping;
+                }
+                else if (entries != null)
+                {
+                    entries[keyed].Key = grouping.Key;
+                    entries[keyed++].Value = grouping;
+                }
+                else
+                {
+                    unique &= _byKey.TryAdd(grouping.Key, grouping);
+                    HashTables.Added(_byKey, grouping.Key);
+                }
+            }
 
-        public void Add(NinoGrouping<TKey, TElement> grouping)
-        {
-            bool added;
-            if (grouping.Key == null)
-            {
-                added = _nullKey == null;
-                _nullKey = grouping;
-            }
-            else if (_insert)
-            {
-                Internal.HashTables.Insert(_byKey, grouping.Key, grouping, typeof(ILookup<TKey, TElement>));
-                added = true;
-            }
-            else
-            {
-                added = _byKey.TryAdd(grouping.Key, grouping);
-                if (added)
-                    Internal.HashTables.Added(_byKey, grouping.Key);
-            }
-
-            if (!added)
+            if (keyed != 0)
+                unique &= Link(_byKey, keyed) == keyed;
+            if (!unique)
                 NinoThrow.DuplicateKey(typeof(ILookup<TKey, TElement>));
-            _groupings[_count++] = grouping;
         }
 
-        public int Count => _count;
+        // A method of its own: inlined with this constructor into a large read, the pass over the entries was more than
+        // the JIT still inlines there, and ran in a body shared by every table.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Link(Dictionary<TKey, NinoGrouping<TKey, TElement>> byKey, int count) =>
+            HashTables.Link(byKey, count, failOnDuplicate: false);
+
+        public int Count => _groupings.Length;
 
         public IEnumerable<TElement> this[TKey key] =>
             Find(key) ?? (IEnumerable<TElement>)Array.Empty<TElement>();
@@ -327,8 +283,8 @@ namespace Nino.Core
 
         public IEnumerator<IGrouping<TKey, TElement>> GetEnumerator()
         {
-            for (int i = 0; i < _count; i++)
-                yield return _groupings[i];
+            foreach (var grouping in _groupings)
+                yield return grouping;
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

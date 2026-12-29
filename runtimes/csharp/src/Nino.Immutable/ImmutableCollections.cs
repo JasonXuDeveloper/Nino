@@ -8,73 +8,54 @@ using Nino.Core;
 
 namespace Nino.Immutable
 {
+    /// <summary>One immutable collection, for <see cref="ImmutableCollections.ReadTree"/>.</summary>
     internal interface IImmutableBuilder<T, TCollection>
     {
         TCollection Empty { get; }
-        TCollection Build(T[] items, int count);
+
+        /// <summary>The collection of <paramref name="items"/>, one at least.</summary>
+        TCollection Build(NinoTreeInput<T> items);
     }
 
     internal static class ImmutableCollections
     {
+        /// <summary>
+        /// Reads a collection that is built in one go from its items, decoded into a rented array or as they lie in the
+        /// data. Items of <paramref name="size"/> bytes that need no check (else 0) give a repeated payload the
+        /// instance built before (<see cref="ImmutableReadCache{TCollection}"/>). Inlined into each formatter's own
+        /// Read: code shared over every collection would look the cache up.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadMap<TKey, TValue, TKeyFormatter, TValueFormatter, TCollection, TBuilder>(
-            ref Reader reader, ref TCollection value)
-            where TKeyFormatter : struct, INinoFormatter<TKey>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-            where TCollection : class
-            where TBuilder : struct, IImmutableBuilder<KeyValuePair<TKey, TValue>, TCollection>
-        {
-            if (NinoTreeInput<TKey>.ReadsRaw<TKeyFormatter>() && NinoTreeInput<TValue>.ReadsRaw<TValueFormatter>())
-            {
-                var original = reader;
-                if (TryReadCached<KeyValuePair<TKey, TValue>, TCollection, TBuilder>(ref reader,
-                        Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>(), out var payload, out var cached))
-                    value = cached;
-                else
-                {
-                    // Decode compact wire pairs through their formatter, including pairs with CLR padding.
-                    var built = ReadItems<KeyValuePair<TKey, TValue>,
-                        KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, TCollection, TBuilder>(ref original);
-                    value = ImmutableReadCache<TCollection>.Remember(payload, built);
-                }
-                return;
-            }
-
-            value = ReadItems<KeyValuePair<TKey, TValue>,
-                KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>, TCollection, TBuilder>(ref reader);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool TryReadCached<T, TCollection, TBuilder>(
-            ref Reader reader, int stride, out ReadOnlySpan<byte> payload, out TCollection value)
+        public static TCollection ReadTree<T, TFormatter, TCollection, TBuilder>(ref Reader reader, int size)
+            where TFormatter : struct, INinoFormatter<T>
             where TCollection : class
             where TBuilder : struct, IImmutableBuilder<T, TCollection>
         {
-            int count = reader.ReadLength(stride);
-            if (count <= 0)
-            {
-                payload = default;
-                value = count == 0 ? default(TBuilder).Empty : null;
-                return true;
-            }
+            if (size == 0)
+                return ReadItems<T, TFormatter, TCollection, TBuilder>(ref reader);
 
-            payload = reader.ReadRaw(count * stride);
-            value = ImmutableReadCache<TCollection>.Find(payload);
-            return value != null;
+            var start = reader;
+            int count = reader.ReadLength(size);
+            if (count <= 0)
+                return count == 0 ? default(TBuilder).Empty : null;
+            var payload = reader.ReadRaw(count * size);
+            return ImmutableReadCache<TCollection>.Find(payload) ?? ImmutableReadCache<TCollection>.Remember(payload,
+                NinoTreeInput<T>.ReadsRaw<TFormatter>()
+                    ? default(TBuilder).Build(NinoTreeInput<T>.FromWire<TFormatter>(payload))
+                    : ReadItems<T, TFormatter, TCollection, TBuilder>(ref start));
         }
 
-        internal static TCollection ReadItems<T, TFormatter, TCollection, TBuilder>(ref Reader reader)
+        private static TCollection ReadItems<T, TFormatter, TCollection, TBuilder>(ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TCollection : class
             where TBuilder : struct, IImmutableBuilder<T, TCollection>
         {
             var items = NinoTreeInput<T>.ReadRented<TFormatter>(ref reader, out int count);
-            if (items == null)
-                return null;
-
+            if (count <= 0)
+                return items == null ? null : default(TBuilder).Empty;
             try
             {
-                return default(TBuilder).Build(items, count);
+                return default(TBuilder).Build(new NinoTreeInput<T>(items.AsSpan(0, count)));
             }
             finally
             {
@@ -82,7 +63,22 @@ namespace Nino.Immutable
             }
         }
 
-        // Sorting and some public builders need random access to the whole run.
+        /// <summary>The wire bytes of an item that is read as it lies there, without a check, else 0.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int RawSize<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            NinoTreeInput<T>.ReadsRaw<TFormatter>() ? Unsafe.SizeOf<T>() : 0;
+
+        /// <summary><see cref="RawSize{T, TFormatter}"/> of a pair, which its memory may pad.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int RawSize<TKey, TValue, TKeyFormatter, TValueFormatter>()
+            where TKeyFormatter : struct, INinoFormatter<TKey>
+            where TValueFormatter : struct, INinoFormatter<TValue>
+        {
+            int key = RawSize<TKey, TKeyFormatter>(), value = RawSize<TValue, TValueFormatter>();
+            return key != 0 && value != 0 ? key + value : 0;
+        }
+
+        // Sorting needs the whole run in an array of its own.
         internal static T[] RentAligned<T>(NinoTreeInput<T> input)
         {
             var items = ArrayPool<T>.Shared.Rent(input.Count);
@@ -97,35 +93,6 @@ namespace Nino.Immutable
             T[] array = null;
             default(ArrayFormatter<T, TFormatter>).Deserialize(ref reader, ref array);
             return array;
-        }
-
-        // The span overloads of ImmutableStack.Create and ImmutableQueue.Create are absent on older Mono.
-#if NET8_0_OR_GREATER
-        internal static bool TryReadSequence<T, TFormatter>(ref Reader reader, out ReadOnlySpan<T> items)
-#else
-        internal static bool TryReadSequence<T, TFormatter>(ref Reader reader, out T[] items)
-#endif
-            where TFormatter : struct, INinoFormatter<T>
-        {
-#if NET8_0_OR_GREATER
-            // The input may start at an odd offset. Keep an aligned array on 32-bit targets.
-            if (IntPtr.Size == 8 && NinoTreeInput<T>.ReadsRaw<TFormatter>())
-            {
-                int count = reader.ReadLength(Unsafe.SizeOf<T>());
-                if (count <= 0)
-                {
-                    items = default;
-                    return count == 0;
-                }
-
-                var bytes = reader.ReadRaw(count * Unsafe.SizeOf<T>());
-                items = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(bytes)), count);
-                return true;
-            }
-#endif
-            var array = Read<T, TFormatter>(ref reader);
-            items = array;
-            return array != null;
         }
 
         /// <summary>
@@ -161,8 +128,7 @@ namespace Nino.Immutable
             }
             catch (ArgumentNullException)
             {
-                throw new Nino.Core.NinoDataException(
-                    $"Nino: the data holds a null key for {type.FullName}, which takes none.");
+                throw NullKey(type);
             }
             catch (ArgumentException)
             {
@@ -170,8 +136,11 @@ namespace Nino.Immutable
             }
         }
 
+        public static Exception NullKey(Type type) =>
+            new NinoDataException($"Nino: the data holds a null key for {type.FullName}, which takes none.");
+
         public static void DuplicateKey(Type type) =>
-            throw new Nino.Core.NinoDataException(
+            throw new NinoDataException(
                 $"Nino: the data holds the same key (or set element) twice for {type.FullName}, under its comparer.");
     }
 

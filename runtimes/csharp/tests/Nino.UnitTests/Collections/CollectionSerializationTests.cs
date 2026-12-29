@@ -458,6 +458,32 @@ public class CollectionSerializationTests
     }
 
     [TestMethod]
+    public void LinkedListChangedWhileItsItemsAreWrittenIsRejected()
+    {
+        // All its nodes walked before the first item is written, or chunks of them left to walk.
+        foreach (int count in new[] { 3, NinoGather<SnapshotItem>.Length * 2 + 3 })
+        {
+            Check(count, list => list.Clear());
+            Check(count, list => list.RemoveFirst());
+            Check(count, list => list.RemoveLast());
+            Check(count, list => list.AddLast(new SnapshotItem(-1)));
+        }
+
+        static void Check(int count, Action<LinkedList<SnapshotItem>> change)
+        {
+            var list = new LinkedList<SnapshotItem>(Enumerable.Range(1, count - 1).Select(i => new SnapshotItem(i)));
+            list.AddFirst(new SnapshotItem(0, () => change(list)));
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+            {
+                using var buffer = new NinoArrayBufferWriter(0);
+                var writer = new Writer(buffer);
+                default(CollectionFormatter<LinkedList<SnapshotItem>, SnapshotItem, SnapshotItemFormatter>)
+                    .Serialize(list, ref writer);
+            });
+        }
+    }
+
+    [TestMethod]
     public void DerivedConcurrentQueueKeepsItsInterfaceSnapshot()
     {
         ConcurrentQueue<int> queue = new AlternateSnapshotQueue();
@@ -620,6 +646,8 @@ public class CollectionSerializationTests
     {
         Assert.IsTrue(ConcurrentQueueSegments<int>.Usable);
         Assert.IsTrue(ConcurrentQueueSegments<KeyValuePair<int, long>>.Usable);
+        Assert.IsTrue(ConcurrentQueueSegments<string>.Usable);
+        Assert.IsTrue(ConcurrentQueueSegments<(int, string)>.Usable);
         var queue = new ConcurrentQueue<int>();
         for (int i = 0; i < 160; i++)
             queue.Enqueue(i);

@@ -102,11 +102,19 @@ namespace Nino.Core.Internal
         /// every collection's write, write the two tests out: the JIT folds those while it imports the method, and a
         /// property only once it has inlined it, which left the run on the stack of writes without a string (asm.py,
         /// Arm64: an array of classes 6 to 13 stack accesses, an <c>int[][]</c> 64 to 145).
+        /// Where a JIT compiles it asks <see cref="Traits"/> too, whose flags are never negative: that initializes this
+        /// class in a process that moves only strings, so the flags tested beside this one (<c>Strings || CursorItem
+        /// &amp;&amp; ...</c>) are constants there and not loads behind a check. NativeAOT and IL2CPP have no such
+        /// constants: the <c>typeof</c> stays alone.
         /// </summary>
         public static bool Strings
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter);
+            get => (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
+#if NET8_0_OR_GREATER
+                && (!RuntimeFeature.IsDynamicCodeCompiled || Traits >= 0)
+#endif
+                ;
         }
 
         /// <summary>
@@ -129,6 +137,10 @@ namespace Nino.Core.Internal
         /// write of its own.</summary>
         public static readonly bool KeyItemRuns =
             KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+
+        /// <summary>Whether that loop is a polymorphic base's, where a key of four or eight bytes costs one more item and
+        /// any other a call (<see cref="NinoDispatch.WriteEntries{TCases}"/>).</summary>
+        public static readonly bool WordKeyRuns = Runs && (Traits & NinoBodyTraits.Dispatches) != 0;
 #if NET8_0_OR_GREATER
         public static readonly bool DenseWriteRuns = default(TFormatter).HasDenseWriteRun;
 #endif

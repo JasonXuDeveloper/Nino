@@ -14,7 +14,9 @@ split by the code they touch; read the one for the code you change:
 - [jit-formatters.md](jit-formatters.md): `BitArray`, `BigInteger`, `StringBuilder`, the seeded string hash, single
   tuples and pairs and runs of `Tuple` objects, caches.
 - [jit-collections.md](jit-collections.md): dictionaries, hash sets, queues, stacks, `SortedList`, `PriorityQueue`,
-  lookups, sorted sets, linked lists, the shared enumerable loop and the dictionary refill.
+  lookups, the shared enumerable loop and the dictionary refill.
+- [nodes.md](nodes.md): linked lists, chains, trees and the concurrent collections, read and written in their nodes and
+  slots.
 
 Most of those experiments were timed only on a local Apple M4 (Arm64); a bullet says "Arm64 only; x64 unmeasured"
 where that is so, and its x64 sizes are listings, not throughput.
@@ -33,7 +35,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   | `too many locals` | the root's local count, inlinee temporaries included (`MAX_LV_NUM_COUNT_FOR_INLINING`, 512 in the JIT sources, unverified) | fewer temporaries per inlinee (struct arguments, `ref` locals), or split the root; a larger root or smaller IL does not help; a branch the importer cannot fold (a test inside a `bool` helper such as `NinoCursor.Own`) imports both arms' inlines and spends their locals: test `typeof` in the method itself |
   | `too deep` | inline depth | flatten forwarders (`default(F).X` → `X`), use an intrinsic instead of a property around one |
   | `too many il bytes` | a callee without `AggressiveInlining` over the size limit | mostly throw helpers and BCL: fine |
-  | `unprofitable inline` | the heuristic said no | a small Nino helper lacks `AggressiveInlining`, or sits in a branch not folded at import (costs a candidate, not budget) |
+  | `unprofitable inline` | the heuristic said no, and says it to more callees the more locals the root has (below) | a small Nino helper lacks `AggressiveInlining`, or sits in a branch not folded at import (costs a candidate, not budget); a BCL or user method in a hot loop: give the loop a root of its own |
 
   `DOTNET_JitInlineBudget` is a debug-JIT knob: the release JIT ignores it (20, 400 and the default gave identical
   listings), so the only knobs are the IL's shape. Evidence (#434, .NET 11, x64, local listings): Nino roots over the
@@ -63,6 +65,30 @@ where that is so, and its x64 sizes are listings, not throughput.
   removed about 4,000 `ReadBytes` candidates (no budget charged for them) but added a byte of IL per `Read`, and five
   Tier1 collection reads then exceeded their budget (`NinoDeserializeNullableMemoryInts` 11 to 29 stack accesses,
   `DeserializeLookup` 14 to 35): an unfolded candidate is cheaper than a byte of IL in a hot inlinee.
+- Give a hot loop that calls BCL or user methods a root of its own (`NoInlining`) where the method around it inlines
+  much. Why: past 256 locals in the root (a quarter of `JitMaxLocalsToTrack`, inlinees' temporaries counted) the
+  heuristic grants a callee without `AggressiveInlining` less and less, nothing at 1,024, and gives up as
+  `unprofitable inline` a call it inlines elsewhere. Test it without a build: with `DOTNET_JitMaxLocalsToTrack=2000`
+  (hexadecimal; the release JIT reads it) the call goes. Evidence (claude/lead-hashes, M4, .NET 11): the hash of three
+  `long`s in a set's fill, 67 values 2,154 cycles and 6,808 instructions inlined into the fill, 1,078 and 4,873 as
+  `HashLinks.LinkBlock`; sets and maps of 4 values did not notice the call. Such a root works out what its type
+  arguments tell instead of taking it as an argument: a block's size passed in was a register and two instructions a
+  value (67 `TimeSpan`s 2,620 and 2,424 instructions), and x64 spilled the bucket multiplier for it.
+- Give a large loop that takes a flag its callers know as a constant a `NoInlining` method of its own in a caller that
+  is itself inlined into a large body. Why: where the budget ends between the forwarders and the loop, the loop stays a
+  call of the body shared by every type, which tests the flag each round, looks its types up in the generic dictionary
+  and keeps its state on the stack; as a root the same forwarders inline to the end. Evidence (claude/lead-hashes, M4,
+  .NET 11): `HashTables.Link` inside `NinoLookup`'s constructor inside a `Lookup<int, int>` read called the shared
+  `HashLinks.Link` (1,600 bytes of code, ten arguments); behind a one-line `NoInlining` method it is 580 bytes without
+  a stack access, the read of 10 groups of 100 1,030 to 986 cycles and 5,009 to 4,854 instructions.
+- Mark every forwarder between a root and a kernel `AggressiveInlining`, one-line ones too. Why: a forced inline
+  raises the root's budget by its own cost only where each method above it, up to the root, is a forced one as well;
+  below one the JIT inlines of its own accord (always, up to 16 bytes of IL) every forced inline is paid from the
+  budget. Evidence (claude/lead-hashes, M4, .NET 11): the five `Write` methods of the immutable trees that only call
+  `NinoTreeWalk.Write` had no attribute, and an `ImmutableHashSet<DateTimeOffset>` write left
+  `NinoUnsafe.Read<short>`, `ObjectFields.At` and four more as calls (`inline exceeds budget`). With it, 4 elements 44
+  to 21 cycles and 363 to 173 instructions, `ImmutableDictionary<int, int>` 36 to 25, 1,000 `DateTimeOffset` values of
+  one 5,060 to 4,788.
 - A branch whose condition is a method call (`RawFormatter.Is`, `NinoBlockCollections.FixedSize`, ...) is compiled and
   inlined even for the types where it is dead, and uses up the budget there. Keep rare or large paths (vector loops,
   element by element loops, string allocation, recycling) out of line (`NoInlining`), with only the common path inline.
@@ -113,8 +139,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   copy of 129 bytes to 32 KB, three through `CopyToNew`, where rc.7's inlined `Copy` made one: 100 12-byte structs
   serialized in 0.98-1.27 times rc.7's time (.NET A/B run 41413072278). The loops are now `AggressiveInlining` into
   `CopyOver64Inline`, which `CopyOver64` and `CopyToNew` both inline. Never mark such an entry `AggressiveOptimization`
-  to keep the loops' layout when it reads `static readonly` fields (a helper that reads none, such as the linked-list
-  ring helper in [jit-collections.md](jit-collections.md), may): fully optimized code folds no `static readonly` field (it tested `NinoUnsafe`'s class init
+  to keep the loops' layout when it reads `static readonly` fields (a helper that reads none may): fully optimized code
+  folds no `static readonly` field (it tested `NinoUnsafe`'s class init
   and loaded `AmdCopy` and `IceLakeMemmove` per copy) and the class-init call made it save four registers in the prolog
   of every copy, the 65-128 byte ones included; that form measured Inventory serialize 1.114 times main on EPYC 7763
   (run 41455371503). With one call per copy at Tier1, 100 12-byte structs serialized in 0.85 of rc.7's time on EPYC
@@ -218,7 +244,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   native Haswell. On the matched emulated x64 listings, committing the cursor and passing the unwritten range to
   growth removed all seven stack-reference instructions in the dense loop, including the save and reload of first
   around the 4–7-character pack. Keep these loops behind the established caller boundary: inlining the old driver
-  into AppData's Lookups grew stack accesses from 117 to 301.
+  into AppData's Lookups grew stack accesses from 117 to 301. What that leaves the walk of a collection of nodes:
+  [nodes.md](nodes.md), "Writes".
   For a dense run of one or two cursor items, take the writer's cursor once and write the items directly through
   their existing sizing and write operations. Passing those runs to the general loop put the Arm64 Quick
   `MediaContent` write at 1.09 times the feat baseline in the initial full sweep. After unrolling the two calls,
@@ -363,18 +390,23 @@ where that is so, and its x64 sizes are listings, not throughput.
   listing was identical to main. A `|` of a constant and a field does not fold either: R2R x86 kept the field load
   and its class-init helper call.
   In an argument of an inlined method, join two constants with `|`, never `&&` or `||`: those compile to branches,
-  so the argument is a temporary and the callee's test folds only after loop inversion. `HashTables.TryLinkRawSet`
-  passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined `NinoNullable<T>.Equals` its
+  so the argument is a temporary and the callee's test folds only after loop inversion. The link of raw sets
+  (`HashLinks` now) passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined
+  `NinoNullable<T>.Equals` its
   Windows x64 loop went from 33-36 instructions and 9-10 stores a value to 28 and 5 (Linux 29 and 5; #587). A literal
   is better still: ask once around the loop and pass `true` or `false` in each.
-- Ask `typeof(T).IsPrimitive` in a `static readonly` field read before the loop (`HashTables.Plan<T>.Pairs`), never in
+- Ask `typeof(T).IsPrimitive` in a `static readonly` field read before the loop (`KeyKind<TKey>.Integer`), never in
   the loop or once per collection, and list a loop that gains a question about its type on .NET 8 as well as on
   .NET 11. .NET 11's JIT folds `IsPrimitive` and `IsEnum`; .NET 8's folds `IsEnum` only and calls
-  `RuntimeTypeHandle.GetCorElementType` for the other. Evidence (#587, Arm64): `TryLinkRawSet` asked per value had the
-  right .NET 11 listing and passed every test, and on .NET 8 raw sets of 32 to 1,000 values read at 0.25 to 0.58 of
-  main's speed (local). Asked once per set they were back at 1.00 to 1.34, but `int` sets of up to 16 values still
-  lost 2 to 8 ns; read from the field they lose nothing (`TryLinkRawSet<int>` 283 -> 260 instructions, one call
-  fewer), and the .NET 11 listing is the same. Native AOT folds no such field and keeps both loops.
+  `RuntimeTypeHandle.GetCorElementType` for the other. Evidence (#587, Arm64): the raw sets' link asked per value had
+  the right .NET 11 listing and passed every test, and on .NET 8 raw sets of 32 to 1,000 values read at 0.25 to 0.58 of
+  main's speed (local). Asked once per set they were back at 1.00 to 1.34, but `int` sets of up to 16 values still lost
+  2 to 8 ns; read from the field they lose nothing (the link of `int` sets 283 -> 260 instructions, one call fewer), and
+  the .NET 11 listing is the same. Native AOT folds no such field and keeps both loops. The field of a generic class is
+  a constant for exact types only: over a type that holds a class the shared code asks the runtime for the class's
+  statics at every use. Put `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()` in front of it, both in the branch
+  itself and not in a property: what a property answers is known once it is inlined, and by then the arm not taken was
+  inlined too (222 inlined calls in the link of a set, 93 with the fields).
 - Give a loop that small collections skip no small BCL method to call: .NET compiles what the first calls skipped as
   cold, for good, and in cold code `double.GetHashCode` and `double.Equals` stay calls. Evidence (#587, M4, .NET 11,
   main's cycles over ours, new; in place): `HashSet<double>` linked two values at a time read 32 to 1,000 values at
@@ -460,6 +492,15 @@ where that is so, and its x64 sizes are listings, not throughput.
   1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof` instead of
   `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par, and an array
   of 32 of them on .NET 8 from 403 to 265 cycles.
+  An address the dead branch takes counts too: once a branch imported that way calls an instance method of a struct
+  out of line, or passes a local by `ref`, that struct or local lives in the stack for every type. Evidence
+  (`NinoReads.Next`, claude/lead-hashes, M4, .NET 11): with `NinoKind.Of<T, TFormatter>() == Slot` in front of the
+  call of `ReadChunk()` its reader went through the stack for all elements; with
+  `!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.Kind == Slot` written out, 1,000
+  `(int, int?)` without a null read into a `ConcurrentStack` in 14,493 cycles instead of 15,421, into an
+  `ImmutableQueue` in 14,505 instead of 16,004, and x64's chain read of `long` went from 112 instructions and 32 stack
+  accesses to 87 and 15. A copy of the reader in a local of the loop changed nothing, and handing it to the call by
+  value and back slowed the types that take the branch (1,000 `Guid?` 1.06 to 1.16 of the base).
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program

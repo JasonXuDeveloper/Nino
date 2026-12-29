@@ -1,33 +1,32 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 namespace Nino.Immutable
 {
     /// <summary>
-    /// <c>ImmutableStack&lt;T&gt;</c> and <c>ImmutableQueue&lt;T&gt;</c> walked through their nodes for a write, through
-    /// mirror classes (<see cref="StackNode{T}"/>, <see cref="QueueView{T}"/>): their enumerators call the stack's
-    /// <c>Pop</c> and <c>Peek</c> for every element, neither inlined, each checking the stack is not empty.
+    /// <c>ImmutableStack&lt;T&gt;</c> and <c>ImmutableQueue&lt;T&gt;</c> written from their nodes and read into them, through
+    /// the fields of <see cref="NinoChainNode{T}"/> and <see cref="QueueView{T}"/>: their enumerators call the stack's
+    /// <c>Pop</c> and <c>Peek</c> for every element, neither inlined, each checking the stack is not empty, and their
+    /// <c>Create</c> takes an array of the elements. A stack is a node, its element and the rest; a chain ends at the one
+    /// empty stack.
     /// </summary>
     internal static class StackNodes
     {
         /// <summary>
-        /// Whether the layouts below are the ones of this runtime's System.Collections.Immutable: checked against
-        /// collections with known contents, walked both ways.
+        /// Whether the layouts are the ones of this runtime's System.Collections.Immutable: checked against collections
+        /// with known contents.
         /// </summary>
-        public static readonly bool Usable = ObjectTypes.Passes(Check);
+        public static readonly bool Usable = ObjectTypes.Usable && ObjectTypes.Passes(Check);
 
         private static bool Check()
         {
             // Int fields first (a reference may sit where another layout has an int, never read as one).
-            var ints = StackNode<int>.Of(ImmutableStack<int>.Empty.Push(7).Push(9));
-            if (ints._head != 9 || ints._tail._head != 7 || ints._tail._tail._tail != null)
+            var ints = Unsafe.As<NinoChainNode<int>>(ImmutableStack<int>.Empty.Push(7).Push(9));
+            if (ints.Value != 9 || ints.Next.Value != 7 || (object)ints.Next.Next != ImmutableStack<int>.Empty)
                 return false;
 
             // A queue grown at its back (its backwards stack not reversed yet), then enumerated (which reverses it
@@ -35,9 +34,10 @@ namespace Nino.Immutable
             var queue = ImmutableQueue<string>.Empty;
             for (int i = 0; i < 6; i++)
                 queue = queue.Enqueue("q" + i.ToString(CultureInfo.InvariantCulture));
-            var view = QueueView<string>.Of(queue);
-            if (view._backwardsReversed != null || !ReferenceEquals(view._forwards._head, queue.Peek()) ||
-                StackNode<string>.Walkable(queue, out _))
+            var view = Unsafe.As<QueueView<string>>(queue);
+            if (view._backwardsReversed != null ||
+                !ReferenceEquals(Unsafe.As<NinoChainNode<string>>(view._forwards).Value, queue.Peek()) ||
+                QueueView<string>.Chains(queue, out _, out _))
                 return false;
             foreach (var _ in queue)
             {
@@ -49,8 +49,26 @@ namespace Nino.Immutable
             var stack = ImmutableStack<string>.Empty;
             for (int i = 0; i < 6; i++)
                 stack = stack.Push("s" + i.ToString(CultureInfo.InvariantCulture));
-            return Same(new StackItems<string>(StackNode<string>.Of(stack), null), stack, 6);
+            var end = ImmutableStack<string>.Empty;
+            return NinoGathered.GivesChain(stack, end, end, stack, 6) && Builds(9, 7) && Builds("s9", "s7");
         }
+
+        // A stack and a queue made of mirror nodes are the runtime's own, and give the two items.
+        private static bool Builds<T>(T top, T under)
+        {
+            object end = ImmutableStack<T>.Empty;
+            var last = new NinoChainNode<T> { Value = under, Next = Unsafe.As<NinoChainNode<T>>(end) };
+            var first = new NinoChainNode<T> { Value = top, Next = last };
+            ObjectTypes.Retype(last, ObjectTypes.TypeOf(end));
+            ObjectTypes.Retype(first, ObjectTypes.TypeOf(end));
+            return Gives<T>(first, QueueView<T>.Of(first), new[] { top, under });
+        }
+
+        // Out of line: inlined, the JIT takes the types it allocated for the ones they have now.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool Gives<T>(object stack, object queue, T[] items) =>
+            stack is ImmutableStack<T> made && queue is ImmutableQueue<T> chained &&
+            ObjectTypes.MatchesOrder(made, items) && ObjectTypes.MatchesOrder(chained, items);
 
         // A queue walked through the mirror is its enumerator's order (a queue whose back is not reversed yet is left
         // to the enumerator, and passes).
@@ -59,79 +77,8 @@ namespace Nino.Immutable
             int count = 0;
             foreach (var _ in queue)
                 count++;
-            return !StackNode<string>.Walkable(queue, out var items) || Same(items, queue, count);
-        }
-
-        private static bool Same(StackItems<string> items, IEnumerable<string> collection, int count)
-        {
-            var walked = new string[count + 1];
-            if (items.Fill(walked) != count)
-                return false;
-            int at = 0;
-            foreach (var item in collection)
-                if (!ReferenceEquals(walked[at++], item))
-                    return false;
-            return true;
-        }
-    }
-
-    /// <summary><c>ImmutableStack&lt;T&gt;</c>: a node, its element and the rest; the empty stack's rest is null.</summary>
-    [SuppressMessage("ReSharper", "InconsistentNaming")]
-    internal sealed class StackNode<T>
-    {
-#pragma warning disable CS0649 // laid out only
-        public T _head;
-        public StackNode<T> _tail;
-#pragma warning restore CS0649
-
-        public static StackNode<T> Of(ImmutableStack<T> stack) => Unsafe.As<StackNode<T>>(stack);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static StackNode<T> Take(ref StackNode<T> current, ref StackNode<T> then)
-        {
-            var node = current;
-            var tail = node._tail;
-            if (tail == null)
-            {
-                node = then;
-                then = null;
-                tail = node?._tail;
-                if (tail == null)
-                    return null;
-            }
-            current = tail;
-            return node;
-        }
-
-        /// <summary>
-        /// The elements of <paramref name="queue"/> front to back: its front stack, then its back one reversed, which
-        /// the queue keeps once its enumerator or a dequeue has made it; false until then, or where the mirror does not
-        /// match.
-        /// </summary>
-        public static bool TryItems(ImmutableQueue<T> queue, out StackItems<T> items)
-        {
-            items = default;
-            return StackNodes.Usable && Walkable(queue, out items);
-        }
-
-        /// <summary><see cref="TryItems"/> without the layout check, for the check itself.</summary>
-        internal static bool Walkable(ImmutableQueue<T> queue, out StackItems<T> items)
-        {
-            var view = QueueView<T>.Of(queue);
-            if (view._backwards._tail == null)
-            {
-                items = new StackItems<T>(view._forwards, null);
-                return true;
-            }
-
-            if (view._backwardsReversed is { } reversed)
-            {
-                items = new StackItems<T>(view._forwards, reversed);
-                return true;
-            }
-
-            items = default;
-            return false;
+            return !QueueView<string>.Chains(queue, out object front, out object back) ||
+                   NinoGathered.GivesChain(front, back, ImmutableStack<string>.Empty, queue, count);
         }
     }
 
@@ -139,68 +86,39 @@ namespace Nino.Immutable
     [SuppressMessage("ReSharper", "InconsistentNaming")]
     internal sealed class QueueView<T>
     {
-#pragma warning disable CS0649 // laid out only
-        public StackNode<T> _backwards;
-        public StackNode<T> _forwards;
-        public StackNode<T> _backwardsReversed;
+#pragma warning disable CS0649 // the last is laid out only
+        public object _backwards, _forwards, _backwardsReversed;
 #pragma warning restore CS0649
 
-        public static QueueView<T> Of(ImmutableQueue<T> queue) => Unsafe.As<QueueView<T>>(queue);
-    }
-
-    /// <summary>The elements of a stack's nodes top to bottom, then of a second stack's.</summary>
-    internal struct StackItems<T> : INinoGatherSource<T>
-    {
-        private StackNode<T> _node, _then;
-
-        public StackItems(StackNode<T> node, StackNode<T> then)
+        /// <summary>
+        /// The chains that hold <paramref name="queue"/> front to back: its front stack, then its back one reversed, which
+        /// the queue keeps once its enumerator or a dequeue has made it; false until then, or where the layout is
+        /// another.
+        /// </summary>
+        public static bool TryChains(ImmutableQueue<T> queue, out object front, out object back)
         {
-            _node = node;
-            _then = then;
+            front = back = null;
+            return StackNodes.Usable && Chains(queue, out front, out back);
         }
 
-        public int Fill(Span<T> chunk)
+        /// <summary><see cref="TryChains"/> without the layout check, for the check itself.</summary>
+        internal static bool Chains(ImmutableQueue<T> queue, out object front, out object back)
         {
-            ref T at = ref MemoryMarshal.GetReference(chunk);
-            var node = _node;
-            var then = _then;
-            int filled = 0;
-            while (filled < chunk.Length && StackNode<T>.Take(ref node, ref then) is { } item)
-                Unsafe.Add(ref at, filled++) = item._head;
-            _node = node;
-            _then = then;
-            return filled;
+            var view = Unsafe.As<QueueView<T>>(queue);
+            front = view._forwards;
+            back = view._backwards == ImmutableStack<T>.Empty ? view._backwards : view._backwardsReversed;
+            return back != null;
         }
 
-#if NET8_0_OR_GREATER
-        internal StackNodeWalk ReferenceNodes() =>
-            new(Unsafe.As<StackNode<object>>(_node), Unsafe.As<StackNode<object>>(_then));
-#endif
-
-        public void Finish()
+        /// <summary>A queue of the nodes from <paramref name="front"/> on, null for null.</summary>
+        public static ImmutableQueue<T> Of(object front)
         {
+            object empty = ImmutableStack<T>.Empty;
+            if (front == null || front == empty)
+                return front == null ? null : ImmutableQueue<T>.Empty;
+            var view = new QueueView<T> { _backwards = empty, _forwards = front };
+            ObjectTypes.Retype(view, ObjectTypes.TypeOf(ImmutableQueue<T>.Empty));
+            return Unsafe.As<ImmutableQueue<T>>(view);
         }
     }
-
-#if NET8_0_OR_GREATER
-    internal struct StackNodeWalk : INinoNodeWalk
-    {
-        private StackNode<object> _node, _then;
-
-        internal StackNodeWalk(StackNode<object> node, StackNode<object> then) => (_node, _then) = (node, then);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
-        {
-            var node = StackNode<object>.Take(ref _node, ref _then);
-            if (node == null)
-                return ref Unsafe.NullRef<byte>();
-            return ref Unsafe.As<object, byte>(ref node._head);
-        }
-
-        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
-
-        public void Dispose() { }
-    }
-#endif
 }

@@ -104,6 +104,37 @@ namespace Nino.Core.Internal
             return default(NinoScalarCursor<T, TFormatter>).WriteAt(ref destination, available, ref item);
         }
 
+        /// <summary>Whether <see cref="Write{T,TFormatter}"/> takes it: a string, or a raw value, a block or a slot. A
+        /// JIT-time constant.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Writes<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            Item<T, TFormatter>() && (!typeof(T).IsValueType || !RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+
+        /// <summary>Writes the item that lies at <paramref name="item"/> at the cursor of a loop, after one check of the
+        /// room for it.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<T, TFormatter>(ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (typeof(TFormatter) == typeof(StringFormatter))
+            {
+                default(NinoUtf16Item).WriteCursor(ref item, ref cursor, ref writer);
+            }
+            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
+            {
+                // Taken once: it is measured and then encoded, and a concurrent dictionary may replace it in between.
+                string text = Unsafe.As<byte, string>(ref item);
+                int size = Writer.Utf8MaxSize(text);
+                cursor.Advance(Writer.WriteUtf8At(ref cursor.Room(size, ref writer), size, text));
+            }
+            else
+            {
+                int size = default(NinoScalarCursor<T, TFormatter>).RequiredWriteSpace;
+                cursor.Advance(default(NinoScalarCursor<T, TFormatter>).WriteAt(ref cursor.Room(size, ref writer), size,
+                    ref item));
+            }
+        }
+
         // The known formatter shapes fold even in a loop instantiated over a class. The optional capability
         // is queried once per formatter type outside the loop.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -36,9 +36,9 @@ techniques are `optimize-runtimes`.
   value even when its destination starts null. Compare two results by reference and check allocation per operation.
   In #355, LuminPack 2.0.0-rc.3 returned the same instances for consecutive reads of the fixed 1,000-element
   `ImmutableHashSet<int>` and `ImmutableSortedSet<int>` payloads. Nino allocated and built both trees on each read.
-- **Keep the known-count raw tree write in the gather.** Moving the reservation into `BclCollections.WriteSorted`
-  still visits every node through the same walker. The split did not close the write gap in either local Arm64
-  #355 run, so the retained write keeps the common gather.
+- **Write a tree whose elements have a fixed size by one recursion into one reservation, at any size** (`NinoTreeWalk`,
+  [nodes.md](references/nodes.md)). Moving only the reservation out of the common gather had closed no gap in #355,
+  since every node still went through the same chunk walker; replacing that walker did.
 - **Isolate before trading a small case for a big one.** When a representative workload gets faster and a narrow
   small-input case slower, keep the small-input path as it was and move the change into the larger loop or its
   dispatch, then retest both; record a tradeoff that remains next to its evidence. Why: one inlining budget covers
@@ -119,7 +119,8 @@ says which CPUs and cases moved.
   `ReadOnlyCollection<int>` of 1,000 copied in one `Array.Copy` where an enumerator makes two interface calls per
   element. Never wrap a gather in a try/finally to give its chunk back: a write or read that throws leaves its chunk to
   the collector, so a chunk half filled never returns to the buffer. Keep each gather one out-of-line call in the
-  collection's write or read, with the writer or reader passed by reference (`NinoGather.Write`, `ReadAll`), and `Take`/`Return` calls
+  collection's write or read, with the writer or reader passed by reference (`NinoGather.Write`, `ReadStaged`), and
+  `Take`/`Return` calls
   too: inlined, the walk's setup, the thread-static lookups and a stateful target (a linked list's nodes) took the
   caller's registers (asm.py: `LinkedList<int>`'s read 29 to 62 stack accesses, a `ReadOnlyCollection<int>`'s write 35
   to 76). A copy of the writer around such a call (`CopyTo` in and out) did not help there. A new collection is
@@ -158,7 +159,7 @@ says which CPUs and cases moved.
   `(int, DateTimeOffset)` and `KeyValuePair<int, BlockStruct>` were written element by element because each composite
   tested `RawFormatter.Is` per item and `DateTimeOffset` was a `typeof` in four places. Write every loop over
   `<T, TFormatter>` only, never over the parts of a composite (the owner's rule, #355 comment 6998107680): a pair is an
-  element, and a set's or a dictionary's entry is the element of its run: a storage element (`NinoSetEntryFormatter`,
+  element, and a set's or a dictionary's entry is the element of its run: a storage element (`NinoEntryFormatter`,
   `NinoMapEntryFormatter`, `Internal/Collections/Storage/NinoStorageElement.cs`), the struct of a collection's storage whose wire bytes are one
   or two items at offsets measured on this runtime, the rest of its stride (hash code, link) skipped, composed as
   tuples are (block map of the items at their offsets, cursor form, run loop, dispatch bit; the cursor form, run loop
@@ -192,9 +193,11 @@ says which CPUs and cases moved.
   1.2 to 1.3 times as long, local); that last one lives on in the kernels as `NinoStringRuns.Add<TItem>` (below). Add through one store per
   collection where the JIT allows it: a set or dictionary fills and links every eligible nonempty run
   (`NinoEntries`, [jit-collections.md](references/jit-collections.md)). Fallback adds use the table's own
-  comparer and walk the bucket where required. A fresh `ConcurrentDictionary` makes its nodes as it
-  reads (`ConcurrentTables.Read`, `ConcurrentTables.Build` from the wire) ([jit-collections.md](references/jit-collections.md)); its public adds go through
-  `NinoGather.Adds`. The string kernels keep their own inline adds (`SetAdds`, `GuardedSetAdds`, ...: a store
+  comparer and walk the bucket where required. A fresh `ConcurrentDictionary` reads each pair into the node that keeps
+  it (`ConcurrentTables.Read`; raw pairs from the wire: `ConcurrentTables.Build`); public adds are a loop of the
+  collection's own that pulls each element from `NinoReads` (`NinoCollections.AddAll`, `AddPairs`;
+  [nodes.md](references/nodes.md)). The string kernels keep their own inline adds
+  (`SetAdds`, `GuardedSetAdds`, ...: a store
   generic over the table is an indirect call per entry in code shared over a class, and the set's measured 1.1 times
   as long through one). The dictionary's
   out-of-line write computes the key and value offsets from `MapEntry` and calls the loops on its own writer, a
@@ -250,53 +253,43 @@ says which CPUs and cases moved.
   (`NinoRuns.Read`'s raw branch, `Reader.ReadUnmanagedRaw`, the raw array and list formatters), never the per-value
   loop: into fresh storage (new, published only once read: pass `fresh` from the caller that knows) checked while
   copied at the relevant width threshold, into existing values checked before stores, so a rejected read leaves an existing array as it was
-  (vectors-checks.md, the fused bullet). Write every collection that is not one run through the gather seam, never element by
-  element (#355, `CompilerServices`, hidden): a package outside Nino.Core (Nino.Immutable) says only how its
-  collection is walked, an `INinoGatherSource<T>` struct handed to `NinoGathered.Write` (or `WriteReversed` for a
-  stack walked from its top), and Nino.Core's run loops write each chunk (raw values as one block or straight into the
-  writer's buffer, slots, strings, a polymorphic base's run loop); `NinoElement.Write`, the per-element write it
-  replaced, went. Walk through the collection's fields where a startup check proves them, else its struct enumerator,
-  never `IEnumerable<T>` (two interface calls per element: 1,000 ints of an `ImmutableQueue` written in 1.6 times the
-  time, walked into a rented array first 1.2). Walk a tree recursively through `NinoTreeWalk`, the path saved on a
-  stack of nodes only when a fill stops inside the tree and that stack taken then: an iterative walk that pushed every
-  node into an object array (a write barrier per push) and wrote its state back per node, two nested walks per element
-  for the hash trees, wrote 1,000 ints of an `ImmutableHashSet` in 1.8 times feat/storage-layer's time (its recursive
-  copy into a rented array), `ImmutableSortedSet` and `ImmutableSortedDictionary` 1.6, `ImmutableDictionary` 1.5,
-  `SortedSet` 1.2; recursive, against the same base: `SortedSet` 0.52, `SortedDictionary` 0.57,
-  `ImmutableSortedDictionary` 0.75, `ImmutableSortedSet` 0.82, `ImmutableDictionary` 0.84, `ImmutableHashSet` 0.92
-  (local quick runs, three per side in both orders, Xeon 2.10 GHz). What a node holds is the collection's
-  `INinoTreeNodes<T>` struct (an element at an offset, a key and value made a pair, a hash bucket's first item that
-  ends the fill when the bucket holds more). Walk a tree of class elements over a struct holding one reference
-  (`ItemAt<NinoTreeWalk.Reference, int>`; Nino.Immutable's `ItemReference` and `BucketReferences`, a node read as
-  `HashTree<object>`'s), never over the class `T` itself: over a class the walk and its `INinoTreeNodes<T>` struct are
-  code shared over every class, and each element's `Take` is a dictionary lookup and an indirect call (and a generic
-  static such as a hash tree's `NoMore` a lookup per element: pass it in the struct, read once per fill, which is also
-  the form IL2CPP and NativeAOT keep constant, #436; it costs a value item's hash-tree fill 8 stack accesses once per
-  fill). Put the class walk in a method of its own (`FillReferences`) and keep `NinoTreeItems<T>.Fill`
-  `AggressiveInlining`: with the class branch inline, folded away for a value element, the JIT judged the fill an
-  "unprofitable inline" into `NinoGather.Write` (read from `MethodJitInliningFailed`, #434), a call per fill for
-  `SortedSet<int>` and the immutable trees of values.
-  `PolymorphicFooImmutableList` serialized in 0.74-0.77 of the base's time, 1,000 values of an `ImmutableHashSet` of a
-  class 0.61-0.66 (local, alternated, #355 polymorphic step). A key and value pair holding a class
-  (`ImmutableDictionary<int, Base>`) still takes them through shared code. Keep a struct enumerator in a local for a fill's loop, written back once:
-  a field of the source reached through it is read and written in memory each step (`ImmutableStack` 0.75 of the base
-  with the local). Walk linked nodes through a checked mirror where the enumerator's steps are calls
-  (`ImmutableQueue`'s and `ImmutableStack`'s enumerators call `Pop` and `Peek` per element, another assembly's, not
-  inlined: the queue 1.55 times the base's time through them, 0.81 through `StackNodes`, the stack 0.72). Keep each
-  collection's write one out-of-line call with the writer by reference, the walk's source built inside it with any
-  enumerator fallback: built inline and passed by value, the source and the fallback's setup took every caller's
-  registers (asm.py, a top-level `ImmutableSortedSet<int>` write 14 to 43 stack accesses, 33 out of line;
-  `ImmutableHashSet<int>` 33 to 47, back under asm.py's threshold). Add no generic member to `INinoFormatter<T>`:
-  Unity 2022.3's IL2CPP fails to build a player with a generic default member (#405's
-  `WritePairs<TKey, TKeyFormatter>`). The view is one cursor, `NinoRun` (#355 PR 3: the first value, count, stride,
-  the in-use test of free entries, whose rule
-  each runtime proves at startup), and the loops are `NinoRuns`, a kernel per kind and one loop of values per direction:
-  every contiguous collection builds a run and calls them, never a loop of its own. Reads take the same view (#355
+  (vectors-checks.md, the fused bullet). Write a collection that keeps each element in a node or a slot of its own from
+  there (`NinoNodes.Write`), neither gathered first nor through an enumerator; #355 had sent them all through the gather
+  seam. The collection says only where its next element lies, an `INinoNodeWalk` struct; the element picks the loop: one
+  reservation for a fixed size, rows on the stack for tuples with references, the writer's cursor or the formatter for
+  the rest. Describe a tree by its offsets and its empty node (`INinoTreeNodes`, nothing in it generic over the element)
+  and hand it to `NinoTreeWalk`; lay the node of a chain out as `NinoChainNode<T>` and hand the chain to
+  `NinoGathered.WriteChain` or `WriteChainReversed`, its read to `ReadChain`: Nino.Immutable has no loop of its own. The
+  numbers of each choice are in [nodes.md](references/nodes.md). Gather
+  (`NinoGather.Write` over an `INinoGatherSource<T>`) only what has nothing but an enumerator or
+  `ICollection<T>.CopyTo`, and a long chain written from its end. Walk through the collection's fields where a startup
+  check proves them, else its struct enumerator, never `IEnumerable<T>` (two interface calls per element: 1,000 ints of
+  an `ImmutableQueue` written in 1.6 times the time, walked into a rented array first 1.2). Never push every node of a
+  tree into an object array (a write barrier per push: 1,000 ints of an `ImmutableHashSet` took 1.8 times the time of a
+  recursive copy into a rented array, `ImmutableSortedSet` and `ImmutableSortedDictionary` 1.6, `ImmutableDictionary`
+  1.5, `SortedSet` 1.2; local, Xeon 2.10 GHz): recurse for values of a fixed size, and for the others keep only the
+  ancestors the walk went left from, in a `ref struct` row on the stack. Never make a walk or the description of a node
+  generic over the class it gives: that is code shared over every class, each element's take a dictionary lookup and an
+  indirect call, and a generic static another lookup (read what the description says once per write: `NinoTreeFields`;
+  #434, #436). Keep a struct enumerator in a local for its loop, written back once: a field of the source reached
+  through it is read and written in memory each step (`ImmutableStack` 0.75 of the base with the local). Walk linked
+  nodes through a checked mirror where the enumerator's steps are calls (`ImmutableQueue`'s and `ImmutableStack`'s
+  enumerators call `Pop` and `Peek` per element, another assembly's, not inlined: the queue 1.55 times the base's time
+  through them, 0.81 through `StackNodes`, the stack 0.72). Keep each collection's write one out-of-line call with the
+  writer by reference, the walk's source built inside it with any enumerator fallback: built inline and passed by value,
+  the source and the fallback's setup took every caller's registers (asm.py, a top-level `ImmutableSortedSet<int>` write
+  14 to 43 stack accesses, 33 out of line; `ImmutableHashSet<int>` 33 to 47, back under asm.py's threshold). Add no
+  generic member to `INinoFormatter<T>`: Unity 2022.3's IL2CPP fails to build a player with a generic default member
+  (#405's `WritePairs<TKey, TKeyFormatter>`). The view is one cursor, `NinoRun` (#355 PR 3: the first value, count,
+  stride, the in-use test of free entries, whose rule each runtime proves at startup), and the loops are `NinoRuns`, a
+  kernel per kind and one loop of values per direction: every contiguous collection builds a run and calls them, never a
+  loop of its own. Reads take the same view (#355
   step 4): `NinoRuns.Read` fills a run of values in a row (arrays, a list's backing array before its count is
   published, spans, `Memory`, rings from 0, multi-dimensional arrays, lookups), `NinoEntries` fills the new
-  entries of a set or a dictionary (each entry the element: raw items and blocks scattered by `ReadAll` through the
-  storage element's block map, in Untrusted mode too where `ReadSize` keeps the checks; strings through the string run kernels; others value
-  by value), and `HashTables.Link` links them. A polymorphic base's values go
+  entries of a set or a dictionary (each entry the element: raw items and blocks read in the pass that links them,
+  `HashLinks.LinkBlock`, and scattered before it by `ReadAll` through the storage element's block map only where their
+  bytes are checked and the block is long, in Untrusted mode too where `ReadSize` keeps the checks; strings through the
+  string run kernels; others value by value), and the one loop of `HashLinks` links them. A polymorphic base's values go
   through its generated `WriteRun`, whose body is Nino.Core's pieces with the base's compare chain inside (a step
   carried into a Core loop lost: dispatch.md). A composite carries `NinoBodyTraits.Dispatches` where an item's
   formatter does (`NinoBlocks.Dispatches`: pairs, tuples, generated generic structs). Strings, UTF-8 strings and composites
@@ -384,7 +377,8 @@ says which CPUs and cases moved.
   source in memory (asm.py: 57 to 65 stack accesses by value, 60 to 65 by reference).
 - Keep eligibility for a checked collection storage path independent of the element kind. Let the shared run
   select its kernel after the storage is open. A `ConcurrentStack<T>` snapshot can use the same proved chain
-  for references and composite values as for raw values, with the reverse gather handling the nonraw runs.
+  for references and composite values as for raw values, the nodes of the nonraw ones saved on the stack and written
+  last first (`NinoNodes.WriteChainReversed`).
 - **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
   unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
   map's entries without references) as one block, one reservation; (2) strings and UTF-8 strings (`WriteStringRun`);
@@ -587,7 +581,13 @@ says which CPUs and cases moved.
   `Skip` an `AggressiveInlining` method), 6-12% slower than main; with the checks in place again the listing called
   `WriteRawWithId` once as on main and measured 2.66/3.01 ms min/median against main's 2.77/3.05 (in-process loop,
   six alternated rounds, Emerald Rapids).
-- **The JIT** ([references/jit.md](references/jit.md); the measured experiments by area in [jit-io.md](references/jit-io.md) (Reader, Writer, buffer writers, streams, sequences), [jit-arrays.md](references/jit-arrays.md) (raw arrays, spans, memory, external buffer writers), [jit-formatters.md](references/jit-formatters.md) (BitArray, BigInteger, StringBuilder, hashing, caches) and [jit-collections.md](references/jit-collections.md) (collections, dictionary refill)): keep rare or large paths out of line (`NoInlining`), platform
+- **The JIT** ([references/jit.md](references/jit.md); the measured experiments by area in
+  [jit-io.md](references/jit-io.md) (Reader, Writer, buffer writers, streams, sequences),
+  [jit-arrays.md](references/jit-arrays.md) (raw arrays, spans, memory, external buffer writers),
+  [jit-formatters.md](references/jit-formatters.md) (BitArray, BigInteger, StringBuilder, hashing, caches),
+  [jit-collections.md](references/jit-collections.md) (collections, dictionary refill) and
+  [nodes.md](references/nodes.md) (linked lists, chains, trees, concurrent collections)): keep rare or large paths out
+  of line (`NoInlining`), platform
   branches in the out-of-line part, and decide options at generation time, never as a run-time branch on the default
   path (the root's budget is sized from its IL); avoid passing `ref reader` / `ref writer` to an out-of-line helper
   when it would force a register-resident cursor to spill. Check the caller and helper when the cursor is already
@@ -674,6 +674,9 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   Linux listings (#587: none of eleven cases' Tier1 methods fell back). The Windows x64 JIT has no such gap, but eight
   callee-saved registers to Linux's five, so its stack accesses read too low for a runner. Compare two dumps only when
   both hold all their Tier1 methods.
+  Leave the profile on (`DOTNET_TieredPGO`) for a loop with a cold call in it. Without one, as in NativeAOT, the
+  registers go to the cold path as well: the write of a `LinkedList<string>` read 60 instructions and 7 stack accesses
+  an element without a profile and 50 and 2 with it (`NinoNodes.WriteEach`).
 
 
 - x64: `--asm` of `runtimes/csharp/benchmarks/asm/asm.py`, once per ISA (`DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`).

@@ -179,7 +179,8 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   its constrained `WriteFixed` / `ReadBlock`) and build their maps with `NinoBlockMap.Item`, and `DateTimeOffset` is a
   block formatter (its `typeof` tests in `NinoKind` and `NinoElements` are gone). #355 PR 3 put every contiguous collection on
   one cursor (`NinoRun`) and one write loop per kind (`NinoRuns`): `WordKey`, `WriteElements` and the pair entry points
-  went for `WriteRun`, the set's and the dictionary's entries are one storage element (`NinoSetEntryFormatter`, `NinoMapEntryFormatter`) with the items it moves, and
+  went for `WriteRun`, the set's and the dictionary's entries are one storage element (`NinoEntryFormatter`,
+  `NinoMapEntryFormatter`) with the items it moves, and
   `ImmutableArray` writes its array. Left deciding for themselves at that step: the dedicated raw and nullable
   array and list formatters chosen by binding, `PriorityQueueHeap`'s int pair (the storage view), and Nino.Immutable's
   `Slots<T>.Possible` (gone since). What stays is not a
@@ -254,7 +255,14 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   to 30 % more code and 18 more stack accesses) kept `CORINFO_HELP_GET_NONGCSTATIC_BASE`, a box and the default pair
   writes, the pair query sitting after the string pairs' early return so never initialized; with `NinoLoops` asked
   first only the renamed `WriteElements` calls and, in code fully shared over the formatter too (`Box<(class, int)>`),
-  one lookup per collection beside the per-element indirect call it already makes.
+  one lookup per collection beside the per-element indirect call it already makes. A `typeof` test of the formatter in
+  front of such a field is a path that returns earlier too: it answers without the class, so a process that moves only
+  that type never initializes it. `NinoKind<TFormatter>.Strings` therefore asks `Traits` as well, where a JIT compiles.
+  Evidence (claude/lead-hashes, M4, .NET 11): 4 strings read into an `IReadOnlyCollection<string>`; `CursorItem` and
+  `Flat` behind `Strings ||` stayed helper calls and their arm was imported, which took the reader's address (460 to
+  1,040 bytes of code); with it 733 to 692 instructions. Look for `GET_NONGCSTATIC_BASE` with a constant class handle
+  in the Tier1 code a timed method reaches: in 90 collection cases 73 had none, and all but this one and the `Lookup`
+  read ([jit.md](jit.md), "Give a large loop that takes a flag") had it in cold blocks only.
 - Write each subtype inline in a generated dispatch (`DispatchEmitter.EmitBase`), nesting ones included; never move
   them into `NoInlining` `__WriteExact<n>` methods to keep the dispatch small. Why: the call per element costs more than
   the repeated depth handling saves. Evidence: a70aab2c outlined nesting subtypes in dispatches of four or more; the

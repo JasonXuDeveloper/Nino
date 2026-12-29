@@ -12,7 +12,7 @@ namespace Nino.Core
     /// <summary>
     /// <c>HashSet&lt;T&gt;</c> (or a type derived from it): count (-1 = null), then the elements. The set's thin layer:
     /// its entries are a run whose elements are the entries themselves (<see cref="CollectionFields.SetEntry{T}"/>, its
-    /// value composed at its offset by <see cref="NinoSetEntryFormatter{T,TFormatter}"/>), written by
+    /// value composed at its offset by <see cref="NinoEntryFormatter{TEntry,T,TFormatter}"/>), written by
     /// <see cref="NinoRuns.Write{T,TFormatter}(NinoRun, int, ref Writer)"/> and read by <see cref="NinoEntries{TEntry,TFormatter,
     /// TTable}"/>, as a dictionary's are; what is the set's own is reaching the entries, its slots, and the add of one
     /// value (<see cref="SetTable{T}"/>).
@@ -43,8 +43,8 @@ namespace Nino.Core
                 ref byte destination = ref writer.ReserveCounted(count, size);
 #if NET8_0_OR_GREATER
                 // These kernels already run out of line. Avoid a second frame between the reservation and the copy.
-                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Groups ||
-                    NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.UsesTripletWords(count))
+                if (NinoBlockPlan<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>.Groups ||
+                    NinoBlockPlan<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>.UsesTripletWords(count))
                 {
                     WriteRawEntries(value, count, ref destination, size, inlinePacked: false);
                     return;
@@ -59,18 +59,18 @@ namespace Nino.Core
             {
                 // Read the block plan directly. The entry formatter only advertises blocks, so resolving all
                 // collection kinds here adds a static initialization dependency to the dense write.
-                int stride = NinoBlockPlan<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>.Size;
+                int stride = NinoBlockPlan<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>.Size;
                 if (stride > 0)
                 {
                     if (CollectionFields.DenseEntries(value, count) is { } entries)
                     {
                         ref var first = ref NinoUnsafe.GetArrayDataReference(entries);
-                        NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
+                        NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>(
                             ref writer.ReserveCounted(count, stride), ref first, count, stride);
                         return;
                     }
                 }
-                else if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot && default(TFormatter).SlotsWriteInPlace)
+                else if (NinoGather.InPlace<T, TFormatter>())
                 {
                     WriteSlots(value, count, ref writer);
                     return;
@@ -90,7 +90,7 @@ namespace Nino.Core
         {
             if (CollectionFields.DenseEntries(value, count) is { } entries)
             {
-                NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(
+                NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>(
                     ref destination, ref NinoUnsafe.GetArrayDataReference(entries), count, size, inlinePacked);
                 return;
             }
@@ -119,14 +119,13 @@ namespace Nino.Core
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 NinoRuns.Write<T, TFormatter>(run.Items(CollectionFields.SetEntry<T>.ValueOffset), count, ref writer);
             else
-                NinoRuns.Write<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>>(run, count, ref writer);
+                NinoRuns.Write<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>>(run, count, ref writer);
         }
 
         /// <summary>
         /// The count and the slots: the values packed out of the entries by the block kernels as their
-        /// memory (<see cref="NinoMemoryItem{T}"/>), then written over themselves as slots
-        /// (<see cref="INinoFormatter{T}.SlotsWriteInPlace"/>), which clears their padding and absent values (1,000
-        /// <c>int?</c>: 227 ns against 1,140 from a rented copy, local).
+        /// memory (<see cref="NinoMemoryItem{T}"/>), then settled there (1,000 <c>int?</c>: 227 ns against 1,140 from a
+        /// rented copy, local).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteSlots(TSet value, int count, ref Writer writer)
@@ -137,12 +136,11 @@ namespace Nino.Core
                 return;
             }
 
-            int size = Unsafe.SizeOf<T>();
-            ref byte elements = ref writer.ReserveCounted(count, size);
-            NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, NinoMemoryItem<T>>>(
-                ref elements, ref NinoUnsafe.GetArrayDataReference(entries), count, size);
-            default(TFormatter).WriteSlots(ref elements,
-                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref elements), count));
+            int size = Unsafe.SizeOf<T>(), lead = NinoGather.Lead<T, TFormatter>(count);
+            ref byte elements = ref NinoGather.Reserve(count, size, lead, ref writer);
+            NinoBlockCollections.WriteAll<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, NinoMemoryItem<T>>>(
+                ref Unsafe.Add(ref elements, lead), ref NinoUnsafe.GetArrayDataReference(entries), count, size);
+            NinoGather.Settle<T, TFormatter>(ref elements, lead, count);
         }
 
         public void Deserialize(ref Reader reader, ref TSet value)
@@ -175,16 +173,6 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadValueType(TSet set, int length, ref Reader reader)
         {
-            if (RawFormatter.Is<T, TFormatter>() && NinoLayout<T>.CopiesAsIs &&
-                NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Blocks)
-            {
-                ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
-                if (!HashTables.TryLinkRawSet(set, length, ref source))
-                    NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>
-                        .AddBlock(new SetTable<T>(set), ref source, length);
-                return;
-            }
-
             if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
             {
                 // Slots with a different wire layout are decoded into the value column of the entries.
@@ -197,7 +185,7 @@ namespace Nino.Core
                 // Slots that are: their presence bytes checked on the block, then moved as their memory.
                 ref byte slots = ref reader.ReadElements(length, NinoKind.Stride<T, TFormatter>());
                 default(TFormatter).CheckSlots(ref slots, length);
-                NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, NinoMemoryItem<T>>, SetTable<T>>.AddBlock(new SetTable<T>(set),
+                NinoEntries<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, NinoMemoryItem<T>>, SetTable<T>>.AddBlock(new SetTable<T>(set),
                     ref slots, length);
                 return;
             }
@@ -205,7 +193,7 @@ namespace Nino.Core
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 NinoEntries<T, TFormatter, SetTable<T>>.ReadEach(new SetTable<T>(set), length, ref reader);
             else
-                NinoEntries<CollectionFields.SetEntry<T>, NinoSetEntryFormatter<T, TFormatter>, SetTable<T>>.Read(
+                NinoEntries<CollectionFields.SetEntry<T>, NinoEntryFormatter<CollectionFields.SetEntry<T>, T, TFormatter>, SetTable<T>>.Read(
                     new SetTable<T>(set), length, ref reader);
         }
 

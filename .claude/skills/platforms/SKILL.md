@@ -98,6 +98,13 @@ about to run or change: most of these cost a session before they were written do
   Write a value chosen by a generic `typeof` test as two statements (`if`/`else`), never `?:`: IL2CPP gives both arms
   of a conditional one C++ temporary, and with `T` a shared `KeyValuePair` their C++ types differ, so the player build
   fails with "no viable overloaded '='" while every .NET build passes (`LegacyItems.Fill`, #576: Unity 2022.3 and 6000).
+- **Ask a plan solved at run time for its answer; never read it from a listing made on another CPU.** The lane, group
+  and permute plans (`NinoBlockPlan`, `NinoLanes`) are `static readonly` fields filled from `Avx2.IsSupported` and the
+  like. A JIT that writes x64 code inside an Arm64 process folds that process's answers, so the listing shows a kernel
+  no x64 machine runs. Evidence: `Dictionary<int, int>`'s write was listed as 16-byte lanes, two pairs a round and 10
+  instructions; a Haswell solves 32-byte lanes, four pairs and 12, four of them for its one shuffle port. Call
+  `NinoLanes.Solve(32, ...)` by reflection and count from `Lanes32`. Loops built from type tests, sizes and layouts
+  are listed correctly.
 - Run the unit tests on `net8.0` with Nino.Core's own `net8.0` build, in Debug, when a vector path changes: the
   netstandard2.1 line also runs on .NET 8 but has no vector paths, so it says nothing about them. .NET 8.0.18's Debug
   code on Arm64 compiled `Vector128.Create((ulong)uint.MaxValue, ulong.MaxValue)` to all ones (Release and .NET 10 are

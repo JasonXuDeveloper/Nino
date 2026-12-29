@@ -5,22 +5,29 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
+    /// <summary>An entry of a collection's storage: one value beside fields of the collection's own.</summary>
+    internal interface INinoEntry<TEntry, T> where TEntry : struct
+    {
+        ref T Value(ref TEntry entry);
+    }
+
     /// <summary>
-    /// A <c>HashSet</c>'s entry as the element of its run (#355), the storage element of one item: a struct of
-    /// <c>Unsafe.SizeOf&lt;SetEntry&lt;T&gt;&gt;()</c> bytes (the stride of its run) whose wire bytes are its value's,
-    /// written by <typeparamref name="TFormatter"/> as that formatter writes it alone (a slot where its kind is slots,
-    /// <see cref="NinoElements.WriteOne{T,TFormatter}"/>); every other byte (the hash code, the link, padding) is
-    /// skipped on write and left 0 by a block read (the set's top layer links the entries after). Composed as a value
-    /// tuple is: a block where its value is raw or a block (<see cref="NinoBlocks.ItemSize{TItem,TFormatter}"/>), its
-    /// <see cref="BlockMap"/> the value's at its offset in the entry, so the block kernels
-    /// (<see cref="NinoBlockPlan{T,TFormatter}"/>: groups, lanes, 64-byte permutes, the netstandard2.1 build's registered
-    /// kernels) pack the values out of a run of entries and scatter them back with no code of their own; else its run
-    /// loop and its formatter, through the entry. The entry's fields are read as fields, never through a struct type
-    /// parameter: in code shared over a class (an entry holding a reference), a method of such a struct is an
-    /// indirect call the JIT never inlines (two per pair in a dictionary's write, 1.9 times as long, #426). A set of
-    /// values with references takes the run of its values instead (<see cref="NinoRun.Items"/>).
+    /// An entry that holds one value without references as the element of its run (#355), the storage element of one
+    /// item: a struct of <c>Unsafe.SizeOf&lt;TEntry&gt;()</c> bytes (the stride of its run) whose wire bytes are its
+    /// value's, written by <typeparamref name="TFormatter"/> as that formatter writes it alone (a slot where its kind is
+    /// slots, <see cref="NinoElements.WriteOne{T,TFormatter}"/>); every other byte (a set's hash code and link, a queue's
+    /// sequence number, padding) is skipped on write and left 0 by a block read (the set's top layer links the entries
+    /// after). Composed as a value tuple is: a block where its value is raw or a block
+    /// (<see cref="NinoBlocks.ItemSize{TItem,TFormatter}"/>), its <see cref="BlockMap"/> the value's at its offset in the
+    /// entry, so the block kernels (<see cref="NinoBlockPlan{T,TFormatter}"/>: groups, lanes, 64-byte permutes, the
+    /// netstandard2.1 build's registered kernels) pack the values out of a run of entries and scatter them back with no
+    /// code of their own; else its formatter, through the entry. Values with references are written as the run of the
+    /// values themselves (<see cref="NinoRun.Items"/>): in code shared over a class the method of an entry given as a
+    /// type parameter is an indirect call the JIT never inlines (two per pair in a dictionary's write, 1.9 times as
+    /// long, #426).
     /// </summary>
-    internal struct NinoSetEntryFormatter<T, TFormatter> : INinoFormatter<CollectionFields.SetEntry<T>>
+    internal struct NinoEntryFormatter<TEntry, T, TFormatter> : INinoFormatter<TEntry>
+        where TEntry : struct, INinoEntry<TEntry, T>
         where TFormatter : struct, INinoFormatter<T>
     {
         // The value's wire bytes, -1 where it has no fixed size or holds references (code shared over a class reads no
@@ -37,47 +44,46 @@ namespace Nino.Core.Internal
 
         int INinoFormatter.BodyTraits => NinoBodyTraits.Nests | NinoBlocks.Dispatches<TFormatter>();
 
-        int INinoFormatter<CollectionFields.SetEntry<T>>.FixedSize
+        int INinoFormatter<TEntry>.FixedSize
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => Fixed ? Size : -1;
         }
 
-        NinoBlockMap INinoFormatter<CollectionFields.SetEntry<T>>.BlockMap() =>
-            Fixed ? new NinoBlockMap().Item<T, TFormatter>(CollectionFields.SetEntry<T>.ValueOffset) : null;
+        NinoBlockMap INinoFormatter<TEntry>.BlockMap()
+        {
+            TEntry entry = default;
+            return Fixed
+                ? new NinoBlockMap().Item<T, TFormatter>(CollectionFields.Distance(ref Unsafe.As<TEntry, byte>(ref entry),
+                    ref Unsafe.As<T, byte>(ref entry.Value(ref entry))))
+                : null;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter<CollectionFields.SetEntry<T>>.WriteFixed(in CollectionFields.SetEntry<T> value,
-            ref byte destination) => NinoBlocks.WriteItem<T, TFormatter>(value.Value, ref destination);
+        void INinoFormatter<TEntry>.WriteFixed(in TEntry value, ref byte destination) =>
+            NinoBlocks.WriteItem<T, TFormatter>(default(TEntry).Value(ref Unsafe.AsRef(in value)), ref destination);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter<CollectionFields.SetEntry<T>>.ReadBlock(ref CollectionFields.SetEntry<T> value,
-            ref byte source) => NinoEntryItem<T, TFormatter>.Read(ref value.Value, ref source);
-
-        // A polymorphic value: its generated loop over the run of the values.
-        bool INinoFormatter.HasRunLoop => !typeof(T).IsValueType && NinoKind<TFormatter>.Runs;
+        void INinoFormatter<TEntry>.ReadBlock(ref TEntry value, ref byte source) =>
+            NinoEntryItem<T, TFormatter>.Read(ref default(TEntry).Value(ref value), ref source);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
-            default(TFormatter).WriteRun(run.Items(CollectionFields.SetEntry<T>.ValueOffset), ref writer);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Serialize(CollectionFields.SetEntry<T> value, ref Writer writer)
+        public void Serialize(TEntry value, ref Writer writer)
         {
             if (Fixed)
             {
-                NinoBlocks.WriteItem<T, TFormatter>(value.Value, ref writer.Reserve(Size));
+                NinoBlocks.WriteItem<T, TFormatter>(default(TEntry).Value(ref value), ref writer.Reserve(Size));
                 return;
             }
 
             // The value is the collection's element: written as one (a slot where its kind is slots, the bytes a run
             // of them writes for it).
-            NinoElements.WriteOne<T, TFormatter>(value.Value, ref writer);
+            NinoElements.WriteOne<T, TFormatter>(default(TEntry).Value(ref value), ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Deserialize(ref Reader reader, ref CollectionFields.SetEntry<T> value) =>
-            NinoElements.ReadOne<T, TFormatter>(ref reader, ref value.Value);
+        public void Deserialize(ref Reader reader, ref TEntry value) =>
+            NinoElements.ReadOne<T, TFormatter>(ref reader, ref default(TEntry).Value(ref value));
     }
 
     /// <summary>
@@ -122,7 +128,7 @@ namespace Nino.Core.Internal
     /// block, dispatch bit, and run of a polymorphic value with its key written by that loop,
     /// <see cref="NinoItems"/>), for every key and value: a block where both are raw or
     /// blocks, which the block kernels move skipping the hash code and the link; else the two formatters, the entry's
-    /// fields read as fields (see <see cref="NinoSetEntryFormatter{T,TFormatter}"/>), also in code shared over a class.
+    /// fields read as fields (see <see cref="NinoEntryFormatter{TEntry,T,TFormatter}"/>), also in code shared over a class.
     /// </summary>
     internal struct NinoMapEntryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>
         : INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>

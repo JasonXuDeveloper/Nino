@@ -153,7 +153,8 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   two-value VBMI path still needs native throughput evidence.
 
 - Write a runtime's strided entries (a `HashSet<T>`'s or `Dictionary<K, V>`'s entry array) through the block path
-  (the storage elements, `NinoSetEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value, at their offsets in the
+  (the storage elements, `NinoEntryFormatter` / `NinoMapEntryFormatter`: a block map of the value, or the key and value,
+  at their offsets in the
   entry; `NinoMemoryItem` for slots moved as their memory; `NinoRuns.Write`, read by `NinoEntries`), never one
   `Write` per entry: the permutes pack them like any padded struct. Evidence (GitHub runners, runs 40842440261 and
   40865180098, n=12-48 a CPU, floors 0.99-1.01): 1,000-entry `HashSet<int>` serialize 0.34-0.49 times the time,

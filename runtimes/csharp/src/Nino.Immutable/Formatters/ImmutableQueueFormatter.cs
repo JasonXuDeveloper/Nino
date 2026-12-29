@@ -27,27 +27,14 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableQueue<T> value, ref Writer writer)
         {
-            // It keeps no count: its nodes walked a chunk at a time (StackNodes: its front stack, then its back one as
-            // the queue keeps it reversed), the count patched after the elements (values whose memory is their wire
-            // form walked straight into the writer's buffer). Its enumerator calls Pop and Peek per element, neither
+            // It keeps no count: its nodes (its front stack, then its back one as the queue keeps it reversed) written
+            // as they are walked, the count patched after them. Its enumerator calls Pop and Peek per element, neither
             // inlined (1,000 ints written in 1.55 times the time); it stays for a back not reversed yet, which it
-            // reverses and the queue keeps, and where the mirror does not match. Through IEnumerable<T> each step was
-            // two interface calls (1.6 times the time), and walked into a rented array first, 1.2 times (local quick
-            // runs).
-            if (!StackNode<T>.TryItems(value, out var nodes))
-            {
+            // reverses and the queue keeps, and where the layout is another.
+            if (QueueView<T>.TryChains(value, out object front, out object back))
+                NinoGathered.WriteChain<T, TFormatter>(front, back, end: ImmutableStack<T>.Empty, ref writer);
+            else
                 NinoGathered.Enumerated<T, Enumerator>.Write<TFormatter>(new(value.GetEnumerator()), -1, ref writer);
-                return;
-            }
-#if NET8_0_OR_GREATER
-            if (!typeof(T).IsValueType && NinoGathered.WritesNodes<TFormatter>())
-            {
-                NinoGathered.WriteNodes<TFormatter, StackNodeWalk>(nodes.ReferenceNodes(), -1, NinoRun.NoKey,
-                    ref writer);
-                return;
-            }
-#endif
-            NinoGathered.Write<T, TFormatter, StackItems<T>>(nodes, -1, ref writer);
         }
 
         private struct Enumerator : IEnumerator<T>
@@ -64,8 +51,13 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableQueue<T> value) => value = Read(ref reader);
 
-        internal static ImmutableQueue<T> Read(ref Reader reader) =>
-            ImmutableCollections.TryReadSequence<T, TFormatter>(ref reader, out var items)
-                ? ImmutableQueue.Create<T>(items) : null;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ImmutableQueue<T> Read(ref Reader reader)
+        {
+            if (StackNodes.Usable)
+                return QueueView<T>.Of(NinoGathered.ReadChain<T, TFormatter>(end: ImmutableStack<T>.Empty, ref reader));
+            var items = ImmutableCollections.Read<T, TFormatter>(ref reader);
+            return items == null ? null : ImmutableQueue.Create(items);
+        }
     }
 }

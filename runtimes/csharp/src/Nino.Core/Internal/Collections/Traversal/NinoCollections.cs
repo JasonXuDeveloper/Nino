@@ -23,7 +23,6 @@ namespace Nino.Core.Internal
     /// <summary>Shared helpers for collection formatters.</summary>
     internal static class NinoCollections
     {
-
         /// <summary>
         /// Reads <paramref name="length"/> elements into a list, as <see cref="ListFormatter{TList,T,TFormatter}"/>
         /// does, for <see cref="NinoKind{T,TFormatter}.Heavy"/> elements: where they do not
@@ -57,26 +56,13 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>
-        /// The fewest elements of a collection of elements written one by one that are copied out of it before they
-        /// are written (<see cref="NinoGather.WriteCopied{T,TFormatter}"/>) rather than enumerated: strings through a ReadOnlyCollection,
-        /// locally against the enumerator, 20% slower at 4 elements, 25% faster at 16, 40% at 1,000.
-        /// </summary>
-        internal const int CopiedFrom = 16;
-
         /// <summary>Writes the count of <paramref name="values"/> (patched afterwards if unknown), then the
         /// elements.</summary>
         public static void WriteEnumerable<T, TFormatter>(IEnumerable<T> values, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int count;
-            if (values is ICollection<T> c)
-                count = c.Count;
-            else if (values is IReadOnlyCollection<T> rc)
-                count = rc.Count;
-            else
-                count = -1;
-
+            var collection = values as ICollection<T>;
+            int count = collection != null ? collection.Count : values is IReadOnlyCollection<T> known ? known.Count : -1;
             // As HashSetFormatter's: an empty collection skips the call, and elements with references go through the
             // writer parameter.
             if (count == 0)
@@ -85,16 +71,17 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Gathered and written through the run loops (#355): a collection that fits one chunk copied into it by
-            // its CopyTo, one call where an enumerator makes two interface calls per element (ReadOnlyCollection<T>,
-            // Collection<T>, ...), for elements of a fixed size (NinoKind.Stride, a constant: one block) and from
-            // CopiedFrom elements on, where the copy costs more than it saves below; else, or larger, through its
-            // enumerator a chunk at a time.
-            if (values is ICollection<T> collection && count <= NinoGather<T>.Length &&
-                (NinoKind.Stride<T, TFormatter>() > 0 || count >= CopiedFrom))
-                NinoGather.WriteCopied<T, TFormatter>(collection, count, ref writer);
+            // Written through the run loops (#355): copied out where one chunk holds it, else enumerated a chunk at a
+            // time. The writer stays in the caller's registers: nothing takes it but the run's write, as an array's.
+            if (NinoGather.TryCopyOut(collection, ref count, out var chunk))
+            {
+                WriteSpan<T, TFormatter>(chunk.Span.Slice(0, count), ref writer);
+                NinoGather<T>.Return(chunk, count);
+            }
             else
+            {
                 WriteEnumerated<T, TFormatter>(values, count, ref writer);
+            }
         }
 
         // Takes the enumerator out of line: one call in the caller.
@@ -102,50 +89,27 @@ namespace Nino.Core.Internal
         private static void WriteEnumerated<T, TFormatter>(IEnumerable<T> values, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-#if NET8_0_OR_GREATER
-            if (count > NinoGather<T>.Length && NinoGather.InPlace<T, TFormatter>() &&
-                values.GetType() == typeof(ReadOnlyCollection<T>) && ReadOnlyBacking<T>.Usable)
-            {
-                var backing = ReadOnlyBacking<T>.Items((ReadOnlyCollection<T>)values);
-                if (backing.GetType() == typeof(List<T>))
-                {
-                    var list = (List<T>)backing;
-                    var version = list.GetEnumerator();
-                    var items = ListAccess.AsSpan(list);
-                    if (items.Length != count)
-                        NinoThrow.ModifiedDuringWrite();
-                    WriteSpan<T, TFormatter>(items, ref writer);
-                    _ = version.MoveNext();
-                    return;
-                }
-
-                if (backing.GetType() == typeof(T[]))
-                {
-                    WriteSpan<T, TFormatter>((T[])backing, ref writer);
-                    return;
-                }
-            }
-#endif
-            NinoGather.Write<T, TFormatter, NinoGathered.Enumerated<T, IEnumerator<T>>>(new(values.GetEnumerator()),
-                count, ref writer);
+            NinoGathered.Enumerated<T, IEnumerator<T>>.Write<TFormatter>(values.GetEnumerator(), count, ref writer);
         }
 
-#if NET8_0_OR_GREATER
-        private static class ReadOnlyBacking<T>
+        /// <summary>
+        /// Writes the list or the array the runtime's own wrappers lie around (<see cref="ListAccess.TryUnwrap{T}"/>) as
+        /// it is itself written; false for anything else.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteWrapped<T, TFormatter>(object values, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
         {
-            internal static readonly bool Usable = ObjectTypes.Passes(Check);
+            if (!ListAccess.TryUnwrap<T>(values, out var items, out var list))
+                return false;
 
-            [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Items")]
-            internal static extern IList<T> Items(ReadOnlyCollection<T> collection);
-
-            private static bool Check()
-            {
-                var items = new List<T> { default };
-                var view = items.AsReadOnly();
-                return ReferenceEquals(Items(view), items) && view.Count == 1;
-            }
+            int version = list == null ? 0 : CollectionFields.Version(list);
+            WriteSpan<T, TFormatter>(items, ref writer);
+            // As the list's own enumerator, which is the wrapper's.
+            if (list != null && CollectionFields.Version(list) != version)
+                NinoThrow.ModifiedDuringWrite();
+            return true;
         }
-#endif
 
         /// <summary>
         /// Writes a collection declared as an interface: count (-1 = null), then the elements. Lists and arrays
@@ -170,7 +134,17 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            WriteEnumerable<T, TFormatter>(value, ref writer);
+            WriteOther<T, TFormatter>(value, ref writer);
+        }
+
+        /// <summary>What is neither a list nor an array, in one call of the caller's: the wrappers' checks are inlined
+        /// where a wrapper's own formatter asks them.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteOther<T, TFormatter>(IEnumerable<T> value, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!TryWriteWrapped<T, TFormatter>(value, ref writer))
+                WriteEnumerable<T, TFormatter>(value, ref writer);
         }
 
         /// <summary>Adds a pair; a key the data repeats (under the dictionary's comparer) is invalid data.</summary>
@@ -274,37 +248,32 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Reads <paramref name="length"/> elements and gives each to <typeparamref name="TAdder"/>: what a collection
-        /// that takes its elements one at a time reads through. Raw values, slots, blocks and strings are read a chunk
-        /// at a time by the run's read loop (<see cref="NinoGather.ReadAll{T,TFormatter,TTarget}"/>), others one at a
-        /// time. A slot read alone went through the run's kernel once an element (1,000 <c>int?</c> into a
-        /// <c>Collection</c>: 10,486 ns, against 4,552 read as one run; a <c>HashSet</c> 12,174 against 4,842, local).
+        /// that takes its elements one at a time through its public API reads through.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void AddAll<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TAdder : struct, INinoAdder<TTarget, T>
         {
-            var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
-            NinoGather.ReadAll<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader);
+            var items = new NinoReads<T, TFormatter>(length, ref reader);
+            for (int i = 0; i < length; i++)
+                default(TAdder).Add(target, items.Next(i));
+            items.Close(ref reader);
         }
 
-        /// <summary>
-        /// The outlined stack and queue fallback. The adapter has bounded the full raw payload before a copy.
-        /// Checked or projected elements keep one-at-a-time publication. Slots keep their chunked wire format.
-        /// </summary>
+        /// <summary><see cref="AddAll"/> for a dictionary (empty): a key that is null or there twice is reported before
+        /// the next pair is read.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void AddInWireOrder<TTarget, T, TFormatter, TAdder>(TTarget target, int length, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TAdder : struct, INinoAdder<TTarget, T>
+        public static void AddPairs<TKey, TValue, TFormatter>(IDictionary<TKey, TValue> dictionary, int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<KeyValuePair<TKey, TValue>>
         {
-            if (length == 0)
-                return;
-
-            var adds = new NinoGather.Adds<TTarget, T, TAdder>(target);
-            var kind = NinoKind.Of<T, TFormatter>();
-            bool chunks = kind == NinoElementKind.Slot || kind == NinoElementKind.Raw && NinoLayout<T>.CopiesAsIs;
-            NinoGather.ReadDelivery<T, TFormatter, NinoGather.Adds<TTarget, T, TAdder>>(ref adds, length, ref reader,
-                chunks);
+            var pairs = new NinoReads<KeyValuePair<TKey, TValue>, TFormatter>(length, ref reader);
+            for (int i = 0; i < length; i++)
+            {
+                var pair = pairs.Next(i);
+                AddUnique(dictionary, pair.Key, pair.Value, i);
+            }
+            pairs.Close(ref reader);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
