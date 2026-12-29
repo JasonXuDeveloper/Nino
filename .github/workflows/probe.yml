@@ -12,17 +12,17 @@ permissions:
   contents: read
 
 env:
-  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=ecede48bd utf8=fd343828d1ec221527d7b61705c199998f9a01db
-  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass AppDataTest.NinoSerializeEvents
+  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=a74e638bcaca584cd655144188c28998fa216e09 wide=bae3d93dd2ef60fb5123ac8ec1578a88ceb7c0b7
+  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass WorkloadTest.NinoSerializeLogBatch WorkloadTest.NinoSerializeEventStream
   # Other CPUs leave after the first step.
-  CPUS: 7763|8573C
+  CPUS: EPYC|Xeon|XEON
 
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        slot: [1, 2, 3, 4, 5, 6, 7, 8]
+        slot: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
